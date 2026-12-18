@@ -2,7 +2,7 @@
    SoundEngine - 외부 파일 없는 순수 Web Audio API 프로시저럴 사운드 엔진
    ========================================================================== */
 
-const SoundEngine = (() => {
+export const SoundEngine = (() => {
   let ctx = null;
   let muted = false;
   let noiseBuffer = null;

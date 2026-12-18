@@ -2,7 +2,17 @@
    UIController - 로그인 성문, 클래식 HUD, 전광판, 퀵슬롯, 인벤토리/강화/변신/상점/창고/랭킹
    ========================================================================== */
 
-(() => {
+import { StorageService } from '../net/storage.js';
+import { SoundEngine } from '../audio/soundEngine.js';
+import { GameData } from '../data/gameData.js';
+import { SpriteBank } from '../render/spriteBank.js';
+import { GameEngine } from '../core/gameEngine.js';
+
+let uiInitialized = false;
+
+export function initUI() {
+  if (uiInitialized) return;
+  uiInitialized = true;
   let selectedClassId = 'knight';
   let activeModalType = null;
   let enchantPendingScrollId = null; // 두루마리 클릭 후 강화 대상 장비 선택 대기 상태
@@ -207,6 +217,7 @@
 
     GameEngine.startSession(code, nickname, pin, charData);
     updateHud();
+    window.dispatchEvent(new CustomEvent('valtra-world-entered', { detail: { secretCode: code, nickname } }));
   }
 
   // ==========================================================================
@@ -1638,4 +1649,4 @@
 
   bindHudButtons();
   initLoginScreen();
-})();
+}

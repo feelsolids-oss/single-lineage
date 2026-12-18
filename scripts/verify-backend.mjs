@@ -4,7 +4,7 @@
    - 외부 의존성 없이 Node.js 내장 fetch 만으로 V1~V6 검증 수행
    ========================================================================== */
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 
@@ -16,12 +16,18 @@ function loadSupabaseConfig() {
   let anonKey = process.env.SUPABASE_ANON_KEY || '';
 
   if (!url || !anonKey) {
-    const storagePath = resolve(__dirname, '../js/storage.js');
-    const src = readFileSync(storagePath, 'utf8');
-    const urlMatch = src.match(/SUPABASE_URL\s*=\s*['"]([^'"]+)['"]/);
-    const keyMatch = src.match(/SUPABASE_KEY\s*=\s*['"]([^'"]+)['"]/);
-    if (!url && urlMatch) url = urlMatch[1];
-    if (!anonKey && keyMatch) anonKey = keyMatch[1];
+    const candidatePaths = [
+      resolve(__dirname, '../src/net/storage.js'),
+      resolve(__dirname, '../js/storage.js')
+    ];
+    const storagePath = candidatePaths.find((p) => existsSync(p));
+    if (storagePath) {
+      const src = readFileSync(storagePath, 'utf8');
+      const urlMatch = src.match(/SUPABASE_URL\s*=\s*['"]([^'"]+)['"]/);
+      const keyMatch = src.match(/SUPABASE_KEY\s*=\s*['"]([^'"]+)['"]/);
+      if (!url && urlMatch) url = urlMatch[1];
+      if (!anonKey && keyMatch) anonKey = keyMatch[1];
+    }
   }
 
   if (!url || !anonKey) {

@@ -4,7 +4,9 @@
    - 무증상 localStorage 폴백 완전 제거 + 직렬 저장 큐 + 실패/세션만료 배너 즉시 표시
    ========================================================================== */
 
-const StorageService = (() => {
+import { GameData } from '../data/gameData.js';
+
+export const StorageService = (() => {
   const SUPABASE_URL = 'https://jlxsngavjjsflsmuzryk.supabase.co';
   const SUPABASE_KEY = 'sb_publishable_ngK_Vk-kiXooV5eCx5HPwQ_0Ftj6UcK';
 

@@ -2,7 +2,12 @@
    GameEngine - 2.5D 쿼터뷰(아이소메트릭) 월드 렌더링, Y-깊이정렬, 전투, 강화, 변신, 자동사냥
    ========================================================================== */
 
-const GameEngine = (() => {
+import { StorageService } from '../net/storage.js';
+import { SoundEngine } from '../audio/soundEngine.js';
+import { GameData } from '../data/gameData.js';
+import { SpriteBank } from '../render/spriteBank.js';
+
+export const GameEngine = (() => {
   const TILE_W = 84;
   const TILE_H = 42;
 

@@ -4,7 +4,7 @@
    - 걸음(4프레임), 공격(3프레임), 대기(2프레임), 피격 하얀색 플래시 마스크 자동 생성
    ========================================================================== */
 
-const SpriteBank = (() => {
+export const SpriteBank = (() => {
   const actorFrames = {}; // key -> { frames: { idle:[], walk:[], attack:[] }, white: {...}, w, h, anchorY }
   const propSprites = {}; // key -> canvas or array of canvases
   const tileSprites = {}; // type_variant -> canvas
