@@ -2,6 +2,15 @@
    GameData - 발트라 연대기 직업 4종, 스킬, 소모품/두루마리, 장비, 강화 규칙, 변신 3종, 맵 2종, 몬스터/보스
    ========================================================================== */
 
+import {
+  calcExpNeeded,
+  getEnchantChance,
+  getEnchantBonus,
+  calcMeleeDamage,
+  rollDrops,
+  rollCurrencyDrop
+} from '../core/rules.js';
+
 export const GameData = (() => {
   // 1. 직업 4종 정의 (다크 판타지 정통 클래스)
   const CLASSES = {
@@ -855,34 +864,11 @@ export const GameData = (() => {
       armor: 4   // 방어구 +4까지 100% 성공
     },
     getSuccessChance(equipCategory, currentEnchant, isBlessed = false) {
-      const safe = equipCategory === 'weapon' ? 6 : 4;
-      if (currentEnchant < safe) return 1.0;
-
-      const over = currentEnchant - safe; // 0일 때 안전초과 첫 도전(+6->+7 또는 +4->+5)
-      const baseRates = [0.48, 0.35, 0.24, 0.15, 0.10, 0.07];
-      let rate = baseRates[Math.min(over, baseRates.length - 1)];
-      if (isBlessed) rate = Math.min(0.85, rate + 0.10);
-      return rate;
+      return getEnchantChance(equipCategory, currentEnchant, isBlessed);
     },
     // 강화 수치당 추가 보너스 계산
     getBonusStats(item) {
-      const lv = item.enchant || 0;
-      if (item.equipCategory === 'weapon') {
-        // +7 이상부터 추가 공명 보너스 부여!
-        const highBonus = lv >= 7 ? (lv - 6) * 4 : 0;
-        return {
-          atk: lv * 3 + highBonus,
-          def: 0,
-          hp: lv >= 7 ? (lv - 6) * 20 : 0
-        };
-      } else {
-        const highBonus = lv >= 5 ? (lv - 4) * 2 : 0;
-        return {
-          atk: 0,
-          def: lv * 2 + highBonus,
-          hp: lv * 14
-        };
-      }
+      return getEnchantBonus(item);
     }
   };
 
@@ -1382,7 +1368,7 @@ export const GameData = (() => {
 
   // 레벨별 필요 경험치 테이블
   function getExpNeeded(level) {
-    return Math.floor(90 * Math.pow(level, 1.55));
+    return calcExpNeeded(level);
   }
 
   // 새 캐릭터 초기 데이터 생성
@@ -1477,6 +1463,15 @@ export const GameData = (() => {
     };
   }
 
+  const RULES = {
+    calcExpNeeded,
+    getEnchantChance,
+    getEnchantBonus,
+    calcMeleeDamage,
+    rollDrops,
+    rollCurrencyDrop
+  };
+
   return {
     CLASSES,
     CONSUMABLES,
@@ -1486,6 +1481,7 @@ export const GameData = (() => {
     SHOP_CATALOG,
     MONSTERS,
     MAPS,
+    RULES,
     getExpNeeded,
     createNewCharacter
   };
