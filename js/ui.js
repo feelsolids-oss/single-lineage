@@ -5,7 +5,7 @@
 (() => {
   let selectedClassId = 'knight';
   let activeModalType = null;
-  let enchantPendingScrollId = null; // 주문서 클릭 후 강화 대상 장비 선택 대기 상태
+  let enchantPendingScrollId = null; // 두루마리 클릭 후 강화 대상 장비 선택 대기 상태
   let selectedInvUid = null;
   let lastEnchantFeedback = null;
   let shopTab = 'consumables';
@@ -15,6 +15,7 @@
 
   // DOM 요소 캐시
   const els = {
+    saveAlertBanner: document.getElementById('saveAlertBanner'),
     loginOverlay: document.getElementById('loginOverlay'),
     inputSecretCode: document.getElementById('inputSecretCode'),
     inputNickname: document.getElementById('inputNickname'),
@@ -190,7 +191,11 @@
     let charData = res.data;
     if (res.isNew) {
       charData = GameData.createNewCharacter(nickname, selectedClassId);
-      await StorageService.saveGame(code, nickname, pin, charData);
+      const saveRes = await StorageService.saveGame(code, nickname, pin, charData);
+      if (!saveRes || !saveRes.ok) {
+        els.loginErrorMsg.textContent = saveRes?.error || '신규 캐릭터 서버 생성 및 저장에 실패했습니다. 잠시 후 다시 시도해주세요.';
+        return;
+      }
     }
 
     els.loginOverlay.classList.add('hidden');
@@ -243,18 +248,30 @@
     }, 6000);
   }
 
-  window.addEventListener('aden-global-notice', (e) => {
-    if (e.detail) {
+  window.addEventListener('valtra-global-notice', (e) => {
+    if (e.detail && e.detail.message) {
       displayMarqueeNotice(e.detail.message, e.detail.tone);
     }
   });
 
-  window.addEventListener('storage', (e) => {
-    if (e.key && e.key.includes('_notices_') && e.newValue) {
-      try {
-        const arr = JSON.parse(e.newValue);
-        if (arr?.[0]) displayMarqueeNotice(arr[0].message, arr[0].tone);
-      } catch (_) {}
+  window.addEventListener('valtra-storage-status', (e) => {
+    const detail = e.detail;
+    if (!detail) return;
+    const banner = els.saveAlertBanner || document.getElementById('saveAlertBanner');
+    if (detail.ok) {
+      if (banner) banner.classList.add('hidden');
+      return;
+    }
+    if (banner) {
+      const textEl = banner.querySelector('.save-alert-text');
+      if (textEl && detail.message) {
+        textEl.textContent = `⚠ ${detail.message}`;
+      }
+      banner.classList.toggle('session-expired', detail.code === 'INVALID_SESSION');
+      banner.classList.remove('hidden');
+    }
+    if (detail.code === 'INVALID_SESSION') {
+      appendSystemLog('⚠ 세션이 만료되었거나 다른 기기에서 갱신되었습니다. 새로고침 후 다시 입장해주세요.', 'warn');
     }
   });
 
@@ -276,9 +293,9 @@
       { key: 1, id: 'red_potion', label: '붉은물약', icon: 'potion_red' },
       { key: 2, id: 'conc_potion', label: '농축물약', icon: 'potion_orange' },
       { key: 3, id: 'teleport_scroll', label: '순간이동', icon: 'scroll_blue' },
-      { key: 4, id: 'return_scroll', label: '마을귀환', icon: 'scroll_return' },
+      { key: 4, id: 'return_scroll', label: '귀환서', icon: 'scroll_return' },
       { key: 5, id: 'weapon_scroll', label: '무기강화', icon: 'scroll_weapon' },
-      { key: 6, id: 'armor_scroll', label: '방어강화', icon: 'scroll_armor' },
+      { key: 6, id: 'armor_scroll', label: '갑주강화', icon: 'scroll_armor' },
       { key: 7, id: 'haste_potion', label: '초록물약', icon: 'potion_green' },
       { key: 8, id: 'class_skill', label: cls.primarySkill.name, icon: `skill_${cls.id}`, isSkill: true }
     ];
@@ -365,17 +382,17 @@
     els.hudNickname.textContent = p.nickname;
     els.hudClassName.textContent = p.className;
 
-    // 성향치 (라우풀 / 뉴트럴 / 카오틱)
-    const align = p.alignment || 0;
-    if (align >= 500) {
+    // 성향치 (로우풀 / 뉴트럴 / 카오틱)
+    const align = Math.max(0, Math.min(1000, Math.round(p.alignment ?? 500)));
+    if (align >= 600) {
       els.hudAlignment.className = 'alignment-tag lawful';
-      els.hudAlignment.textContent = `라우풀 ${align.toLocaleString()}`;
-    } else if (align < 0) {
+      els.hudAlignment.textContent = `로우풀 ${align.toLocaleString()}`;
+    } else if (align < 400) {
       els.hudAlignment.className = 'alignment-tag chaotic';
       els.hudAlignment.textContent = `카오틱 ${align.toLocaleString()}`;
     } else {
       els.hudAlignment.className = 'alignment-tag neutral';
-      els.hudAlignment.textContent = `뉴트럴 ${align}`;
+      els.hudAlignment.textContent = `뉴트럴 ${align.toLocaleString()}`;
     }
     els.hudAcStat.textContent = `방어 ${d.def}`;
 
@@ -403,8 +420,8 @@
     els.hudExpFill.style.width = `${expPct}%`;
     els.hudExpText.textContent = `Lv.${p.level} EXP ${expPct.toFixed(2)}% (${p.exp} / ${expNeeded})`;
 
-    // 아데나 & 버프 배지
-    els.hudGoldText.textContent = p.gold.toLocaleString();
+    // 크로니아 & 버프 배지
+    els.hudGoldText.textContent = Math.floor(p.cur ?? p.gold ?? 0).toLocaleString();
     if (d.activePoly && p.polymorph.remainSec > 0) {
       els.hudPolyBadge.classList.remove('hidden');
       els.hudPolyBadge.textContent = `${d.activePoly.badgeText} ${Math.ceil(p.polymorph.remainSec)}s`;
@@ -424,13 +441,13 @@
     els.minimapZoneName.textContent = map.isSafeZone ? `${map.name} [안전지대]` : `${map.name} [사냥터]`;
     els.minimapZoneName.className = `zone-title ${map.isSafeZone ? 'safe' : 'danger'}`;
 
-    // 망자의 숲 필드 보스 강림 게이지
-    if (p.mapId === 'forest') {
+    // 잿빛 숲 필드 보스 강림 게이지
+    if (p.mapId === 'ash_forest') {
       els.bossGaugeBar.classList.remove('hidden');
       if (st.bossAlive) {
-        els.bossGaugeText.textContent = `🔥 필드 보스 [지옥의 해골군주] 출현 중! (미니맵 노란 점)`;
+        els.bossGaugeText.textContent = `🔥 필드 보스 [잿불왕 무덤군주] 출현 중! (미니맵 노란 점)`;
       } else {
-        els.bossGaugeText.textContent = `☠ 지옥의 해골군주 강림까지: ${st.forestBossKillGauge} / ${map.killsForBoss} 처치`;
+        els.bossGaugeText.textContent = `☠ 잿불왕 무덤군주 강림까지: ${st.forestBossKillGauge} / ${map.killsForBoss} 처치`;
       }
     } else {
       els.bossGaugeBar.classList.add('hidden');
@@ -480,7 +497,7 @@
   }
 
   // ==========================================================================
-  // 4. 모달 창 열기 / 닫기 & 인벤토리·주문서 강화·대장간·변신·상점·창고·랭킹·자동설정
+  // 4. 모달 창 열기 / 닫기 & 인벤토리·두루마리 강화·대장간·변신·상점·창고·랭킹·자동설정
   // ==========================================================================
   function setEnchantPendingMode(scrollId) {
     enchantPendingScrollId = scrollId;
@@ -534,7 +551,7 @@
 
     switch (activeModalType) {
       case 'inventory':
-        els.modalTitleText.textContent = '🎒 인벤토리 & 마법 주문서 강화';
+        els.modalTitleText.textContent = '🎒 인벤토리 & 강화 두루마리';
         renderInventoryModal(st);
         break;
       case 'equipment':
@@ -550,7 +567,7 @@
         renderPolymorphModal(st);
         break;
       case 'shop':
-        els.modalTitleText.textContent = '⚖ 판도라의 잡화 상점';
+        els.modalTitleText.textContent = '⚖ 도라의 잡화 상점';
         renderShopModal(st);
         break;
       case 'warehouse':
@@ -558,7 +575,7 @@
         renderWarehouseModal(st);
         break;
       case 'ranking':
-        els.modalTitleText.textContent = '🏆 비밀 서버 영웅 랭킹 (최대 10인)';
+        els.modalTitleText.textContent = '🏆 결의단 영웅 랭킹 (최대 10인)';
         renderRankingModal(st);
         break;
       case 'autosetting':
@@ -569,19 +586,20 @@
   }
 
   // --------------------------------------------------------------------------
-  // [모달 1] 인벤토리 & 클래식 주문서 클릭 강화
+  // [모달 1] 인벤토리 & 강화 두루마리 클릭 강화
   // --------------------------------------------------------------------------
   function renderInventoryModal(st) {
     const p = st.player;
+    const curVal = Math.floor(p.cur ?? p.gold ?? 0);
     const body = els.modalBodyContent;
     body.innerHTML = '';
 
-    // 상단 보유 아데나 & 안내 바
+    // 상단 보유 크로니아 & 안내 바
     const goldBar = document.createElement('div');
     goldBar.className = 'inv-gold-bar';
     goldBar.innerHTML = `
-      <span>보유 아데나: <strong>${p.gold.toLocaleString()} G</strong></span>
-      <span style="font-size:11px; color:#cbb894;">💡 데이/젤/축복 주문서 클릭 후 장비를 누르면 즉시 강화됩니다.</span>
+      <span>보유 크로니아: <strong>${curVal.toLocaleString()} 크로니아</strong></span>
+      <span style="font-size:11px; color:#cbb894;">💡 무기/방어구/축복 강화 두루마리 클릭 후 장비를 누르면 즉시 강화됩니다.</span>
     `;
     body.appendChild(goldBar);
 
@@ -598,10 +616,10 @@
       body.appendChild(fb);
     }
 
-    // 1) 소모품 & 마법 주문서 섹션
+    // 1) 소모품 & 강화 두루마리 섹션
     const sec1Title = document.createElement('div');
     sec1Title.style.cssText = 'font-size:12px; font-weight:800; color:#cfa863; margin: 4px 0 6px;';
-    sec1Title.textContent = '📜 소모품 및 강화 주문서 (클릭하여 사용 / 강화 시작)';
+    sec1Title.textContent = '📜 소모품 및 강화 두루마리 (클릭하여 사용 / 강화 시작)';
     body.appendChild(sec1Title);
 
     const consGrid = document.createElement('div');
@@ -740,7 +758,7 @@
           if (!isValidEnchantTarget) {
             lastEnchantFeedback = {
               vaporized: false,
-              text: '해당 주문서로 강화할 수 없는 부위입니다.'
+              text: '해당 두루마리로 강화할 수 없는 부위입니다.'
             };
             renderInventoryModal(GameEngine.getState());
             return;
@@ -762,7 +780,7 @@
             };
           }
 
-          // 주문서가 다 떨어졌으면 강화 커서 해제
+          // 두루마리가 다 떨어졌으면 강화 커서 해제
           const remain = GameEngine.getState().player.consumables[enchantPendingScrollId] || 0;
           if (remain <= 0) setEnchantPendingMode(null);
           renderInventoryModal(GameEngine.getState());
@@ -826,11 +844,11 @@
           actWrap.appendChild(btnUn);
         }
 
-        // 바로 강화 버튼 (데이/젤)
+        // 바로 강화 버튼 (무기/방어구 강화 두루마리)
         const btnEnc = document.createElement('button');
         btnEnc.className = 'btn-classic';
         btnEnc.disabled = scrollCount <= 0;
-        btnEnc.textContent = `${item.equipCategory === 'weapon' ? '데이' : '젤'} 강화 (${scrollCount}장)`;
+        btnEnc.textContent = `${item.equipCategory === 'weapon' ? '무기' : '방어구'} 강화 (${scrollCount}장)`;
         btnEnc.onclick = () => {
           const res = GameEngine.performEnchant(scrollKey, item.uid);
           if (res.result === 'success') {
@@ -906,7 +924,7 @@
           <div style="font-size:12.5px; font-weight:800; color:#cfa863; margin-bottom:7px;">현재 착용 장비</div>
           <div class="equip-slots-list">${slotsHtml}</div>
           <div style="margin-top:12px; display:flex; gap:8px;">
-            <button class="btn-classic gold" id="btnGoInvFromEq" style="flex:1;">인벤토리 / 주문서 강화</button>
+            <button class="btn-classic gold" id="btnGoInvFromEq" style="flex:1;">인벤토리 / 두루마리 강화</button>
             <button class="btn-classic" id="btnGoForgeFromEq" style="flex:1;">대장간 모루 강화</button>
           </div>
         </div>
@@ -975,13 +993,13 @@
     body.innerHTML = `
       <div class="sub-tabs">
         <button class="sub-tab-btn ${forgeScrollId === 'weapon_scroll' ? 'active' : ''}" data-fscroll="weapon_scroll">
-          무기 주문서 (${p.consumables.weapon_scroll || 0})
+          무기 강화 두루마리 (${p.consumables.weapon_scroll || 0})
         </button>
         <button class="sub-tab-btn ${forgeScrollId === 'armor_scroll' ? 'active' : ''}" data-fscroll="armor_scroll">
-          방어구 주문서 (${p.consumables.armor_scroll || 0})
+          방어구 강화 두루마리 (${p.consumables.armor_scroll || 0})
         </button>
         <button class="sub-tab-btn ${forgeScrollId === 'blessed_scroll' ? 'active' : ''}" data-fscroll="blessed_scroll">
-          축복의 강화서 (${p.consumables.blessed_scroll || 0})
+          축복의 강화 서 (${p.consumables.blessed_scroll || 0})
         </button>
       </div>
 
@@ -1055,7 +1073,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // [모달 4] 변신 시스템 (오크 전사 / 붉은 기사 / 해골군주 데스)
+  // [모달 4] 변신 시스템 (오크 전사 / 붉은 기사 / 망각의 기사)
   // --------------------------------------------------------------------------
   function renderPolymorphModal(st) {
     const p = st.player;
@@ -1064,7 +1082,7 @@
 
     body.innerHTML = `
       <div class="inv-gold-bar">
-        <span>보유 변신 주문서: <strong>${scrollCnt}장</strong></span>
+        <span>보유 변신 두루마리: <strong>${scrollCnt}장</strong></span>
         ${p.polymorph.activeId
           ? `<button class="btn-classic danger" id="btnCancelPoly" style="padding:4px 10px;">변신 해제</button>`
           : '<span style="font-size:11.5px; color:#a99b84;">변신 시 외형과 공격/이동 속도가 비약적으로 상승합니다!</span>'}
@@ -1104,7 +1122,7 @@
       const btn = document.createElement('button');
       btn.className = 'btn-classic gold';
       btn.style.width = '100%';
-      btn.textContent = isActive ? `변신 적용중 (${Math.ceil(p.polymorph.remainSec)}s)` : '변신하기 (주문서 1장)';
+      btn.textContent = isActive ? `변신 적용중 (${Math.ceil(p.polymorph.remainSec)}s)` : '변신하기 (두루마리 1장)';
       btn.onclick = () => {
         const res = GameEngine.applyPolymorph(poly.id);
         if (!res.ok) {
@@ -1122,19 +1140,20 @@
   }
 
   // --------------------------------------------------------------------------
-  // [모달 5] 잡화 상점 (물약 / 주문서 / 장비 구매 & 전리품 판매)
+  // [모달 5] 도라의 잡화 상점 (물약 / 강화 두루마리 / 장비 구매 & 전리품 판매 + 즉시 저장)
   // --------------------------------------------------------------------------
   function renderShopModal(st) {
     const p = st.player;
+    const curVal = Math.floor(p.cur ?? p.gold ?? 0);
     const body = els.modalBodyContent;
 
     body.innerHTML = `
       <div class="inv-gold-bar">
-        <span>보유 아데나: <strong>${p.gold.toLocaleString()} 아데나</strong></span>
-        <span style="font-size:11px; color:#a99b84;">판도라: "모험에 필요한 물약과 강화 주문서가 준비되어 있어요!"</span>
+        <span>보유 크로니아: <strong>${curVal.toLocaleString()} 크로니아</strong></span>
+        <span style="font-size:11px; color:#a99b84;">도라: "모험에 필요한 물약과 강화 두루마리가 준비되어 있어요!"</span>
       </div>
       <div class="sub-tabs">
-        <button class="sub-tab-btn ${shopTab === 'consumables' ? 'active' : ''}" data-stab="consumables">물약 · 주문서 구매</button>
+        <button class="sub-tab-btn ${shopTab === 'consumables' ? 'active' : ''}" data-stab="consumables">물약 · 두루마리 구매</button>
         <button class="sub-tab-btn ${shopTab === 'equipment' ? 'active' : ''}" data-stab="equipment">무기 · 방어구 구매</button>
         <button class="sub-tab-btn ${shopTab === 'sell' ? 'active' : ''}" data-stab="sell">가방 장비 판매 (${p.bagEquips.length})</button>
       </div>
@@ -1168,7 +1187,7 @@
         txt.innerHTML = `
           <div class="item-title">${tpl.name} <span style="font-size:11px; color:#93c5fd;">(보유: ${p.consumables[id] || 0})</span></div>
           <div class="item-meta-line">${tpl.desc}</div>
-          <div class="item-meta-line" style="color:#ffd86b; font-weight:700;">가격: ${tpl.price.toLocaleString()} 아데나</div>
+          <div class="item-meta-line" style="color:#ffd86b; font-weight:700;">가격: ${tpl.price.toLocaleString()} 크로니아</div>
         `;
         left.appendChild(cvs);
         left.appendChild(txt);
@@ -1179,14 +1198,17 @@
           const cost = tpl.price * qty;
           const b = document.createElement('button');
           b.className = 'btn-classic';
-          b.disabled = p.gold < cost;
+          b.disabled = curVal < cost;
           b.textContent = `${qty}개 구매`;
           b.onclick = () => {
-            if (p.gold < cost) return;
-            p.gold -= cost;
+            const nowCur = Math.floor(p.cur ?? p.gold ?? 0);
+            if (nowCur < cost) return;
+            p.cur = nowCur - cost;
+            p.gold = p.cur;
             p.consumables[id] = (p.consumables[id] || 0) + qty;
             SoundEngine.playGoldDrop();
-            GameEngine.log(`[상점] ${tpl.name} ${qty}개를 구매했습니다. (-${cost.toLocaleString()} 아데나)`, 'gold');
+            GameEngine.log(`[상점] ${tpl.name} ${qty}개를 구매했습니다. (-${cost.toLocaleString()} 크로니아)`, 'gold');
+            GameEngine.saveCurrentCharacter(true);
             updateHud();
             renderShopModal(GameEngine.getState());
           };
@@ -1216,18 +1238,20 @@
         txt.innerHTML = `
           <div class="item-title">[${tpl.rarity === 'rare' ? '희귀' : '일반'}] ${tpl.name} ${usable ? '<span style="color:#4ade80; font-size:10.5px;">(착용가능)</span>' : '<span style="color:#9ca3af; font-size:10.5px;">(타직업)</span>'}</div>
           <div class="item-meta-line">공격 +${tpl.atk || 0} / 방어 +${tpl.def || 0} | ${tpl.desc}</div>
-          <div class="item-meta-line" style="color:#ffd86b; font-weight:700;">가격: ${tpl.price.toLocaleString()} 아데나</div>
+          <div class="item-meta-line" style="color:#ffd86b; font-weight:700;">가격: ${tpl.price.toLocaleString()} 크로니아</div>
         `;
         left.appendChild(cvs);
         left.appendChild(txt);
 
         const b = document.createElement('button');
         b.className = 'btn-classic gold';
-        b.disabled = p.gold < tpl.price;
+        b.disabled = curVal < tpl.price;
         b.textContent = '구매';
         b.onclick = () => {
-          if (p.gold < tpl.price) return;
-          p.gold -= tpl.price;
+          const nowCur = Math.floor(p.cur ?? p.gold ?? 0);
+          if (nowCur < tpl.price) return;
+          p.cur = nowCur - tpl.price;
+          p.gold = p.cur;
           p.bagEquips.push({
             uid: `eq_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
             templateId: tpl.templateId,
@@ -1239,7 +1263,8 @@
             enchant: 0
           });
           SoundEngine.playGoldDrop();
-          GameEngine.log(`[상점] [${tpl.name}] 장비를 구매하여 인벤토리에 넣었습니다.`, 'drop');
+          GameEngine.log(`[상점] [${tpl.name}] 장비를 구매하여 인벤토리에 넣었습니다. (-${tpl.price.toLocaleString()} 크로니아)`, 'drop');
+          GameEngine.saveCurrentCharacter(true);
           updateHud();
           renderShopModal(GameEngine.getState());
         };
@@ -1262,15 +1287,17 @@
         row.innerHTML = `
           <div>
             <div class="item-title">${eq.enchant > 0 ? '+' + eq.enchant + ' ' : ''}${eq.name}</div>
-            <div class="item-meta-line" style="color:#fde047;">매입가: ${sellVal.toLocaleString()} 아데나</div>
+            <div class="item-meta-line" style="color:#fde047;">매입가: ${sellVal.toLocaleString()} 크로니아</div>
           </div>
           <button class="btn-classic danger">판매</button>
         `;
         row.querySelector('button').onclick = () => {
           p.bagEquips.splice(idx, 1);
-          p.gold += sellVal;
+          p.cur = Math.floor(p.cur ?? p.gold ?? 0) + sellVal;
+          p.gold = p.cur;
           SoundEngine.playGoldDrop();
-          GameEngine.log(`[상점] ${eq.name}을(를) 판매하여 +${sellVal.toLocaleString()} 아데나를 받았습니다.`, 'gold');
+          GameEngine.log(`[상점] ${eq.name}을(를) 판매하여 +${sellVal.toLocaleString()} 크로니아를 받았습니다.`, 'gold');
+          GameEngine.saveCurrentCharacter(true);
           updateHud();
           renderShopModal(GameEngine.getState());
         };
@@ -1280,19 +1307,21 @@
   }
 
   // --------------------------------------------------------------------------
-  // [모달 6] 마을 창고지기 도린 (아이템 및 아데나 보관)
+  // [모달 6] 창고지기 도린의 금고 (아이템 및 크로니아 보관 + 즉시 저장)
   // --------------------------------------------------------------------------
   function renderWarehouseModal(st) {
     const p = st.player;
     const wh = p.warehouse;
+    const bagCur = Math.floor(p.cur ?? p.gold ?? 0);
+    const whCur = Math.floor(wh.cur ?? wh.gold ?? 0);
     const body = els.modalBodyContent;
 
     body.innerHTML = `
       <div class="inv-gold-bar">
-        <span>가방 아데나: <strong>${p.gold.toLocaleString()}</strong> | 창고 보관 아데나: <strong>${wh.gold.toLocaleString()}</strong></span>
+        <span>가방 크로니아: <strong>${bagCur.toLocaleString()}</strong> | 창고 보관 크로니아: <strong>${whCur.toLocaleString()}</strong></span>
         <div style="display:flex; gap:5px;">
-          <button class="btn-classic" id="btnDepGold" ${p.gold < 1000 ? 'disabled' : ''}>1,000 맡기기</button>
-          <button class="btn-classic" id="btnWitGold" ${wh.gold < 1000 ? 'disabled' : ''}>1,000 찾기</button>
+          <button class="btn-classic" id="btnDepGold" ${bagCur < 1000 ? 'disabled' : ''}>1,000 맡기기</button>
+          <button class="btn-classic" id="btnWitGold" ${whCur < 1000 ? 'disabled' : ''}>1,000 찾기</button>
         </div>
       </div>
 
@@ -1309,18 +1338,30 @@
     `;
 
     body.querySelector('#btnDepGold').onclick = () => {
-      if (p.gold >= 1000) {
-        p.gold -= 1000;
-        wh.gold += 1000;
+      const nowBag = Math.floor(p.cur ?? p.gold ?? 0);
+      const nowWh = Math.floor(wh.cur ?? wh.gold ?? 0);
+      if (nowBag >= 1000) {
+        p.cur = nowBag - 1000;
+        p.gold = p.cur;
+        wh.cur = nowWh + 1000;
+        wh.gold = wh.cur;
         SoundEngine.playGoldDrop();
+        GameEngine.saveCurrentCharacter(true);
+        updateHud();
         renderWarehouseModal(GameEngine.getState());
       }
     };
     body.querySelector('#btnWitGold').onclick = () => {
-      if (wh.gold >= 1000) {
-        wh.gold -= 1000;
-        p.gold += 1000;
+      const nowBag = Math.floor(p.cur ?? p.gold ?? 0);
+      const nowWh = Math.floor(wh.cur ?? wh.gold ?? 0);
+      if (nowWh >= 1000) {
+        wh.cur = nowWh - 1000;
+        wh.gold = wh.cur;
+        p.cur = nowBag + 1000;
+        p.gold = p.cur;
         SoundEngine.playGoldDrop();
+        GameEngine.saveCurrentCharacter(true);
+        updateHud();
         renderWarehouseModal(GameEngine.getState());
       }
     };
@@ -1363,7 +1404,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // [모달 7] 비밀 서버 최대 10인 랭킹 & 서버 전광판 기록
+  // [모달 7] 결의단 영웅 최대 10인 랭킹 & 서버 전광판 기록
   // --------------------------------------------------------------------------
   async function renderRankingModal(st) {
     await GameEngine.saveCurrentCharacter(true);
@@ -1437,7 +1478,7 @@
           <input type="range" id="rngAutoPot" min="20" max="90" step="5" value="${cfg.autoPotionPct}" />
         </div>
         <div class="setting-row">
-          <span>마을귀환서 긴급 사용 HP 기준: <strong id="lblAutoRet" style="color:#f87171;">${cfg.autoReturnPct}%</strong> 이하</span>
+          <span>귀환 두루마리 긴급 사용 HP 기준: <strong id="lblAutoRet" style="color:#f87171;">${cfg.autoReturnPct}%</strong> 이하</span>
           <input type="range" id="rngAutoRet" min="0" max="50" step="5" value="${cfg.autoReturnPct}" />
         </div>
       </div>
@@ -1449,14 +1490,14 @@
           <input type="checkbox" id="chkAutoSkill" ${cfg.autoUseSkill ? 'checked' : ''} />
         </div>
         <div class="setting-row">
-          <span>주변 골드(아데나) 및 드롭 아이템 자동 줍기</span>
+          <span>주변 크로니아 및 드롭 아이템 자동 줍기</span>
           <input type="checkbox" id="chkAutoLoot" ${cfg.autoLoot ? 'checked' : ''} />
         </div>
       </div>
 
       <div class="setting-group" style="display:flex; flex-wrap:wrap; gap:8px; justify-content:space-between;">
         <button class="btn-classic gold" id="btnQuickPortal">
-          🌀 ${p.mapId === 'village' ? '망자의 숲(사냥터) 즉시 이동' : '말하는 마을(안전지대) 즉시 이동'}
+          🌀 ${p.mapId === 'whisper_isle' ? '잿빛 숲(사냥터) 즉시 이동' : '속삭임 섬(안전지대) 즉시 이동'}
         </button>
         <button class="btn-classic" id="btnSwitchChar">
           🚪 저장 후 캐릭터 변경(성문으로)
@@ -1487,10 +1528,10 @@
 
     body.querySelector('#btnQuickPortal').onclick = () => {
       SoundEngine.playTeleport();
-      if (p.mapId === 'village') {
-        GameEngine.enterMap('forest');
+      if (p.mapId === 'whisper_isle') {
+        GameEngine.enterMap('ash_forest');
       } else {
-        GameEngine.enterMap('village');
+        GameEngine.enterMap('whisper_isle');
       }
       closeModal();
     };
@@ -1505,6 +1546,15 @@
   // 5. 상단/우하단 버튼 이벤트 바인딩
   // ==========================================================================
   function bindHudButtons() {
+    if (els.saveAlertBanner) {
+      const dismissBtn = els.saveAlertBanner.querySelector('.banner-dismiss-btn');
+      if (dismissBtn) {
+        dismissBtn.addEventListener('click', () => {
+          els.saveAlertBanner.classList.add('hidden');
+        });
+      }
+    }
+
     document.querySelectorAll('.menu-icon-btn[data-modal]').forEach((btn) => {
       btn.addEventListener('click', () => {
         SoundEngine.unlock();

@@ -23,7 +23,7 @@ const GameEngine = (() => {
   };
 
   // 플레이어 런타임 상태
-  let player = null; // 저장 가능한 캐릭터 데이터
+  let player = null; // 저장 가능한 캐릭터 상태 객체
   let derivedStats = null;
 
   const actorState = {
@@ -219,6 +219,12 @@ const GameEngine = (() => {
     bindInputEvents();
   }
 
+  function normalizeMapId(mapId) {
+    if (mapId === 'village') return 'whisper_isle';
+    if (mapId === 'forest') return 'ash_forest';
+    return mapId || 'whisper_isle';
+  }
+
   function startSession(secretCode, nickname, pin, characterData) {
     SpriteBank.init();
     if (!canvas) initCanvas();
@@ -226,8 +232,15 @@ const GameEngine = (() => {
     session = { secretCode, nickname, pin };
     player = characterData;
 
-    // 누락 필드 하위 호환 보정
-    if (!player.warehouse) player.warehouse = { gold: 0, equips: [] };
+    // 누락 필드 및 화폐·성향·맵 키 정규화
+    if (!player.warehouse) player.warehouse = { cur: 0, gold: 0, equips: [] };
+    player.cur = Math.max(0, Math.floor(player.cur ?? player.gold ?? 0));
+    player.gold = player.cur;
+    player.warehouse.cur = Math.max(0, Math.floor(player.warehouse.cur ?? player.warehouse.gold ?? 0));
+    player.warehouse.gold = player.warehouse.cur;
+    player.alignment = Math.max(0, Math.min(1000, Math.round(player.alignment ?? 500)));
+    player.mapId = normalizeMapId(player.mapId);
+
     if (!player.autoSettings) {
       player.autoSettings = { autoPotionPct: 70, autoReturnPct: 25, autoUseSkill: true, autoLoot: true };
     }
@@ -236,7 +249,7 @@ const GameEngine = (() => {
     if (!player.stats) player.stats = { kills: 0, bossKills: 0, maxEnchantReached: 0 };
 
     recalcStats();
-    enterMap(player.mapId || 'village', player.x, player.y, true);
+    enterMap(player.mapId, player.x, player.y, true);
 
     const { ix, iy } = worldToIso(player.x, player.y);
     camera.isoX = ix;
@@ -248,13 +261,14 @@ const GameEngine = (() => {
       requestAnimationFrame(gameLoop);
     }
 
-    log(`[아덴 월드] ${player.nickname}(${player.className}, Lv.${player.level})님 환영합니다!`, 'enchant-ok');
+    log(`[발트라 대륙] ${player.nickname}(${player.className}, Lv.${player.level})님 환영합니다!`, 'enchant-ok');
     log(`조작: 바닥/몬스터 클릭 또는 WASD 이동 | 우하단 [AUTO] 자동사냥`, 'info');
     callbacks.onHudUpdate();
   }
 
   function enterMap(mapId, spawnX, spawnY, silent = false) {
-    const map = GameData.MAPS[mapId] || GameData.MAPS.village;
+    const normId = normalizeMapId(mapId);
+    const map = GameData.MAPS[normId] || GameData.MAPS.whisper_isle;
     player.mapId = map.id;
     player.x = spawnX ?? map.spawnX;
     player.y = spawnY ?? map.spawnY;
@@ -269,15 +283,15 @@ const GameEngine = (() => {
     respawnQueue = [];
     groundEffects = [];
 
-    if (map.id === 'forest') {
+    if (map.id === 'ash_forest') {
       forestBossKillGauge = 0;
       initForestMonsters(map);
       if (!silent) {
-        log(`[망자의 숲] 전투 지역에 진입했습니다. 몬스터 처치 시 보스 '지옥의 해골군주'가 출현합니다!`, 'warn');
+        log(`[잿빛 숲] 전투 지역에 진입했습니다. 몬스터 처치 시 보스 '잿불왕 무덤군주'가 출현합니다!`, 'warn');
       }
     } else {
       if (!silent) {
-        log(`[말하는 마을] 안전지대에 도착했습니다. 체력과 마나가 빠르게 회복됩니다.`, 'exp');
+        log(`[속삭임 섬] 안전지대에 도착했습니다. 체력과 마나가 빠르게 회복됩니다.`, 'exp');
       }
     }
 
@@ -305,7 +319,7 @@ const GameEngine = (() => {
       const wx = Math.max(2.5, Math.min(map.size - 2.5, cx + Math.cos(ang) * dist));
       const wy = Math.max(2.5, Math.min(map.size - 2.5, cy + Math.sin(ang) * dist));
       // 입구 안전 반경 침범 방지
-      if (map.id === 'forest' && Math.hypot(wx - 6.0, wy - 6.0) < 4.5) continue;
+      if (map.id === 'ash_forest' && Math.hypot(wx - 6.0, wy - 6.0) < 4.5) continue;
       if (!isBlockedByProp(map, wx, wy, 0.45)) {
         return { x: wx, y: wy };
       }
@@ -314,7 +328,7 @@ const GameEngine = (() => {
   }
 
   function spawnMonsterInZone(zone, uid) {
-    const map = GameData.MAPS.forest;
+    const map = GameData.MAPS.ash_forest;
     const tpl = GameData.MONSTERS[zone.monsterId];
     if (!tpl) return;
     const pos = findWalkablePointNear(map, zone.cx, zone.cy, zone.spread);
@@ -343,11 +357,11 @@ const GameEngine = (() => {
   }
 
   function spawnFieldBoss() {
-    const map = GameData.MAPS.forest;
-    if (player.mapId !== 'forest') return;
+    const map = GameData.MAPS.ash_forest;
+    if (player.mapId !== 'ash_forest') return;
     if (monsters.some((m) => m.tpl.isBoss)) return;
 
-    const tpl = GameData.MONSTERS.hell_skeleton_lord;
+    const tpl = GameData.MONSTERS.ember_tomb_lord;
     // 플레이어로부터 적당히 가깝거나 고대 제단 근처에 강림
     const distToAltar = Math.hypot(player.x - map.bossSpawnX, player.y - map.bossSpawnY);
     let bx = map.bossSpawnX;
@@ -387,7 +401,7 @@ const GameEngine = (() => {
     spawnBurstParticles(bx, by, '#ef4444', 36);
     groundEffects.push({ type: 'meteor_ring', x: bx, y: by, radius: 3.2, life: 0.8, maxLife: 0.8, color: '#ef4444' });
 
-    const msg = `☠ [필드 보스 출현] 망자의 숲에 '지옥의 해골군주'가 강림했습니다! 미니맵의 노란 해골 표식을 확인하세요!`;
+    const msg = `☠ [필드 보스 출현] 잿빛 숲에 '잿불왕 무덤군주'가 강림했습니다! 미니맵의 노란 해골 표식을 확인하세요!`;
     log(msg, 'warn');
     StorageService.pushGlobalNotice(session.secretCode, msg, 'red');
   }
@@ -590,7 +604,7 @@ const GameEngine = (() => {
 
     if (buffExpired) recalcStats();
 
-    // 자연 회복 (말하는 마을 안전지대에서는 고속 회복!)
+    // 자연 회복 (속삭임 섬 안전지대에서는 고속 회복!)
     const map = GameData.MAPS[player.mapId];
     const hpRegen = map.isSafeZone ? derivedStats.maxHp * 0.10 : derivedStats.maxHp * 0.008;
     const mpRegen = map.isSafeZone
@@ -608,7 +622,7 @@ const GameEngine = (() => {
     }
 
     // 몬스터 리스폰 큐 처리
-    if (player.mapId === 'forest') {
+    if (player.mapId === 'ash_forest') {
       for (let i = respawnQueue.length - 1; i >= 0; i--) {
         respawnQueue[i].timer -= dt;
         if (respawnQueue[i].timer <= 0) {
@@ -619,19 +633,19 @@ const GameEngine = (() => {
     }
   }
 
-  // 자동 물약 (기본 HP 70% 이하) & 자동 마을귀환 (기본 HP 25% 이하)
+  // 자동 물약 (기본 HP 70% 이하) & 자동 귀환 (기본 HP 25% 이하)
   function updateAutoPotionAndReturn() {
     if (!player || !derivedStats || player.hp <= 0) return;
     const hpPct = (player.hp / derivedStats.maxHp) * 100;
 
-    // 1. 긴급 자동 마을귀환 (사냥터에서만 발동)
-    if (player.mapId !== 'village' && hpPct <= player.autoSettings.autoReturnPct) {
+    // 1. 긴급 자동 귀환 (사냥터에서만 발동)
+    if (player.mapId !== 'whisper_isle' && hpPct <= player.autoSettings.autoReturnPct) {
       if ((player.consumables.return_scroll || 0) > 0) {
         if (actorState.autoHunt) {
           actorState.autoHunt = false;
         }
         useConsumableItem('return_scroll', true);
-        log(`[자동 귀환] HP가 ${player.autoSettings.autoReturnPct}% 이하로 떨어져 마을귀환서를 자동 사용했습니다!`, 'warn');
+        log(`[자동 귀환] HP가 ${player.autoSettings.autoReturnPct}% 이하로 떨어져 귀환 두루마리를 자동 사용했습니다!`, 'warn');
         return;
       }
     }
@@ -759,8 +773,8 @@ const GameEngine = (() => {
   }
 
   function runAutoHuntBrain(map, dt) {
-    // 마을에서 AUTO를 켜면 망자의 숲 포탈로 자동 이동!
-    if (map.id === 'village') {
+    // 거점에서 AUTO를 켜면 잿빛 숲 포탈로 자동 이동!
+    if (map.id === 'whisper_isle') {
       const portal = map.portals[0];
       if (portal) {
         moveToward(map, portal.x, portal.y, dt);
@@ -980,8 +994,8 @@ const GameEngine = (() => {
     const sk = cls.primarySkill;
     if (!sk) return;
 
-    if (player.mapId === 'village') {
-      log('안전지대(말하는 마을)에서는 공격 스킬을 사용할 수 없습니다.', 'info');
+    if (player.mapId === 'whisper_isle') {
+      log('안전지대(속삭임 섬)에서는 공격 스킬을 사용할 수 없습니다.', 'info');
       return;
     }
     if (actorState.primarySkillCd > 0) {
@@ -1275,7 +1289,7 @@ const GameEngine = (() => {
   }
 
   function applyDamageToPlayer(rawAtk, isBossHit = false) {
-    if (!player || player.mapId === 'village') return;
+    if (!player || player.mapId === 'whisper_isle') return;
     // 회피 판정
     if (!isBossHit && Math.random() < 0.08) {
       addFloatingText(player.x, player.y, '회피', 'miss');
@@ -1295,13 +1309,13 @@ const GameEngine = (() => {
     }
 
     if (player.hp <= 0) {
-      // 사망 시 말하는 마을 성소 안전 부활
+      // 사망 시 속삭임 섬 성소 안전 부활
       actorState.autoHunt = false;
       player.hp = Math.floor(derivedStats.maxHp * 0.6);
       player.mp = Math.floor(derivedStats.maxMp * 0.6);
       SoundEngine.playTeleport();
-      enterMap('village');
-      log('전투 중 쓰러져 [말하는 마을] 성소로 긴급 후송되었습니다.', 'warn');
+      enterMap('whisper_isle');
+      log('전투 중 쓰러져 [속삭임 섬] 성소로 긴급 후송되었습니다.', 'warn');
     }
   }
 
@@ -1317,17 +1331,17 @@ const GameEngine = (() => {
       respawnQueue.push({ zone: mob.zoneRef, timer: 5.5 + Math.random() * 2.5 });
     }
 
-    // 통계, 성향치(라우풀 상승), 경험치 지급
+    // 통계, 성향치(로우풀 상승), 경험치 지급
     player.stats.kills = (player.stats.kills || 0) + 1;
-    player.alignment = Math.min(32767, (player.alignment || 0) + mob.tpl.lawGain);
+    player.alignment = Math.max(0, Math.min(1000, (player.alignment ?? 500) + mob.tpl.lawGain));
     grantExp(mob.tpl.exp, mob.tpl.name);
 
-    // 1) 골드(아데나) 바닥 드롭
+    // 1) 크로니아 금화 바닥 드롭
     const goldAmt = Math.floor(mob.tpl.goldMin + Math.random() * (mob.tpl.goldMax - mob.tpl.goldMin + 1));
     spawnGroundDrop({
       kind: 'gold',
       amount: goldAmt,
-      name: `${goldAmt.toLocaleString()} 아데나`,
+      name: `${goldAmt.toLocaleString()} 크로니아`,
       iconType: 'gold',
       rarity: 'common',
       x: mob.x + (Math.random() - 0.5) * 0.5,
@@ -1373,18 +1387,18 @@ const GameEngine = (() => {
       SoundEngine.playGoldDrop();
     }
 
-    // 필드 보스 '지옥의 해골군주' 처치 보상 & 전광판 알림!
+    // 필드 보스 '잿불왕 무덤군주' 처치 보상 & 전광판 알림!
     if (mob.tpl.isBoss) {
       player.stats.bossKills = (player.stats.bossKills || 0) + 1;
       // 보스 처치 시 전설 아이템이 하나도 안 떴다면 75% 확률로 현재 직업 맞춤 전설 장비 보장 드롭!
       if (!droppedLegend && Math.random() < 0.75) {
         const classLegendMap = {
-          knight: ['wp_leg_knight', 'wp_leg_death', 'ar_armor_leg', 'ar_helm_leg'],
-          elf: ['wp_leg_elf', 'wp_leg_death', 'ar_armor_leg', 'ar_helm_leg'],
-          wizard: ['wp_leg_wiz', 'wp_leg_death', 'ar_armor_leg', 'ar_helm_leg'],
-          dark: ['wp_leg_dark', 'wp_leg_knight', 'ar_armor_leg', 'ar_helm_leg']
+          knight: ['sword_judgment', 'sword_hellfire', 'armor_goldplate', 'helm_tomblord'],
+          elf: ['bow_abyss', 'sword_hellfire', 'armor_goldplate', 'helm_tomblord'],
+          wizard: ['staff_ember', 'sword_hellfire', 'armor_goldplate', 'helm_tomblord'],
+          dark: ['dual_thunder', 'sword_judgment', 'armor_goldplate', 'helm_tomblord']
         };
-        const pool = classLegendMap[player.classId] || ['wp_leg_death'];
+        const pool = classLegendMap[player.classId] || ['sword_hellfire'];
         const chosenId = pool[Math.floor(Math.random() * pool.length)];
         const eTpl = GameData.EQUIP_TEMPLATES[chosenId];
         spawnGroundDrop({
@@ -1398,17 +1412,17 @@ const GameEngine = (() => {
         });
       }
 
-      const bossMsg = `★ [보스 토벌] ${player.nickname}님이 필드 보스 '지옥의 해골군주'를 처치하였습니다! ★`;
+      const bossMsg = `★ [보스 토벌] ${player.nickname}님이 필드 보스 '잿불왕 무덤군주'를 처치하였습니다! ★`;
       log(bossMsg, 'legend');
       StorageService.pushGlobalNotice(session.secretCode, bossMsg, 'gold');
       SoundEngine.playEnchantSuccess(8);
       saveCurrentCharacter(true);
-    } else if (player.mapId === 'forest') {
+    } else if (player.mapId === 'ash_forest') {
       // 일반 몬스터 처치 시 보스 강림 게이지 누적
       const bossAlive = monsters.some((m) => m.tpl.isBoss);
       if (!bossAlive) {
         forestBossKillGauge += 1;
-        const needed = GameData.MAPS.forest.killsForBoss;
+        const needed = GameData.MAPS.ash_forest.killsForBoss;
         if (forestBossKillGauge >= needed) {
           forestBossKillGauge = 0;
           spawnFieldBoss();
@@ -1455,9 +1469,10 @@ const GameEngine = (() => {
     groundDrops.splice(index, 1);
 
     if (d.kind === 'gold') {
-      player.gold += d.amount;
+      player.cur = Math.max(0, Math.floor((player.cur ?? player.gold ?? 0) + d.amount));
+      player.gold = player.cur;
       SoundEngine.playGoldDrop();
-      log(`💰 ${d.amount.toLocaleString()} 아데나를 획득했습니다.`, 'gold');
+      log(`💰 ${d.amount.toLocaleString()} 크로니아를 획득했습니다.`, 'gold');
     } else if (d.kind === 'consumable') {
       player.consumables[d.itemId] = (player.consumables[d.itemId] || 0) + 1;
       SoundEngine.playItemDrop(false);
@@ -1494,7 +1509,7 @@ const GameEngine = (() => {
   }
 
   // ==========================================================================
-  // 투사체 / 파티클 / 플로팅 데미지 업데이트
+  // 투사체 / 파티클 / 플로팅 데미지 갱신
   // ==========================================================================
   function spawnProjectile(p) {
     projectiles.push({ ...p, life: 2.2 });
@@ -1689,23 +1704,23 @@ const GameEngine = (() => {
       actorState.targetMonster = null;
       triggerScreenFlash('rgba(147, 197, 253, 1)', 0.22);
       spawnBurstParticles(player.x, player.y, '#93c5fd', 18);
-      log(`[순간이동서] 공간이 일그러지며 새로운 위치로 순간이동했습니다.`, 'exp');
+      log(`[순간이동 두루마리] 공간이 일그러지며 새로운 위치로 순간이동했습니다.`, 'exp');
     } else if (itemId === 'return_scroll') {
       player.consumables[itemId] -= 1;
       SoundEngine.playTeleport();
       triggerScreenFlash('rgba(147, 197, 253, 1)', 0.26);
-      enterMap('village');
+      enterMap('whisper_isle');
     }
 
     callbacks.onInventoryChanged();
     return true;
   }
 
-  // 리니지 핵심 도파민: 인챈트(강화) 실행!
+  // 핵심 강화 시스템: 인챈트(강화) 실행!
   function performEnchant(scrollId, equipUid) {
     const scrollTpl = GameData.CONSUMABLES[scrollId];
     if (!scrollTpl || scrollTpl.kind !== 'scroll_enchant') {
-      return { ok: false, msg: '유효하지 않은 강화 주문서입니다.' };
+      return { ok: false, msg: '유효하지 않은 강화 두루마리입니다.' };
     }
     if ((player.consumables[scrollId] || 0) <= 0) {
       return { ok: false, msg: `[${scrollTpl.name}]이(가) 부족합니다.` };
@@ -1736,12 +1751,12 @@ const GameEngine = (() => {
       return {
         ok: false,
         msg: scrollTpl.enchantTarget === 'weapon'
-          ? '무기 마법 주문서는 무기에만 사용할 수 있습니다.'
-          : '방어구 마법 주문서는 방어구에만 사용할 수 있습니다.'
+          ? '무기 강화 두루마리는 무기에만 사용할 수 있습니다.'
+          : '방어구 강화 두루마리는 방어구에만 사용할 수 있습니다.'
       };
     }
 
-    // 주문서 1장 소모
+    // 두루마리 1장 소모
     player.consumables[scrollId] -= 1;
 
     const oldEnchant = targetItem.enchant || 0;
@@ -1853,7 +1868,7 @@ const GameEngine = (() => {
     if (!poly) return { ok: false, msg: '존재하지 않는 변신입니다.' };
 
     if ((player.consumables.poly_scroll || 0) <= 0) {
-      return { ok: false, msg: '변신 주문서가 부족합니다. 잡화 상점에서 구매할 수 있습니다.' };
+      return { ok: false, msg: '변신 두루마리가 부족합니다. 잡화 상점에서 구매할 수 있습니다.' };
     }
 
     player.consumables.poly_scroll -= 1;
@@ -1924,8 +1939,10 @@ const GameEngine = (() => {
   async function saveCurrentCharacter(silent = false) {
     if (!player || !session.nickname) return;
     const res = await StorageService.saveGame(session.secretCode, session.nickname, session.pin, player);
-    if (!silent && res.ok) {
-      log('💾 캐릭터 데이터가 안전하게 저장되었습니다.', 'exp');
+    if (!res || !res.ok) {
+      log('⚠ 서버 저장에 실패했습니다. 상단 경고 배너와 네트워크 상태를 확인해주세요.', 'warn');
+    } else if (!silent) {
+      log('💾 캐릭터 상태가 안전하게 저장되었습니다.', 'exp');
     }
     return res;
   }
@@ -2056,7 +2073,7 @@ const GameEngine = (() => {
       ctx.save();
 
       if (ef.type === 'move_marker') {
-        // 리니지 클래식 초록색 바닥 이동 마커
+        // 클래식 초록색 바닥 이동 마커
         const pulseR = 16 - t * 6;
         ctx.strokeStyle = `rgba(74, 222, 128, ${1 - t * 0.7})`;
         ctx.lineWidth = 2.2;
@@ -2363,8 +2380,9 @@ const GameEngine = (() => {
     }
     ctx.restore();
 
-    // 캐릭터 머리 위 이름 (라우풀: 푸른빛/흰빛, 카오틱: 붉은빛)
-    const nameCol = player.alignment >= 500 ? '#93c5fd' : player.alignment < 0 ? '#f87171' : '#f8fafc';
+    // 캐릭터 머리 위 이름 (로우풀: 푸른빛, 뉴트럴: 흰빛, 카오틱: 붉은빛)
+    const alignVal = player.alignment ?? 500;
+    const nameCol = alignVal >= 600 ? '#93c5fd' : alignVal < 400 ? '#f87171' : '#f8fafc';
     const titlePrefix = wpEnchant >= 7 ? `[+${wpEnchant}] ` : '';
     drawNameTag(sx, sy - h + 4, `${titlePrefix}${player.nickname}`, nameCol, null);
   }
@@ -2473,7 +2491,7 @@ const GameEngine = (() => {
     });
     ctx.restore();
 
-    // 2. 클래식 중세 다크 판타지 주변부 어두운 비네팅 (망자의 숲에서 더 묵직한 어둠)
+    // 2. 클래식 중세 다크 판타지 주변부 어두운 비네팅 (잿빛 숲에서 더 묵직한 어둠)
     ctx.save();
     const outerR = Math.max(W, H) * 0.72;
     const innerR = Math.min(W, H) * (map.isSafeZone ? 0.34 : 0.26);
@@ -2575,7 +2593,7 @@ const GameEngine = (() => {
       minimapCtx.fillRect(npc.x * scaleX - 2, npc.y * scaleY - 2, 4, 4);
     });
 
-    // 몬스터 (붉은 점) & 필드 보스 '지옥의 해골군주' (크게 깜빡이는 황금 점)
+    // 몬스터 (붉은 점) & 필드 보스 '잿불왕 무덤군주' (크게 깜빡이는 황금 점)
     monsters.forEach((m) => {
       if (m.hp <= 0) return;
       if (m.tpl.isBoss) {

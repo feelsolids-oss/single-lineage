@@ -3,10 +3,16 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>크로니클 오브 아덴 : 비공개 10인 클래식 2.5D MMORPG</title>
+  <title>발트라 연대기 : 비공개 10인 클래식 2.5D MMORPG</title>
   <link rel="stylesheet" href="css/style.css" />
 </head>
 <body>
+  <!-- 최상단 고정 저장 실패 및 세션 만료 경고 배너 -->
+  <div id="saveAlertBanner" class="save-alert-banner hidden" role="alert">
+    <span class="save-alert-text"></span>
+    <button type="button" class="banner-dismiss-btn">닫기</button>
+  </div>
+
   <!-- 메인 풀스크린 2.5D 쿼터뷰 사냥터 캔버스 -->
   <canvas id="gameCanvas"></canvas>
 
@@ -16,7 +22,7 @@
     <div class="torch-glow torch-right"></div>
     <div class="login-gate-card">
       <div class="gate-crest">⚔</div>
-      <h1 class="gate-title">혈맹의 성문</h1>
+      <h1 class="gate-title">결의단의 성문</h1>
       <p class="gate-subtitle">비공개 10인 클래식 다크 판타지 월드</p>
 
       <div class="room-capacity-badge" id="roomCapacityBadge">
@@ -68,7 +74,7 @@
         <span class="marquee-icon">📢</span>
         <div class="marquee-viewport">
           <div class="marquee-text" id="serverMarqueeText">
-            [아덴 월드] 비밀의 성문이 열렸습니다. 무기는 +6, 방어구는 +4까지 안전 강화됩니다.
+            [발트라 대륙] 결의단의 성문이 열렸습니다. 무기는 +6, 방어구는 +4까지 안전 강화됩니다.
           </div>
         </div>
       </div>
@@ -85,9 +91,9 @@
         </div>
       </div>
 
-      <!-- 망자의 숲 보스 출현 게이지 -->
+      <!-- 잿빛 숲 보스 출현 게이지 -->
       <div id="bossGaugeBar" class="boss-gauge-bar hidden">
-        <span id="bossGaugeText">☠ 지옥의 해골군주 강림까지: 0 / 18 처치</span>
+        <span id="bossGaugeText">☠ 잿불왕 무덤군주 강림까지: 0 / 18 처치</span>
       </div>
     </div>
 
@@ -104,7 +110,7 @@
             <span id="hudClassName" class="profile-class-tag">철갑기사</span>
           </div>
           <div class="profile-sub-line">
-            <span id="hudAlignment" class="alignment-tag lawful">라우풀 500</span>
+            <span id="hudAlignment" class="alignment-tag neutral">뉴트럴 500</span>
             <span id="hudAcStat" class="ac-tag">방어 4</span>
           </div>
         </div>
@@ -128,7 +134,7 @@
       </div>
 
       <div class="profile-footer-stats">
-        <span>💰 <strong id="hudGoldText">5,000</strong> 아데나</span>
+        <span>💰 <strong id="hudGoldText">5,000</strong> 크로니아</span>
         <span id="hudPolyBadge" class="buff-pill hidden">변신중</span>
         <span id="hudHasteBadge" class="buff-pill haste hidden">가속</span>
       </div>
@@ -138,7 +144,7 @@
     <div class="top-right-cluster">
       <div class="minimap-panel stone-panel">
         <div class="minimap-header">
-          <span id="minimapZoneName" class="zone-title safe">말하는 마을 [안전지대]</span>
+          <span id="minimapZoneName" class="zone-title safe">속삭임 섬 [안전지대]</span>
           <button type="button" id="btnSoundToggle" class="btn-tiny-icon" title="효과음 켜기/끄기">🔊</button>
         </div>
         <div class="minimap-canvas-wrap">
@@ -166,7 +172,7 @@
         <button type="button" class="menu-icon-btn" data-modal="shop" title="잡화 상점 (B)">
           <span class="m-ico">⚖</span><span class="m-lbl">상점</span>
         </button>
-        <button type="button" class="menu-icon-btn" data-modal="ranking" title="혈맹 랭킹 (R)">
+        <button type="button" class="menu-icon-btn" data-modal="ranking" title="결의단 랭킹 (R)">
           <span class="m-ico">🏆</span><span class="m-lbl">랭킹</span>
         </button>
         <button type="button" class="menu-icon-btn" data-modal="autosetting" title="자동사냥 설정 (O)">
@@ -261,9 +267,9 @@
     </div>
   </div>
 
-  <!-- 강화 주문서 대상 선택 안내 플로팅 배너 -->
+  <!-- 강화 두루마리 대상 선택 안내 플로팅 배너 -->
   <div id="enchantCursorBanner" class="enchant-cursor-banner hidden">
-    <span id="enchantCursorText">📜 [무기 마법 주문서] 강화할 장비를 선택하세요!</span>
+    <span id="enchantCursorText">📜 [무기 강화 두루마리] 강화할 장비를 선택하세요!</span>
     <button type="button" id="btnCancelEnchantMode" class="btn-small-cancel">취소</button>
   </div>
 
