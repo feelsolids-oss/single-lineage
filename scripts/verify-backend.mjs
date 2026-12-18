@@ -1,12 +1,20 @@
 #!/usr/bin/env node
 /* ==========================================================================
-   verify-backend.mjs - 발트라 연대기 v2 백엔드 보안·잠금·전설·파티·거래·우편·결의단 실측 스크립트
-   - 외부 의존성 없이 Node.js 내장 fetch 만으로 V1~V12 검증 수행
+   verify-backend.mjs - 발트라 연대기 v2 백엔드 보안·잠금·전설·파티·거래·우편·결의단·성향/PvP 실측 스크립트
+   - 외부 의존성 없이 Node.js 내장 fetch 만으로 V1~V13 검증 수행
    ========================================================================== */
 
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
+import {
+  clampAlignment,
+  getAlignmentTier,
+  canEngagePvp,
+  calcPvpDamage,
+  calcPvpAlignmentDelta,
+  calcPvpDeathPenalty
+} from '../src/core/rules.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -134,7 +142,8 @@ async function main() {
       'trades',
       'trade_items',
       'mails',
-      'mail_items'
+      'mail_items',
+      'alignments'
     ]) {
       const socRes = await requestJson('GET', `/rest/v1/${socialTbl}?select=*`);
       const socRows = Array.isArray(socRes.json) ? socRes.json.length : 0;
@@ -1649,6 +1658,572 @@ async function main() {
     }
 
     return `fee=-1000(A:12000->11000), outsider_403=3/3, member_wd_403=${cWithdraw.json.status_code}(${cWithdraw.json.error}), race_item=${itemWinners.length}/2, race_cur=${curWinners.length}/2, cur_conserved=${conservedPoolCur}->${finalCurSum}, wp+6=${totalPlus6Mid}개, star=${totalStarMid}개, delegated=결의간부B, guard=${blockedDisband.json.code}->disbanded=${finalDisband.json.disbanded}`;
+  });
+
+  // 13) V13_ALIGNMENT_PVP_GUARDS_RACE_AND_CHAOTIC_DROP_CONSERVATION (Stage 4 / P4-5)
+  await runCheck('V13_ALIGNMENT_PVP_GUARDS_RACE_AND_CHAOTIC_DROP_CONSERVATION', async () => {
+    // 1. 순수 규칙 모듈(rules.js) 성향치 경계값·가드·비율 방어 PvP 피해·성향 변동·사망 페널티 검증
+    const tierExpectations = [
+      [-150, 0, 'chaotic'],
+      [0, 0, 'chaotic'],
+      [299, 299, 'chaotic'],
+      [300, 300, 'neutral'],
+      [500, 500, 'neutral'],
+      [699, 699, 'neutral'],
+      [700, 700, 'lawful'],
+      [1000, 1000, 'lawful'],
+      [1450, 1000, 'lawful']
+    ];
+    for (const [rawVal, expClamp, expTier] of tierExpectations) {
+      if (clampAlignment(rawVal) !== expClamp || getAlignmentTier(rawVal) !== expTier) {
+        throw new Error(
+          `rules.js 성향 경계값 불일치: input=${rawVal}, clamp=${clampAlignment(rawVal)}, tier=${getAlignmentTier(rawVal)}`
+        );
+      }
+    }
+    if (clampAlignment(null) !== 500 || clampAlignment(undefined) !== 500) {
+      throw new Error('rules.js 기본 성향치(500) 폴백 불일치');
+    }
+
+    const pA = { id: 'pA', level: 14, hp: 300, alignment: 200 };
+    const pB = { id: 'pB', level: 12, hp: 260, alignment: 500 };
+    const pNewbie = { id: 'pN', level: 3, hp: 180, alignment: 500 };
+    if (canEngagePvp({ attacker: pA, target: pA, attackerZone: 'ash_forest', targetZone: 'ash_forest' }).reason !== 'SELF_ATTACK_NOT_ALLOWED') {
+      throw new Error('rules.js 자기 자신 공격 차단 실패');
+    }
+    if (
+      canEngagePvp({ attacker: pA, target: pB, attackerZone: 'whisper_isle', targetZone: 'whisper_isle' }).reason !== 'SAFE_ZONE_PROTECTED' ||
+      canEngagePvp({ attacker: pA, target: pB, attackerZone: 'town', targetZone: 'ash_forest' }).reason !== 'SAFE_ZONE_PROTECTED' ||
+      canEngagePvp({ attacker: pA, target: pB, attackerZone: 'ash_forest', targetZone: 'safe' }).reason !== 'SAFE_ZONE_PROTECTED'
+    ) {
+      throw new Error('rules.js 마을 안전지대 보호 실패');
+    }
+    if (canEngagePvp({ attacker: pA, target: pNewbie, attackerZone: 'ash_forest', targetZone: 'ash_forest' }).reason !== 'PVP_BEGINNER_PROTECTED') {
+      throw new Error('rules.js 초보자 보호 실패');
+    }
+    if (
+      canEngagePvp({ attacker: pA, target: pB, attackerZone: 'ash_forest', targetZone: 'ash_forest', sameParty: true }).reason !== 'FRIENDLY_FIRE_BLOCKED' ||
+      canEngagePvp({ attacker: pA, target: pB, attackerZone: 'ash_forest', targetZone: 'ash_forest', sameGuild: true }).reason !== 'FRIENDLY_FIRE_BLOCKED'
+    ) {
+      throw new Error('rules.js 파티/결의단 아군 오사 차단 실패');
+    }
+    if (
+      canEngagePvp({ attacker: pA, target: { ...pB, hp: 0 }, attackerZone: 'ash_forest', targetZone: 'ash_forest' }).reason !== 'TARGET_ALREADY_DEAD' ||
+      canEngagePvp({ attacker: pA, target: pB, attackerZone: 'ash_forest', targetZone: 'ash_forest' }).allowed !== true
+    ) {
+      throw new Error('rules.js 사망 타겟 차단 또는 필드 교전 허용 판정 실패');
+    }
+
+    if (
+      calcPvpDamage({ atk: 100, def: 65 }) !== 35 ||
+      calcPvpDamage({ atk: 100, def: 65, isCrit: true }) !== 56 ||
+      calcPvpDamage({ atk: 1, def: 9999 }) !== 1
+    ) {
+      throw new Error('rules.js 비율 방어 PvP 피해량 수식 불일치');
+    }
+
+    const dNeutral = calcPvpAlignmentDelta({ killerScore: 500, victimScore: 500 });
+    const dLawful = calcPvpAlignmentDelta({ killerScore: 500, victimScore: 750 });
+    const dFloor = calcPvpAlignmentDelta({ killerScore: 100, victimScore: 800 });
+    const dChaotic = calcPvpAlignmentDelta({ killerScore: 500, victimScore: 250 });
+    const dCeil = calcPvpAlignmentDelta({ killerScore: 980, victimScore: 120 });
+    if (
+      dNeutral.nextScore !== 250 ||
+      dLawful.nextScore !== 200 ||
+      dFloor.nextScore !== 0 ||
+      dChaotic.nextScore !== 550 ||
+      dCeil.nextScore !== 1000
+    ) {
+      throw new Error('rules.js PvP 성향 변동 및 [0, 1000] 클램프 불일치');
+    }
+
+    const penLawful = calcPvpDeathPenalty({ level: 15, currentExp: 5000, levelFloorExp: 0, alignmentScore: 750 });
+    const penNeutral = calcPvpDeathPenalty({ level: 15, currentExp: 5000, levelFloorExp: 4960, alignmentScore: 500 });
+    const penChaotic = calcPvpDeathPenalty({ level: 15, currentExp: 10000, levelFloorExp: 0, alignmentScore: 250 });
+    if (
+      penLawful.expLost !== 0 ||
+      penLawful.canDropItem !== false ||
+      penNeutral.nextExp !== 4960 ||
+      penNeutral.canDropItem !== false ||
+      penChaotic.expLost <= 0 ||
+      penChaotic.canDropItem !== true
+    ) {
+      throw new Error('rules.js 성향별 사망 페널티·레벨 하한 보호 불일치');
+    }
+
+    // 2. 원격 캐릭터 5명 생성 (A: 공격자/카오틱 전환, B: 중립 대상, C: 초보자/아군, D·E: 합동 심판자)
+    const pvpRoomCode = `vfy_p_${String(Date.now()).slice(-5)}_${randSuffix}`;
+    const [crA, crB, crC, crD, crE] = await Promise.all([
+      requestJson('POST', '/rest/v1/rpc/api_create_character', {
+        p_room: pvpRoomCode,
+        p_name: '투기장검사A',
+        p_class: 'knight',
+        p_pin: '4545'
+      }),
+      requestJson('POST', '/rest/v1/rpc/api_create_character', {
+        p_room: pvpRoomCode,
+        p_name: '필드정찰B',
+        p_class: 'elf',
+        p_pin: '4545'
+      }),
+      requestJson('POST', '/rest/v1/rpc/api_create_character', {
+        p_room: pvpRoomCode,
+        p_name: '초보동료C',
+        p_class: 'wizard',
+        p_pin: '4545'
+      }),
+      requestJson('POST', '/rest/v1/rpc/api_create_character', {
+        p_room: pvpRoomCode,
+        p_name: '심판집행D',
+        p_class: 'knight',
+        p_pin: '4545'
+      }),
+      requestJson('POST', '/rest/v1/rpc/api_create_character', {
+        p_room: pvpRoomCode,
+        p_name: '합동심판E',
+        p_class: 'dark',
+        p_pin: '4545'
+      })
+    ]);
+
+    if (!crA.json?.ok || !crB.json?.ok || !crC.json?.ok || !crD.json?.ok || !crE.json?.ok) {
+      throw new Error('PvP 검증 캐릭터 생성 실패');
+    }
+
+    const idA = crA.json.character_id;
+    const idB = crB.json.character_id;
+    const idC = crC.json.character_id;
+    const idD = crD.json.character_id;
+    const tokenA = crA.json.session_token;
+    const tokenB = crB.json.session_token;
+    const tokenC = crC.json.session_token;
+    const tokenD = crD.json.session_token;
+    const tokenE = crE.json.session_token;
+
+    try {
+      // 초기 성향치 500(neutral) 확인
+      const initAlignA = await requestJson('POST', '/rest/v1/rpc/api_alignment_get', {
+        p_session_token: tokenA
+      });
+      if (
+        !initAlignA.json?.ok ||
+        initAlignA.json?.alignment_score !== 500 ||
+        initAlignA.json?.tier !== 'neutral' ||
+        initAlignA.json?.pk_count !== 0 ||
+        initAlignA.json?.lawful_kills !== 0
+      ) {
+        throw new Error(`초기 성향 조회 불일치: ${initAlignA.text}`);
+      }
+
+      // 마을('whisper_isle') 내 레벨 세팅 후 자기 자신 공격 및 안전지대 공격(존 위조 포함) 차단 확인
+      await Promise.all([
+        requestJson('POST', '/rest/v1/rpc/api_save_progress', {
+          p_token: tokenA,
+          p_patch: { level: 14, cur: 7000, last_map: 'whisper_isle' }
+        }),
+        requestJson('POST', '/rest/v1/rpc/api_save_progress', {
+          p_token: tokenB,
+          p_patch: { level: 12, cur: 4500, last_map: 'whisper_isle' }
+        }),
+        requestJson('POST', '/rest/v1/rpc/api_save_progress', {
+          p_token: tokenC,
+          p_patch: { level: 3, cur: 3000, last_map: 'ash_forest' }
+        }),
+        requestJson('POST', '/rest/v1/rpc/api_save_progress', {
+          p_token: tokenD,
+          p_patch: { level: 18, cur: 5000, last_map: 'ash_forest' }
+        }),
+        requestJson('POST', '/rest/v1/rpc/api_save_progress', {
+          p_token: tokenE,
+          p_patch: { level: 18, cur: 5000, last_map: 'ash_forest' }
+        })
+      ]);
+
+      const selfAtk = await requestJson('POST', '/rest/v1/rpc/api_pvp_attack', {
+        p_session_token: tokenA,
+        p_target_character_id: idA
+      });
+      if (selfAtk.json?.ok !== false || selfAtk.json?.code !== 'SELF_ATTACK_NOT_ALLOWED') {
+        throw new Error(`자기 자신 공격 SELF_ATTACK_NOT_ALLOWED 미차단: ${selfAtk.text}`);
+      }
+
+      const townAtk = await requestJson('POST', '/rest/v1/rpc/api_pvp_attack', {
+        p_session_token: tokenA,
+        p_target_character_id: idB,
+        p_attacker_zone: 'ash_forest',
+        p_target_zone: 'ash_forest'
+      });
+      if (townAtk.json?.ok !== false || townAtk.json?.code !== 'SAFE_ZONE_PROTECTED') {
+        throw new Error(`마을 안전지대 공격 SAFE_ZONE_PROTECTED 미차단: ${townAtk.text}`);
+      }
+
+      // A, B 필드('ash_forest') 이동 후 Lv.3 초보자 C 공격 차단 -> Lv.12 성장 후 파티/결의단 아군 오사 차단 확인
+      await Promise.all([
+        requestJson('POST', '/rest/v1/rpc/api_save_progress', {
+          p_token: tokenA,
+          p_patch: { last_map: 'ash_forest' }
+        }),
+        requestJson('POST', '/rest/v1/rpc/api_save_progress', {
+          p_token: tokenB,
+          p_patch: {
+            last_map: 'ash_forest',
+            exp: 6000,
+            hp: 140,
+            items: [
+              { item_id: 'wp_elf_1',    enhance: 0, qty: 1, bag_slot: null, equip_slot: 'weapon', equipped: true },
+              { item_id: 'ar_elfcap_1', enhance: 0, qty: 1, bag_slot: null, equip_slot: 'helm',   equipped: true },
+              { item_id: 'ar_tunic_1',  enhance: 0, qty: 1, bag_slot: null, equip_slot: 'armor',  equipped: true },
+              { item_id: 'ar_cloak_1',  enhance: 0, qty: 1, bag_slot: null, equip_slot: 'sub',    equipped: true },
+              { item_id: 'star_iron',   enhance: 0, qty: 5, bag_slot: 0,    equip_slot: null,     equipped: false }
+            ]
+          }
+        })
+      ]);
+
+      const newbieAtk = await requestJson('POST', '/rest/v1/rpc/api_pvp_attack', {
+        p_session_token: tokenA,
+        p_target_character_id: idC,
+        p_attacker_zone: 'ash_forest',
+        p_target_zone: 'ash_forest'
+      });
+      if (newbieAtk.json?.ok !== false || newbieAtk.json?.code !== 'PVP_BEGINNER_PROTECTED') {
+        throw new Error(`Lv.3 초보자 보호 PVP_BEGINNER_PROTECTED 미차단: ${newbieAtk.text}`);
+      }
+
+      await requestJson('POST', '/rest/v1/rpc/api_save_progress', {
+        p_token: tokenC,
+        p_patch: { level: 12, last_map: 'ash_forest' }
+      });
+
+      // 동일 파티 오사 방지 실측
+      const pCreate = await requestJson('POST', '/rest/v1/rpc/api_party_create', {
+        p_session_token: tokenA,
+        p_room_id: pvpRoomCode
+      });
+      const partyId = pCreate.json?.party?.id;
+      await requestJson('POST', '/rest/v1/rpc/api_party_invite', {
+        p_session_token: tokenA,
+        p_target_character_id: idC
+      });
+      await requestJson('POST', '/rest/v1/rpc/api_party_accept', {
+        p_session_token: tokenC,
+        p_party_id: partyId
+      });
+
+      const partyFf = await requestJson('POST', '/rest/v1/rpc/api_pvp_attack', {
+        p_session_token: tokenA,
+        p_target_character_id: idC,
+        p_attacker_zone: 'ash_forest',
+        p_target_zone: 'ash_forest'
+      });
+      if (partyFf.json?.ok !== false || partyFf.json?.code !== 'FRIENDLY_FIRE_BLOCKED') {
+        throw new Error(`동일 파티원 공격 FRIENDLY_FIRE_BLOCKED 미차단: ${partyFf.text}`);
+      }
+      await requestJson('POST', '/rest/v1/rpc/api_party_leave', { p_session_token: tokenC });
+      await requestJson('POST', '/rest/v1/rpc/api_party_leave', { p_session_token: tokenA });
+
+      // 동일 결의단 오사 방지 실측 (창설비 1,000 차감: A 7,000 -> 6,000)
+      const gCreate = await requestJson('POST', '/rest/v1/rpc/api_guild_create', {
+        p_session_token: tokenA,
+        p_name: '잿빛심판맹약',
+        p_notice: '아군 보호 검증'
+      });
+      const guildId = gCreate.json?.guild?.id;
+      await requestJson('POST', '/rest/v1/rpc/api_guild_join', {
+        p_session_token: tokenC,
+        p_guild_id: guildId
+      });
+
+      const guildFf = await requestJson('POST', '/rest/v1/rpc/api_pvp_attack', {
+        p_session_token: tokenA,
+        p_target_character_id: idC,
+        p_attacker_zone: 'ash_forest',
+        p_target_zone: 'ash_forest'
+      });
+      if (guildFf.json?.ok !== false || guildFf.json?.code !== 'FRIENDLY_FIRE_BLOCKED') {
+        throw new Error(`동일 결의단원 공격 FRIENDLY_FIRE_BLOCKED 미차단: ${guildFf.text}`);
+      }
+      await requestJson('POST', '/rest/v1/rpc/api_guild_leave', { p_session_token: tokenC });
+      await requestJson('POST', '/rest/v1/rpc/api_guild_leave', { p_session_token: tokenA });
+
+      // 3. 필드('ash_forest') 비치명타 타격 후 비카오틱 B 처치 -> A 성향치 500->250(chaotic, pk_count=1) 하락,
+      //    비카오틱 B 아이템 드롭 0건 및 마을 귀환 확인, 이어서 카오틱 A의 마을 공격 SAFE_ZONE_PROTECTED 검증
+      const hit1 = await requestJson('POST', '/rest/v1/rpc/api_pvp_attack', {
+        p_session_token: tokenA,
+        p_target_character_id: idB,
+        p_attacker_zone: 'ash_forest',
+        p_target_zone: 'ash_forest'
+      });
+      if (!hit1.json?.ok || hit1.json?.killed !== false || !(Number(hit1.json?.damage) > 0)) {
+        throw new Error(`필드 비치명타 타격 실패: ${hit1.text}`);
+      }
+
+      await requestJson('POST', '/rest/v1/rpc/api_save_progress', {
+        p_token: tokenB,
+        p_patch: { hp: 20, last_map: 'ash_forest' }
+      });
+
+      const pkKill = await requestJson('POST', '/rest/v1/rpc/api_pvp_attack', {
+        p_session_token: tokenA,
+        p_target_character_id: idB,
+        p_attacker_zone: 'ash_forest',
+        p_target_zone: 'ash_forest'
+      });
+      if (
+        !pkKill.json?.ok ||
+        pkKill.json?.killed !== true ||
+        pkKill.json?.attacker_alignment !== 250 ||
+        pkKill.json?.attacker_tier !== 'chaotic' ||
+        pkKill.json?.pk_count !== 1 ||
+        pkKill.json?.loot?.dropped !== false
+      ) {
+        throw new Error(`비카오틱 PK 처치 및 성향 하락(500->250) 불일치: ${pkKill.text}`);
+      }
+
+      const [alignAfterPkA, postPkB] = await Promise.all([
+        requestJson('POST', '/rest/v1/rpc/api_alignment_get', { p_session_token: tokenA }),
+        requestJson('POST', '/rest/v1/rpc/api_get_character', { p_token: tokenB })
+      ]);
+      const bStarAfterPk = (postPkB.json?.items || [])
+        .filter((it) => it.item_id === 'star_iron')
+        .reduce((acc, it) => acc + Number(it.qty || 0), 0);
+      if (
+        alignAfterPkA.json?.alignment_score !== 250 ||
+        alignAfterPkA.json?.tier !== 'chaotic' ||
+        alignAfterPkA.json?.pk_count !== 1 ||
+        postPkB.json?.character?.last_map !== 'whisper_isle' ||
+        Number(postPkB.json?.character?.cur) !== 4500 ||
+        bStarAfterPk !== 5
+      ) {
+        throw new Error(`비카오틱 피격자 B 무드롭/마을 귀환 불일치: A=${alignAfterPkA.text}, B=${postPkB.text}`);
+      }
+
+      // 카오틱 상태(250)가 된 A가 마을 안전지대에서 공격을 시도할 때 SAFE_ZONE_PROTECTED 차단 검증
+      await requestJson('POST', '/rest/v1/rpc/api_save_progress', {
+        p_token: tokenA,
+        p_patch: { last_map: 'whisper_isle' }
+      });
+      const chaoticTownAtk = await requestJson('POST', '/rest/v1/rpc/api_pvp_attack', {
+        p_session_token: tokenA,
+        p_target_character_id: idB,
+        p_attacker_zone: 'whisper_isle',
+        p_target_zone: 'whisper_isle'
+      });
+      const chaoticTownSpoofAtk = await requestJson('POST', '/rest/v1/rpc/api_pvp_attack', {
+        p_session_token: tokenA,
+        p_target_character_id: idD,
+        p_attacker_zone: 'ash_forest',
+        p_target_zone: 'ash_forest'
+      });
+      if (
+        chaoticTownAtk.json?.ok !== false ||
+        chaoticTownAtk.json?.code !== 'SAFE_ZONE_PROTECTED' ||
+        chaoticTownSpoofAtk.json?.ok !== false ||
+        chaoticTownSpoofAtk.json?.code !== 'SAFE_ZONE_PROTECTED'
+      ) {
+        throw new Error(
+          `카오틱 캐릭터 마을 공격 차단 실패: direct=${chaoticTownAtk.text}, spoof=${chaoticTownSpoofAtk.text}`
+        );
+      }
+
+      // 4. 카오틱 동시 처치(Promise.all) 단일 드롭(+4 강화 장비) 및 자산 총량 보존 검증
+      const conservedCurPool = 6000 + 5000 + 5000; // A(6000) + D(5000) + E(5000) = 16000
+      const setupChaoticA = await requestJson('POST', '/rest/v1/rpc/api_save_progress', {
+        p_token: tokenA,
+        p_patch: {
+          cur: 6000,
+          exp: 10000,
+          last_map: 'ash_forest',
+          hp: 20,
+          items: [
+            { item_id: 'wp_knight_1', enhance: 0, qty: 1, bag_slot: null, equip_slot: 'weapon', equipped: true },
+            { item_id: 'ar_helm_1',   enhance: 0, qty: 1, bag_slot: null, equip_slot: 'helm',   equipped: true },
+            { item_id: 'ar_chain_1',  enhance: 0, qty: 1, bag_slot: null, equip_slot: 'armor',  equipped: true },
+            { item_id: 'ar_shield_1', enhance: 0, qty: 1, bag_slot: null, equip_slot: 'sub',    equipped: true },
+            { item_id: 'wp_knight_2', enhance: 4, qty: 1, bag_slot: 50,   equip_slot: 'weapon', equipped: false }
+          ]
+        }
+      });
+      if (!setupChaoticA.json?.ok) {
+        throw new Error(`카오틱 A 전투 세팅 실패: ${setupChaoticA.text}`);
+      }
+
+      // 심판자 D와 제3 공격자 E가 동시에 치명타 api_pvp_attack 4건을 병렬 호출(Promise.all)
+      const lethalRace = await Promise.all([
+        requestJson('POST', '/rest/v1/rpc/api_pvp_attack', {
+          p_session_token: tokenD,
+          p_target_character_id: idA,
+          p_attacker_zone: 'ash_forest',
+          p_target_zone: 'ash_forest'
+        }),
+        requestJson('POST', '/rest/v1/rpc/api_pvp_attack', {
+          p_session_token: tokenE,
+          p_target_character_id: idA,
+          p_attacker_zone: 'ash_forest',
+          p_target_zone: 'ash_forest'
+        }),
+        requestJson('POST', '/rest/v1/rpc/api_pvp_attack', {
+          p_session_token: tokenD,
+          p_target_character_id: idA,
+          p_attacker_zone: 'ash_forest',
+          p_target_zone: 'ash_forest'
+        }),
+        requestJson('POST', '/rest/v1/rpc/api_pvp_attack', {
+          p_session_token: tokenE,
+          p_target_character_id: idA,
+          p_attacker_zone: 'ash_forest',
+          p_target_zone: 'ash_forest'
+        })
+      ]);
+
+      for (const lr of lethalRace) {
+        if (lr.status !== 200) {
+          throw new Error(`카오틱 동시 처치 중 HTTP 예외/데드락 발생: HTTP=${lr.status}, body=${lr.text}`);
+        }
+      }
+
+      const killedHits = lethalRace.filter((r) => r.json?.ok === true && r.json?.killed === true);
+      const safeBlockedHits = lethalRace.filter(
+        (r) => r.json?.ok === false && r.json?.code === 'SAFE_ZONE_PROTECTED'
+      );
+      if (killedHits.length !== 1 || safeBlockedHits.length !== 3) {
+        throw new Error(
+          `카오틱 동시 처치 단일성 위반: killed=${killedHits.length}, blocked=${safeBlockedHits.length}, raw=${JSON.stringify(lethalRace.map((r) => r.json))}`
+        );
+      }
+
+      const winKill = killedHits[0].json;
+      const winnerIsD = winKill.attacker_id === idD;
+      const winnerToken = winnerIsD ? tokenD : tokenE;
+      const secondJudgerToken = winnerIsD ? tokenE : tokenD;
+
+      const [winAlign, loseAlign, raceA, raceD, raceE] = await Promise.all([
+        requestJson('POST', '/rest/v1/rpc/api_alignment_get', { p_session_token: winnerToken }),
+        requestJson('POST', '/rest/v1/rpc/api_alignment_get', { p_session_token: secondJudgerToken }),
+        requestJson('POST', '/rest/v1/rpc/api_get_character', { p_token: tokenA }),
+        requestJson('POST', '/rest/v1/rpc/api_get_character', { p_token: tokenD }),
+        requestJson('POST', '/rest/v1/rpc/api_get_character', { p_token: tokenE })
+      ]);
+
+      const winnerItems = (winnerIsD ? raceD : raceE).json?.items || [];
+      const allRaceItems = [
+        ...(raceA.json?.items || []),
+        ...(raceD.json?.items || []),
+        ...(raceE.json?.items || [])
+      ];
+      const totalPlus4Count = allRaceItems.filter(
+        (it) => it.item_id === 'wp_knight_2' && it.enhance === 4 && it.equipped === false
+      ).length;
+      const winnerPlus4Count = winnerItems.filter(
+        (it) => it.item_id === 'wp_knight_2' && it.enhance === 4 && it.equipped === false
+      ).length;
+      const aPlus4Count = (raceA.json?.items || []).filter((it) => it.item_id === 'wp_knight_2').length;
+
+      const curSumAfterItemRace =
+        Number(raceA.json?.character?.cur || 0) +
+        Number(raceD.json?.character?.cur || 0) +
+        Number(raceE.json?.character?.cur || 0);
+
+      if (
+        winAlign.json?.alignment_score !== 550 ||
+        winAlign.json?.lawful_kills !== 1 ||
+        loseAlign.json?.alignment_score !== 500 ||
+        loseAlign.json?.lawful_kills !== 0 ||
+        raceA.json?.character?.last_map !== 'whisper_isle' ||
+        aPlus4Count !== 0 ||
+        winnerPlus4Count !== 1 ||
+        totalPlus4Count !== 1 ||
+        curSumAfterItemRace !== conservedCurPool
+      ) {
+        throw new Error(
+          `카오틱 처치 후 성향/장비/크로니아 보존 불일치: winAlign=${winAlign.text}, wp+4=(total=${totalPlus4Count}, win=${winnerPlus4Count}, A=${aPlus4Count}), curSum=${curSumAfterItemRace}`
+        );
+      }
+
+      // 미장착 아이템이 없는 카오틱 A 재출전 시 대체 크로니아 10%(600) 원자 이전 및 두 심판자 모두 500->550 확인
+      await requestJson('POST', '/rest/v1/rpc/api_save_progress', {
+        p_token: tokenA,
+        p_patch: { last_map: 'ash_forest', hp: 20 }
+      });
+      const curFallbackKill = await requestJson('POST', '/rest/v1/rpc/api_pvp_attack', {
+        p_session_token: secondJudgerToken,
+        p_target_character_id: idA,
+        p_attacker_zone: 'ash_forest',
+        p_target_zone: 'ash_forest'
+      });
+      if (
+        !curFallbackKill.json?.ok ||
+        curFallbackKill.json?.killed !== true ||
+        curFallbackKill.json?.loot?.kind !== 'currency' ||
+        Number(curFallbackKill.json?.loot?.cur_amount) !== 600
+      ) {
+        throw new Error(`카오틱 미장착 아이템 부재 시 10% 크로니아 대체 이전 실패: ${curFallbackKill.text}`);
+      }
+
+      const [alignDCheck, finalA, finalD, finalE] = await Promise.all([
+        requestJson('POST', '/rest/v1/rpc/api_alignment_get', { p_session_token: tokenD }),
+        requestJson('POST', '/rest/v1/rpc/api_get_character', { p_token: tokenA }),
+        requestJson('POST', '/rest/v1/rpc/api_get_character', { p_token: tokenD }),
+        requestJson('POST', '/rest/v1/rpc/api_get_character', { p_token: tokenE })
+      ]);
+      const finalCurPool =
+        Number(finalA.json?.character?.cur || 0) +
+        Number(finalD.json?.character?.cur || 0) +
+        Number(finalE.json?.character?.cur || 0);
+      if (
+        alignDCheck.json?.alignment_score !== 550 ||
+        alignDCheck.json?.lawful_kills !== 1 ||
+        Number(finalA.json?.character?.cur) !== 5400 ||
+        finalCurPool !== conservedCurPool
+      ) {
+        throw new Error(
+          `심판자 D 성향(550) 또는 최종 크로니아 보존 불일치: D=${alignDCheck.text}, curPool=${finalCurPool}`
+        );
+      }
+
+      // 5. 몬스터·보스 처치 성향 회복(api_alignment_recover) 및 1000 상한 클램프 확인
+      const recMob = await requestJson('POST', '/rest/v1/rpc/api_alignment_recover', {
+        p_session_token: tokenA,
+        p_monster_id: 'orc_warrior',
+        p_monster_level: 14,
+        p_is_boss: false
+      });
+      const recBoss = await requestJson('POST', '/rest/v1/rpc/api_alignment_recover', {
+        p_session_token: tokenA,
+        p_monster_id: 'ember_tomb_lord',
+        p_monster_level: 30,
+        p_is_boss: true
+      });
+      if (
+        !recMob.json?.ok ||
+        recMob.json?.alignment_score !== 257 ||
+        !recBoss.json?.ok ||
+        recBoss.json?.alignment_score !== 287
+      ) {
+        throw new Error(`몬스터/보스 성향 회복 불일치: mob=${recMob.text}, boss=${recBoss.text}`);
+      }
+
+      await requestJson('POST', '/rest/v1/rpc/api_save_progress', {
+        p_token: tokenD,
+        p_patch: { alignment: 990 }
+      });
+      const recCap = await requestJson('POST', '/rest/v1/rpc/api_alignment_recover', {
+        p_session_token: tokenD,
+        p_monster_id: 'ember_tomb_lord',
+        p_monster_level: 30,
+        p_is_boss: true
+      });
+      if (!recCap.json?.ok || recCap.json?.alignment_score !== 1000 || recCap.json?.tier !== 'lawful') {
+        throw new Error(`성향 회복 1000 상한 클램프 실패: ${recCap.text}`);
+      }
+
+      return `guards=(SAFE_ZONE_PROTECTED/PVP_BEGINNER_PROTECTED/FRIENDLY_FIRE_BLOCKED), pk=500->250(chaotic,chaotic_town=SAFE_ZONE_PROTECTED), race_killed=${killedHits.length}/4(blocked=${safeBlockedHits.length}), D_align=500->550(lawful_kills=1), wp+4=${totalPlus4Count}개(enhance=4), cur_conserved=${conservedCurPool}->${finalCurPool}, recover=250->287 & 990->1000(clamp)`;
+    } finally {
+      for (const tok of [tokenC, tokenA]) {
+        await requestJson('POST', '/rest/v1/rpc/api_party_leave', { p_session_token: tok }).catch(() => {});
+        await requestJson('POST', '/rest/v1/rpc/api_guild_leave', { p_session_token: tok }).catch(() => {});
+      }
+    }
   });
 
   console.log(`=== 검증 요약: ${passed} passed / ${failed} failed ===`);

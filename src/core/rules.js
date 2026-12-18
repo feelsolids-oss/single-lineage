@@ -7,6 +7,19 @@
 export const MAX_LEVEL = 40;
 export const DEFENSE_CONSTANT = 65;
 
+export const ALIGNMENT_MIN = 0;
+export const ALIGNMENT_MAX = 1000;
+export const ALIGNMENT_DEFAULT = 500;
+export const ALIGNMENT_CHAOTIC_MAX = 299;
+export const ALIGNMENT_LAWFUL_MIN = 700;
+
+export const PVP_BEGINNER_MAX_LEVEL = 5;
+export const PVP_DAMAGE_FACTOR = 0.7;
+
+const SAFE_ZONE_IDS = Object.freeze(
+  new Set(['whisper_isle', 'village', 'town', 'safe', 'safe_zone', 'sanctuary'])
+);
+
 const GRADE_BASE_FEES = Object.freeze({
   common: 150,
   rare: 400,
@@ -192,4 +205,224 @@ export function rollCurrencyDrop(min, max, rng = Math.random) {
   const lo = Math.max(0, Math.floor(Number(min) || 0));
   const hi = Math.max(lo, Math.floor(Number(max) || lo));
   return Math.floor(lo + rng() * (hi - lo + 1));
+}
+
+export function clampAlignment(score) {
+  if (score === null || score === undefined || score === '') {
+    return ALIGNMENT_DEFAULT;
+  }
+  const num = Number(score);
+  if (Number.isNaN(num)) {
+    return ALIGNMENT_DEFAULT;
+  }
+  if (num === -Infinity) return ALIGNMENT_MIN;
+  if (num === Infinity) return ALIGNMENT_MAX;
+  return Math.max(ALIGNMENT_MIN, Math.min(ALIGNMENT_MAX, Math.round(num)));
+}
+
+export function getAlignmentTier(score) {
+  const clamped = clampAlignment(score);
+  if (clamped <= ALIGNMENT_CHAOTIC_MAX) return 'chaotic';
+  if (clamped >= ALIGNMENT_LAWFUL_MIN) return 'lawful';
+  return 'neutral';
+}
+
+export function isSafeZone(zone) {
+  if (zone && typeof zone === 'object') {
+    if (
+      zone.safe === true ||
+      zone.isSafeZone === true ||
+      String(zone.type || '').trim().toLowerCase() === 'town'
+    ) {
+      return true;
+    }
+    const objId = String(zone.id ?? zone.zone_id ?? zone.mapId ?? '')
+      .trim()
+      .toLowerCase();
+    return objId.length > 0 && SAFE_ZONE_IDS.has(objId);
+  }
+  const norm = String(zone ?? '')
+    .trim()
+    .toLowerCase();
+  return norm.length > 0 && SAFE_ZONE_IDS.has(norm);
+}
+
+export function canEngagePvp({
+  attacker,
+  target,
+  attackerZone,
+  targetZone,
+  sameParty = false,
+  sameGuild = false
+} = {}) {
+  if (!attacker || !target || typeof attacker !== 'object' || typeof target !== 'object') {
+    return { allowed: false, reason: 'INVALID_COMBATANT' };
+  }
+
+  const atkId = attacker.id ?? attacker.character_id ?? attacker.characterId ?? null;
+  const tgtId = target.id ?? target.character_id ?? target.characterId ?? null;
+  if (
+    attacker === target ||
+    (atkId !== null && tgtId !== null && String(atkId) === String(tgtId))
+  ) {
+    return { allowed: false, reason: 'SELF_ATTACK_NOT_ALLOWED' };
+  }
+
+  const effAtkZone =
+    attackerZone ?? attacker.zone ?? attacker.zone_id ?? attacker.mapId ?? attacker.last_map ?? '';
+  const effTgtZone =
+    targetZone ?? target.zone ?? target.zone_id ?? target.mapId ?? target.last_map ?? '';
+  if (
+    attacker.inSafeZone === true ||
+    target.inSafeZone === true ||
+    isSafeZone(effAtkZone) ||
+    isSafeZone(effTgtZone)
+  ) {
+    return { allowed: false, reason: 'SAFE_ZONE_PROTECTED' };
+  }
+
+  const atkLv = Math.max(1, Math.floor(Number(attacker.level ?? 1)));
+  const tgtLv = Math.max(1, Math.floor(Number(target.level ?? 1)));
+  if (atkLv <= PVP_BEGINNER_MAX_LEVEL || tgtLv <= PVP_BEGINNER_MAX_LEVEL) {
+    return { allowed: false, reason: 'PVP_BEGINNER_PROTECTED' };
+  }
+
+  const isPartyAlly =
+    Boolean(sameParty) ||
+    Boolean(attacker.partyId && target.partyId && attacker.partyId === target.partyId);
+  const isGuildAlly =
+    Boolean(sameGuild) ||
+    Boolean(attacker.guildId && target.guildId && attacker.guildId === target.guildId);
+  if (isPartyAlly || isGuildAlly) {
+    return { allowed: false, reason: 'FRIENDLY_FIRE_BLOCKED' };
+  }
+
+  const tgtHp = target.hp !== undefined && target.hp !== null ? Number(target.hp) : 1;
+  if (tgtHp <= 0) {
+    return { allowed: false, reason: 'TARGET_ALREADY_DEAD' };
+  }
+
+  const atkHp = attacker.hp !== undefined && attacker.hp !== null ? Number(attacker.hp) : 1;
+  if (atkHp <= 0) {
+    return { allowed: false, reason: 'ATTACKER_DEAD' };
+  }
+
+  return { allowed: true, reason: null };
+}
+
+export function calcPvpDamage({
+  atk,
+  def,
+  targetDef,
+  isCrit = false,
+  pvpFactor = PVP_DAMAGE_FACTOR
+} = {}) {
+  const effectiveDef = def !== undefined ? def : (targetDef ?? 0);
+  const mitigation = calcArmorMitigation(effectiveDef, DEFENSE_CONSTANT);
+  const factor =
+    Number.isFinite(Number(pvpFactor)) && Number(pvpFactor) > 0
+      ? Number(pvpFactor)
+      : PVP_DAMAGE_FACTOR;
+  let raw = Math.max(0, Number(atk) || 0) * mitigation * factor;
+  if (isCrit) {
+    raw *= 1.60;
+  }
+  return Math.max(1, Math.floor(raw + 0.5));
+}
+
+export function calcPvpAlignmentDelta({
+  killerScore = ALIGNMENT_DEFAULT,
+  victimScore = ALIGNMENT_DEFAULT
+} = {}) {
+  const previousScore = clampAlignment(killerScore);
+  const vicScore = clampAlignment(victimScore);
+  const victimTier = getAlignmentTier(vicScore);
+
+  let rawDelta = 0;
+  if (victimTier === 'chaotic') {
+    rawDelta = 50;
+  } else if (victimTier === 'lawful') {
+    rawDelta = -300;
+  } else {
+    rawDelta = -250;
+  }
+
+  const nextScore = clampAlignment(previousScore + rawDelta);
+  return {
+    rawDelta,
+    delta: nextScore - previousScore,
+    previousScore,
+    nextScore,
+    previousTier: getAlignmentTier(previousScore),
+    nextTier: getAlignmentTier(nextScore),
+    victimTier,
+    isPk: victimTier !== 'chaotic',
+    isLawfulKill: victimTier === 'chaotic'
+  };
+}
+
+export function calcMonsterAlignmentRecovery({
+  currentScore = ALIGNMENT_DEFAULT,
+  monsterLevel = 1,
+  isBoss = false
+} = {}) {
+  const previousScore = clampAlignment(currentScore);
+  const mobLv = Math.max(1, Math.min(100, Math.floor(Number(monsterLevel) || 1)));
+  const rawGain = isBoss ? 30 : Math.min(15, Math.max(5, Math.floor(mobLv / 2)));
+  const nextScore = clampAlignment(previousScore + rawGain);
+  return {
+    rawGain,
+    gain: nextScore - previousScore,
+    previousScore,
+    nextScore,
+    nextTier: getAlignmentTier(nextScore)
+  };
+}
+
+export function calcPvpDeathPenalty({
+  level = 1,
+  currentExp = 0,
+  levelFloorExp = 0,
+  alignmentScore = ALIGNMENT_DEFAULT
+} = {}) {
+  const lv = Math.max(1, Math.min(MAX_LEVEL, Math.floor(Number(level) || 1)));
+  const curExp = Math.max(0, Math.floor(Number(currentExp) || 0));
+  const floorExp = Math.max(0, Math.floor(Number(levelFloorExp) || 0));
+  const score = clampAlignment(alignmentScore);
+  const tier = getAlignmentTier(score);
+  const expNeeded = calcExpNeeded(lv);
+
+  let expLossRate = 0;
+  let canDropItem = false;
+  let maxItemDropSlots = 0;
+  let fallbackCurDropRate = 0;
+
+  if (tier === 'neutral') {
+    expLossRate = 0.04;
+  } else if (tier === 'chaotic') {
+    expLossRate = 0.10;
+    canDropItem = true;
+    maxItemDropSlots = 1;
+    fallbackCurDropRate = 0.10;
+  }
+
+  let expLost = 0;
+  let nextExp = curExp;
+  if (expLossRate > 0 && lv > PVP_BEGINNER_MAX_LEVEL && curExp > floorExp) {
+    const rawLoss = Math.max(1, Math.floor(expNeeded * expLossRate));
+    nextExp = Math.max(floorExp, curExp - rawLoss);
+    expLost = curExp - nextExp;
+  }
+
+  return {
+    tier,
+    alignmentScore: score,
+    expLossRate,
+    expLost,
+    nextExp,
+    levelFloorExp: floorExp,
+    canDropItem,
+    maxItemDropSlots,
+    fallbackCurDropRate
+  };
 }
