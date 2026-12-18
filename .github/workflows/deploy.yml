@@ -37,6 +37,9 @@ jobs:
       - name: Check forbidden names
         run: npm run check:names
 
+      - name: Validate content JSON
+        run: node scripts/validate-content.mjs
+
       - name: Run unit tests
         run: npm run test
 
