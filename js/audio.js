@@ -360,7 +360,7 @@ const SoundEngine = (() => {
     vapor.stop(now + 0.68);
   }
 
-  // 7. 골드(아데나) & 아이템 드롭/획득음
+  // 7. 화폐(크로니아) & 아이템 드롭/획득음
   function playGoldDrop() {
     const ac = ensureContext();
     if (!ac) return;
@@ -409,7 +409,7 @@ const SoundEngine = (() => {
     });
   }
 
-  // 보스 '지옥의 해골군주' 출현 공포 호른
+  // 보스 '잿불왕 무덤군주' 출현 공포 호른
   function playBossSpawn() {
     const ac = ensureContext();
     if (!ac) return;
