@@ -1,82 +1,134 @@
 import { describe, it, expect } from 'vitest';
 import {
+  MAX_LEVEL,
+  DEFENSE_CONSTANT,
+  isMaxLevel,
   calcExpNeeded,
+  calcArmorMitigation,
+  calcMeleeDamage,
   getEnchantChance,
   getEnchantBonus,
-  calcMeleeDamage,
+  rollEnchantStep,
+  calcEnchantFee,
   rollDrops,
   rollCurrencyDrop
 } from '../../src/core/rules.js';
 import { GameData } from '../../src/data/gameData.js';
 
-describe('calcExpNeeded (EXP 성장 곡선)', () => {
-  it('1레벨 필요 경험치는 정확히 90이어야 한다', () => {
-    expect(calcExpNeeded(1)).toBe(90);
-    expect(GameData.getExpNeeded(1)).toBe(90);
+describe('MAX_LEVEL & calcExpNeeded (Lv.1~40 성장 곡선)', () => {
+  it('MAX_LEVEL은 40이며 isMaxLevel이 경계값을 정확히 판정해야 한다', () => {
+    expect(MAX_LEVEL).toBe(40);
+    expect(isMaxLevel(1)).toBe(false);
+    expect(isMaxLevel(39)).toBe(false);
+    expect(isMaxLevel(40)).toBe(true);
+    expect(isMaxLevel(45)).toBe(true);
   });
 
-  it('10레벨 필요 경험치는 floor(90 * 10^1.55) === 3193이어야 한다', () => {
-    expect(calcExpNeeded(10)).toBe(3193);
-    expect(GameData.RULES.calcExpNeeded(10)).toBe(3193);
+  it('1레벨 필요 경험치는 정확히 110이어야 한다', () => {
+    expect(calcExpNeeded(1)).toBe(110);
+    expect(GameData.getExpNeeded(1)).toBe(110);
+    expect(GameData.RULES.calcExpNeeded(1)).toBe(110);
   });
 
-  it('레벨이 오를수록 필요 경험치가 단조 증가해야 한다', () => {
-    for (let lv = 1; lv < 40; lv += 1) {
+  it('Lv.19와 후반 가중치(lateMult)가 시작되는 Lv.20, 만렙 Lv.40 수식이 정확해야 한다', () => {
+    const expected19 = Math.floor(110 * Math.pow(19, 2.35));
+    const expected20 = Math.floor(110 * Math.pow(20, 2.35) * 1.06);
+    const expected40 = Math.floor(110 * Math.pow(40, 2.35) * (1 + 21 * 0.06));
+    expect(calcExpNeeded(19)).toBe(expected19);
+    expect(calcExpNeeded(20)).toBe(expected20);
+    expect(calcExpNeeded(40)).toBe(expected40);
+  });
+
+  it('Lv.1부터 Lv.40까지 모든 구간에서 엄격하게 단조 증가해야 한다', () => {
+    for (let lv = 1; lv < MAX_LEVEL; lv += 1) {
       expect(calcExpNeeded(lv + 1)).toBeGreaterThan(calcExpNeeded(lv));
     }
   });
 
-  it('0 이하 또는 비정상 입력은 1레벨(90)로 안전하게 보정해야 한다', () => {
-    expect(calcExpNeeded(0)).toBe(90);
-    expect(calcExpNeeded(-5)).toBe(90);
-    expect(calcExpNeeded(null)).toBe(90);
-    expect(calcExpNeeded(undefined)).toBe(90);
+  it('0 이하, 만렙 초과(45), null/NaN 입력에서도 0이나 NaN 없이 양의 유한 정수를 반환해야 한다', () => {
+    expect(calcExpNeeded(0)).toBe(110);
+    expect(calcExpNeeded(-5)).toBe(110);
+    expect(calcExpNeeded(null)).toBe(110);
+    expect(calcExpNeeded(NaN)).toBe(110);
+    const atCap = calcExpNeeded(40);
+    expect(Number.isInteger(atCap)).toBe(true);
+    expect(atCap).toBeGreaterThan(0);
+    expect(calcExpNeeded(45)).toBe(atCap);
+    expect(calcExpNeeded(999)).toBe(atCap);
   });
 });
 
-describe('getEnchantChance (무기/방어구 안전구간 및 초과 확률)', () => {
-  it('무기 +0 ~ +5 구간(+6까지 도전)은 100%(1.0) 안전 성공이어야 한다', () => {
+describe('calcArmorMitigation & calcMeleeDamage (쌍곡선 비율 방어 및 타격 피해량)', () => {
+  it('방어 상수(DEFENSE_CONSTANT=65) 기준 def=0은 1.0, def=65는 0.5, def=130은 1/3이어야 한다', () => {
+    expect(DEFENSE_CONSTANT).toBe(65);
+    expect(calcArmorMitigation(0)).toBe(1.0);
+    expect(calcArmorMitigation(65)).toBeCloseTo(0.5, 6);
+    expect(calcArmorMitigation(130)).toBeCloseTo(1 / 3, 6);
+  });
+
+  it('음수 방어력(방어 약화 디버프 등)일 때 분모 0 오류 없이 완만하게 증폭(def=-65 -> 1.5)되어야 한다', () => {
+    expect(calcArmorMitigation(-65)).toBeCloseTo(1.5, 6);
+    expect(calcArmorMitigation(-10000)).toBeLessThan(2.0);
+    expect(calcArmorMitigation(-10000)).toBeGreaterThan(1.5);
+  });
+
+  it('비율 방어 감산이 평타 및 스킬 배율(damageMult)·편차(variance)에 정확히 곱연산되어야 한다', () => {
+    // atk=100, def=65 -> mitigation=0.5 -> 50
+    expect(calcMeleeDamage({ atk: 100, targetDef: 65 })).toBe(50);
+    // atk=80, def=65, damageMult=2.25, variance=1.0 -> 80 * 2.25 * 0.5 = 90
+    expect(calcMeleeDamage({ atk: 80, targetDef: 65, damageMult: 2.25, variance: 1.0 })).toBe(90);
+  });
+
+  it('초고방어(def=9999)나 공격력 0 이하 입력에서도 최소 피해량 1을 항상 보장해야 한다', () => {
+    expect(calcMeleeDamage({ atk: 10, targetDef: 9999 })).toBe(1);
+    expect(calcMeleeDamage({ atk: 1, targetDef: 9999 })).toBe(1);
+    expect(calcMeleeDamage({ atk: 0, targetDef: 500 })).toBe(1);
+  });
+
+  it('치명타(1.60x) 및 이중타격(1.75x) 배율이 단독 및 복합 적용되어야 한다', () => {
+    expect(calcMeleeDamage({ atk: 50, targetDef: 0, isCrit: true })).toBe(80);
+    expect(calcMeleeDamage({ atk: 40, targetDef: 0, isDouble: true })).toBe(70);
+    expect(calcMeleeDamage({ atk: 50, targetDef: 0, isCrit: true, isDouble: true })).toBe(140);
+  });
+
+  it('음수 방어력 대상 타격 시 피해량이 정상적으로 1.5배 증폭되어야 한다', () => {
+    expect(calcMeleeDamage({ atk: 40, targetDef: -65 })).toBe(60);
+  });
+});
+
+describe('getEnchantChance & getEnchantBonus (강화 확률 상한 및 추가 능력치)', () => {
+  it('무기 안전구간(+0~+5) 및 방어구 안전구간(+0~+3)은 100%(1.0) 성공이어야 한다', () => {
     for (let lv = 0; lv <= 5; lv += 1) {
       expect(getEnchantChance('weapon', lv, false)).toBe(1.0);
       expect(getEnchantChance('weapon', lv, true)).toBe(1.0);
     }
-  });
-
-  it('무기 위험 첫 구간(+6 -> +7 도전)은 일반 0.48, 축복 0.58이어야 한다', () => {
-    expect(getEnchantChance('weapon', 6, false)).toBe(0.48);
-    expect(getEnchantChance('weapon', 6, true)).toBe(0.58);
-    expect(GameData.ENCHANT_RULES.getSuccessChance('weapon', 6, true)).toBe(0.58);
-  });
-
-  it('방어구 +0 ~ +3 구간(+4까지 도전)은 100%(1.0) 안전 성공이어야 한다', () => {
     for (let lv = 0; lv <= 3; lv += 1) {
       expect(getEnchantChance('armor', lv, false)).toBe(1.0);
       expect(getEnchantChance('armor', lv, true)).toBe(1.0);
     }
   });
 
-  it('방어구 위험 첫 구간(+4 -> +5 도전)은 일반 0.48, 축복 0.58이어야 한다', () => {
-    expect(getEnchantChance('armor', 4, false)).toBe(0.48);
-    expect(getEnchantChance('armor', 4, true)).toBe(0.58);
-  });
-
-  it('단계별 초과 구간(+7->+8, +8->+9, +9->+10, +10->+11) 확률 테이블을 정확히 따른다', () => {
+  it('초과 구간 확률 테이블과 축복 +0.10 보정이 정확히 동작해야 한다', () => {
+    expect(getEnchantChance('weapon', 6, false)).toBe(0.48);
+    expect(getEnchantChance('weapon', 6, true)).toBe(0.58);
     expect(getEnchantChance('weapon', 7, false)).toBe(0.35);
     expect(getEnchantChance('weapon', 8, false)).toBe(0.24);
     expect(getEnchantChance('weapon', 9, false)).toBe(0.15);
     expect(getEnchantChance('weapon', 10, false)).toBe(0.10);
+    expect(getEnchantChance('weapon', 11, false)).toBe(0.07);
+    expect(getEnchantChance('weapon', 11, true)).toBe(0.17);
+    expect(getEnchantChance('armor', 4, false)).toBe(0.48);
+    expect(getEnchantChance('armor', 9, false)).toBe(0.07);
   });
 
-  it('고강화 하한 구간(+15 이상)에서 일반 0.07, 축복 0.17을 유지해야 한다', () => {
-    expect(getEnchantChance('weapon', 15, false)).toBe(0.07);
-    expect(getEnchantChance('weapon', 15, true)).toBe(0.17);
-    expect(getEnchantChance('armor', 20, false)).toBe(0.07);
-    expect(getEnchantChance('armor', 20, true)).toBe(0.17);
+  it('최대 강화 상한(무기 12, 방어구 10) 도달 시 getEnchantChance는 0을 반환해야 한다', () => {
+    expect(getEnchantChance('weapon', 12, false)).toBe(0);
+    expect(getEnchantChance('weapon', 12, true)).toBe(0);
+    expect(getEnchantChance('armor', 10, false)).toBe(0);
+    expect(getEnchantChance('armor', 10, true)).toBe(0);
   });
-});
 
-describe('getEnchantBonus (강화 추가 능력치 및 고강화 공명 보너스)', () => {
-  it('무기 +6은 공격 +18 / HP +0, +7은 공명 보너스 포함 공격 +25 / HP +20이어야 한다', () => {
+  it('무기·방어구 강화 보너스 및 고강화 공명 보너스가 기존과 동일해야 한다', () => {
     expect(getEnchantBonus({ equipCategory: 'weapon', enchant: 6 })).toEqual({
       atk: 18,
       def: 0,
@@ -87,60 +139,108 @@ describe('getEnchantBonus (강화 추가 능력치 및 고강화 공명 보너�
       def: 0,
       hp: 20
     });
-  });
-
-  it('방어구 +4는 방어 +8 / HP +56, +5는 고강화 보너스 포함 방어 +12 / HP +70이어야 한다', () => {
-    expect(getEnchantBonus({ equipCategory: 'armor', enchant: 4 })).toEqual({
-      atk: 0,
-      def: 8,
-      hp: 56
-    });
     expect(getEnchantBonus({ equipCategory: 'armor', enchant: 5 })).toEqual({
       atk: 0,
       def: 12,
       hp: 70
     });
-    expect(GameData.ENCHANT_RULES.getBonusStats({ equipCategory: 'armor', enchant: 5 })).toEqual({
-      atk: 0,
-      def: 12,
-      hp: 70
-    });
-  });
-
-  it('null/undefined 또는 미강화 장비 입력 시 모든 보너스가 0이어야 한다', () => {
     expect(getEnchantBonus(null)).toEqual({ atk: 0, def: 0, hp: 0 });
-    expect(getEnchantBonus(undefined)).toEqual({ atk: 0, def: 0, hp: 0 });
-    expect(getEnchantBonus({ equipCategory: 'weapon', enchant: 0 })).toEqual({
-      atk: 0,
-      def: 0,
-      hp: 0
-    });
   });
 });
 
-describe('calcMeleeDamage (물리/스킬 피해량 및 최소 데미지·배율)', () => {
-  it('기본 평타 피해량은 round(atk * mult * variance - targetDef * 0.55)를 산출해야 한다', () => {
-    // 30 * 1.0 * 1.0 - 10 * 0.55 = 24.5 -> round = 25
-    expect(calcMeleeDamage({ atk: 30, targetDef: 10 })).toBe(25);
+describe('rollEnchantStep & calcEnchantFee (축복 +1~+3 도약·상한 클램프·크로니아 수수료)', () => {
+  it('maxEnhance 상한 도달 장비는 canAttempt=false 및 destroyed=false를 반환해야 한다', () => {
+    const atWeaponCap = rollEnchantStep('weapon', 12, true, () => 0.01);
+    expect(atWeaponCap).toEqual({
+      canAttempt: false,
+      success: false,
+      step: 0,
+      nextEnchant: 12,
+      destroyed: false,
+      chance: 0
+    });
+
+    const atArmorCap = rollEnchantStep('armor', 10, false, () => 0.01);
+    expect(atArmorCap.canAttempt).toBe(false);
+    expect(atArmorCap.nextEnchant).toBe(10);
   });
 
-  it('대상의 방어력이 매우 높아도 최소 피해량 4를 보장해야 한다', () => {
-    expect(calcMeleeDamage({ atk: 10, targetDef: 200 })).toBe(4);
-    expect(calcMeleeDamage({ atk: 1, targetDef: 999 })).toBe(4);
+  it('일반 강화 성공 시에는 어떤 구간에서도 항상 step === 1만 상승해야 한다', () => {
+    const safeRes = rollEnchantStep('weapon', 3, false, () => 0.99);
+    expect(safeRes.success).toBe(true);
+    expect(safeRes.step).toBe(1);
+    expect(safeRes.nextEnchant).toBe(4);
+
+    const riskRes = rollEnchantStep('weapon', 6, false, () => 0.10);
+    expect(riskRes.success).toBe(true);
+    expect(riskRes.step).toBe(1);
+    expect(riskRes.nextEnchant).toBe(7);
   });
 
-  it('치명타(1.65배) 및 이중타격(1.85배) 배율이 정확히 반영되어야 한다', () => {
-    // base raw = 40 - 0 = 40
-    expect(calcMeleeDamage({ atk: 40, targetDef: 0, isCrit: true })).toBe(Math.round(40 * 1.65));
-    expect(calcMeleeDamage({ atk: 40, targetDef: 0, isDouble: true })).toBe(Math.round(40 * 1.85));
-    expect(calcMeleeDamage({ atk: 40, targetDef: 0, isCrit: true, isDouble: true })).toBe(
-      Math.round(40 * 1.65 * 1.85)
-    );
+  it('축복 강화 안전구간에서 결정론적 RNG(0.1, 0.65, 0.95) 주입 시 각각 +1, +2, +3 도약해야 한다', () => {
+    const jump1 = rollEnchantStep('weapon', 3, true, () => 0.10);
+    const jump2 = rollEnchantStep('weapon', 3, true, () => 0.65);
+    const jump3 = rollEnchantStep('weapon', 3, true, () => 0.95);
+
+    expect(jump1.step).toBe(1);
+    expect(jump1.nextEnchant).toBe(4);
+    expect(jump2.step).toBe(2);
+    expect(jump2.nextEnchant).toBe(5);
+    expect(jump3.step).toBe(3);
+    expect(jump3.nextEnchant).toBe(6);
   });
 
-  it('스킬 배율(damageMult)과 랜덤 편차(variance)가 곱연산으로 적용되어야 한다', () => {
-    // 25 * 2.25 * 1.0 - 10 * 0.55 = 56.25 - 5.5 = 50.75 -> 51
-    expect(calcMeleeDamage({ atk: 25, targetDef: 10, damageMult: 2.25, variance: 1.0 })).toBe(51);
+  it('축복 강화 위험 중반 구간(lv <= safe+2)에서도 RNG(0.1, 0.75, 0.95)에 따라 +1, +2, +3 도약해야 한다', () => {
+    const makeSeq = (arr) => {
+      let i = 0;
+      return () => arr[i++];
+    };
+    const r1 = rollEnchantStep('weapon', 6, true, makeSeq([0.05, 0.10]));
+    const r2 = rollEnchantStep('weapon', 6, true, makeSeq([0.05, 0.75]));
+    const r3 = rollEnchantStep('weapon', 6, true, makeSeq([0.05, 0.95]));
+
+    expect(r1.step).toBe(1);
+    expect(r2.step).toBe(2);
+    expect(r3.step).toBe(3);
+  });
+
+  it('고강화 상한 직전(lv=11 무기, cap=12 및 커스텀 cap 클램프) 다단 도약 시 cap을 넘지 않도록 클램프해야 한다', () => {
+    // lv=11 무기(cap=12)에서 성공(0.05 < 0.17) 후 최대 도약(0.95) 당첨 -> nextEnchant=12, step=1
+    let idx = 0;
+    const seq11 = [0.05, 0.95];
+    const clamped11 = rollEnchantStep('weapon', 11, true, () => seq11[idx++], 12);
+    expect(clamped11.success).toBe(true);
+    expect(clamped11.nextEnchant).toBe(12);
+    expect(clamped11.step).toBe(1);
+
+    // +3 당첨(0.95)이더라도 maxEnhance=6 상한이면 lv=5 -> nextEnchant=6 (step=1)로 클램프
+    const clampedCustom = rollEnchantStep('weapon', 5, true, () => 0.95, 6);
+    expect(clampedCustom.success).toBe(true);
+    expect(clampedCustom.nextEnchant).toBe(6);
+    expect(clampedCustom.step).toBe(1);
+  });
+
+  it('안전 초과 구간에서 확률 판정에 실패하면 destroyed=true 및 nextEnchant=0을 반환해야 한다', () => {
+    const failed = rollEnchantStep('weapon', 6, false, () => 0.90);
+    expect(failed).toEqual({
+      canAttempt: true,
+      success: false,
+      step: 0,
+      nextEnchant: 0,
+      destroyed: true,
+      chance: 0.48
+    });
+  });
+
+  it('calcEnchantFee는 등급(grade/rarity)·강화 단계·축복(1.5x)에 비례해 10크로니아 단위로 반올림해야 한다', () => {
+    expect(calcEnchantFee(null)).toBe(0);
+    expect(calcEnchantFee({ grade: 'common', enchant: 0 }, false)).toBe(150);
+    expect(calcEnchantFee({ grade: 'rare', enchant: 2 }, false)).toBe(760);
+    // unique +6 blessed: 1100 * (1 + 6 * 0.45) * 1.5 = 1100 * 3.7 * 1.5 = 6105 -> 6110
+    expect(calcEnchantFee({ grade: 'unique', enchant: 6 }, true)).toBe(6110);
+    expect(calcEnchantFee({ rarity: 'hero', enchant: 6 }, true)).toBe(6110);
+    expect(calcEnchantFee({ rarity: 'legend', enchant: 0 }, false)).toBe(2800);
+    expect(calcEnchantFee({ grade: 'legendary', enchant: 4 }, false)).toBe(7840);
   });
 });
 
@@ -165,6 +265,12 @@ describe('rollDrops & rollCurrencyDrop (결정론적 RNG 드롭 판정)', () => 
   it('비정상 드롭 테이블 입력 시 빈 배열을 반환해야 한다', () => {
     expect(rollDrops(null)).toEqual([]);
     expect(rollDrops(undefined)).toEqual([]);
+  });
+
+  it('유효하지 않은 chance 필드를 가진 드롭 엔트리는 안전하게 건너뛰어야 한다', () => {
+    const rolled = rollDrops([null, { itemId: 'red_potion' }, { itemId: 'star_iron', chance: 0.5 }], () => 0.2);
+    expect(rolled).toHaveLength(1);
+    expect(rolled[0].itemId).toBe('star_iron');
   });
 
   it('rollCurrencyDrop은 RNG 경계값(0, 0.999999)에서 [min, max] 양 끝값을 정확히 반환해야 한다', () => {

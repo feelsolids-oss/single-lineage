@@ -1,16 +1,75 @@
 /* ==========================================================================
-   rules.js - 발트라 연대기 순수 전투·성장·강화·드롭 공식 모듈
-   - DOM / Canvas / 브라우저 전역 객체 의존 0건 (Node Vitest 및 브라우저 공용)
+   rules.js - 발트라 연대기 순수 전투·성장·강화·드롭 공식 모듈 (Stage 3 v2)
+   - DOM / Canvas / 브라우저 전역 객체 의존 0건 (Node Vitest·시뮬레이터·브라우저 공용)
+   - 비율 방어 감산(DEFENSE_CONSTANT=65), Lv.1~40 성장 곡선, 축복 +1~+3 도약, 강화 수수료
    ========================================================================== */
 
-export function calcExpNeeded(level) {
-  const lv = Math.max(1, Math.floor(Number(level) || 1));
-  return Math.floor(90 * Math.pow(lv, 1.55));
+export const MAX_LEVEL = 40;
+export const DEFENSE_CONSTANT = 65;
+
+const GRADE_BASE_FEES = Object.freeze({
+  common: 150,
+  rare: 400,
+  unique: 1100,
+  hero: 1100,
+  legendary: 2800,
+  legend: 2800
+});
+
+export function isMaxLevel(level) {
+  return Math.floor(Number(level) || 1) >= MAX_LEVEL;
 }
 
-export function getEnchantChance(equipCategory, currentEnchant = 0, isBlessed = false) {
+export function calcExpNeeded(level) {
+  const rawLv = Math.max(1, Math.floor(Number(level) || 1));
+  const lv = Math.min(MAX_LEVEL, rawLv);
+  const lateMult = lv >= 20 ? 1 + (lv - 19) * 0.06 : 1;
+  return Math.floor(110 * Math.pow(lv, 2.35) * lateMult);
+}
+
+export function calcArmorMitigation(targetDef = 0, k = DEFENSE_CONSTANT) {
+  const def = Number(targetDef) || 0;
+  const c = Math.max(1, Number(k) || DEFENSE_CONSTANT);
+  if (def >= 0) return c / (c + def);
+  return 2 - c / (c - def);
+}
+
+export function calcMeleeDamage({
+  atk,
+  targetDef = 0,
+  damageMult = 1.0,
+  variance = 1.0,
+  isCrit = false,
+  isDouble = false
+} = {}) {
+  const mitigation = calcArmorMitigation(targetDef);
+  let raw = Math.max(
+    1,
+    Math.max(0, Number(atk) || 0) *
+      Number(damageMult || 1) *
+      Number(variance || 1) *
+      mitigation
+  );
+  if (isCrit) raw *= 1.60;
+  if (isDouble) raw *= 1.75;
+  return Math.max(1, Math.round(raw));
+}
+
+export function getEnchantChance(
+  equipCategory,
+  currentEnchant = 0,
+  isBlessed = false,
+  maxEnhance = null
+) {
+  const cap =
+    Number.isFinite(maxEnhance) && maxEnhance > 0
+      ? Math.floor(maxEnhance)
+      : equipCategory === 'weapon'
+        ? 12
+        : 10;
   const safe = equipCategory === 'weapon' ? 6 : 4;
   const lv = Math.max(0, Math.floor(Number(currentEnchant) || 0));
+  if (lv >= cap) return 0;
   if (lv < safe) return 1.0;
 
   const over = lv - safe;
@@ -44,19 +103,77 @@ export function getEnchantBonus(item) {
   };
 }
 
-export function calcMeleeDamage({
-  atk,
-  targetDef = 0,
-  damageMult = 1.0,
-  variance = 1.0,
-  isCrit = false,
-  isDouble = false
-}) {
-  let raw = Number(atk) * Number(damageMult) * Number(variance) - Number(targetDef) * 0.55;
-  raw = Math.max(4, raw);
-  if (isCrit) raw *= 1.65;
-  if (isDouble) raw *= 1.85;
-  return Math.round(raw);
+export function rollEnchantStep(
+  equipCategory,
+  currentEnchant = 0,
+  isBlessed = false,
+  rng = Math.random,
+  maxEnhance = null
+) {
+  const cap =
+    Number.isFinite(maxEnhance) && maxEnhance > 0
+      ? Math.floor(maxEnhance)
+      : equipCategory === 'weapon'
+        ? 12
+        : 10;
+  const safe = equipCategory === 'weapon' ? 6 : 4;
+  const lv = Math.max(0, Math.floor(Number(currentEnchant) || 0));
+
+  if (lv >= cap) {
+    return {
+      canAttempt: false,
+      success: false,
+      step: 0,
+      nextEnchant: cap,
+      destroyed: false,
+      chance: 0
+    };
+  }
+
+  const chance = getEnchantChance(equipCategory, lv, isBlessed, cap);
+  const hit = chance >= 1.0 ? true : rng() < chance;
+
+  if (!hit) {
+    return {
+      canAttempt: true,
+      success: false,
+      step: 0,
+      nextEnchant: 0,
+      destroyed: true,
+      chance
+    };
+  }
+
+  let rawStep = 1;
+  if (isBlessed) {
+    const r = rng();
+    if (lv < safe) {
+      rawStep = r < 0.50 ? 1 : r < 0.82 ? 2 : 3;
+    } else if (lv <= safe + 2) {
+      rawStep = r < 0.68 ? 1 : r < 0.92 ? 2 : 3;
+    } else {
+      rawStep = r < 0.85 ? 1 : 2;
+    }
+  }
+
+  const nextEnchant = Math.min(cap, lv + rawStep);
+  return {
+    canAttempt: true,
+    success: true,
+    step: nextEnchant - lv,
+    nextEnchant,
+    destroyed: false,
+    chance
+  };
+}
+
+export function calcEnchantFee(item, isBlessed = false) {
+  if (!item || typeof item !== 'object') return 0;
+  const gradeKey = String(item.grade || item.rarity || 'common').toLowerCase();
+  const baseFee = GRADE_BASE_FEES[gradeKey] ?? 150;
+  const lv = Math.max(0, Math.floor(Number(item.enchant) || 0));
+  const rawFee = baseFee * (1 + lv * 0.45) * (isBlessed ? 1.5 : 1.0);
+  return Math.max(10, Math.round(rawFee / 10) * 10);
 }
 
 export function rollDrops(drops, rng = Math.random) {
