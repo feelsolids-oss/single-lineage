@@ -8,6 +8,12 @@ import { SoundEngine } from '../audio/soundEngine.js';
 import { GameData } from '../data/gameData.js';
 import { SpriteBank } from '../render/spriteBank.js';
 import { GameEngine } from '../core/gameEngine.js';
+import {
+  MAX_LEVEL,
+  isMaxLevel,
+  getEnchantChance,
+  calcEnchantFee
+} from '../core/rules.js';
 
 let uiInitialized = false;
 
@@ -23,6 +29,9 @@ export function initUI() {
   let forgeScrollId = 'weapon_scroll';
   let forgeTargetUid = null;
   let lastAvatarSpriteKey = '';
+  let legendaryBadgeTimer = null;
+  let wasLegendaryOnCooldown = false;
+  let deathToastHideTimer = null;
 
   // DOM 요소 캐시
   const els = {
@@ -63,6 +72,8 @@ export function initUI() {
     hudGoldText: document.getElementById('hudGoldText'),
     hudPolyBadge: document.getElementById('hudPolyBadge'),
     hudHasteBadge: document.getElementById('hudHasteBadge'),
+    hudLegendaryBadge: document.getElementById('hudLegendaryBadge'),
+    deathPenaltyToast: document.getElementById('deathPenaltyToast'),
 
     minimapZoneName: document.getElementById('minimapZoneName'),
     hudOnlineBadge: document.getElementById('hudOnlineBadge'),
@@ -187,9 +198,152 @@ export function initUI() {
     els.selectedClassDesc.innerHTML = `<strong>[${cur.name} (${cur.subTitle})]</strong> ${cur.desc}`;
   }
 
+  function formatHms(totalSeconds) {
+    const sec = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+    const hh = String(Math.floor(sec / 3600)).padStart(2, '0');
+    const mm = String(Math.floor((sec % 3600) / 60)).padStart(2, '0');
+    const ss = String(sec % 60).padStart(2, '0');
+    return `${hh}:${mm}:${ss}`;
+  }
+
+  function injectStage3HudStyles() {
+    if (typeof document === 'undefined' || document.getElementById('valtraStage3HudStyles')) {
+      return;
+    }
+    const styleEl = document.createElement('style');
+    styleEl.id = 'valtraStage3HudStyles';
+    styleEl.textContent = `
+      .legendary-cd-badge {
+        margin-top: 5px;
+        padding: 3px 8px;
+        border-radius: 3px;
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 0.2px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        white-space: nowrap;
+      }
+      .legendary-cd-badge.ready {
+        background: rgba(24, 48, 30, 0.88);
+        border: 1px solid rgba(74, 222, 128, 0.55);
+        color: #86efac;
+      }
+      .legendary-cd-badge.cooldown {
+        background: rgba(54, 28, 16, 0.90);
+        border: 1px solid rgba(251, 191, 36, 0.55);
+        color: #fde047;
+      }
+      .death-penalty-toast {
+        margin-top: 6px;
+        padding: 6px 14px;
+        border-radius: 4px;
+        background: rgba(34, 14, 14, 0.92);
+        border: 1px solid #ef4444;
+        color: #fecaca;
+        font-size: 12px;
+        font-weight: 800;
+        text-align: center;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.65);
+        pointer-events: none;
+      }
+      .death-penalty-toast.protected {
+        background: rgba(16, 38, 28, 0.92);
+        border-color: #4ade80;
+        color: #bbf7d0;
+      }
+      .forge-fee-line {
+        margin: 6px 0 4px;
+        font-size: 12px;
+        font-weight: 700;
+        color: #fde68a;
+      }
+      .forge-fee-line.insufficient {
+        color: #f87171;
+      }
+      .forge-disable-reason {
+        margin-bottom: 6px;
+        font-size: 11.5px;
+        font-weight: 700;
+        color: #fca5a5;
+      }
+    `;
+    document.head.appendChild(styleEl);
+  }
+
+  function renderLegendaryCooldownBadge(cdInput = null) {
+    if (!els.hudLegendaryBadge) return;
+    const cd = cdInput || GameEngine.getLegendaryCooldownState?.() || null;
+    const remSec = Math.max(0, Math.floor(Number(cd?.remaining_seconds ?? cd?.remainingSeconds ?? 0)));
+    const canClaim = cd ? Boolean(cd.can_claim ?? cd.canClaim) || remSec <= 0 : true;
+
+    if (!canClaim && remSec > 0) {
+      wasLegendaryOnCooldown = true;
+      els.hudLegendaryBadge.className = 'legendary-cd-badge cooldown';
+      els.hudLegendaryBadge.textContent = `전설 쿨다운: ${formatHms(remSec)}`;
+    } else {
+      if (wasLegendaryOnCooldown) {
+        wasLegendaryOnCooldown = false;
+        GameEngine.refreshLegendaryCooldown?.().catch(() => {});
+      }
+      els.hudLegendaryBadge.className = 'legendary-cd-badge ready';
+      els.hudLegendaryBadge.textContent = '전설 드롭: 획득 가능';
+    }
+  }
+
+  function showDeathPenaltyToast(detail) {
+    if (!els.deathPenaltyToast || !detail) return;
+    els.deathPenaltyToast.classList.toggle('protected', Boolean(detail.newbieProtected));
+    if (detail.newbieProtected) {
+      els.deathPenaltyToast.textContent = '🛡 초보자 보호(Lv.1~10) 적용 — 사망 경험치 손실 없음';
+    } else if (Number(detail.lostExp) > 0) {
+      els.deathPenaltyToast.textContent = `💀 사망 페널티 — 경험치 -${Number(detail.lostExp).toLocaleString()} EXP 차감 (레벨 유지)`;
+    } else {
+      els.deathPenaltyToast.textContent = '💀 사망 후송 — 현재 레벨 시작 경험치 0 하한 보호 적용';
+    }
+    els.deathPenaltyToast.classList.remove('hidden');
+    if (deathToastHideTimer) clearTimeout(deathToastHideTimer);
+    deathToastHideTimer = setTimeout(() => {
+      els.deathPenaltyToast?.classList.add('hidden');
+    }, 4800);
+  }
+
   function mountHudEnhancements() {
+    injectStage3HudStyles();
+
     if (els.hudGoldText?.parentElement) {
       els.hudGoldText.parentElement.style.whiteSpace = 'nowrap';
+    }
+
+    if (!els.hudLegendaryBadge) {
+      const legBadge = document.createElement('div');
+      legBadge.id = 'hudLegendaryBadge';
+      legBadge.className = 'legendary-cd-badge ready';
+      legBadge.textContent = '전설 드롭: 획득 가능';
+
+      const profileBox = document.querySelector('.top-left-profile');
+      if (profileBox) {
+        profileBox.appendChild(legBadge);
+      } else if (els.hudLayer) {
+        els.hudLayer.appendChild(legBadge);
+      }
+      els.hudLegendaryBadge = legBadge;
+    }
+
+    if (!els.deathPenaltyToast) {
+      const toast = document.createElement('div');
+      toast.id = 'deathPenaltyToast';
+      toast.className = 'death-penalty-toast hidden';
+      toast.setAttribute('role', 'status');
+
+      const topCenter = document.querySelector('.top-center-wrap');
+      if (topCenter) {
+        topCenter.appendChild(toast);
+      } else if (els.hudLayer) {
+        els.hudLayer.appendChild(toast);
+      }
+      els.deathPenaltyToast = toast;
     }
 
     if (!els.hudOnlineBadge) {
@@ -221,6 +375,13 @@ export function initUI() {
     loadInitialMarquee(code);
 
     GameEngine.startSession(code, nickname, pin, charData);
+    GameEngine.refreshLegendaryCooldown?.().then((cd) => {
+      renderLegendaryCooldownBadge(cd);
+    }).catch(() => {});
+    if (legendaryBadgeTimer) clearInterval(legendaryBadgeTimer);
+    legendaryBadgeTimer = setInterval(() => {
+      renderLegendaryCooldownBadge();
+    }, 1000);
     updateHud();
 
     const characterId =
@@ -357,6 +518,16 @@ export function initUI() {
   window.addEventListener('valtra-global-notice', (e) => {
     if (e.detail && e.detail.message) {
       displayMarqueeNotice(e.detail.message, e.detail.tone);
+    }
+  });
+
+  window.addEventListener('valtra-legendary-cooldown', (e) => {
+    renderLegendaryCooldownBadge(e.detail || null);
+  });
+
+  window.addEventListener('valtra-player-death', (e) => {
+    if (e.detail) {
+      showDeathPenaltyToast(e.detail);
     }
   });
 
@@ -520,11 +691,19 @@ export function initUI() {
     els.hudMpBarFill.style.width = `${mpPct}%`;
     els.hudMpBarText.textContent = `MP ${mpCur} / ${d.maxMp}`;
 
-    // 경험치 바
-    const expNeeded = GameData.getExpNeeded(p.level);
-    const expPct = Math.min(100, (p.exp / expNeeded) * 100);
-    els.hudExpFill.style.width = `${expPct}%`;
-    els.hudExpText.textContent = `Lv.${p.level} EXP ${expPct.toFixed(2)}% (${p.exp} / ${expNeeded})`;
+    // 경험치 바 (Lv.40 만렙 도달 시 MAX 100% 깔끔 렌더링)
+    if (isMaxLevel(p.level)) {
+      els.hudExpFill.style.width = '100%';
+      els.hudExpText.textContent = `Lv.${MAX_LEVEL} EXP MAX (100%)`;
+    } else {
+      const expNeeded = Math.max(1, GameData.getExpNeeded(p.level));
+      const curExp = Math.max(0, Math.floor(Number(p.exp) || 0));
+      const expPct = Math.max(0, Math.min(100, (curExp / expNeeded) * 100));
+      els.hudExpFill.style.width = `${expPct}%`;
+      els.hudExpText.textContent = `Lv.${p.level} EXP ${expPct.toFixed(2)}% (${curExp.toLocaleString()} / ${expNeeded.toLocaleString()})`;
+    }
+
+    renderLegendaryCooldownBadge(st.legendaryCooldown || null);
 
     // 크로니아 & 버프 배지
     els.hudGoldText.textContent = Math.floor(p.cur ?? p.gold ?? 0).toLocaleString();
@@ -556,8 +735,8 @@ export function initUI() {
           : `🟢 접속 ${onlineCnt} / 10명`;
     }
 
-    // 잿빛 숲 필드 보스 강림 게이지
-    if (p.mapId === 'ash_forest') {
+    // 필드 보스 강림 게이지 (모든 비안전 사냥터 지원)
+    if (!map.isSafeZone) {
       els.bossGaugeBar.classList.remove('hidden');
       if (st.bossAlive) {
         els.bossGaugeText.textContent = `🔥 필드 보스 [잿불왕 무덤군주] 출현 중! (미니맵 노란 점)`;
@@ -844,13 +1023,27 @@ export function initUI() {
 
       let rateHtml = '';
       if (isValidEnchantTarget) {
-        const rate = Math.round(
-          GameData.ENCHANT_RULES.getSuccessChance(item.equipCategory, item.enchant || 0, pendingScroll.blessed) * 100
-        );
+        const curEnc = Math.max(0, Math.floor(Number(item.enchant) || 0));
+        const maxEnc = Number(tpl.maxEnhance) || (item.equipCategory === 'weapon' ? 12 : 10);
+        const atCap = curEnc >= maxEnc;
+        const rate = atCap
+          ? 0
+          : Math.round(
+              getEnchantChance(item.equipCategory, curEnc, Boolean(pendingScroll.blessed), maxEnc) * 100
+            );
+        const fee = atCap
+          ? 0
+          : calcEnchantFee(
+              { grade: tpl.grade || item.grade, rarity: tpl.rarity || item.rarity, enchant: curEnc },
+              Boolean(pendingScroll.blessed)
+            );
         const safe = rate === 100;
-        rateHtml = `<div class="item-meta-line" style="color:${safe ? '#4ade80' : '#f87171'}; font-weight:800;">
-          ${safe ? '안전 100% 성공' : `성공 ${rate}% (실패시 증발)`}
-        </div>`;
+        const jumpTxt = pendingScroll.blessed ? '+1~+3 도약' : '+1 상승';
+        rateHtml = atCap
+          ? `<div class="item-meta-line" style="color:#9ca3af; font-weight:800;">최대 상한 도달 (+${maxEnc} MAX)</div>`
+          : `<div class="item-meta-line" style="color:${safe ? '#4ade80' : '#f87171'}; font-weight:800;">
+              ${safe ? `안전 100% (${jumpTxt})` : `성공 ${rate}% (${jumpTxt} · 실패시 증발)`} · 수수료 ${fee.toLocaleString()}
+            </div>`;
       }
 
       const statText = item.equipCategory === 'weapon'
@@ -883,21 +1076,24 @@ export function initUI() {
           if (!res.ok) {
             lastEnchantFeedback = { vaporized: false, text: res.msg };
           } else if (res.result === 'success') {
-            const jumpTxt = res.stepGain > 1 ? ` (축복 +${res.stepGain} 대성공!)` : '';
+            const jumpTxt = res.isBlessed && res.stepGain > 1
+              ? ` (+${res.stepGain} 도약 성공!)`
+              : ` (+${res.stepGain} 상승)`;
             lastEnchantFeedback = {
               vaporized: false,
-              text: `✨ 강화 성공! [+${res.newEnchant} ${res.item.name}] 달성!${jumpTxt}`
+              text: `✨ 강화 성공! [+${res.newEnchant} ${res.item.name}] 달성!${jumpTxt} (수수료 -${res.fee.toLocaleString()} 크로니아)`
             };
           } else {
             lastEnchantFeedback = {
               vaporized: true,
-              text: `💠 강화에 실패하여 장비가 푸른 빛을 내며 증발했습니다! (${res.lostName})`
+              text: `💠 강화에 실패하여 장비가 푸른 빛을 내며 증발했습니다! (${res.lostName}, 수수료 -${res.fee.toLocaleString()} 크로니아)`
             };
           }
 
           // 두루마리가 다 떨어졌으면 강화 커서 해제
           const remain = GameEngine.getState().player.consumables[enchantPendingScrollId] || 0;
           if (remain <= 0) setEnchantPendingMode(null);
+          updateHud();
           renderInventoryModal(GameEngine.getState());
         } else {
           selectedInvUid = item.uid;
@@ -959,42 +1155,67 @@ export function initUI() {
           actWrap.appendChild(btnUn);
         }
 
-        // 바로 강화 버튼 (무기/방어구 강화 두루마리)
+        // 바로 강화 버튼 (무기/방어구 강화 두루마리 + 수수료 반영)
+        const curEnc = Math.max(0, Math.floor(Number(item.enchant) || 0));
+        const maxEnc = Number(tpl.maxEnhance) || (item.equipCategory === 'weapon' ? 12 : 10);
+        const atCap = curEnc >= maxEnc;
+        const normalFee = atCap
+          ? 0
+          : calcEnchantFee({ grade: tpl.grade || item.grade, rarity: tpl.rarity || item.rarity, enchant: curEnc }, false);
+        const blessFee = atCap
+          ? 0
+          : calcEnchantFee({ grade: tpl.grade || item.grade, rarity: tpl.rarity || item.rarity, enchant: curEnc }, true);
+
         const btnEnc = document.createElement('button');
         btnEnc.className = 'btn-classic';
-        btnEnc.disabled = scrollCount <= 0;
-        btnEnc.textContent = `${item.equipCategory === 'weapon' ? '무기' : '방어구'} 강화 (${scrollCount}장)`;
+        btnEnc.disabled = atCap || scrollCount <= 0 || curVal < normalFee;
+        btnEnc.textContent = atCap
+          ? `최대 강화 (+${maxEnc} MAX)`
+          : `${item.equipCategory === 'weapon' ? '무기' : '방어구'} 강화 (${scrollCount}장 · ${normalFee.toLocaleString()} 크로니아)`;
         btnEnc.onclick = () => {
           const res = GameEngine.performEnchant(scrollKey, item.uid);
-          if (res.result === 'success') {
-            lastEnchantFeedback = { vaporized: false, text: `✨ [+${res.newEnchant} ${res.item.name}] 강화 성공!` };
+          if (!res.ok) {
+            lastEnchantFeedback = { vaporized: false, text: res.msg };
+          } else if (res.result === 'success') {
+            lastEnchantFeedback = {
+              vaporized: false,
+              text: `✨ [+${res.newEnchant} ${res.item.name}] +${res.stepGain} 강화 성공! (수수료 -${res.fee.toLocaleString()} 크로니아)`
+            };
           } else if (res.result === 'vaporized') {
-            lastEnchantFeedback = { vaporized: true, text: `💠 강화에 실패하여 장비가 푸른 빛을 내며 증발했습니다! (${res.lostName})` };
+            lastEnchantFeedback = {
+              vaporized: true,
+              text: `💠 강화에 실패하여 장비가 푸른 빛을 내며 증발했습니다! (${res.lostName}, 수수료 -${res.fee.toLocaleString()} 크로니아)`
+            };
             selectedInvUid = null;
           }
+          updateHud();
           renderInventoryModal(GameEngine.getState());
         };
         actWrap.appendChild(btnEnc);
 
-        // 축복의 강화서 바로 사용 버튼 (+1~+3 상승)
-        if (blessCount > 0) {
+        // 축복의 강화서 바로 사용 버튼 (+1~+3 도약 + 수수료 반영)
+        if (blessCount > 0 && !atCap) {
           const btnBless = document.createElement('button');
           btnBless.className = 'btn-classic gold';
-          btnBless.textContent = `축복 강화 (${blessCount}장, +1~3)`;
+          btnBless.disabled = curVal < blessFee;
+          btnBless.textContent = `축복 강화 (${blessCount}장, +1~+3 도약 · ${blessFee.toLocaleString()} 크로니아)`;
           btnBless.onclick = () => {
             const res = GameEngine.performEnchant('blessed_scroll', item.uid);
-            if (res.result === 'success') {
+            if (!res.ok) {
+              lastEnchantFeedback = { vaporized: false, text: res.msg };
+            } else if (res.result === 'success') {
               lastEnchantFeedback = {
                 vaporized: false,
-                text: `🌟 축복 강화 성공! (+${res.stepGain} 상승) -> [+${res.newEnchant} ${res.item.name}]!`
+                text: `🌟 축복 +${res.stepGain} 도약 성공! -> [+${res.newEnchant} ${res.item.name}]! (수수료 -${res.fee.toLocaleString()} 크로니아)`
               };
             } else if (res.result === 'vaporized') {
               lastEnchantFeedback = {
                 vaporized: true,
-                text: `💠 강화에 실패하여 장비가 푸른 빛을 내며 증발했습니다! (${res.lostName})`
+                text: `💠 강화에 실패하여 장비가 푸른 빛을 내며 증발했습니다! (${res.lostName}, 수수료 -${res.fee.toLocaleString()} 크로니아)`
               };
               selectedInvUid = null;
             }
+            updateHud();
             renderInventoryModal(GameEngine.getState());
           };
           actWrap.appendChild(btnBless);
@@ -1076,6 +1297,7 @@ export function initUI() {
   // --------------------------------------------------------------------------
   function renderForgeModal(st) {
     const p = st.player;
+    const curVal = Math.max(0, Math.floor(Number(p.cur ?? p.gold ?? 0)));
     const body = els.modalBodyContent;
 
     const allEquips = [];
@@ -1083,6 +1305,7 @@ export function initUI() {
     p.bagEquips.forEach((eq) => allEquips.push(eq));
 
     const scrollTpl = GameData.CONSUMABLES[forgeScrollId] || GameData.CONSUMABLES.weapon_scroll;
+    const isBlessed = Boolean(scrollTpl.blessed);
     const validTargets = allEquips.filter((eq) =>
       scrollTpl.enchantTarget === 'any' || scrollTpl.enchantTarget === eq.equipCategory
     );
@@ -1091,21 +1314,81 @@ export function initUI() {
       forgeTargetUid = validTargets[0]?.uid || null;
     }
     const targetItem = validTargets.find((e) => e.uid === forgeTargetUid) || null;
-    const scrollCnt = p.consumables[forgeScrollId] || 0;
+    const targetTpl = targetItem
+      ? GameData.EQUIP_TEMPLATES[targetItem.templateId || targetItem.itemId] || null
+      : null;
+    const scrollCnt = Math.max(0, Math.floor(Number(p.consumables[forgeScrollId] || 0)));
 
+    let curEnchant = 0;
+    let maxEnhance = 12;
+    let atCap = false;
+    let requiredFee = 0;
     let rateBadge = '';
+    let feeLineHtml = '';
+    let disableReason = '';
+
     if (targetItem) {
-      const rate = Math.round(
-        GameData.ENCHANT_RULES.getSuccessChance(targetItem.equipCategory, targetItem.enchant || 0, scrollTpl.blessed) * 100
-      );
-      const isSafe = rate === 100;
-      rateBadge = `<div class="forge-rate-badge ${isSafe ? 'safe' : 'danger'}">
-        +${targetItem.enchant} ➔ +${targetItem.enchant + (scrollTpl.blessed ? '1~3' : 1)} 도전 |
-        ${isSafe ? '안전 구간 (성공률 100%)' : `위험 구간! 성공 확률 ${rate}% (실패 시 증발)`}
-      </div>`;
+      curEnchant = Math.max(0, Math.floor(Number(targetItem.enchant) || 0));
+      maxEnhance =
+        Number(targetTpl?.maxEnhance) ||
+        (targetItem.equipCategory === 'weapon' ? 12 : 10);
+      atCap = curEnchant >= maxEnhance;
+      requiredFee = atCap
+        ? 0
+        : calcEnchantFee(
+            {
+              grade: targetTpl?.grade || targetItem.grade,
+              rarity: targetTpl?.rarity || targetItem.rarity,
+              enchant: curEnchant
+            },
+            isBlessed
+          );
+
+      if (atCap) {
+        rateBadge = `<div class="forge-rate-badge safe">
+          +${curEnchant} MAX | 최대 강화 상한(+${maxEnhance})에 도달한 장비입니다.
+        </div>`;
+      } else {
+        const rate = Math.round(
+          getEnchantChance(targetItem.equipCategory, curEnchant, isBlessed, maxEnhance) * 100
+        );
+        const isSafe = rate === 100;
+        const minTarget = Math.min(maxEnhance, curEnchant + 1);
+        const maxTarget = Math.min(maxEnhance, curEnchant + (isBlessed ? 3 : 1));
+        const targetRangeLabel =
+          isBlessed && maxTarget > minTarget
+            ? `+${minTarget}~+${maxTarget} (축복 +1~+3 도약)`
+            : `+${minTarget} (${isBlessed ? '축복 상한 클램프' : '일반 +1 상승'})`;
+
+        rateBadge = `<div class="forge-rate-badge ${isSafe ? 'safe' : 'danger'}">
+          +${curEnchant} ➔ ${targetRangeLabel} |
+          ${isSafe ? '안전 구간 (성공률 100% · 파괴 없음)' : `위험 구간! 성공 확률 ${rate}% (실패 시 장비 증발)`}
+        </div>`;
+        const shortOfFee = curVal < requiredFee;
+        feeLineHtml = `<div class="forge-fee-line ${shortOfFee ? 'insufficient' : ''}">
+          💰 강화 수수료: <strong>${requiredFee.toLocaleString()} 크로니아</strong> (보유: ${curVal.toLocaleString()} 크로니아)
+        </div>`;
+      }
     }
 
+    if (!targetItem) {
+      disableReason = '강화할 대상 장비를 선택하세요.';
+    } else if (atCap) {
+      disableReason = `최대 강화 단계(+${maxEnhance})에 도달하여 더 이상 강화할 수 없습니다.`;
+    } else if (scrollCnt <= 0) {
+      disableReason = `[${scrollTpl.name}] 수량이 부족합니다. (잡화 상점 구매 가능)`;
+    } else if (curVal < requiredFee) {
+      disableReason = `강화 수수료 크로니아가 부족합니다. (필요: ${requiredFee.toLocaleString()} / 부족: ${(requiredFee - curVal).toLocaleString()} 크로니아)`;
+    }
+
+    const canStrike = Boolean(targetItem && !atCap && scrollCnt > 0 && curVal >= requiredFee);
+
     body.innerHTML = `
+      <div class="inv-gold-bar">
+        <span>보유 크로니아: <strong>${curVal.toLocaleString()} 크로니아</strong></span>
+        <span style="font-size:11px; color:#cbb894;">축복의 강화 서 사용 시 성공 확률 보정 및 +1 ~ +3 도약!</span>
+      </div>
+
       <div class="sub-tabs">
         <button class="sub-tab-btn ${forgeScrollId === 'weapon_scroll' ? 'active' : ''}" data-fscroll="weapon_scroll">
           무기 강화 두루마리 (${p.consumables.weapon_scroll || 0})
@@ -1123,19 +1406,21 @@ export function initUI() {
         <div class="forge-slots">
           <div class="forge-slot ${scrollCnt > 0 ? 'filled' : ''}">
             <strong style="color:#ffd86b;">${scrollTpl.name}</strong>
-            <span>보유: ${scrollCnt}장</span>
+            <span>보유: ${scrollCnt}장 · ${isBlessed ? '예상 +1~+3 도약' : '예상 +1 상승'}</span>
           </div>
           <span style="font-size:20px; color:#cfa863;">+</span>
           <div class="forge-slot ${targetItem ? 'filled' : ''}">
-            <strong style="color:#fff;">${targetItem ? `+${targetItem.enchant} ${targetItem.name}` : '대상 장비 없음'}</strong>
-            <span style="color:#a99b84;">${targetItem ? (targetItem.equipCategory === 'weapon' ? '무기' : '방어구') : '-'}</span>
+            <strong style="color:#fff;">${targetItem ? `+${curEnchant} ${targetItem.name}` : '대상 장비 없음'}</strong>
+            <span style="color:#a99b84;">${targetItem ? `${targetItem.equipCategory === 'weapon' ? '무기' : '방어구'} (상한 +${maxEnhance})` : '-'}</span>
           </div>
         </div>
         ${rateBadge}
-        ${lastEnchantFeedback ? `<div style="margin:8px 0; font-size:12.5px; font-weight:800; color:${lastEnchantFeedback.vaporized ? '#93c5fd' : '#ffd86b'};">${lastEnchantFeedback.text}</div>` : ''}
+        ${feeLineHtml}
+        ${disableReason ? `<div class="forge-disable-reason">⚠ ${escapeHtml(disableReason)}</div>` : ''}
+        ${lastEnchantFeedback ? `<div style="margin:8px 0; font-size:12.5px; font-weight:800; color:${lastEnchantFeedback.vaporized ? '#93c5fd' : '#ffd86b'};">${escapeHtml(lastEnchantFeedback.text)}</div>` : ''}
         <div>
-          <button class="btn-classic gold" id="btnStrikeAnvil" style="padding:10px 24px; font-size:14px;" ${(!targetItem || scrollCnt <= 0) ? 'disabled' : ''}>
-            🔨 모루 위에서 강화 시도
+          <button class="btn-classic gold" id="btnStrikeAnvil" style="padding:10px 24px; font-size:14px;" ${canStrike ? '' : 'disabled'}>
+            🔨 모루 위에서 강화 시도${targetItem && !atCap ? ` (${requiredFee.toLocaleString()} 크로니아)` : ''}
           </button>
         </div>
       </div>
@@ -1154,11 +1439,20 @@ export function initUI() {
 
     const grid = body.querySelector('#forgeEquipGrid');
     validTargets.forEach((eq) => {
+      const eqTpl = GameData.EQUIP_TEMPLATES[eq.templateId || eq.itemId] || null;
+      const eqLv = Math.max(0, Math.floor(Number(eq.enchant) || 0));
+      const eqCap = Number(eqTpl?.maxEnhance) || (eq.equipCategory === 'weapon' ? 12 : 10);
+      const eqFee = eqLv >= eqCap
+        ? 0
+        : calcEnchantFee(
+            { grade: eqTpl?.grade || eq.grade, rarity: eqTpl?.rarity || eq.rarity, enchant: eqLv },
+            isBlessed
+          );
       const card = document.createElement('div');
       card.className = `item-slot-card rarity-${eq.rarity} ${eq.uid === forgeTargetUid ? 'enchant-target-glow' : ''}`;
       card.innerHTML = `
-        <div class="item-title ${eq.enchant >= 7 ? 'high-enchant' : ''}">+${eq.enchant} ${eq.name}</div>
-        <div class="item-meta-line">클릭하여 모루에 올리기</div>
+        <div class="item-title ${eqLv >= 7 ? 'high-enchant' : ''}">+${eqLv} ${eq.name}</div>
+        <div class="item-meta-line">${eqLv >= eqCap ? `최대 강화 (+${eqCap} MAX)` : `수수료: ${eqFee.toLocaleString()} 크로니아`}</div>
       `;
       card.onclick = () => {
         forgeTargetUid = eq.uid;
@@ -1176,12 +1470,22 @@ export function initUI() {
         if (!res.ok) {
           lastEnchantFeedback = { vaporized: false, text: res.msg };
         } else if (res.result === 'success') {
-          const jump = res.stepGain > 1 ? ` (축복 +${res.stepGain} 상승!)` : '';
-          lastEnchantFeedback = { vaporized: false, text: `✨ 강화 성공! [+${res.newEnchant} ${res.item.name}] 달성!${jump}` };
+          const jumpLabel =
+            res.isBlessed && res.stepGain > 1
+              ? `+${res.stepGain} 도약 성공!`
+              : `+${res.stepGain} 강화 성공!`;
+          lastEnchantFeedback = {
+            vaporized: false,
+            text: `✨ ${jumpLabel} [+${res.oldEnchant} ➔ +${res.newEnchant} ${res.item.name}] (수수료 -${res.fee.toLocaleString()} 크로니아)`
+          };
         } else {
-          lastEnchantFeedback = { vaporized: true, text: `💠 강화에 실패하여 장비가 푸른 빛을 내며 증발했습니다! (${res.lostName})` };
+          lastEnchantFeedback = {
+            vaporized: true,
+            text: `💠 강화에 실패하여 장비가 푸른 빛을 내며 증발했습니다! (${res.lostName}, 수수료 -${res.fee.toLocaleString()} 크로니아)`
+          };
           forgeTargetUid = null;
         }
+        updateHud();
         renderForgeModal(GameEngine.getState());
       };
     }

@@ -11,10 +11,20 @@ import { SoundEngine } from '../audio/soundEngine.js';
 import { GameData } from '../data/gameData.js';
 import { SpriteBank } from '../render/spriteBank.js';
 import { createMonsterState, updateMonsterAI } from '../ai/monsterAI.js';
+import {
+  MAX_LEVEL,
+  isMaxLevel,
+  calcExpNeeded,
+  calcMeleeDamage,
+  rollEnchantStep,
+  calcEnchantFee
+} from './rules.js';
 
 export const GameEngine = (() => {
   const TILE_W = 84;
   const TILE_H = 42;
+  const NEWBIE_PROTECT_LEVEL = 10;
+  const DEATH_EXP_PENALTY_RATE = 0.05;
 
   let canvas = null;
   let ctx = null;
@@ -91,6 +101,220 @@ export const GameEngine = (() => {
   let lastSnapshotMap = '';
   const frameTimestamps = [];
   let currentFps = 60;
+
+  // Stage 3: 전설 드롭 계정당 1일 1회(UTC) 서버 권위 쿨다운 캐시 및 in-flight 가드
+  let legendaryClaimInFlight = false;
+  let legendaryCooldownState = {
+    loaded: false,
+    can_claim: true,
+    canClaim: true,
+    claimed_today: false,
+    claimedToday: false,
+    last_item_id: null,
+    last_claimed_at: null,
+    next_reset_at: null,
+    remaining_seconds: 0,
+    syncedAtMs: 0
+  };
+
+  function formatCooldownHms(totalSec) {
+    const s = Math.max(0, Math.floor(Number(totalSec) || 0));
+    const hh = String(Math.floor(s / 3600)).padStart(2, '0');
+    const mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
+    const ss = String(s % 60).padStart(2, '0');
+    return `${hh}:${mm}:${ss}`;
+  }
+
+  function getLiveLegendaryCooldown() {
+    const nowMs = Date.now();
+    if (legendaryCooldownState.can_claim) {
+      return {
+        ...legendaryCooldownState,
+        inFlight: legendaryClaimInFlight,
+        can_claim: true,
+        canClaim: true,
+        claimed_today: false,
+        claimedToday: false,
+        remaining_seconds: 0,
+        remainingSeconds: 0
+      };
+    }
+
+    let remSec = 0;
+    if (legendaryCooldownState.next_reset_at) {
+      const resetMs = new Date(legendaryCooldownState.next_reset_at).getTime();
+      if (Number.isFinite(resetMs)) {
+        remSec = Math.max(0, Math.ceil((resetMs - nowMs) / 1000));
+      }
+    } else if (legendaryCooldownState.syncedAtMs > 0) {
+      const elapsedSec = Math.floor((nowMs - legendaryCooldownState.syncedAtMs) / 1000);
+      remSec = Math.max(0, (legendaryCooldownState.remaining_seconds || 0) - elapsedSec);
+    }
+
+    if (remSec <= 0) {
+      legendaryCooldownState = {
+        ...legendaryCooldownState,
+        can_claim: true,
+        canClaim: true,
+        claimed_today: false,
+        claimedToday: false,
+        remaining_seconds: 0,
+        syncedAtMs: nowMs
+      };
+      return {
+        ...legendaryCooldownState,
+        inFlight: legendaryClaimInFlight,
+        remainingSeconds: 0
+      };
+    }
+
+    return {
+      ...legendaryCooldownState,
+      inFlight: legendaryClaimInFlight,
+      can_claim: false,
+      canClaim: false,
+      claimed_today: true,
+      claimedToday: true,
+      remaining_seconds: remSec,
+      remainingSeconds: remSec
+    };
+  }
+
+  function emitLegendaryCooldownEvent() {
+    if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('valtra-legendary-cooldown', {
+          detail: getLiveLegendaryCooldown()
+        })
+      );
+    }
+  }
+
+  async function refreshLegendaryCooldown() {
+    try {
+      const res = await StorageService.getLegendaryCooldown();
+      if (res && res.ok) {
+        const claimed = Boolean(res.claimed_today);
+        const canClaim = res.can_claim !== undefined ? Boolean(res.can_claim) : !claimed;
+        legendaryCooldownState = {
+          loaded: true,
+          can_claim: canClaim,
+          canClaim,
+          claimed_today: claimed,
+          claimedToday: claimed,
+          last_item_id: res.last_item_id || null,
+          last_claimed_at: res.last_claimed_at || null,
+          next_reset_at: res.next_reset_at || null,
+          remaining_seconds: canClaim ? 0 : Math.max(1, Number(res.remaining_seconds || 0)),
+          syncedAtMs: Date.now()
+        };
+      }
+    } catch (_) {}
+    emitLegendaryCooldownEvent();
+    callbacks.onHudUpdate();
+    return getLiveLegendaryCooldown();
+  }
+
+  async function tryClaimLegendaryDrop(itemOrId, monsterId = null) {
+    if (!player) return { ok: false, allowed: false, reason: 'NO_PLAYER' };
+    const eTpl =
+      typeof itemOrId === 'string'
+        ? GameData.EQUIP_TEMPLATES[itemOrId]
+        : itemOrId;
+    if (!eTpl) return { ok: false, allowed: false, reason: 'UNKNOWN_ITEM' };
+
+    const itemId = eTpl.templateId || eTpl.id;
+    if (legendaryClaimInFlight) {
+      return { ok: false, allowed: false, reason: 'IN_FLIGHT' };
+    }
+
+    legendaryClaimInFlight = true;
+    emitLegendaryCooldownEvent();
+
+    try {
+      const res = await StorageService.claimLegendaryDrop({
+        itemId,
+        monsterId
+      });
+
+      if (res && res.allowed === true) {
+        legendaryCooldownState = {
+          loaded: true,
+          can_claim: false,
+          canClaim: false,
+          claimed_today: true,
+          claimedToday: true,
+          last_item_id: itemId,
+          last_claimed_at: res.claimed_at || new Date().toISOString(),
+          next_reset_at: res.next_reset_at || null,
+          remaining_seconds: Math.max(1, Number(res.remaining_seconds || 1)),
+          syncedAtMs: Date.now()
+        };
+
+        const newEquip = {
+          uid: `eq_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          templateId: itemId,
+          itemId,
+          name: eTpl.name,
+          slot: eTpl.slot,
+          equipCategory: eTpl.equipCategory,
+          iconType: eTpl.iconType,
+          rarity: eTpl.rarity || 'legend',
+          grade: eTpl.grade || 'legendary',
+          enchant: 0
+        };
+        player.bagEquips.push(newEquip);
+
+        SoundEngine.playItemDrop(true);
+        triggerScreenFlash('rgba(255, 215, 70, 1)', 0.28);
+        spawnBurstParticles(player.x, player.y, '#fde047', 28);
+
+        const notice = `★ [전설 획득] ${player.nickname}님이 전설 장비 [${eTpl.name}]을(를) 획득했습니다! ★`;
+        log(notice, 'legend');
+        StorageService.pushGlobalNotice(session.secretCode, notice, 'gold');
+
+        emitLegendaryCooldownEvent();
+        callbacks.onInventoryChanged();
+        callbacks.onHudUpdate();
+        await saveCurrentCharacter(true);
+        return res;
+      }
+
+      // 당일 일일 한도 도달(DAILY_CAP_REACHED) 또는 미승인: 지급 차단
+      if (res?.reason === 'DAILY_CAP_REACHED' || res?.claimed_today) {
+        legendaryCooldownState = {
+          loaded: true,
+          can_claim: false,
+          canClaim: false,
+          claimed_today: true,
+          claimedToday: true,
+          last_item_id: res.last_item_id || legendaryCooldownState.last_item_id,
+          last_claimed_at: res.last_claimed_at || legendaryCooldownState.last_claimed_at,
+          next_reset_at: res.next_reset_at || legendaryCooldownState.next_reset_at,
+          remaining_seconds: Math.max(
+            1,
+            Number(res.remaining_seconds || legendaryCooldownState.remaining_seconds || 1)
+          ),
+          syncedAtMs: Date.now()
+        };
+        const liveCd = getLiveLegendaryCooldown();
+        const remainHms = formatCooldownHms(liveCd.remaining_seconds);
+        log(
+          `⛔ [전설 일일 상한] 계정당 1일 1회 전설 획득 한도에 도달하여 [${eTpl.name}] 획득이 제한되었습니다. (초기화까지 ${remainHms})`,
+          'warn'
+        );
+      } else {
+        log(`⚠ 전설 전리품 [${eTpl.name}] 서버 귀속 확인에 실패하여 지급이 보류되었습니다.`, 'warn');
+      }
+
+      emitLegendaryCooldownEvent();
+      callbacks.onHudUpdate();
+      return res;
+    } finally {
+      legendaryClaimInFlight = false;
+      emitLegendaryCooldownEvent();
+    }
+  }
 
   // UI 콜백 훅
   let callbacks = {
@@ -408,7 +632,16 @@ export const GameEngine = (() => {
     session = { secretCode, nickname, pin };
     player = characterData;
 
-    // 누락 필드 및 화폐·성향·맵 키 정규화
+    // 누락 필드 및 레벨(1..40)·화폐·성향·맵 키 정규화
+    player.level = Math.max(1, Math.min(MAX_LEVEL, Math.floor(Number(player.level) || 1)));
+    player.exp = isMaxLevel(player.level)
+      ? 0
+      : Math.max(0, Math.floor(Number(player.exp) || 0));
+    player.expPct = isMaxLevel(player.level)
+      ? 100
+      : Number(
+          Math.min(100, (player.exp / Math.max(1, calcExpNeeded(player.level))) * 100).toFixed(2)
+        );
     if (!player.warehouse) player.warehouse = { cur: 0, gold: 0, equips: [] };
     player.cur = Math.max(0, Math.floor(player.cur ?? player.gold ?? 0));
     player.gold = player.cur;
@@ -440,6 +673,8 @@ export const GameEngine = (() => {
 
     log(`[발트라 대륙] ${player.nickname}(${player.className}, Lv.${player.level})님 환영합니다!`, 'enchant-ok');
     log(`조작: 바닥/몬스터 클릭 또는 WASD 이동 | 우하단 [AUTO] 자동사냥`, 'info');
+    legendaryClaimInFlight = false;
+    refreshLegendaryCooldown().catch(() => {});
     callbacks.onHudUpdate();
     connectMultiplayer().catch(() => {});
   }
@@ -1161,15 +1396,16 @@ export const GameEngine = (() => {
     let isCrit = opts.guaranteedCrit || Math.random() < derivedStats.crit;
     let isDouble = !opts.isSkill && derivedStats.doubleHitChance > 0 && Math.random() < derivedStats.doubleHitChance;
 
-    // 기본 데미지 공식 (랜덤 편차 + 몬스터 방어력 차감)
-    const variance = 0.9 + Math.random() * 0.22;
-    let rawDmg = derivedStats.atk * damageMult * variance - mob.tpl.def * 0.55;
-    rawDmg = Math.max(4, rawDmg);
-
-    if (isCrit) rawDmg *= 1.65;
-    if (isDouble) rawDmg *= 1.85;
-
-    const finalDmg = Math.round(rawDmg);
+    // Stage 3 쌍곡선 비율 방어 감산 공식 (DEFENSE_CONSTANT = 65)
+    const variance = 0.90 + Math.random() * 0.20;
+    const finalDmg = calcMeleeDamage({
+      atk: derivedStats.atk,
+      targetDef: mob.def ?? mob.tpl.def ?? 0,
+      damageMult,
+      variance,
+      isCrit,
+      isDouble
+    });
     mob.hp = Math.max(0, mob.hp - finalDmg);
     mob.hitFlashTimer = 0.11; // 몹 피격 시 하얀색 플래시!
     mob.provoked = true;
@@ -1524,9 +1760,15 @@ export const GameEngine = (() => {
       return;
     }
 
-    const variance = 0.88 + Math.random() * 0.24;
-    const reduced = rawAtk * variance - derivedStats.def * 0.65;
-    const dmg = Math.max(2, Math.round(reduced));
+    const variance = 0.90 + Math.random() * 0.20;
+    const dmg = calcMeleeDamage({
+      atk: rawAtk,
+      targetDef: derivedStats.def,
+      damageMult: 1.0,
+      variance,
+      isCrit: false,
+      isDouble: false
+    });
 
     player.hp = Math.max(0, player.hp - dmg);
     actorState.hitFlashTimer = 0.09;
@@ -1537,14 +1779,70 @@ export const GameEngine = (() => {
     }
 
     if (player.hp <= 0) {
-      // 사망 시 속삭임 섬 성소 안전 부활
-      actorState.autoHunt = false;
-      player.hp = Math.floor(derivedStats.maxHp * 0.6);
-      player.mp = Math.floor(derivedStats.maxMp * 0.6);
-      SoundEngine.playTeleport();
-      enterMap('whisper_isle');
-      log('전투 중 쓰러져 [속삭임 섬] 성소로 긴급 후송되었습니다.', 'warn');
+      handlePlayerDeath();
     }
+  }
+
+  function handlePlayerDeath() {
+    if (!player || !derivedStats) return;
+
+    const curLv = Math.max(1, Math.min(MAX_LEVEL, Math.floor(Number(player.level) || 1)));
+    const prevExp = Math.max(0, Math.floor(Number(player.exp) || 0));
+    const newbieProtected = curLv <= NEWBIE_PROTECT_LEVEL;
+
+    let lostExp = 0;
+    if (!newbieProtected && prevExp > 0) {
+      const rawPenalty = Math.max(
+        1,
+        Math.floor(calcExpNeeded(curLv) * DEATH_EXP_PENALTY_RATE)
+      );
+      lostExp = Math.min(prevExp, rawPenalty);
+      player.exp = Math.max(0, prevExp - lostExp);
+    } else {
+      player.exp = newbieProtected ? prevExp : 0;
+    }
+
+    const needed = calcExpNeeded(curLv);
+    player.expPct = isMaxLevel(curLv)
+      ? 100
+      : Number(Math.min(100, (player.exp / Math.max(1, needed)) * 100).toFixed(2));
+
+    actorState.autoHunt = false;
+    actorState.targetMonster = null;
+    actorState.moveTarget = null;
+    actorState.interactTarget = null;
+    player.hp = Math.floor(derivedStats.maxHp * 0.65);
+    player.mp = Math.floor(derivedStats.maxMp * 0.65);
+
+    SoundEngine.playTeleport();
+    enterMap('whisper_isle', undefined, undefined, true);
+
+    let deathMsg = '';
+    if (newbieProtected) {
+      deathMsg = `🛡 전투 중 쓰러져 [속삭임 섬] 성소로 후송되었습니다. (초보자 보호 Lv.1~${NEWBIE_PROTECT_LEVEL} 적용: 경험치 손실 없음)`;
+    } else if (lostExp > 0) {
+      deathMsg = `💀 전투 중 쓰러져 [속삭임 섬] 성소로 후송되었습니다. (사망 페널티: 경험치 -${lostExp.toLocaleString()} EXP 차감, 레벨 유지)`;
+    } else {
+      deathMsg = `💀 전투 중 쓰러져 [속삭임 섬] 성소로 후송되었습니다. (현재 레벨 시작 경험치 0 하한 보호로 레벨 다운 방지)`;
+    }
+
+    log(deathMsg, 'warn');
+    if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('valtra-player-death', {
+          detail: {
+            level: curLv,
+            newbieProtected,
+            lostExp,
+            remainExp: player.exp,
+            message: deathMsg
+          }
+        })
+      );
+    }
+
+    saveCurrentCharacter(true);
+    callbacks.onHudUpdate();
   }
 
   function handleMonsterDeath(mob) {
@@ -1604,8 +1902,8 @@ export const GameEngine = (() => {
       });
     }
 
-    // 2) 아이템·재료·장비 확률 드롭 (min..max 수량 반영)
-    let droppedLegend = false;
+    // 2) 아이템·재료·장비 확률 드롭 (전설 등급은 서버 권위 1일 1회 RPC 경유)
+    let legendaryCandidateTpl = null;
     let droppedAnyItem = false;
     const rolledEntries = GameData.RULES.rollDrops(mob.tpl.drops || []);
     rolledEntries.forEach((entry) => {
@@ -1614,8 +1912,14 @@ export const GameEngine = (() => {
       if (entry.kind === 'equip' || entry.equipId || GameData.EQUIP_TEMPLATES[dropId]) {
         const eTpl = GameData.EQUIP_TEMPLATES[dropId];
         if (!eTpl) return;
+        const isLegend = eTpl.rarity === 'legend' || eTpl.grade === 'legendary';
+        if (isLegend) {
+          if (!legendaryCandidateTpl) {
+            legendaryCandidateTpl = eTpl;
+          }
+          return;
+        }
         droppedAnyItem = true;
-        if (eTpl.rarity === 'legend') droppedLegend = true;
         spawnGroundDrop({
           kind: 'equip',
           templateId: eTpl.templateId,
@@ -1643,7 +1947,7 @@ export const GameEngine = (() => {
     });
 
     if (droppedAnyItem) {
-      SoundEngine.playItemDrop(droppedLegend);
+      SoundEngine.playItemDrop(false);
     } else {
       SoundEngine.playGoldDrop();
     }
@@ -1652,7 +1956,7 @@ export const GameEngine = (() => {
     const curMap = GameData.MAPS[player.mapId];
     if (mob.tpl.isBoss) {
       player.stats.bossKills = (player.stats.bossKills || 0) + 1;
-      if (!droppedLegend && Math.random() < 0.75) {
+      if (!legendaryCandidateTpl && Math.random() < 0.75) {
         const classLegendMap = {
           knight: ['sword_judgment', 'sword_hellfire', 'armor_goldplate', 'helm_tomblord'],
           elf: ['bow_abyss', 'sword_hellfire', 'armor_goldplate', 'helm_tomblord'],
@@ -1661,18 +1965,7 @@ export const GameEngine = (() => {
         };
         const pool = classLegendMap[player.classId] || ['sword_hellfire'];
         const chosenId = pool[Math.floor(Math.random() * pool.length)];
-        const eTpl = GameData.EQUIP_TEMPLATES[chosenId];
-        if (eTpl) {
-          spawnGroundDrop({
-            kind: 'equip',
-            templateId: eTpl.templateId,
-            name: eTpl.name,
-            iconType: eTpl.iconType,
-            rarity: 'legend',
-            x: mob.x + 0.25,
-            y: mob.y + 0.25
-          });
-        }
+        legendaryCandidateTpl = GameData.EQUIP_TEMPLATES[chosenId] || null;
       }
 
       const bossMsg = `★ [보스 토벌] ${player.nickname}님이 필드 보스 '${mob.tpl.name}'를 처치하였습니다! ★`;
@@ -1691,20 +1984,33 @@ export const GameEngine = (() => {
         }
       }
     }
+
+    // 전설 등급 아이템이 당첨된 경우 즉시 지급하지 않고 서버 권위 일일 상한 RPC 호출
+    if (legendaryCandidateTpl) {
+      tryClaimLegendaryDrop(legendaryCandidateTpl, mob.tpl.id).catch(() => {});
+    }
   }
 
   function grantExp(amount, mobName) {
-    player.exp += amount;
-    let needed = GameData.getExpNeeded(player.level);
-    log(`${mobName} 처치! 경험치 +${amount} 획득`, 'exp');
+    const gain = Math.max(0, Math.floor(Number(amount) || 0));
+    if (isMaxLevel(player.level)) {
+      player.level = MAX_LEVEL;
+      player.exp = 0;
+      player.expPct = 100;
+      log(`${mobName} 처치! (최고 레벨 Lv.${MAX_LEVEL} MAX 달성 상태)`, 'exp');
+      return;
+    }
 
-    while (player.exp >= needed) {
+    player.exp = Math.max(0, Math.floor((player.exp || 0) + gain));
+    let needed = calcExpNeeded(player.level);
+    log(`${mobName} 처치! 경험치 +${gain.toLocaleString()} 획득`, 'exp');
+
+    while (!isMaxLevel(player.level) && player.exp >= needed) {
       player.exp -= needed;
-      player.level += 1;
+      player.level = Math.min(MAX_LEVEL, player.level + 1);
       recalcStats();
       player.hp = derivedStats.maxHp;
       player.mp = derivedStats.maxMp;
-      needed = GameData.getExpNeeded(player.level);
 
       SoundEngine.playLevelUp();
       triggerScreenFlash('rgba(250, 204, 21, 1)', 0.25);
@@ -1722,9 +2028,17 @@ export const GameEngine = (() => {
           color: '#fde047'
         });
       }
+
+      if (isMaxLevel(player.level)) {
+        player.exp = 0;
+        break;
+      }
+      needed = calcExpNeeded(player.level);
     }
 
-    player.expPct = Number(((player.exp / needed) * 100).toFixed(2));
+    player.expPct = isMaxLevel(player.level)
+      ? 100
+      : Number(Math.min(100, (player.exp / Math.max(1, needed)) * 100).toFixed(2));
   }
 
   function spawnGroundDrop(dropObj, targetMapId = player?.mapId) {
@@ -1758,29 +2072,26 @@ export const GameEngine = (() => {
     } else if (d.kind === 'equip') {
       const tpl = GameData.EQUIP_TEMPLATES[d.templateId];
       if (!tpl) return;
+      const isLegend = tpl.rarity === 'legend' || tpl.grade === 'legendary';
+      if (isLegend) {
+        tryClaimLegendaryDrop(tpl, d.monsterId || null).catch(() => {});
+        return;
+      }
       const newEquip = {
         uid: `eq_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         templateId: tpl.templateId,
+        itemId: tpl.templateId,
         name: tpl.name,
         slot: tpl.slot,
         equipCategory: tpl.equipCategory,
         iconType: tpl.iconType,
         rarity: tpl.rarity,
+        grade: tpl.grade || 'common',
         enchant: 0
       };
       player.bagEquips.push(newEquip);
-      const isLegend = tpl.rarity === 'legend';
-      SoundEngine.playItemDrop(isLegend);
-
-      if (isLegend) {
-        const notice = `★ [전설 획득] ${player.nickname}님이 전설 장비 [${tpl.name}]을(를) 획득했습니다! ★`;
-        log(notice, 'legend');
-        StorageService.pushGlobalNotice(session.secretCode, notice, 'gold');
-        triggerScreenFlash('rgba(255, 215, 70, 1)', 0.28);
-        saveCurrentCharacter(true);
-      } else {
-        log(`⚔ 장비 [${tpl.name}]을(를) 획득했습니다!`, 'drop');
-      }
+      SoundEngine.playItemDrop(false);
+      log(`⚔ 장비 [${tpl.name}]을(를) 획득했습니다!`, 'drop');
     }
 
     callbacks.onInventoryChanged();
@@ -1999,14 +2310,14 @@ export const GameEngine = (() => {
     return true;
   }
 
-  // 핵심 강화 시스템: 인챈트(강화) 실행!
-  function performEnchant(scrollId, equipUid) {
+  // 핵심 강화 시스템: Stage 3 수수료(calcEnchantFee) 및 축복 +1~+3 가중 도약(rollEnchantStep) 완전 연동
+  function performEnchant(scrollId, equipUid, customRng = Math.random) {
     const scrollTpl = GameData.CONSUMABLES[scrollId];
     if (!scrollTpl || scrollTpl.kind !== 'scroll_enchant') {
-      return { ok: false, msg: '유효하지 않은 강화 두루마리입니다.' };
+      return { ok: false, code: 'INVALID_SCROLL', msg: '유효하지 않은 강화 두루마리입니다.' };
     }
     if ((player.consumables[scrollId] || 0) <= 0) {
-      return { ok: false, msg: `[${scrollTpl.name}]이(가) 부족합니다.` };
+      return { ok: false, code: 'NO_SCROLL', msg: `[${scrollTpl.name}]이(가) 부족합니다.` };
     }
 
     // 장착 중이거나 가방에 있는 장비 탐색
@@ -2027,38 +2338,98 @@ export const GameEngine = (() => {
     }
 
     if (!targetItem) {
-      return { ok: false, msg: '강화할 대상 장비를 찾을 수 없습니다.' };
+      return { ok: false, code: 'NO_TARGET', msg: '강화할 대상 장비를 찾을 수 없습니다.' };
     }
 
     if (scrollTpl.enchantTarget !== 'any' && scrollTpl.enchantTarget !== targetItem.equipCategory) {
       return {
         ok: false,
+        code: 'WRONG_CATEGORY',
         msg: scrollTpl.enchantTarget === 'weapon'
           ? '무기 강화 두루마리는 무기에만 사용할 수 있습니다.'
           : '방어구 강화 두루마리는 방어구에만 사용할 수 있습니다.'
       };
     }
 
-    // 두루마리 1장 소모
+    const equipTpl = GameData.EQUIP_TEMPLATES[targetItem.templateId || targetItem.itemId] || null;
+    const oldEnchant = Math.max(0, Math.floor(Number(targetItem.enchant) || 0));
+    const isBlessed = Boolean(scrollTpl.blessed);
+    const maxEnhance =
+      Number(equipTpl?.maxEnhance) ||
+      (targetItem.equipCategory === 'weapon' ? 12 : 10);
+
+    if (oldEnchant >= maxEnhance) {
+      return {
+        ok: false,
+        code: 'MAX_ENHANCE_REACHED',
+        maxEnhance,
+        msg: `[+${oldEnchant} ${targetItem.name}]은(는) 이미 최대 강화 상한(+${maxEnhance})에 도달했습니다.`
+      };
+    }
+
+    const fee = calcEnchantFee(
+      {
+        grade: equipTpl?.grade || targetItem.grade,
+        rarity: equipTpl?.rarity || targetItem.rarity,
+        enchant: oldEnchant
+      },
+      isBlessed
+    );
+    const curBalance = Math.max(0, Math.floor(Number(player.cur ?? player.gold ?? 0)));
+    if (curBalance < fee) {
+      const shortMsg = `강화 수수료가 부족합니다. (필요: ${fee.toLocaleString()} 크로니아 / 보유: ${curBalance.toLocaleString()} 크로니아)`;
+      log(`⚠ ${shortMsg}`, 'warn');
+      return {
+        ok: false,
+        code: 'INSUFFICIENT_FEE',
+        fee,
+        curBalance,
+        msg: shortMsg
+      };
+    }
+
+    const rngFn = typeof customRng === 'function' ? customRng : Math.random;
+    const roll = rollEnchantStep(
+      targetItem.equipCategory,
+      oldEnchant,
+      isBlessed,
+      rngFn,
+      maxEnhance
+    );
+
+    if (!roll.canAttempt) {
+      return {
+        ok: false,
+        code: 'MAX_ENHANCE_REACHED',
+        maxEnhance,
+        msg: `최대 강화 단계(+${maxEnhance})를 초과할 수 없습니다.`
+      };
+    }
+
+    // 수수료 및 두루마리 1장 차감
+    player.cur = curBalance - fee;
+    player.gold = player.cur;
     player.consumables[scrollId] -= 1;
 
-    const oldEnchant = targetItem.enchant || 0;
-    const isBlessed = !!scrollTpl.blessed;
-    const chance = GameData.ENCHANT_RULES.getSuccessChance(targetItem.equipCategory, oldEnchant, isBlessed);
-    const success = Math.random() <= chance;
-
-    if (success) {
-      // 축복의 강화서일 경우 +1 ~ +3 랜덤 상승!
-      const stepGain = isBlessed ? (1 + Math.floor(Math.random() * 3)) : 1;
-      targetItem.enchant = oldEnchant + stepGain;
-      player.stats.maxEnchantReached = Math.max(player.stats.maxEnchantReached || 0, targetItem.enchant);
+    if (roll.success) {
+      const stepGain = roll.step;
+      targetItem.enchant = roll.nextEnchant;
+      targetItem.enhance = roll.nextEnchant;
+      player.stats.maxEnchantReached = Math.max(
+        player.stats.maxEnchantReached || 0,
+        targetItem.enchant
+      );
 
       recalcStats();
       SoundEngine.playEnchantSuccess(targetItem.enchant);
       spawnBurstParticles(player.x, player.y, '#fde047', targetItem.enchant >= 7 ? 36 : 18);
 
-      const jumpNote = stepGain > 1 ? ` (축복 대성공 +${stepGain} 상승!!)` : '';
-      const okMsg = `✨ [+${oldEnchant} ${targetItem.name}]이(가) 찬란하게 빛나며 [+${targetItem.enchant} ${targetItem.name}] 강화에 성공했습니다!${jumpNote}`;
+      const jumpNote = isBlessed
+        ? stepGain > 1
+          ? ` (축복 +${stepGain} 도약 대성공!!)`
+          : ' (축복 +1 상승)'
+        : '';
+      const okMsg = `✨ [+${oldEnchant} ${targetItem.name}] ➔ [+${targetItem.enchant} ${targetItem.name}] 강화 성공!${jumpNote} (수수료 -${fee.toLocaleString()} 크로니아)`;
       log(okMsg, 'enchant-ok');
 
       if (targetItem.enchant >= 7) {
@@ -2071,35 +2442,52 @@ export const GameEngine = (() => {
 
       saveCurrentCharacter(true);
       callbacks.onInventoryChanged();
-      return { ok: true, result: 'success', newEnchant: targetItem.enchant, stepGain, item: targetItem };
-    } else {
-      // 강화 실패 -> 푸른 빛을 내며 장비 증발 및 영구 삭제!!
-      const lostName = `+${oldEnchant} ${targetItem.name}`;
-      if (equippedSlot) {
-        player.equipment[equippedSlot] = null;
-      } else if (bagIndex >= 0) {
-        player.bagEquips.splice(bagIndex, 1);
-      }
-
-      recalcStats();
-      SoundEngine.playEnchantVaporize();
-      triggerShake(9.5, 0.34);
-      triggerScreenFlash('rgba(96, 165, 250, 1)', 0.34);
-      spawnBurstParticles(player.x, player.y, '#93c5fd', 32);
-      addFloatingText(player.x, player.y - 0.2, '장비 증발...', 'miss');
-
-      const vaporMsg = `강화에 실패하여 장비가 푸른 빛을 내며 증발했습니다! (${lostName})`;
-      log(vaporMsg, 'enchant-vapor');
-
-      if (oldEnchant >= 6) {
-        const globalVapor = `☠ [장비 증발] ${player.nickname}님의 ${lostName}이(가) 푸른 빛을 내며 증발했습니다...`;
-        StorageService.pushGlobalNotice(session.secretCode, globalVapor, 'red');
-      }
-
-      saveCurrentCharacter(true);
-      callbacks.onInventoryChanged();
-      return { ok: true, result: 'vaporized', lostName };
+      return {
+        ok: true,
+        result: 'success',
+        oldEnchant,
+        newEnchant: targetItem.enchant,
+        stepGain,
+        fee,
+        isBlessed,
+        maxEnhance,
+        item: targetItem
+      };
     }
+
+    // 강화 실패 -> 푸른 빛을 내며 장비 증발 및 영구 삭제
+    const lostName = `+${oldEnchant} ${targetItem.name}`;
+    if (equippedSlot) {
+      player.equipment[equippedSlot] = null;
+    } else if (bagIndex >= 0) {
+      player.bagEquips.splice(bagIndex, 1);
+    }
+
+    recalcStats();
+    SoundEngine.playEnchantVaporize();
+    triggerShake(9.5, 0.34);
+    triggerScreenFlash('rgba(96, 165, 250, 1)', 0.34);
+    spawnBurstParticles(player.x, player.y, '#93c5fd', 32);
+    addFloatingText(player.x, player.y - 0.2, '장비 증발...', 'miss');
+
+    const vaporMsg = `💠 강화에 실패하여 장비가 푸른 빛을 내며 증발했습니다! (${lostName}, 수수료 -${fee.toLocaleString()} 크로니아)`;
+    log(vaporMsg, 'enchant-vapor');
+
+    if (oldEnchant >= 6) {
+      const globalVapor = `☠ [장비 증발] ${player.nickname}님의 ${lostName}이(가) 푸른 빛을 내며 증발했습니다...`;
+      StorageService.pushGlobalNotice(session.secretCode, globalVapor, 'red');
+    }
+
+    saveCurrentCharacter(true);
+    callbacks.onInventoryChanged();
+    return {
+      ok: true,
+      result: 'vaporized',
+      oldEnchant,
+      fee,
+      isBlessed,
+      lostName
+    };
   }
 
   // 장비 장착 / 해제
@@ -2949,7 +3337,8 @@ export const GameEngine = (() => {
       forestBossKillGauge,
       bossAlive: monsters.some((m) => m.tpl.isBoss),
       onlineCount: Math.max(1, PresenceManager.getOnlineCount()),
-      remoteOnMapCount: RemotePlayers.getVisibleCount(mapId)
+      remoteOnMapCount: RemotePlayers.getVisibleCount(mapId),
+      legendaryCooldown: getLiveLegendaryCooldown()
     };
   }
 
@@ -2959,6 +3348,10 @@ export const GameEngine = (() => {
     disconnectMultiplayer,
     getNetMetrics,
     getGroundDropCount,
+    getLegendaryCooldownState: getLiveLegendaryCooldown,
+    refreshLegendaryCooldown,
+    tryClaimLegendaryDrop,
+    applyDamageToPlayer,
     recalcStats,
     getState,
     useQuickslot,
