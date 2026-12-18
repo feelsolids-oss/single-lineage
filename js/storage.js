@@ -4,8 +4,8 @@
    ========================================================================== */
 
 const StorageService = (() => {
-  const SUPABASE_URL = 'https://jetqghsrndiwfblbjmpn.supabase.co';
-  const SUPABASE_KEY = 'sb_publishable_pfPeazAYnxEbq-mHGhzKmw_6UKKQk4K';
+  const SUPABASE_URL = 'https://jlxsngavjjsflsmuzryk.supabase.co';
+  const SUPABASE_KEY = 'sb_publishable_ngK_Vk-kiXooV5eCx5HPwQ_0Ftj6UcK';
 
   const STORAGE_PREFIX = 'single_lineage_classic_v1';
   const MAX_PLAYERS_PER_ROOM = 10;
