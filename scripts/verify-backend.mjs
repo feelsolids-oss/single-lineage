@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* ==========================================================================
-   verify-backend.mjs - 발트라 연대기 v2 백엔드 보안·잠금·전설상한·파티·거래·우편 실측 스크립트
-   - 외부 의존성 없이 Node.js 내장 fetch 만으로 V1~V11 검증 수행
+   verify-backend.mjs - 발트라 연대기 v2 백엔드 보안·잠금·전설·파티·거래·우편·결의단 실측 스크립트
+   - 외부 의존성 없이 Node.js 내장 fetch 만으로 V1~V12 검증 수행
    ========================================================================== */
 
 import { existsSync, readFileSync } from 'node:fs';
@@ -128,6 +128,8 @@ async function main() {
     for (const socialTbl of [
       'parties',
       'party_members',
+      'guilds',
+      'guild_members',
       'guild_warehouse_items',
       'trades',
       'trade_items',
@@ -1248,6 +1250,405 @@ async function main() {
     }
 
     return `escrow=(A:15000->${escrowCurA},B:${escrowCurB}), 3rd_block=${thirdClaim.json.code}, pre_del=${prematureDelete.json.code}, race_claimed=${claimedOnce.length}/5, cur_conserved=${totalCurBefore}->${totalCurAfter}(A=${postCurA},B=${postCurB}), wp_knight_2+5->B(${postWpB.length}개), inbox_after_del=0`;
+  });
+
+  // 12) V12_GUILD_ROLE_403_CONCURRENT_WAREHOUSE_AND_CONSERVATION (Stage 4 / P4-4)
+  await runCheck('V12_GUILD_ROLE_403_CONCURRENT_WAREHOUSE_AND_CONSERVATION', async () => {
+    const guildRoomCode = `vfy_g_${String(Date.now()).slice(-5)}_${randSuffix}`;
+
+    // 1. 단장 A, 간부 승급 대상 B, 일반 단원 C, 외부인 D 생성 및 초기 자산 부여
+    const [crA, crB, crC, crD] = await Promise.all([
+      requestJson('POST', '/rest/v1/rpc/api_create_character', {
+        p_room: guildRoomCode,
+        p_name: '결의단장A',
+        p_class: 'knight',
+        p_pin: '4444'
+      }),
+      requestJson('POST', '/rest/v1/rpc/api_create_character', {
+        p_room: guildRoomCode,
+        p_name: '결의간부B',
+        p_class: 'elf',
+        p_pin: '4444'
+      }),
+      requestJson('POST', '/rest/v1/rpc/api_create_character', {
+        p_room: guildRoomCode,
+        p_name: '결의단원C',
+        p_class: 'wizard',
+        p_pin: '4444'
+      }),
+      requestJson('POST', '/rest/v1/rpc/api_create_character', {
+        p_room: guildRoomCode,
+        p_name: '외부용병D',
+        p_class: 'dark',
+        p_pin: '4444'
+      })
+    ]);
+
+    if (!crA.json?.ok || !crB.json?.ok || !crC.json?.ok || !crD.json?.ok) {
+      throw new Error('결의단 검증 캐릭터 4명 생성 실패');
+    }
+
+    const idA = crA.json.character_id;
+    const idB = crB.json.character_id;
+    const tokenA = crA.json.session_token;
+    const tokenB = crB.json.session_token;
+    const tokenC = crC.json.session_token;
+    const tokenD = crD.json.session_token;
+
+    const initCurA = 12000;
+    const initCurB = 7000;
+    const initCurC = 6000;
+
+    const [saveA, saveB, saveC] = await Promise.all([
+      requestJson('POST', '/rest/v1/rpc/api_save_progress', {
+        p_token: tokenA,
+        p_patch: {
+          cur: initCurA,
+          items: [
+            { item_id: 'wp_knight_1', enhance: 0, qty: 1, bag_slot: null, equip_slot: 'weapon', equipped: true },
+            { item_id: 'ar_helm_1',   enhance: 0, qty: 1, bag_slot: null, equip_slot: 'helm',   equipped: true },
+            { item_id: 'ar_chain_1',  enhance: 0, qty: 1, bag_slot: null, equip_slot: 'armor',  equipped: true },
+            { item_id: 'ar_shield_1', enhance: 0, qty: 1, bag_slot: null, equip_slot: 'sub',    equipped: true },
+            { item_id: 'wp_knight_2', enhance: 6, qty: 1, bag_slot: 50,   equip_slot: 'weapon', equipped: false }
+          ]
+        }
+      }),
+      requestJson('POST', '/rest/v1/rpc/api_save_progress', {
+        p_token: tokenB,
+        p_patch: { cur: initCurB }
+      }),
+      requestJson('POST', '/rest/v1/rpc/api_save_progress', {
+        p_token: tokenC,
+        p_patch: {
+          cur: initCurC,
+          items: [
+            { item_id: 'wp_wiz_1',    enhance: 0, qty: 1,  bag_slot: null, equip_slot: 'weapon', equipped: true },
+            { item_id: 'ar_hood_1',   enhance: 0, qty: 1,  bag_slot: null, equip_slot: 'helm',   equipped: true },
+            { item_id: 'ar_robe_1',   enhance: 0, qty: 1,  bag_slot: null, equip_slot: 'armor',  equipped: true },
+            { item_id: 'ar_mcloak_1', enhance: 0, qty: 1,  bag_slot: null, equip_slot: 'sub',    equipped: true },
+            { item_id: 'star_iron',   enhance: 0, qty: 12, bag_slot: 0,    equip_slot: null,     equipped: false }
+          ]
+        }
+      })
+    ]);
+
+    if (!saveA.json?.ok || !saveB.json?.ok || !saveC.json?.ok) {
+      throw new Error('결의단 초기 자산 세팅 실패');
+    }
+
+    // 2. 결의단 창설(창설비 1,000 크로니아 차감) 및 중복 창설·재가입·직책 변경 403 가드 확인
+    const createGuildRes = await requestJson('POST', '/rest/v1/rpc/api_guild_create', {
+      p_session_token: tokenA,
+      p_name: '  잿빛결의수호단  ',
+      p_notice: '발트라 대륙 정예 결의단'
+    });
+    if (
+      createGuildRes.status !== 200 ||
+      createGuildRes.json?.ok !== true ||
+      Number(createGuildRes.json?.creation_fee) !== 1000 ||
+      Number(createGuildRes.json?.character_cur_after) !== 11000
+    ) {
+      throw new Error(`결의단 창설 또는 창설비(-1,000) 차감 실패: ${createGuildRes.text}`);
+    }
+    const guildId = createGuildRes.json.guild_id;
+
+    // 창설 직후 단원 총 크로니아 기준선: A(11,000) + B(7,000) + C(6,000) + 창고(0) = 24,000
+    const conservedPoolCur = 11000 + initCurB + initCurC; // 24,000
+
+    const dupNameRes = await requestJson('POST', '/rest/v1/rpc/api_guild_create', {
+      p_session_token: tokenD,
+      p_name: '잿빛결의수호단',
+      p_notice: '중복 이름 시도'
+    });
+    if (dupNameRes.json?.ok !== false || dupNameRes.json?.code !== 'GUILD_NAME_TAKEN') {
+      throw new Error(`결의단 이름 중복 GUILD_NAME_TAKEN 미차단: ${dupNameRes.text}`);
+    }
+
+    const rejoinRes = await requestJson('POST', '/rest/v1/rpc/api_guild_join', {
+      p_session_token: tokenA,
+      p_guild_id: guildId
+    });
+    if (rejoinRes.json?.ok !== false || rejoinRes.json?.code !== 'ALREADY_IN_GUILD') {
+      throw new Error(`이미 소속된 캐릭터 재가입 ALREADY_IN_GUILD 미차단: ${rejoinRes.text}`);
+    }
+
+    // B, C 가입 후 일반 단원 C의 직책 변경 시도(403 차단) 및 단장 A의 B 간부('officer') 임명
+    const joinB = await requestJson('POST', '/rest/v1/rpc/api_guild_join', {
+      p_session_token: tokenB,
+      p_guild_id: guildId
+    });
+    const joinC = await requestJson('POST', '/rest/v1/rpc/api_guild_join', {
+      p_session_token: tokenC,
+      p_guild_id: guildId
+    });
+    if (!joinB.json?.ok || !joinC.json?.ok) {
+      throw new Error(`결의단 가입 실패: B=${joinB.text}, C=${joinC.text}`);
+    }
+
+    const memberSetRole = await requestJson('POST', '/rest/v1/rpc/api_guild_set_role', {
+      p_session_token: tokenC,
+      p_target_character_id: idB,
+      p_role: 'officer'
+    });
+    if (
+      memberSetRole.json?.ok !== false ||
+      memberSetRole.json?.status_code !== 403 ||
+      memberSetRole.json?.error !== 'FORBIDDEN_INSUFFICIENT_ROLE'
+    ) {
+      throw new Error(`일반 단원 직책 변경 403 차단 실패: ${memberSetRole.text}`);
+    }
+
+    const promoteB = await requestJson('POST', '/rest/v1/rpc/api_guild_set_role', {
+      p_session_token: tokenA,
+      p_target_character_id: idB,
+      p_role: 'officer'
+    });
+    if (!promoteB.json?.ok || promoteB.json?.new_role !== 'officer') {
+      throw new Error(`간부 임명 실패: ${promoteB.text}`);
+    }
+
+    // 3. 공용 창고 403 무권한 차단 실측 (외부인 D 3종 전면 403 차단 + 일반 단원 C 출고만 403 차단)
+    const [dList, dDep, dWd] = await Promise.all([
+      requestJson('POST', '/rest/v1/rpc/api_guild_warehouse_list', {
+        p_session_token: tokenD,
+        p_guild_id: guildId
+      }),
+      requestJson('POST', '/rest/v1/rpc/api_guild_warehouse_deposit', {
+        p_session_token: tokenD,
+        p_cur: 100
+      }),
+      requestJson('POST', '/rest/v1/rpc/api_guild_warehouse_withdraw', {
+        p_session_token: tokenD,
+        p_cur: 100
+      })
+    ]);
+
+    for (const [label, resp] of [
+      ['list', dList],
+      ['deposit', dDep],
+      ['withdraw', dWd]
+    ]) {
+      if (
+        resp.json?.ok !== false ||
+        resp.json?.status_code !== 403 ||
+        resp.json?.error !== 'FORBIDDEN_NOT_GUILD_MEMBER'
+      ) {
+        throw new Error(`외부인 D 공용 창고 ${label} 403 미차단: ${resp.text}`);
+      }
+    }
+
+    // 장착 장비 입고 차단(ITEM_EQUIPPED) 확인
+    const preC = await requestJson('POST', '/rest/v1/rpc/api_get_character', { p_token: tokenC });
+    const equippedStaffC = (preC.json?.items || []).find(
+      (it) => it.equipped === true && it.equip_slot === 'weapon'
+    );
+    const eqDepTry = await requestJson('POST', '/rest/v1/rpc/api_guild_warehouse_deposit', {
+      p_session_token: tokenC,
+      p_cur: 0,
+      p_items: [{ character_item_id: equippedStaffC.id, qty: 1 }]
+    });
+    if (eqDepTry.json?.ok !== false || eqDepTry.json?.code !== 'ITEM_EQUIPPED') {
+      throw new Error(`공용 창고 장착 장비 입고 ITEM_EQUIPPED 미차단: ${eqDepTry.text}`);
+    }
+
+    // 일반 단원 C: 입고(2,500 크로니아 + 별철 8개) 및 조회는 허용, 출고는 403(FORBIDDEN_WAREHOUSE_ROLE) 차단
+    const cDeposit = await requestJson('POST', '/rest/v1/rpc/api_guild_warehouse_deposit', {
+      p_session_token: tokenC,
+      p_cur: 2500,
+      p_items: [{ item_id: 'star_iron', qty: 8 }]
+    });
+    const cList = await requestJson('POST', '/rest/v1/rpc/api_guild_warehouse_list', {
+      p_session_token: tokenC
+    });
+    const cWithdraw = await requestJson('POST', '/rest/v1/rpc/api_guild_warehouse_withdraw', {
+      p_session_token: tokenC,
+      p_cur: 500
+    });
+
+    if (!cDeposit.json?.ok || !cList.json?.ok || Number(cList.json?.warehouse_cur) !== 2500) {
+      throw new Error(`일반 단원 입고/조회 실패: dep=${cDeposit.text}, list=${cList.text}`);
+    }
+    if (
+      cWithdraw.json?.ok !== false ||
+      cWithdraw.json?.status_code !== 403 ||
+      cWithdraw.json?.error !== 'FORBIDDEN_WAREHOUSE_ROLE'
+    ) {
+      throw new Error(`일반 단원 C 공용 창고 출고 403 미차단: ${cWithdraw.text}`);
+    }
+
+    // 4. 단장 A 추가 입고(1,500 크로니아 + +6 강화 무기) 후 A·B Promise.all 동시 출고 경쟁 및 총량 보존 검증
+    const preA = await requestJson('POST', '/rest/v1/rpc/api_get_character', { p_token: tokenA });
+    const plus6WeaponA = (preA.json?.items || []).find(
+      (it) => it.equipped === false && it.item_id === 'wp_knight_2' && it.enhance === 6
+    );
+    const aDeposit = await requestJson('POST', '/rest/v1/rpc/api_guild_warehouse_deposit', {
+      p_session_token: tokenA,
+      p_cur: 1500,
+      p_items: [{ character_item_id: plus6WeaponA.id, qty: 1 }]
+    });
+    if (!aDeposit.json?.ok || Number(aDeposit.json?.warehouse_cur) !== 4000) {
+      throw new Error(`단장 A 공용 창고 입고 실패: ${aDeposit.text}`);
+    }
+
+    const whBeforeRace = await requestJson('POST', '/rest/v1/rpc/api_guild_warehouse_list', {
+      p_session_token: tokenA
+    });
+    const whPlus6Row = (whBeforeRace.json?.items || []).find(
+      (it) => it.item_id === 'wp_knight_2' && it.enhance === 6
+    );
+    if (!whPlus6Row?.id) {
+      throw new Error(`창고 내 +6 무기 조회 실패: ${whBeforeRace.text}`);
+    }
+
+    // 경쟁 1: 단일 +6 무기를 A(단장)와 B(간부)가 동시에 출고 요청 -> 정확히 1명 성공, 1명 INSUFFICIENT_WAREHOUSE_ITEM
+    const itemRace = await Promise.all([
+      requestJson('POST', '/rest/v1/rpc/api_guild_warehouse_withdraw', {
+        p_session_token: tokenA,
+        p_cur: 0,
+        p_items: [{ warehouse_item_id: whPlus6Row.id, qty: 1 }]
+      }),
+      requestJson('POST', '/rest/v1/rpc/api_guild_warehouse_withdraw', {
+        p_session_token: tokenB,
+        p_cur: 0,
+        p_items: [{ warehouse_item_id: whPlus6Row.id, qty: 1 }]
+      })
+    ]);
+    const itemWinners = itemRace.filter((r) => r.status === 200 && r.json?.ok === true);
+    const itemLosers = itemRace.filter(
+      (r) => r.status === 200 && r.json?.ok === false && r.json?.code === 'INSUFFICIENT_WAREHOUSE_ITEM'
+    );
+    if (itemWinners.length !== 1 || itemLosers.length !== 1) {
+      throw new Error(
+        `+6 무기 동시 출고 단일성 위반: winners=${itemWinners.length}, raw=${JSON.stringify(itemRace.map((r) => r.json))}`
+      );
+    }
+
+    // 경쟁 2: 창고 잔액(4,000 크로니아)에 대해 A와 B가 동시에 각 2,600 크로니아 + 별철 5개 출고 요청
+    //         -> 정확히 1명만 성공(창고 잔액 1,400 + 별철 3개 잔류), 1명 INSUFFICIENT_WAREHOUSE_CURRENCY
+    const curRace = await Promise.all([
+      requestJson('POST', '/rest/v1/rpc/api_guild_warehouse_withdraw', {
+        p_session_token: tokenA,
+        p_cur: 2600,
+        p_items: [{ item_id: 'star_iron', qty: 5 }]
+      }),
+      requestJson('POST', '/rest/v1/rpc/api_guild_warehouse_withdraw', {
+        p_session_token: tokenB,
+        p_cur: 2600,
+        p_items: [{ item_id: 'star_iron', qty: 5 }]
+      })
+    ]);
+    const curWinners = curRace.filter((r) => r.status === 200 && r.json?.ok === true);
+    const curLosers = curRace.filter(
+      (r) => r.status === 200 && r.json?.ok === false && r.json?.code === 'INSUFFICIENT_WAREHOUSE_CURRENCY'
+    );
+    if (curWinners.length !== 1 || curLosers.length !== 1) {
+      throw new Error(
+        `크로니아 동시 출고 단일성 위반: winners=${curWinners.length}, raw=${JSON.stringify(curRace.map((r) => r.json))}`
+      );
+    }
+
+    // DB 재조회로 (A + B + C 크로니아 + 공용 창고 크로니아) 및 (+6 무기 1개, 별철 12개) 총량 보존 검증
+    const [midA, midB, midC, midWh] = await Promise.all([
+      requestJson('POST', '/rest/v1/rpc/api_get_character', { p_token: tokenA }),
+      requestJson('POST', '/rest/v1/rpc/api_get_character', { p_token: tokenB }),
+      requestJson('POST', '/rest/v1/rpc/api_get_character', { p_token: tokenC }),
+      requestJson('POST', '/rest/v1/rpc/api_guild_warehouse_list', { p_session_token: tokenA })
+    ]);
+
+    const curSumMid =
+      Number(midA.json?.character?.cur || 0) +
+      Number(midB.json?.character?.cur || 0) +
+      Number(midC.json?.character?.cur || 0) +
+      Number(midWh.json?.warehouse_cur || 0);
+
+    const allCharItems = [
+      ...(midA.json?.items || []),
+      ...(midB.json?.items || []),
+      ...(midC.json?.items || [])
+    ];
+    const whItemsMid = midWh.json?.items || [];
+
+    const totalPlus6Mid =
+      allCharItems.filter((it) => it.item_id === 'wp_knight_2' && it.enhance === 6 && !it.equipped).length +
+      whItemsMid.filter((it) => it.item_id === 'wp_knight_2' && it.enhance === 6).length;
+
+    const totalStarMid =
+      allCharItems
+        .filter((it) => it.item_id === 'star_iron')
+        .reduce((acc, it) => acc + Number(it.qty || 0), 0) +
+      whItemsMid
+        .filter((it) => it.item_id === 'star_iron')
+        .reduce((acc, it) => acc + Number(it.qty || 0), 0);
+
+    if (
+      curSumMid !== conservedPoolCur ||
+      Number(midWh.json?.warehouse_cur) !== 1400 ||
+      totalPlus6Mid !== 1 ||
+      totalStarMid !== 12
+    ) {
+      throw new Error(
+        `공용 창고 총량 보존 위반: curSum=${curSumMid}(예상${conservedPoolCur}), whCur=${midWh.json?.warehouse_cur}, wp+6=${totalPlus6Mid}, star=${totalStarMid}`
+      );
+    }
+
+    // 5. 단장 A 탈퇴 시 간부 B로 자동 위임 -> 최후 1인(B) 창고 잔여 자산 존재 시 WAREHOUSE_NOT_EMPTY 보호 -> 전량 출고 후 disbanded
+    const leaveA = await requestJson('POST', '/rest/v1/rpc/api_guild_leave', {
+      p_session_token: tokenA
+    });
+    if (
+      !leaveA.json?.ok ||
+      leaveA.json?.disbanded !== false ||
+      leaveA.json?.new_leader_character_id !== idB
+    ) {
+      throw new Error(`단장 탈퇴 시 간부 B 자동 위임 실패: ${leaveA.text}`);
+    }
+
+    const leaveC = await requestJson('POST', '/rest/v1/rpc/api_guild_leave', {
+      p_session_token: tokenC
+    });
+    if (!leaveC.json?.ok || leaveC.json?.remaining_count !== 1) {
+      throw new Error(`일반 단원 C 탈퇴 실패: ${leaveC.text}`);
+    }
+
+    // B 단독 잔류 상태에서 창고에 1,400 크로니아 + 별철 3개가 남아 있으므로 해산 거부되어야 함
+    const blockedDisband = await requestJson('POST', '/rest/v1/rpc/api_guild_leave', {
+      p_session_token: tokenB
+    });
+    if (blockedDisband.json?.ok !== false || blockedDisband.json?.code !== 'WAREHOUSE_NOT_EMPTY') {
+      throw new Error(`비어 있지 않은 창고 해산 보호 WAREHOUSE_NOT_EMPTY 미작동: ${blockedDisband.text}`);
+    }
+
+    // 새 단장 B가 잔여 크로니아(1,400) + 별철(3개) 전량 출고 후 탈퇴 -> 정상 disbanded
+    const drainWh = await requestJson('POST', '/rest/v1/rpc/api_guild_warehouse_withdraw', {
+      p_session_token: tokenB,
+      p_cur: 1400,
+      p_items: [{ item_id: 'star_iron', qty: 3 }]
+    });
+    if (!drainWh.json?.ok || Number(drainWh.json?.warehouse_cur) !== 0) {
+      throw new Error(`잔여 창고 전량 출고 실패: ${drainWh.text}`);
+    }
+
+    const finalDisband = await requestJson('POST', '/rest/v1/rpc/api_guild_leave', {
+      p_session_token: tokenB
+    });
+    if (!finalDisband.json?.ok || finalDisband.json?.disbanded !== true || finalDisband.json?.remaining_count !== 0) {
+      throw new Error(`창고 비운 뒤 최후 1인 해산 실패: ${finalDisband.text}`);
+    }
+
+    const [endA, endB, endC] = await Promise.all([
+      requestJson('POST', '/rest/v1/rpc/api_get_character', { p_token: tokenA }),
+      requestJson('POST', '/rest/v1/rpc/api_get_character', { p_token: tokenB }),
+      requestJson('POST', '/rest/v1/rpc/api_get_character', { p_token: tokenC })
+    ]);
+    const finalCurSum =
+      Number(endA.json?.character?.cur || 0) +
+      Number(endB.json?.character?.cur || 0) +
+      Number(endC.json?.character?.cur || 0);
+    if (finalCurSum !== conservedPoolCur) {
+      throw new Error(`해산 후 최종 크로니아 보존 불일치: ${finalCurSum} !== ${conservedPoolCur}`);
+    }
+
+    return `fee=-1000(A:12000->11000), outsider_403=3/3, member_wd_403=${cWithdraw.json.status_code}(${cWithdraw.json.error}), race_item=${itemWinners.length}/2, race_cur=${curWinners.length}/2, cur_conserved=${conservedPoolCur}->${finalCurSum}, wp+6=${totalPlus6Mid}개, star=${totalStarMid}개, delegated=결의간부B, guard=${blockedDisband.json.code}->disbanded=${finalDisband.json.disbanded}`;
   });
 
   console.log(`=== 검증 요약: ${passed} passed / ${failed} failed ===`);

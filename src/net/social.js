@@ -1,12 +1,14 @@
 /* ==========================================================================
-   social.js - 발트라 연대기 Stage 4 소셜(파티 4인 · 1:1 거래 · 에스크로 우편) RPC 클라이언트 래퍼
+   social.js - 발트라 연대기 Stage 4 소셜(파티 · 1:1 거래 · 우편 · 결의단/공용창고) RPC 클라이언트 래퍼
    - SessionManager / StorageService 세션 토큰을 재사용하여 p_session_token 주입
    - 파티 RPC 6종: createParty, inviteToParty, acceptPartyInvite,
                    leaveParty, getPartyState, distributePartyExp
    - 거래 RPC 6종: requestTrade, respondTrade, setTradeOffer,
                    confirmTrade, cancelTrade, getTradeState
    - 우편 RPC 5종: sendMail, listMails, readMail, claimMail, deleteMail
-   - 오프라인/로컬 폴백 모드에서도 동일한 반환 스키마 및 에스크로·단일 수령 규칙 보장
+   - 결의단·창고 RPC 8종: createGuild, joinGuild, setGuildRole, leaveGuild, getGuildState,
+                         listGuildWarehouse, depositGuildWarehouse, withdrawGuildWarehouse
+   - 오프라인/로컬 폴백 모드에서도 동일한 반환 스키마 및 403 권한·자산 보존 규칙 보장
    ========================================================================== */
 
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './netConfig.js';
@@ -19,19 +21,24 @@ const SINGLE_KILL_EXP_CAP = 100000;
 const MAX_TRADE_CUR_AMOUNT = 999999999;
 const MAX_TRADE_OFFER_ITEMS = 12;
 const MAX_MAIL_ATTACHMENTS = 5;
+const GUILD_CREATION_FEE = 1000;
+const DEFAULT_GUILD_MAX_MEMBERS = 10;
 const DEFAULT_RPC_TIMEOUT_MS = 8000;
 
-// ---- 오프라인/로컬 폴백 상태 저장소 (파티 4인 + 1:1 거래 + 에스크로 우편 동일 규칙) ----
+// ---- 오프라인/로컬 폴백 상태 저장소 (파티 4인 + 1:1 거래 + 에스크로 우편 + 결의단/공용창고 동일 규칙) ----
 const localState = {
   seq: 1,
   itemSeq: 1000,
-  parties: new Map(),    // partyId -> { id, room_id, room_code, status, leader_character_id, max_members, created_at, updated_at }
-  members: new Map(),    // `${partyId}:${charId}` -> { party_id, character_id, status, invited_by, joined_at, updated_at }
-  trades: new Map(),     // tradeId -> { id, room_code, status, offer_version, initiator_character_id, partner_character_id, initiator_cur, partner_cur, initiator_confirmed, partner_confirmed, created_at, updated_at, completed_at }
-  tradeItems: new Map(), // tradeId -> Array<{ id, character_item_id, owner_character_id, item_id, enchant, enhance, qty, equip_slot, bag_slot, durability }>
-  mails: new Map(),      // mailId -> { id, room_code, sender_character_id, sender_name, recipient_character_id, recipient_name, title, body, attached_cur, is_read, read_at, claimed_at, deleted_at, status, created_at, updated_at }
-  mailItems: new Map(),  // mailId -> Array<{ id, item_id, qty, enhance, enchant, equip_slot, durability, is_equipment }>
-  actors: new Map()      // characterId -> { id, room_code, name, class_id, level, exp, cur, enhance_sum, items: Array<item> }
+  parties: new Map(),             // partyId -> { id, room_id, room_code, status, leader_character_id, max_members, created_at, updated_at }
+  members: new Map(),             // `${partyId}:${charId}` -> { party_id, character_id, status, invited_by, joined_at, updated_at }
+  trades: new Map(),              // tradeId -> { id, room_code, status, offer_version, initiator_character_id, partner_character_id, initiator_cur, partner_cur, initiator_confirmed, partner_confirmed, created_at, updated_at, completed_at }
+  tradeItems: new Map(),          // tradeId -> Array<{ id, character_item_id, owner_character_id, item_id, enchant, enhance, qty, equip_slot, bag_slot, durability }>
+  mails: new Map(),               // mailId -> { id, room_code, sender_character_id, sender_name, recipient_character_id, recipient_name, title, body, attached_cur, is_read, read_at, claimed_at, deleted_at, status, created_at, updated_at }
+  mailItems: new Map(),           // mailId -> Array<{ id, item_id, qty, enhance, enchant, equip_slot, durability, is_equipment }>
+  guilds: new Map(),              // guildId -> { id, room_code, name, notice, level, status, leader_character_id, warehouse_cur, max_members, created_at, updated_at }
+  guildMembers: new Map(),        // `${guildId}:${charId}` -> { guild_id, character_id, role, status, joined_at, updated_at }
+  guildWarehouseItems: new Map(), // guildId -> Array<{ id, item_id, qty, enhance, equip_slot, durability, is_equipment, deposited_by, created_at, updated_at }>
+  actors: new Map()               // characterId -> { id, room_code, name, class_id, level, exp, cur, enhance_sum, items: Array<item> }
 };
 
 function nowIso() {
@@ -1821,6 +1828,909 @@ export async function deleteMail(mailId, options = {}) {
   return res;
 }
 
+// ---- 오프라인/로컬 결의단(guild) 및 공용 창고 폴백 구현 (서버 권위 0010 RPC와 동일 규칙·스키마) ----
+function getLocalJoinedGuildFor(characterId) {
+  for (const gm of localState.guildMembers.values()) {
+    if (gm.character_id === characterId && gm.status === 'joined') {
+      const g = localState.guilds.get(gm.guild_id);
+      if (g && g.status === 'active') {
+        return { guild: g, member: gm };
+      }
+    }
+  }
+  return null;
+}
+
+function getLocalGuildMembersList(guildId) {
+  const roleOrder = { leader: 0, officer: 1, member: 2 };
+  const rows = [];
+  for (const gm of localState.guildMembers.values()) {
+    if (gm.guild_id === guildId && gm.status === 'joined') {
+      const actor = localState.actors.get(gm.character_id) || {
+        id: gm.character_id,
+        name: '모험가',
+        class_id: 'knight',
+        level: 1
+      };
+      rows.push({ gm, actor });
+    }
+  }
+  rows.sort((a, b) => {
+    const rDiff = (roleOrder[a.gm.role] ?? 2) - (roleOrder[b.gm.role] ?? 2);
+    if (rDiff !== 0) return rDiff;
+    if (a.gm.joined_at !== b.gm.joined_at) {
+      return a.gm.joined_at < b.gm.joined_at ? -1 : 1;
+    }
+    return a.actor.id.localeCompare(b.actor.id);
+  });
+  return rows;
+}
+
+function buildLocalGuildState(caller, targetGuildId = null) {
+  const myMembership = getLocalJoinedGuildFor(caller.id);
+  const myGuildId = myMembership?.guild?.id || null;
+  const myRole = myMembership?.member?.role || null;
+
+  const publicGuilds = Array.from(localState.guilds.values())
+    .filter((g) => g.room_code === caller.room_code && g.status === 'active')
+    .map((g) => {
+      const leader = localState.actors.get(g.leader_character_id);
+      const count = getLocalGuildMembersList(g.id).length;
+      return {
+        id: g.id,
+        name: g.name,
+        notice: g.notice,
+        level: g.level,
+        status: g.status,
+        leader_character_id: g.leader_character_id,
+        leader_name: leader?.name || '',
+        member_count: count,
+        max_members: g.max_members,
+        created_at: g.created_at
+      };
+    });
+
+  const resolvedId = targetGuildId ? String(targetGuildId) : myGuildId;
+  if (!resolvedId) {
+    return {
+      ok: true,
+      offline: true,
+      character_id: caller.id,
+      my_role: null,
+      guild: null,
+      members: [],
+      warehouse_summary: null,
+      public_guilds: publicGuilds
+    };
+  }
+
+  const guild = localState.guilds.get(resolvedId);
+  if (!guild) {
+    return { ok: false, offline: true, code: 'GUILD_NOT_FOUND', error: 'GUILD_NOT_FOUND' };
+  }
+
+  const leaderActor = localState.actors.get(guild.leader_character_id);
+  const memberEntries = getLocalGuildMembersList(guild.id);
+  const membersJson = memberEntries.map(({ gm, actor }) => ({
+    character_id: actor.id,
+    name: actor.name,
+    class: actor.class_id,
+    class_id: actor.class_id,
+    level: actor.level,
+    role: gm.role,
+    joined_at: gm.joined_at
+  }));
+
+  const isMyGuild = myGuildId === guild.id;
+  const whItems = (localState.guildWarehouseItems.get(guild.id) || []).filter((i) => i.qty > 0);
+  const whSummary = isMyGuild
+    ? { warehouse_cur: guild.warehouse_cur, item_count: whItems.length }
+    : null;
+
+  return {
+    ok: true,
+    offline: true,
+    character_id: caller.id,
+    my_role: isMyGuild ? myRole : null,
+    guild: {
+      id: guild.id,
+      room_code: guild.room_code,
+      name: guild.name,
+      notice: guild.notice,
+      level: guild.level,
+      status: guild.status,
+      leader_character_id: guild.leader_character_id,
+      leader_name: leaderActor?.name || '',
+      member_count: membersJson.length,
+      max_members: guild.max_members,
+      warehouse_cur: isMyGuild ? guild.warehouse_cur : null,
+      created_at: guild.created_at,
+      updated_at: guild.updated_at
+    },
+    members: membersJson,
+    warehouse_summary: whSummary,
+    public_guilds: publicGuilds
+  };
+}
+
+function localCreateGuild(name, notice, options) {
+  const caller = resolveLocalActor(options);
+  const cleanName = String(name ?? '').trim();
+  const cleanNotice = String(notice ?? '').trim().slice(0, 200);
+
+  if (cleanName.length < 2 || cleanName.length > 16) {
+    return { ok: false, offline: true, code: 'INVALID_GUILD_NAME', error: 'INVALID_GUILD_NAME' };
+  }
+  if (getLocalJoinedGuildFor(caller.id)) {
+    return { ok: false, offline: true, code: 'ALREADY_IN_GUILD', error: 'ALREADY_IN_GUILD' };
+  }
+  for (const g of localState.guilds.values()) {
+    if (g.room_code === caller.room_code && g.name.trim().toLowerCase() === cleanName.toLowerCase()) {
+      return { ok: false, offline: true, code: 'GUILD_NAME_TAKEN', error: 'GUILD_NAME_TAKEN' };
+    }
+  }
+  if (caller.cur < GUILD_CREATION_FEE) {
+    return {
+      ok: false,
+      offline: true,
+      code: 'INSUFFICIENT_CURRENCY',
+      error: 'INSUFFICIENT_CURRENCY',
+      required_cur: GUILD_CREATION_FEE,
+      available_cur: caller.cur
+    };
+  }
+
+  caller.cur -= GUILD_CREATION_FEE;
+  const guildId = `local_guild_${localState.seq++}`;
+  const ts = nowIso();
+
+  localState.guilds.set(guildId, {
+    id: guildId,
+    room_code: caller.room_code,
+    name: cleanName,
+    notice: cleanNotice,
+    level: 1,
+    status: 'active',
+    leader_character_id: caller.id,
+    warehouse_cur: 0,
+    max_members: DEFAULT_GUILD_MAX_MEMBERS,
+    created_at: ts,
+    updated_at: ts
+  });
+  localState.guildMembers.set(`${guildId}:${caller.id}`, {
+    guild_id: guildId,
+    character_id: caller.id,
+    role: 'leader',
+    status: 'joined',
+    joined_at: ts,
+    updated_at: ts
+  });
+  localState.guildWarehouseItems.set(guildId, []);
+
+  return {
+    ...buildLocalGuildState(caller, guildId),
+    guild_id: guildId,
+    creation_fee: GUILD_CREATION_FEE,
+    character_cur_after: caller.cur
+  };
+}
+
+function localJoinGuild(guildId, options) {
+  const caller = resolveLocalActor(options);
+  const cleanId = String(guildId || '').trim();
+  if (!cleanId) {
+    return { ok: false, offline: true, code: 'INVALID_GUILD', error: 'INVALID_GUILD' };
+  }
+  const guild = localState.guilds.get(cleanId);
+  if (!guild || guild.status !== 'active') {
+    return { ok: false, offline: true, code: 'GUILD_NOT_ACTIVE', error: 'GUILD_NOT_ACTIVE' };
+  }
+  if (guild.room_code !== caller.room_code) {
+    return { ok: false, offline: true, code: 'ROOM_MISMATCH', error: 'ROOM_MISMATCH' };
+  }
+  if (getLocalJoinedGuildFor(caller.id)) {
+    return { ok: false, offline: true, code: 'ALREADY_IN_GUILD', error: 'ALREADY_IN_GUILD' };
+  }
+  const currentMembers = getLocalGuildMembersList(cleanId);
+  if (currentMembers.length >= guild.max_members) {
+    return {
+      ok: false,
+      offline: true,
+      code: 'GUILD_FULL',
+      error: 'GUILD_FULL',
+      joined_count: currentMembers.length,
+      max_members: guild.max_members
+    };
+  }
+
+  const ts = nowIso();
+  localState.guildMembers.set(`${cleanId}:${caller.id}`, {
+    guild_id: cleanId,
+    character_id: caller.id,
+    role: 'member',
+    status: 'joined',
+    joined_at: ts,
+    updated_at: ts
+  });
+  guild.updated_at = ts;
+
+  return {
+    ...buildLocalGuildState(caller, cleanId),
+    guild_id: cleanId,
+    role: 'member'
+  };
+}
+
+function localSetGuildRole(targetCharacterId, newRole, options) {
+  const caller = resolveLocalActor(options);
+  const membership = getLocalJoinedGuildFor(caller.id);
+  if (!membership) {
+    return {
+      ok: false,
+      offline: true,
+      status_code: 403,
+      code: 'FORBIDDEN_NOT_GUILD_MEMBER',
+      error: 'FORBIDDEN_NOT_GUILD_MEMBER'
+    };
+  }
+  const { guild, member: callerGm } = membership;
+  if (callerGm.role !== 'leader' || guild.leader_character_id !== caller.id) {
+    return {
+      ok: false,
+      offline: true,
+      status_code: 403,
+      code: 'FORBIDDEN_INSUFFICIENT_ROLE',
+      error: 'FORBIDDEN_INSUFFICIENT_ROLE'
+    };
+  }
+
+  const cleanRole = String(newRole || '').trim().toLowerCase();
+  if (!['leader', 'officer', 'member'].includes(cleanRole)) {
+    return { ok: false, offline: true, code: 'INVALID_ROLE', error: 'INVALID_ROLE' };
+  }
+  const targetId = String(targetCharacterId || '').trim();
+  if (!targetId || targetId === caller.id) {
+    return { ok: false, offline: true, code: 'CANNOT_CHANGE_OWN_ROLE', error: 'CANNOT_CHANGE_OWN_ROLE' };
+  }
+
+  const targetGm = localState.guildMembers.get(`${guild.id}:${targetId}`);
+  if (!targetGm || targetGm.status !== 'joined') {
+    return { ok: false, offline: true, code: 'TARGET_NOT_GUILD_MEMBER', error: 'TARGET_NOT_GUILD_MEMBER' };
+  }
+
+  const ts = nowIso();
+  if (cleanRole === 'leader') {
+    callerGm.role = 'officer';
+    callerGm.updated_at = ts;
+    targetGm.role = 'leader';
+    targetGm.updated_at = ts;
+    guild.leader_character_id = targetId;
+  } else {
+    targetGm.role = cleanRole;
+    targetGm.updated_at = ts;
+  }
+  guild.updated_at = ts;
+
+  return {
+    ok: true,
+    offline: true,
+    guild_id: guild.id,
+    target_character_id: targetId,
+    new_role: cleanRole,
+    leader_character_id: guild.leader_character_id
+  };
+}
+
+function localLeaveGuild(options) {
+  const caller = resolveLocalActor(options);
+  const membership = getLocalJoinedGuildFor(caller.id);
+  if (!membership) {
+    return { ok: false, offline: true, code: 'NOT_IN_GUILD', error: 'NOT_IN_GUILD' };
+  }
+  const { guild, member: callerGm } = membership;
+  const allJoined = getLocalGuildMembersList(guild.id);
+  const others = allJoined.filter((e) => e.actor.id !== caller.id);
+  const ts = nowIso();
+
+  if (others.length === 0) {
+    const whItems = (localState.guildWarehouseItems.get(guild.id) || []).filter((i) => i.qty > 0);
+    if (guild.warehouse_cur > 0 || whItems.length > 0) {
+      return {
+        ok: false,
+        offline: true,
+        code: 'WAREHOUSE_NOT_EMPTY',
+        error: 'WAREHOUSE_NOT_EMPTY',
+        warehouse_cur: guild.warehouse_cur,
+        warehouse_item_count: whItems.length
+      };
+    }
+    localState.guildMembers.delete(`${guild.id}:${caller.id}`);
+    guild.status = 'disbanded';
+    guild.leader_character_id = null;
+    guild.updated_at = ts;
+    return {
+      ok: true,
+      offline: true,
+      guild_id: guild.id,
+      disbanded: true,
+      new_leader_character_id: null,
+      remaining_count: 0
+    };
+  }
+
+  localState.guildMembers.delete(`${guild.id}:${caller.id}`);
+  if (callerGm.role === 'leader' || guild.leader_character_id === caller.id) {
+    // getLocalGuildMembersList 정렬상 officer가 member보다 먼저 오며 동일 직책은 joined_at 오름차순
+    const successor = others[0];
+    successor.gm.role = 'leader';
+    successor.gm.updated_at = ts;
+    guild.leader_character_id = successor.actor.id;
+  }
+  guild.updated_at = ts;
+
+  return {
+    ok: true,
+    offline: true,
+    guild_id: guild.id,
+    disbanded: false,
+    new_leader_character_id: guild.leader_character_id,
+    remaining_count: others.length
+  };
+}
+
+function localListGuildWarehouse(guildId, options) {
+  const caller = resolveLocalActor(options);
+  const membership = getLocalJoinedGuildFor(caller.id);
+  if (!membership || (guildId && membership.guild.id !== String(guildId))) {
+    return {
+      ok: false,
+      offline: true,
+      status_code: 403,
+      code: 'FORBIDDEN_NOT_GUILD_MEMBER',
+      error: 'FORBIDDEN_NOT_GUILD_MEMBER'
+    };
+  }
+  const { guild, member } = membership;
+  const items = (localState.guildWarehouseItems.get(guild.id) || [])
+    .filter((i) => i.qty > 0)
+    .map((i) => ({
+      id: i.id,
+      item_id: i.item_id,
+      qty: i.qty,
+      enhance: i.enhance,
+      enchant: i.enhance,
+      equip_slot: i.equip_slot,
+      durability: i.durability,
+      deposited_by: i.deposited_by,
+      deposited_by_name: localState.actors.get(i.deposited_by)?.name || '',
+      created_at: i.created_at,
+      updated_at: i.updated_at
+    }));
+
+  return {
+    ok: true,
+    offline: true,
+    guild_id: guild.id,
+    my_role: member.role,
+    warehouse_cur: guild.warehouse_cur,
+    items
+  };
+}
+
+function localDepositGuildWarehouse(curAmount, rawItems, options) {
+  const caller = resolveLocalActor(options);
+  const membership = getLocalJoinedGuildFor(caller.id);
+  if (!membership) {
+    return {
+      ok: false,
+      offline: true,
+      status_code: 403,
+      code: 'FORBIDDEN_NOT_GUILD_MEMBER',
+      error: 'FORBIDDEN_NOT_GUILD_MEMBER'
+    };
+  }
+  const { guild } = membership;
+  const depCur = Math.floor(Number(curAmount ?? 0));
+  if (!Number.isFinite(depCur) || depCur < 0 || depCur > MAX_TRADE_CUR_AMOUNT) {
+    return { ok: false, offline: true, code: 'INVALID_AMOUNT', error: 'INVALID_AMOUNT' };
+  }
+  if (!Array.isArray(rawItems) || rawItems.length > 20) {
+    return { ok: false, offline: true, code: 'INVALID_ITEMS', error: 'INVALID_ITEMS' };
+  }
+  if (depCur === 0 && rawItems.length === 0) {
+    return { ok: false, offline: true, code: 'EMPTY_TRANSACTION', error: 'EMPTY_TRANSACTION' };
+  }
+  if (caller.cur < depCur) {
+    return {
+      ok: false,
+      offline: true,
+      code: 'INSUFFICIENT_CURRENCY',
+      error: 'INSUFFICIENT_CURRENCY',
+      available_cur: caller.cur,
+      requested_cur: depCur
+    };
+  }
+
+  const usedIds = new Set();
+  const usedSlots = new Set();
+  const plan = [];
+
+  for (const elem of rawItems) {
+    if (!elem || typeof elem !== 'object') {
+      return { ok: false, offline: true, code: 'INVALID_ITEMS', error: 'INVALID_ITEMS' };
+    }
+    const reqRowId = elem.character_item_id ?? elem.item_row_id ?? elem.id ?? null;
+    const reqSlot = elem.bag_slot !== undefined && elem.bag_slot !== null ? Number(elem.bag_slot) : null;
+    const reqItemId = elem.item_id ? String(elem.item_id).trim() : '';
+    const reqEnhance =
+      typeof elem.enhance === 'number'
+        ? Math.floor(elem.enhance)
+        : typeof elem.enchant === 'number'
+          ? Math.floor(elem.enchant)
+          : null;
+    const reqQty = Math.floor(Number(elem.qty ?? 1));
+    if (!Number.isFinite(reqQty) || reqQty <= 0 || reqQty > 9999) {
+      return { ok: false, offline: true, code: 'INVALID_ITEM_QTY', error: 'INVALID_ITEM_QTY' };
+    }
+
+    let found = null;
+    if (reqRowId !== null) {
+      found = caller.items.find((it) => Number(it.id) === Number(reqRowId)) || null;
+      if (!found) return { ok: false, offline: true, code: 'ITEM_NOT_OWNED', error: 'ITEM_NOT_OWNED' };
+      if (found.equipped) return { ok: false, offline: true, code: 'ITEM_EQUIPPED', error: 'ITEM_EQUIPPED' };
+    } else if (reqSlot !== null) {
+      found = caller.items.find((it) => !it.equipped && Number(it.bag_slot) === reqSlot) || null;
+      if (!found) return { ok: false, offline: true, code: 'ITEM_NOT_OWNED', error: 'ITEM_NOT_OWNED' };
+    } else if (reqItemId) {
+      found =
+        caller.items.find(
+          (it) =>
+            !it.equipped &&
+            Number(it.bag_slot ?? 0) < 100 &&
+            it.item_id === reqItemId &&
+            (reqEnhance === null || it.enhance === reqEnhance) &&
+            !usedIds.has(it.id)
+        ) || null;
+      if (!found) {
+        const eqMatch = caller.items.find(
+          (it) => it.equipped && it.item_id === reqItemId && (reqEnhance === null || it.enhance === reqEnhance)
+        );
+        if (eqMatch) return { ok: false, offline: true, code: 'ITEM_EQUIPPED', error: 'ITEM_EQUIPPED' };
+        return { ok: false, offline: true, code: 'ITEM_NOT_OWNED', error: 'ITEM_NOT_OWNED' };
+      }
+    } else {
+      return { ok: false, offline: true, code: 'INVALID_ITEMS', error: 'INVALID_ITEMS' };
+    }
+
+    if (Number(found.bag_slot ?? 0) >= 100) return { ok: false, offline: true, code: 'ITEM_IN_WAREHOUSE', error: 'ITEM_IN_WAREHOUSE' };
+    if (found.bound) return { ok: false, offline: true, code: 'ITEM_BOUND', error: 'ITEM_BOUND' };
+    if (reqItemId && found.item_id !== reqItemId) return { ok: false, offline: true, code: 'ITEM_MISMATCH', error: 'ITEM_MISMATCH' };
+    if (reqEnhance !== null && found.enhance !== reqEnhance) return { ok: false, offline: true, code: 'ITEM_MISMATCH', error: 'ITEM_MISMATCH' };
+    if (found.qty < reqQty) return { ok: false, offline: true, code: 'INSUFFICIENT_ITEM_QTY', error: 'INSUFFICIENT_ITEM_QTY' };
+    if (usedIds.has(found.id) || (found.bag_slot !== null && usedSlots.has(found.bag_slot))) {
+      return { ok: false, offline: true, code: 'DUPLICATE_DEPOSIT_ITEM', error: 'DUPLICATE_DEPOSIT_ITEM' };
+    }
+    usedIds.add(found.id);
+    if (found.bag_slot !== null) usedSlots.add(found.bag_slot);
+    plan.push({
+      src: found,
+      qty: reqQty,
+      is_equipment: Boolean(found.equip_slot || found.enhance > 0 || Number(found.bag_slot ?? 0) >= 50)
+    });
+  }
+
+  caller.cur -= depCur;
+  guild.warehouse_cur += depCur;
+  const whItems = localState.guildWarehouseItems.get(guild.id) || [];
+  const ts = nowIso();
+  const depositedItems = [];
+
+  for (const entry of plan) {
+    if (entry.src.qty === entry.qty) {
+      const idx = caller.items.findIndex((i) => i.id === entry.src.id);
+      if (idx !== -1) caller.items.splice(idx, 1);
+    } else {
+      entry.src.qty -= entry.qty;
+    }
+
+    let whId;
+    if (entry.is_equipment) {
+      whId = `local_wh_item_${localState.seq++}`;
+      whItems.push({
+        id: whId,
+        item_id: entry.src.item_id,
+        qty: entry.qty,
+        enhance: entry.src.enhance,
+        equip_slot: entry.src.equip_slot || null,
+        durability: entry.src.durability ?? 100,
+        is_equipment: true,
+        deposited_by: caller.id,
+        created_at: ts,
+        updated_at: ts
+      });
+    } else {
+      const stack = whItems.find(
+        (w) => !w.is_equipment && !w.equip_slot && w.enhance === 0 && w.item_id === entry.src.item_id
+      );
+      if (stack) {
+        stack.qty += entry.qty;
+        stack.deposited_by = caller.id;
+        stack.updated_at = ts;
+        whId = stack.id;
+      } else {
+        whId = `local_wh_item_${localState.seq++}`;
+        whItems.push({
+          id: whId,
+          item_id: entry.src.item_id,
+          qty: entry.qty,
+          enhance: 0,
+          equip_slot: null,
+          durability: entry.src.durability ?? 100,
+          is_equipment: false,
+          deposited_by: caller.id,
+          created_at: ts,
+          updated_at: ts
+        });
+      }
+    }
+
+    depositedItems.push({
+      warehouse_item_id: whId,
+      item_id: entry.src.item_id,
+      qty: entry.qty,
+      enhance: entry.src.enhance
+    });
+  }
+
+  localState.guildWarehouseItems.set(guild.id, whItems);
+  guild.updated_at = ts;
+
+  return {
+    ok: true,
+    offline: true,
+    guild_id: guild.id,
+    deposited_cur: depCur,
+    character_cur_after: caller.cur,
+    warehouse_cur: guild.warehouse_cur,
+    deposited_items: depositedItems
+  };
+}
+
+function localWithdrawGuildWarehouse(curAmount, rawItems, options) {
+  const caller = resolveLocalActor(options);
+  const membership = getLocalJoinedGuildFor(caller.id);
+  if (!membership) {
+    return {
+      ok: false,
+      offline: true,
+      status_code: 403,
+      code: 'FORBIDDEN_NOT_GUILD_MEMBER',
+      error: 'FORBIDDEN_NOT_GUILD_MEMBER'
+    };
+  }
+  const { guild, member } = membership;
+  if (member.role !== 'leader' && member.role !== 'officer') {
+    return {
+      ok: false,
+      offline: true,
+      status_code: 403,
+      code: 'FORBIDDEN_WAREHOUSE_ROLE',
+      error: 'FORBIDDEN_WAREHOUSE_ROLE'
+    };
+  }
+
+  const wdCur = Math.floor(Number(curAmount ?? 0));
+  if (!Number.isFinite(wdCur) || wdCur < 0 || wdCur > MAX_TRADE_CUR_AMOUNT) {
+    return { ok: false, offline: true, code: 'INVALID_AMOUNT', error: 'INVALID_AMOUNT' };
+  }
+  if (!Array.isArray(rawItems) || rawItems.length > 20) {
+    return { ok: false, offline: true, code: 'INVALID_ITEMS', error: 'INVALID_ITEMS' };
+  }
+  if (wdCur === 0 && rawItems.length === 0) {
+    return { ok: false, offline: true, code: 'EMPTY_TRANSACTION', error: 'EMPTY_TRANSACTION' };
+  }
+  if (guild.warehouse_cur < wdCur) {
+    return {
+      ok: false,
+      offline: true,
+      code: 'INSUFFICIENT_WAREHOUSE_CURRENCY',
+      error: 'INSUFFICIENT_WAREHOUSE_CURRENCY',
+      available_cur: guild.warehouse_cur,
+      requested_cur: wdCur
+    };
+  }
+
+  const whItems = localState.guildWarehouseItems.get(guild.id) || [];
+  const usedIds = new Set();
+  const plan = [];
+
+  for (const elem of rawItems) {
+    if (!elem || typeof elem !== 'object') {
+      return { ok: false, offline: true, code: 'INVALID_ITEMS', error: 'INVALID_ITEMS' };
+    }
+    const reqWhId = elem.warehouse_item_id ?? elem.id ?? null;
+    const reqItemId = elem.item_id ? String(elem.item_id).trim() : '';
+    const reqEnhance =
+      typeof elem.enhance === 'number'
+        ? Math.floor(elem.enhance)
+        : typeof elem.enchant === 'number'
+          ? Math.floor(elem.enchant)
+          : null;
+    const reqQty = Math.floor(Number(elem.qty ?? 1));
+    if (!Number.isFinite(reqQty) || reqQty <= 0 || reqQty > 9999) {
+      return { ok: false, offline: true, code: 'INVALID_ITEM_QTY', error: 'INVALID_ITEM_QTY' };
+    }
+
+    let found = null;
+    if (reqWhId !== null) {
+      found = whItems.find((w) => String(w.id) === String(reqWhId)) || null;
+    } else if (reqItemId) {
+      found =
+        whItems.find(
+          (w) =>
+            w.item_id === reqItemId &&
+            (reqEnhance === null || w.enhance === reqEnhance) &&
+            w.qty > 0 &&
+            !usedIds.has(w.id)
+        ) || null;
+    } else {
+      return { ok: false, offline: true, code: 'INVALID_ITEMS', error: 'INVALID_ITEMS' };
+    }
+
+    if (
+      !found ||
+      (reqItemId && found.item_id !== reqItemId) ||
+      (reqEnhance !== null && found.enhance !== reqEnhance) ||
+      found.qty < reqQty
+    ) {
+      return {
+        ok: false,
+        offline: true,
+        code: 'INSUFFICIENT_WAREHOUSE_ITEM',
+        error: 'INSUFFICIENT_WAREHOUSE_ITEM'
+      };
+    }
+    if (usedIds.has(found.id)) {
+      return { ok: false, offline: true, code: 'DUPLICATE_WITHDRAW_ITEM', error: 'DUPLICATE_WITHDRAW_ITEM' };
+    }
+    usedIds.add(found.id);
+    plan.push({ wh: found, qty: reqQty });
+  }
+
+  guild.warehouse_cur -= wdCur;
+  caller.cur += wdCur;
+  const ts = nowIso();
+  const withdrawnItems = [];
+
+  for (const { wh, qty } of plan) {
+    if (wh.qty === qty) {
+      const idx = whItems.findIndex((w) => w.id === wh.id);
+      if (idx !== -1) whItems.splice(idx, 1);
+    } else {
+      wh.qty -= qty;
+      wh.updated_at = ts;
+    }
+
+    if (wh.is_equipment || wh.equip_slot || wh.enhance > 0) {
+      let nextSlot = 50;
+      const used = new Set(caller.items.filter((i) => !i.equipped).map((i) => i.bag_slot));
+      while (used.has(nextSlot) && nextSlot <= 99) nextSlot += 1;
+      caller.items.push({
+        id: localState.itemSeq++,
+        item_id: wh.item_id,
+        enhance: wh.enhance,
+        qty,
+        bag_slot: nextSlot,
+        equip_slot: wh.equip_slot || null,
+        equipped: false,
+        durability: wh.durability ?? 100,
+        bound: false
+      });
+    } else {
+      const stack = caller.items.find(
+        (i) => !i.equipped && !i.equip_slot && i.enhance === 0 && !i.bound && i.item_id === wh.item_id
+      );
+      if (stack) {
+        stack.qty += qty;
+      } else {
+        let nextSlot = 0;
+        const used = new Set(caller.items.filter((i) => !i.equipped).map((i) => i.bag_slot));
+        while (used.has(nextSlot) && nextSlot <= 49) nextSlot += 1;
+        caller.items.push({
+          id: localState.itemSeq++,
+          item_id: wh.item_id,
+          enhance: 0,
+          qty,
+          bag_slot: nextSlot,
+          equip_slot: null,
+          equipped: false,
+          durability: wh.durability ?? 100,
+          bound: false
+        });
+      }
+    }
+
+    withdrawnItems.push({
+      warehouse_item_id: wh.id,
+      item_id: wh.item_id,
+      qty,
+      enhance: wh.enhance
+    });
+  }
+
+  guild.updated_at = ts;
+
+  return {
+    ok: true,
+    offline: true,
+    guild_id: guild.id,
+    withdrawn_cur: wdCur,
+    character_cur_after: caller.cur,
+    warehouse_cur: guild.warehouse_cur,
+    withdrawn_items: withdrawnItems
+  };
+}
+
+// ---- 공개 결의단(guild) 및 공용 창고 메서드 8종 ----
+export async function createGuild(nameOrObj, noticeOrOpts = '', maybeOpts = {}) {
+  let name = '';
+  let notice = '';
+  let options = {};
+
+  if (nameOrObj && typeof nameOrObj === 'object') {
+    name = String(nameOrObj.name ?? '');
+    notice = String(nameOrObj.notice ?? '');
+    options = noticeOrOpts && typeof noticeOrOpts === 'object' ? noticeOrOpts : {};
+  } else {
+    name = String(nameOrObj ?? '');
+    if (noticeOrOpts && typeof noticeOrOpts === 'object') {
+      options = noticeOrOpts;
+    } else {
+      notice = String(noticeOrOpts ?? '');
+      options = maybeOpts && typeof maybeOpts === 'object' ? maybeOpts : {};
+    }
+  }
+
+  const res = await callSocialRpc(
+    'api_guild_create',
+    { p_name: name, p_notice: notice },
+    options
+  );
+  if (shouldFallbackOffline(res, options)) {
+    return localCreateGuild(name, notice, options);
+  }
+  return res;
+}
+
+export async function joinGuild(guildId, options = {}) {
+  const res = await callSocialRpc('api_guild_join', { p_guild_id: guildId }, options);
+  if (shouldFallbackOffline(res, options)) {
+    return localJoinGuild(guildId, options);
+  }
+  return res;
+}
+
+export async function setGuildRole(targetCharacterId, role, options = {}) {
+  const res = await callSocialRpc(
+    'api_guild_set_role',
+    { p_target_character_id: targetCharacterId, p_role: String(role ?? '') },
+    options
+  );
+  if (shouldFallbackOffline(res, options)) {
+    return localSetGuildRole(targetCharacterId, role, options);
+  }
+  return res;
+}
+
+export async function leaveGuild(options = {}) {
+  const res = await callSocialRpc('api_guild_leave', {}, options);
+  if (shouldFallbackOffline(res, options)) {
+    return localLeaveGuild(options);
+  }
+  return res;
+}
+
+export async function getGuildState(guildIdOrOpts = null, maybeOpts = {}) {
+  let guildId = null;
+  let options = {};
+
+  if (guildIdOrOpts && typeof guildIdOrOpts === 'object') {
+    guildId = guildIdOrOpts.guildId ?? null;
+    options = guildIdOrOpts;
+  } else {
+    guildId = guildIdOrOpts || null;
+    options = maybeOpts && typeof maybeOpts === 'object' ? maybeOpts : {};
+  }
+
+  const res = await callSocialRpc(
+    'api_guild_get_state',
+    { p_guild_id: guildId },
+    options
+  );
+  if (shouldFallbackOffline(res, options)) {
+    const caller = resolveLocalActor(options);
+    return buildLocalGuildState(caller, guildId);
+  }
+  return res;
+}
+
+export async function listGuildWarehouse(guildIdOrOpts = null, maybeOpts = {}) {
+  let guildId = null;
+  let options = {};
+
+  if (guildIdOrOpts && typeof guildIdOrOpts === 'object') {
+    guildId = guildIdOrOpts.guildId ?? null;
+    options = guildIdOrOpts;
+  } else {
+    guildId = guildIdOrOpts || null;
+    options = maybeOpts && typeof maybeOpts === 'object' ? maybeOpts : {};
+  }
+
+  const res = await callSocialRpc(
+    'api_guild_warehouse_list',
+    { p_guild_id: guildId },
+    options
+  );
+  if (shouldFallbackOffline(res, options)) {
+    return localListGuildWarehouse(guildId, options);
+  }
+  return res;
+}
+
+export async function depositGuildWarehouse(payloadOrCur = {}, maybeItemsOrOpts = {}, maybeOpts = {}) {
+  let cur = 0;
+  let items = [];
+  let options = {};
+
+  if (typeof payloadOrCur === 'number') {
+    cur = Math.floor(payloadOrCur);
+    items = Array.isArray(maybeItemsOrOpts) ? maybeItemsOrOpts : [];
+    options = maybeOpts && typeof maybeOpts === 'object' ? maybeOpts : {};
+  } else {
+    const obj = payloadOrCur && typeof payloadOrCur === 'object' ? payloadOrCur : {};
+    cur = Math.floor(Number(obj.cur ?? obj.cronia ?? 0) || 0);
+    items = Array.isArray(obj.items) ? obj.items : [];
+    options = maybeItemsOrOpts && typeof maybeItemsOrOpts === 'object' ? maybeItemsOrOpts : {};
+  }
+
+  const res = await callSocialRpc(
+    'api_guild_warehouse_deposit',
+    { p_cur: cur, p_items: items },
+    options
+  );
+  if (shouldFallbackOffline(res, options)) {
+    return localDepositGuildWarehouse(cur, items, options);
+  }
+  return res;
+}
+
+export async function withdrawGuildWarehouse(payloadOrCur = {}, maybeItemsOrOpts = {}, maybeOpts = {}) {
+  let cur = 0;
+  let items = [];
+  let options = {};
+
+  if (typeof payloadOrCur === 'number') {
+    cur = Math.floor(payloadOrCur);
+    items = Array.isArray(maybeItemsOrOpts) ? maybeItemsOrOpts : [];
+    options = maybeOpts && typeof maybeOpts === 'object' ? maybeOpts : {};
+  } else {
+    const obj = payloadOrCur && typeof payloadOrCur === 'object' ? payloadOrCur : {};
+    cur = Math.floor(Number(obj.cur ?? obj.cronia ?? 0) || 0);
+    items = Array.isArray(obj.items) ? obj.items : [];
+    options = maybeItemsOrOpts && typeof maybeItemsOrOpts === 'object' ? maybeItemsOrOpts : {};
+  }
+
+  const res = await callSocialRpc(
+    'api_guild_warehouse_withdraw',
+    { p_cur: cur, p_items: items },
+    options
+  );
+  if (shouldFallbackOffline(res, options)) {
+    return localWithdrawGuildWarehouse(cur, items, options);
+  }
+  return res;
+}
+
 export function resetLocalSocialFallback() {
   localState.seq = 1;
   localState.itemSeq = 1000;
@@ -1830,6 +2740,9 @@ export function resetLocalSocialFallback() {
   localState.tradeItems.clear();
   localState.mails.clear();
   localState.mailItems.clear();
+  localState.guilds.clear();
+  localState.guildMembers.clear();
+  localState.guildWarehouseItems.clear();
   localState.actors.clear();
 }
 
@@ -1839,6 +2752,7 @@ export const SocialService = Object.freeze({
   MAX_TRADE_CUR_AMOUNT,
   MAX_TRADE_OFFER_ITEMS,
   MAX_MAIL_ATTACHMENTS,
+  GUILD_CREATION_FEE,
   callSocialRpc,
   createParty,
   inviteToParty,
@@ -1857,6 +2771,14 @@ export const SocialService = Object.freeze({
   readMail,
   claimMail,
   deleteMail,
+  createGuild,
+  joinGuild,
+  setGuildRole,
+  leaveGuild,
+  getGuildState,
+  listGuildWarehouse,
+  depositGuildWarehouse,
+  withdrawGuildWarehouse,
   registerLocalCharacter,
   resetLocalSocialFallback
 });
