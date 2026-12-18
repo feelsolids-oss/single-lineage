@@ -1,0 +1,199 @@
+{
+  "schemaVersion": 1,
+  "classes": [
+    {
+      "id": "knight",
+      "name": "철갑기사",
+      "subTitle": "나이트",
+      "roleSummary": "근접 대검/방패 · 높은 체력과 방어",
+      "desc": "무거운 판금 갑옷과 대검·방패로 무장한 선봉장입니다. 압도적인 HP와 방어력을 지니며 <strong>[충격 스턴]</strong>으로 적을 2초간 기절시킵니다.",
+      "attackType": "melee",
+      "baseHp": 240,
+      "baseMp": 38,
+      "baseAtk": 18,
+      "baseDef": 7,
+      "growth": {
+        "hpPerLevel": 30,
+        "mpPerLevel": 5,
+        "atkPerLevel": 3.2,
+        "defPerLevel": 1.1
+      },
+      "attackRange": 1.55,
+      "attackInterval": 0.86,
+      "moveSpeed": 3.45,
+      "critChance": 0.12,
+      "hitRate": 0.9,
+      "doubleHitChance": 0,
+      "skills": [
+        "shock_stun"
+      ],
+      "primarySkill": {
+        "id": "shock_stun",
+        "name": "충격 스턴",
+        "mpCost": 11,
+        "cooldown": 6,
+        "damageMult": 2.25,
+        "stunDuration": 2,
+        "desc": "대검으로 강타하여 225% 물리 피해와 함께 적을 2초간 기절시킵니다."
+      },
+      "secondarySkill": null,
+      "starterEquip": [
+        "wp_knight_1",
+        "ar_helm_1",
+        "ar_chain_1",
+        "ar_shield_1"
+      ],
+      "spriteSet": "knight"
+    },
+    {
+      "id": "elf",
+      "name": "숲의 엘프",
+      "subTitle": "레인저",
+      "roleSummary": "원거리 활 · 고명중 & 신속 기동",
+      "desc": "화살 투사체로 원거리에서 적을 제압하는 명사수입니다. 명중률과 이동속도가 뛰어나며 <strong>[삼연사]</strong>와 자가 회복기 <strong>[치유의 빛]</strong>을 사용합니다.",
+      "attackType": "bow",
+      "baseHp": 178,
+      "baseMp": 68,
+      "baseAtk": 15,
+      "baseDef": 4,
+      "growth": {
+        "hpPerLevel": 20,
+        "mpPerLevel": 9,
+        "atkPerLevel": 2.8,
+        "defPerLevel": 0.8
+      },
+      "attackRange": 5.8,
+      "attackInterval": 0.78,
+      "moveSpeed": 3.88,
+      "critChance": 0.17,
+      "hitRate": 0.96,
+      "doubleHitChance": 0,
+      "skills": [
+        "triple_arrow",
+        "light_of_heal"
+      ],
+      "primarySkill": {
+        "id": "triple_arrow",
+        "name": "삼연사",
+        "mpCost": 13,
+        "cooldown": 4.5,
+        "damageMult": 0.96,
+        "shots": 3,
+        "desc": "바람의 화살 3발을 초고속으로 연속 발사합니다 (96% × 3회 타격)."
+      },
+      "secondarySkill": {
+        "id": "light_of_heal",
+        "name": "치유의 빛",
+        "mpCost": 15,
+        "cooldown": 5,
+        "healBase": 75,
+        "healPerLv": 12,
+        "desc": "정령의 빛으로 자신의 체력을 즉시 회복합니다."
+      },
+      "starterEquip": [
+        "wp_elf_1",
+        "ar_elfcap_1",
+        "ar_tunic_1",
+        "ar_cloak_1"
+      ],
+      "spriteSet": "elf"
+    },
+    {
+      "id": "wizard",
+      "name": "흑마법사",
+      "subTitle": "위자드",
+      "roleSummary": "원거리 마법 · 광역 폭발 & 상급 치유",
+      "desc": "강력한 비전 마력을 다루는 대마도사입니다. <strong>[유성 낙하]</strong>로 다수의 적을 한 번에 초토화하며 <strong>[상급 회복]</strong>으로 생존력을 뒷받침합니다.",
+      "attackType": "magic",
+      "baseHp": 156,
+      "baseMp": 125,
+      "baseAtk": 20,
+      "baseDef": 3,
+      "growth": {
+        "hpPerLevel": 16,
+        "mpPerLevel": 17,
+        "atkPerLevel": 3.5,
+        "defPerLevel": 0.65
+      },
+      "attackRange": 5.3,
+      "attackInterval": 0.94,
+      "moveSpeed": 3.38,
+      "critChance": 0.15,
+      "hitRate": 0.94,
+      "doubleHitChance": 0,
+      "skills": [
+        "meteor_strike",
+        "greater_heal"
+      ],
+      "primarySkill": {
+        "id": "meteor_strike",
+        "name": "유성 낙하",
+        "mpCost": 24,
+        "cooldown": 6.5,
+        "damageMult": 2.65,
+        "aoeRadius": 2.85,
+        "desc": "하늘에서 거대한 유성을 소환해 대상과 반경 내 모든 적에게 265% 광역 폭발 피해를 입힙니다."
+      },
+      "secondarySkill": {
+        "id": "greater_heal",
+        "name": "상급 회복",
+        "mpCost": 18,
+        "cooldown": 4.5,
+        "healBase": 105,
+        "healPerLv": 16,
+        "desc": "고위 회복 마법으로 자신의 HP를 대폭 회복합니다."
+      },
+      "starterEquip": [
+        "wp_wiz_1",
+        "ar_hood_1",
+        "ar_robe_1",
+        "ar_mcloak_1"
+      ],
+      "spriteSet": "wizard"
+    },
+    {
+      "id": "dark",
+      "name": "그림자 암살자",
+      "subTitle": "다크",
+      "roleSummary": "초근접 쌍수/이도류 · 치명타 & 이중 타격",
+      "desc": "이도류로 적의 급소를 난도질하는 암살자입니다. 패시브 <strong>[이중 타격(28%)]</strong>과 확정 치명타 돌진기 <strong>[그림자 강타]</strong>로 폭발적인 단일 딜을 자랑합니다.",
+      "attackType": "dual",
+      "baseHp": 194,
+      "baseMp": 54,
+      "baseAtk": 16,
+      "baseDef": 5,
+      "growth": {
+        "hpPerLevel": 23,
+        "mpPerLevel": 7,
+        "atkPerLevel": 3.1,
+        "defPerLevel": 0.85
+      },
+      "attackRange": 1.42,
+      "attackInterval": 0.68,
+      "moveSpeed": 3.76,
+      "critChance": 0.26,
+      "hitRate": 0.92,
+      "doubleHitChance": 0.28,
+      "skills": [
+        "shadow_strike"
+      ],
+      "primarySkill": {
+        "id": "shadow_strike",
+        "name": "그림자 강타",
+        "mpCost": 13,
+        "cooldown": 5,
+        "damageMult": 2.8,
+        "guaranteedCrit": true,
+        "desc": "그림자를 타고 적에게 파고들어 확정 치명타 쌍수 참격(280%)을 가합니다."
+      },
+      "secondarySkill": null,
+      "starterEquip": [
+        "wp_dark_1",
+        "ar_mask_1",
+        "ar_leather_1",
+        "ar_boots_1"
+      ],
+      "spriteSet": "dark"
+    }
+  ]
+}

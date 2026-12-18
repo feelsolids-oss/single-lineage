@@ -1,0 +1,557 @@
+/* ==========================================================================
+   schema.js - 발트라 연대기 5대 콘텐츠 JSON(items, classes, drops, monsters, maps) 스키마 검증기
+   - 브라우저(Vite), Vitest, Node CLI 공용 순수 ES Module (외부 패키지 의존 없음)
+   - 필수 필드 누락·타입 불일치 시 크래시(throw) 없이 경고 출력 후 불량 항목만 건너뜀
+   ========================================================================== */
+
+export const SUPPORTED_SCHEMA_VERSION = 1;
+
+export const VALID_ITEM_SLOTS = Object.freeze([
+  'weapon',
+  'armor',
+  'helm',
+  'sub',
+  'boots',
+  'ring',
+  'consumable',
+  'material',
+  'quest'
+]);
+
+export const VALID_EQUIP_SLOTS = Object.freeze(['weapon', 'helm', 'armor', 'sub']);
+
+export const VALID_ITEM_GRADES = Object.freeze(['common', 'rare', 'unique', 'legendary']);
+
+export const VALID_MONSTER_AIS = Object.freeze(['melee', 'ranged', 'flee', 'summoner']);
+
+export const VALID_MAP_TYPES = Object.freeze(['town', 'field', 'dungeon']);
+
+const ID_PATTERN = /^[a-z0-9_]+$/;
+
+const OPTIONAL_ITEM_NUMBER_FIELDS = Object.freeze([
+  'atk',
+  'def',
+  'bonusHp',
+  'bonusMp',
+  'critBonus',
+  'sellPrice',
+  'maxEnhance',
+  'weight',
+  'heal',
+  'mp',
+  'duration'
+]);
+
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isNonEmptyString(value) {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function isFiniteNumber(value) {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function isNonEmptyStringArray(value) {
+  return Array.isArray(value) && value.length > 0 && value.every((v) => isNonEmptyString(v));
+}
+
+function createReporter(file, logger, errors) {
+  const emit = typeof logger === 'function' ? logger : null;
+  return function report(id, field, message) {
+    const entryId = isNonEmptyString(id) ? id : '$unknown';
+    errors.push({ file, id: entryId, field, message });
+    if (emit) {
+      emit(`[ContentSchema] ${file} -> entry "${entryId}" field "${field}": ${message}`);
+    }
+  };
+}
+
+function checkRootVersion(doc, report) {
+  if (!isPlainObject(doc)) {
+    report('$root', '$root', 'Document root must be a JSON object.');
+    return false;
+  }
+  if (doc.schemaVersion !== SUPPORTED_SCHEMA_VERSION) {
+    report(
+      '$root',
+      'schemaVersion',
+      `Expected schemaVersion ${SUPPORTED_SCHEMA_VERSION}, received ${JSON.stringify(doc.schemaVersion)}.`
+    );
+    return false;
+  }
+  return true;
+}
+
+export function validateItemsDoc(
+  doc,
+  { file = 'data/items.json', logger = console.warn, strict = false } = {}
+) {
+  const errors = [];
+  const report = createReporter(file, logger, errors);
+
+  if (!checkRootVersion(doc, report)) {
+    return { ok: false, valid: [], errors };
+  }
+  if (!Array.isArray(doc.items)) {
+    report('$root', 'items', 'Field "items" must be an array.');
+    return { ok: false, valid: [], errors };
+  }
+
+  const valid = [];
+  const seenIds = new Set();
+
+  doc.items.forEach((item, idx) => {
+    const fallbackId = `#${idx}`;
+    if (!isPlainObject(item)) {
+      report(fallbackId, '$entry', 'Item entry must be an object.');
+      return;
+    }
+
+    const entryId = isNonEmptyString(item.id) ? item.id : fallbackId;
+    let entryOk = true;
+    const fail = (field, msg) => {
+      entryOk = false;
+      report(entryId, field, msg);
+    };
+
+    if (!isNonEmptyString(item.id) || !ID_PATTERN.test(item.id)) {
+      fail('id', 'Required lowercase alphanumeric/underscore id (/^[a-z0-9_]+$/).');
+    } else if (seenIds.has(item.id)) {
+      fail('id', `Duplicate item id "${item.id}".`);
+    }
+
+    if (!isNonEmptyString(item.name)) {
+      fail('name', 'Required non-empty string.');
+    }
+
+    if (!isNonEmptyString(item.slot) || !VALID_ITEM_SLOTS.includes(item.slot)) {
+      fail('slot', `Must be one of [${VALID_ITEM_SLOTS.join(', ')}].`);
+    }
+
+    if (!isNonEmptyString(item.grade) || !VALID_ITEM_GRADES.includes(item.grade)) {
+      fail('grade', `Must be one of [${VALID_ITEM_GRADES.join(', ')}].`);
+    }
+
+    if (!isFiniteNumber(item.price) || item.price < 0) {
+      fail('price', 'Required finite number >= 0.');
+    }
+
+    if (typeof item.stackable !== 'boolean') {
+      fail('stackable', 'Required boolean.');
+    }
+
+    if (!isNonEmptyString(item.sprite)) {
+      fail('sprite', 'Required non-empty sprite identifier string.');
+    }
+
+    for (const numField of OPTIONAL_ITEM_NUMBER_FIELDS) {
+      if (item[numField] !== undefined && !isFiniteNumber(item[numField])) {
+        fail(numField, `Optional field "${numField}" must be a finite number.`);
+      }
+    }
+
+    if (item.classes !== undefined && !isNonEmptyStringArray(item.classes)) {
+      fail('classes', 'Optional field "classes" must be a non-empty string array.');
+    }
+
+    if (item.equipSlot !== undefined && !VALID_EQUIP_SLOTS.includes(item.equipSlot)) {
+      fail('equipSlot', `Optional field "equipSlot" must be one of [${VALID_EQUIP_SLOTS.join(', ')}].`);
+    }
+
+    if (entryOk) {
+      seenIds.add(item.id);
+      valid.push(item);
+    }
+  });
+
+  return {
+    ok: strict ? errors.length === 0 : true,
+    valid,
+    errors
+  };
+}
+
+export function validateClassesDoc(
+  doc,
+  { file = 'data/classes.json', logger = console.warn, strict = false } = {}
+) {
+  const errors = [];
+  const report = createReporter(file, logger, errors);
+
+  if (!checkRootVersion(doc, report)) {
+    return { ok: false, valid: [], errors };
+  }
+  if (!Array.isArray(doc.classes)) {
+    report('$root', 'classes', 'Field "classes" must be an array.');
+    return { ok: false, valid: [], errors };
+  }
+
+  const valid = [];
+  const seenIds = new Set();
+
+  doc.classes.forEach((cls, idx) => {
+    const fallbackId = `#${idx}`;
+    if (!isPlainObject(cls)) {
+      report(fallbackId, '$entry', 'Class entry must be an object.');
+      return;
+    }
+
+    const entryId = isNonEmptyString(cls.id) ? cls.id : fallbackId;
+    let entryOk = true;
+    const fail = (field, msg) => {
+      entryOk = false;
+      report(entryId, field, msg);
+    };
+
+    if (!isNonEmptyString(cls.id) || !ID_PATTERN.test(cls.id)) {
+      fail('id', 'Required lowercase alphanumeric/underscore id (/^[a-z0-9_]+$/).');
+    } else if (seenIds.has(cls.id)) {
+      fail('id', `Duplicate class id "${cls.id}".`);
+    }
+
+    if (!isNonEmptyString(cls.name)) {
+      fail('name', 'Required non-empty string.');
+    }
+
+    if (!isFiniteNumber(cls.baseHp) || cls.baseHp <= 0) {
+      fail('baseHp', 'Required finite number > 0.');
+    }
+
+    if (!isFiniteNumber(cls.baseAtk) || cls.baseAtk < 0) {
+      fail('baseAtk', 'Required finite number >= 0.');
+    }
+
+    if (!isFiniteNumber(cls.baseDef) || cls.baseDef < 0) {
+      fail('baseDef', 'Required finite number >= 0.');
+    }
+
+    if (!isPlainObject(cls.growth)) {
+      fail('growth', 'Required object containing hpPerLevel, atkPerLevel, defPerLevel.');
+    } else {
+      for (const gKey of ['hpPerLevel', 'atkPerLevel', 'defPerLevel']) {
+        if (!isFiniteNumber(cls.growth[gKey])) {
+          fail(`growth.${gKey}`, `Required finite number for growth.${gKey}.`);
+        }
+      }
+      if (cls.growth.mpPerLevel !== undefined && !isFiniteNumber(cls.growth.mpPerLevel)) {
+        fail('growth.mpPerLevel', 'Optional growth.mpPerLevel must be a finite number.');
+      }
+    }
+
+    if (!isNonEmptyStringArray(cls.skills)) {
+      fail('skills', 'Required non-empty string array.');
+    }
+
+    if (!isNonEmptyString(cls.spriteSet)) {
+      fail('spriteSet', 'Required non-empty string.');
+    }
+
+    if (entryOk) {
+      seenIds.add(cls.id);
+      valid.push(cls);
+    }
+  });
+
+  return {
+    ok: strict ? errors.length === 0 : true,
+    valid,
+    errors
+  };
+}
+
+export function validateDropsDoc(
+  doc,
+  { file = 'data/drops.json', logger = console.warn, strict = false } = {}
+) {
+  const errors = [];
+  const report = createReporter(file, logger, errors);
+
+  if (!checkRootVersion(doc, report)) {
+    return { ok: false, valid: {}, errors };
+  }
+  if (!isPlainObject(doc.tables)) {
+    report('$root', 'tables', 'Field "tables" must be an object mapping tableId -> entries[].');
+    return { ok: false, valid: {}, errors };
+  }
+
+  const valid = {};
+
+  for (const [tableId, entries] of Object.entries(doc.tables)) {
+    if (!ID_PATTERN.test(tableId)) {
+      report(tableId || '$table', 'tableId', 'Drop tableId must match /^[a-z0-9_]+$/.');
+      continue;
+    }
+    if (!Array.isArray(entries)) {
+      report(tableId, 'entries', 'Drop table entries must be an array.');
+      continue;
+    }
+
+    const validEntries = [];
+    entries.forEach((entry, idx) => {
+      const entryId = `${tableId}[${idx}]`;
+      if (!isPlainObject(entry)) {
+        report(entryId, '$entry', 'Drop entry must be an object.');
+        return;
+      }
+
+      let entryOk = true;
+      const fail = (field, msg) => {
+        entryOk = false;
+        report(entryId, field, msg);
+      };
+
+      if (!isNonEmptyString(entry.itemId)) {
+        fail('itemId', 'Required non-empty string.');
+      }
+
+      const minOk = typeof entry.min === 'number' && Number.isInteger(entry.min) && entry.min >= 0;
+      if (!minOk) {
+        fail('min', 'Required integer >= 0.');
+      }
+
+      const maxOk =
+        typeof entry.max === 'number' &&
+        Number.isInteger(entry.max) &&
+        entry.max >= (minOk ? entry.min : 0);
+      if (!maxOk) {
+        fail('max', 'Required integer >= min.');
+      }
+
+      if (!isFiniteNumber(entry.chance) || entry.chance <= 0 || entry.chance > 1) {
+        fail('chance', 'Required finite number in (0, 1].');
+      }
+
+      if (entryOk) {
+        validEntries.push(entry);
+      }
+    });
+
+    valid[tableId] = validEntries;
+  }
+
+  return {
+    ok: strict ? errors.length === 0 : true,
+    valid,
+    errors
+  };
+}
+
+export function validateMonstersDoc(
+  doc,
+  { file = 'data/monsters.json', logger = console.warn, strict = false } = {}
+) {
+  const errors = [];
+  const report = createReporter(file, logger, errors);
+
+  if (!checkRootVersion(doc, report)) {
+    return { ok: false, valid: [], errors };
+  }
+  if (!Array.isArray(doc.monsters)) {
+    report('$root', 'monsters', 'Field "monsters" must be an array.');
+    return { ok: false, valid: [], errors };
+  }
+
+  const valid = [];
+  const seenIds = new Set();
+
+  doc.monsters.forEach((mob, idx) => {
+    const fallbackId = `#${idx}`;
+    if (!isPlainObject(mob)) {
+      report(fallbackId, '$entry', 'Monster entry must be an object.');
+      return;
+    }
+
+    const entryId = isNonEmptyString(mob.id) ? mob.id : fallbackId;
+    let entryOk = true;
+    const fail = (field, msg) => {
+      entryOk = false;
+      report(entryId, field, msg);
+    };
+
+    if (!isNonEmptyString(mob.id) || !ID_PATTERN.test(mob.id)) {
+      fail('id', 'Required lowercase alphanumeric/underscore id (/^[a-z0-9_]+$/).');
+    } else if (seenIds.has(mob.id)) {
+      fail('id', `Duplicate monster id "${mob.id}".`);
+    }
+
+    if (!isNonEmptyString(mob.name)) {
+      fail('name', 'Required non-empty string.');
+    }
+
+    if (!isFiniteNumber(mob.level) || mob.level < 1) {
+      fail('level', 'Required finite number >= 1.');
+    }
+
+    if (!isFiniteNumber(mob.hp) || mob.hp <= 0) {
+      fail('hp', 'Required finite number > 0.');
+    }
+
+    if (!isFiniteNumber(mob.atk) || mob.atk < 0) {
+      fail('atk', 'Required finite number >= 0.');
+    }
+
+    if (!isFiniteNumber(mob.def) || mob.def < 0) {
+      fail('def', 'Required finite number >= 0.');
+    }
+
+    if (!isFiniteNumber(mob.exp) || mob.exp < 0) {
+      fail('exp', 'Required finite number >= 0.');
+    }
+
+    if (!isFiniteNumber(mob.speed) || mob.speed <= 0) {
+      fail('speed', 'Required finite number > 0.');
+    }
+
+    if (!isFiniteNumber(mob.aggroRange) || mob.aggroRange < 0) {
+      fail('aggroRange', 'Required finite number >= 0.');
+    }
+
+    if (!isFiniteNumber(mob.leashRange) || mob.leashRange <= 0) {
+      fail('leashRange', 'Required finite number > 0.');
+    }
+
+    if (!isFiniteNumber(mob.attackInterval) || mob.attackInterval <= 0) {
+      fail('attackInterval', 'Required finite number > 0.');
+    }
+
+    if (!isNonEmptyString(mob.ai) || !VALID_MONSTER_AIS.includes(mob.ai)) {
+      fail('ai', `Must be one of [${VALID_MONSTER_AIS.join(', ')}].`);
+    }
+
+    if (!isNonEmptyString(mob.dropTable)) {
+      fail('dropTable', 'Required non-empty dropTable string.');
+    }
+
+    if (!isNonEmptyString(mob.sprite)) {
+      fail('sprite', 'Required non-empty sprite string.');
+    }
+
+    if (entryOk) {
+      seenIds.add(mob.id);
+      valid.push(mob);
+    }
+  });
+
+  return {
+    ok: strict ? errors.length === 0 : true,
+    valid,
+    errors
+  };
+}
+
+export function validateMapsDoc(
+  doc,
+  { file = 'data/maps.json', logger = console.warn, strict = false } = {}
+) {
+  const errors = [];
+  const report = createReporter(file, logger, errors);
+
+  if (!checkRootVersion(doc, report)) {
+    return { ok: false, valid: [], errors };
+  }
+  if (!Array.isArray(doc.maps)) {
+    report('$root', 'maps', 'Field "maps" must be an array.');
+    return { ok: false, valid: [], errors };
+  }
+
+  const valid = [];
+  const seenIds = new Set();
+
+  doc.maps.forEach((mapDef, idx) => {
+    const fallbackId = `#${idx}`;
+    if (!isPlainObject(mapDef)) {
+      report(fallbackId, '$entry', 'Map entry must be an object.');
+      return;
+    }
+
+    const entryId = isNonEmptyString(mapDef.id) ? mapDef.id : fallbackId;
+    let entryOk = true;
+    const fail = (field, msg) => {
+      entryOk = false;
+      report(entryId, field, msg);
+    };
+
+    if (!isNonEmptyString(mapDef.id) || !ID_PATTERN.test(mapDef.id)) {
+      fail('id', 'Required lowercase alphanumeric/underscore id (/^[a-z0-9_]+$/).');
+    } else if (seenIds.has(mapDef.id)) {
+      fail('id', `Duplicate map id "${mapDef.id}".`);
+    }
+
+    if (!isNonEmptyString(mapDef.name)) {
+      fail('name', 'Required non-empty string.');
+    }
+
+    if (!isNonEmptyString(mapDef.type) || !VALID_MAP_TYPES.includes(mapDef.type)) {
+      fail('type', `Must be one of [${VALID_MAP_TYPES.join(', ')}].`);
+    }
+
+    if (!isNonEmptyString(mapDef.tileset)) {
+      fail('tileset', 'Required non-empty tileset string.');
+    }
+
+    if (typeof mapDef.width !== 'number' || !Number.isInteger(mapDef.width) || mapDef.width < 10) {
+      fail('width', 'Required integer >= 10.');
+    }
+
+    if (typeof mapDef.height !== 'number' || !Number.isInteger(mapDef.height) || mapDef.height < 10) {
+      fail('height', 'Required integer >= 10.');
+    }
+
+    if (typeof mapDef.safe !== 'boolean') {
+      fail('safe', 'Required boolean.');
+    }
+
+    if (!Array.isArray(mapDef.spawns)) {
+      fail('spawns', 'Required array.');
+    } else {
+      mapDef.spawns.forEach((sp, sIdx) => {
+        if (!isPlainObject(sp)) {
+          fail(`spawns[${sIdx}]`, 'Spawn entry must be an object.');
+          return;
+        }
+        if (!isNonEmptyString(sp.monsterId)) {
+          fail(`spawns[${sIdx}].monsterId`, 'Spawn monsterId must be a non-empty string.');
+        }
+        if (!isFiniteNumber(sp.count) || sp.count < 1) {
+          fail(`spawns[${sIdx}].count`, 'Spawn count must be a number >= 1.');
+        }
+      });
+    }
+
+    if (!Array.isArray(mapDef.portals)) {
+      fail('portals', 'Required array.');
+    } else {
+      mapDef.portals.forEach((pt, pIdx) => {
+        if (!isPlainObject(pt)) {
+          fail(`portals[${pIdx}]`, 'Portal entry must be an object.');
+          return;
+        }
+        if (!isFiniteNumber(pt.x)) fail(`portals[${pIdx}].x`, 'Portal x must be a finite number.');
+        if (!isFiniteNumber(pt.y)) fail(`portals[${pIdx}].y`, 'Portal y must be a finite number.');
+        if (!isNonEmptyString(pt.toMap)) {
+          fail(`portals[${pIdx}].toMap`, 'Portal toMap must be a non-empty string.');
+        }
+        if (!isFiniteNumber(pt.toX)) {
+          fail(`portals[${pIdx}].toX`, 'Portal toX must be a finite number.');
+        }
+        if (!isFiniteNumber(pt.toY)) {
+          fail(`portals[${pIdx}].toY`, 'Portal toY must be a finite number.');
+        }
+      });
+    }
+
+    if (entryOk) {
+      seenIds.add(mapDef.id);
+      valid.push(mapDef);
+    }
+  });
+
+  return {
+    ok: strict ? errors.length === 0 : true,
+    valid,
+    errors
+  };
+}
