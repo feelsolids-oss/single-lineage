@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>크로니클 오브 아덴 : 비공개 10인 클래식 2.5D MMORPG</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <!-- 메인 풀스크린 2.5D 쿼터뷰 사냥터 캔버스 -->
+  <canvas id="gameCanvas"></canvas>
+
+  <!-- 로그인 / 비공개 10인 성문 입장 모달 -->
+  <div id="loginOverlay" class="castle-gate-overlay">
+    <div class="torch-glow torch-left"></div>
+    <div class="torch-glow torch-right"></div>
+    <div class="login-gate-card">
+      <div class="gate-crest">⚔</div>
+      <h1 class="gate-title">혈맹의 성문</h1>
+      <p class="gate-subtitle">비공개 10인 클래식 다크 판타지 월드</p>
+
+      <div class="room-capacity-badge" id="roomCapacityBadge">
+        접속 코드 [1234] 등록 영웅: <span id="registeredCountText">0</span> / 10명
+      </div>
+
+      <div class="login-form">
+        <div class="form-row">
+          <label for="inputSecretCode">비밀코드 (최대 10인 서버 코드)</label>
+          <input type="text" id="inputSecretCode" value="1234" maxlength="16" placeholder="기본값: 1234" autocomplete="off" />
+        </div>
+        <div class="form-row two-col">
+          <div>
+            <label for="inputNickname">캐릭터 닉네임</label>
+            <input type="text" id="inputNickname" maxlength="10" placeholder="2~10자 입력" autocomplete="off" />
+          </div>
+          <div>
+            <label for="inputPin">4자리 PIN</label>
+            <input type="password" id="inputPin" maxlength="4" inputmode="numeric" placeholder="숫자 4자리" autocomplete="off" />
+          </div>
+        </div>
+
+        <div class="class-select-section" id="classSelectSection">
+          <div class="section-caption">신규 캐릭터 생성 시 직업을 선택하세요 (기존 캐릭터는 자동 불러오기)</div>
+          <div class="class-cards" id="classCardsContainer">
+            <!-- JS에서 4종 직업 카드 및 픽셀 프리뷰 렌더링 -->
+          </div>
+          <div class="selected-class-desc" id="selectedClassDesc"></div>
+        </div>
+
+        <div id="loginErrorMsg" class="login-error-msg"></div>
+
+        <button type="button" id="btnEnterWorld" class="btn-gate-enter">
+          <span>월드 입장하기</span>
+        </button>
+      </div>
+
+      <div class="gate-footer-tip">
+        기존 닉네임 + PIN 입력 시 저장된 장비·인챈트·레벨을 즉시 불러옵니다.
+      </div>
+    </div>
+  </div>
+
+  <!-- 인게임 메인 HUD 레이어 -->
+  <div id="hudLayer" class="hud-layer hidden">
+    <!-- 상단 중앙: 서버 전광판 배너 -->
+    <div class="top-center-wrap">
+      <div class="server-marquee-frame" id="serverMarqueeFrame">
+        <span class="marquee-icon">📢</span>
+        <div class="marquee-viewport">
+          <div class="marquee-text" id="serverMarqueeText">
+            [아덴 월드] 비밀의 성문이 열렸습니다. 무기는 +6, 방어구는 +4까지 안전 강화됩니다.
+          </div>
+        </div>
+      </div>
+
+      <!-- 타겟 몬스터 정보 바 -->
+      <div id="targetHudBar" class="target-hud-bar hidden">
+        <div class="target-name-row">
+          <span id="targetNameText">오크 전사</span>
+          <span id="targetStatusBadge" class="target-status-badge hidden">기절</span>
+        </div>
+        <div class="target-hp-track">
+          <div id="targetHpFill" class="target-hp-fill"></div>
+          <span id="targetHpValue" class="target-hp-value">100 / 100</span>
+        </div>
+      </div>
+
+      <!-- 망자의 숲 보스 출현 게이지 -->
+      <div id="bossGaugeBar" class="boss-gauge-bar hidden">
+        <span id="bossGaugeText">☠ 지옥의 해골군주 강림까지: 0 / 18 처치</span>
+      </div>
+    </div>
+
+    <!-- 좌상단: 캐릭터 프로필 & 현재 HP/MP 바 -->
+    <div class="top-left-profile stone-panel">
+      <div class="profile-header">
+        <div class="profile-avatar-box">
+          <canvas id="profileAvatarCanvas" width="44" height="44"></canvas>
+          <span class="profile-lv-badge" id="hudLevelBadge">Lv.1</span>
+        </div>
+        <div class="profile-meta">
+          <div class="profile-name-line">
+            <span id="hudNickname" class="profile-nickname">영웅</span>
+            <span id="hudClassName" class="profile-class-tag">철갑기사</span>
+          </div>
+          <div class="profile-sub-line">
+            <span id="hudAlignment" class="alignment-tag lawful">라우풀 500</span>
+            <span id="hudAcStat" class="ac-tag">방어 4</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="profile-bars">
+        <div class="mini-bar-row">
+          <span class="bar-label hp">HP</span>
+          <div class="mini-bar-track">
+            <div id="topHpFill" class="mini-bar-fill hp"></div>
+            <span id="topHpText" class="mini-bar-val">180 / 180</span>
+          </div>
+        </div>
+        <div class="mini-bar-row">
+          <span class="bar-label mp">MP</span>
+          <div class="mini-bar-track">
+            <div id="topMpFill" class="mini-bar-fill mp"></div>
+            <span id="topMpText" class="mini-bar-val">40 / 40</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="profile-footer-stats">
+        <span>💰 <strong id="hudGoldText">5,000</strong> 아데나</span>
+        <span id="hudPolyBadge" class="buff-pill hidden">변신중</span>
+        <span id="hudHasteBadge" class="buff-pill haste hidden">가속</span>
+      </div>
+    </div>
+
+    <!-- 우상단: 미니맵 + 메뉴 아이콘 -->
+    <div class="top-right-cluster">
+      <div class="minimap-panel stone-panel">
+        <div class="minimap-header">
+          <span id="minimapZoneName" class="zone-title safe">말하는 마을 [안전지대]</span>
+          <button type="button" id="btnSoundToggle" class="btn-tiny-icon" title="효과음 켜기/끄기">🔊</button>
+        </div>
+        <div class="minimap-canvas-wrap">
+          <canvas id="minimapCanvas" width="156" height="114"></canvas>
+        </div>
+        <div class="minimap-legend">
+          <span><i class="dot player"></i>나</span>
+          <span><i class="dot npc"></i>NPC</span>
+          <span><i class="dot mob"></i>몹</span>
+          <span><i class="dot boss"></i>보스</span>
+          <span><i class="dot portal"></i>포탈</span>
+        </div>
+      </div>
+
+      <div class="top-menu-grid">
+        <button type="button" class="menu-icon-btn" data-modal="inventory" title="인벤토리 (I)">
+          <span class="m-ico">🎒</span><span class="m-lbl">인벤토리</span>
+        </button>
+        <button type="button" class="menu-icon-btn" data-modal="equipment" title="장비 (E)">
+          <span class="m-ico">🛡</span><span class="m-lbl">장비</span>
+        </button>
+        <button type="button" class="menu-icon-btn" data-modal="polymorph" title="변신 (P)">
+          <span class="m-ico">💀</span><span class="m-lbl">변신</span>
+        </button>
+        <button type="button" class="menu-icon-btn" data-modal="shop" title="잡화 상점 (B)">
+          <span class="m-ico">⚖</span><span class="m-lbl">상점</span>
+        </button>
+        <button type="button" class="menu-icon-btn" data-modal="ranking" title="혈맹 랭킹 (R)">
+          <span class="m-ico">🏆</span><span class="m-lbl">랭킹</span>
+        </button>
+        <button type="button" class="menu-icon-btn" data-modal="autosetting" title="자동사냥 설정 (O)">
+          <span class="m-ico">⚙</span><span class="m-lbl">자동설정</span>
+        </button>
+        <button type="button" class="menu-icon-btn save-btn" id="btnManualSave" title="즉시 저장">
+          <span class="m-ico">💾</span><span class="m-lbl">저장</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 하단 좌측: 반투명 시스템 로그창 -->
+    <div class="system-log-box" id="systemLogBox">
+      <div class="log-header">
+        <span>시스템 기록</span>
+        <button type="button" id="btnToggleLog" class="log-collapse-btn">접기</button>
+      </div>
+      <div class="log-messages" id="systemLogList"></div>
+    </div>
+
+    <!-- 우하단: AUTO(자동사냥) & 보조 액션 버튼 -->
+    <div class="bottom-right-actions">
+      <button type="button" id="btnSubSkill" class="action-circle-btn sub-skill hidden" title="보조 회복 스킬 (Q)">
+        <span class="ac-icon" id="subSkillIcon">✨</span>
+        <span class="ac-label" id="subSkillLabel">회복</span>
+        <span class="ac-key">Q</span>
+      </button>
+      <button type="button" id="btnPickupAction" class="action-circle-btn pickup" title="주변 아이템 줍기 / 상호작용 (F)">
+        <span class="ac-icon">✋</span>
+        <span class="ac-label">줍기</span>
+        <span class="ac-key">F</span>
+      </button>
+      <button type="button" id="btnAutoToggle" class="action-circle-btn auto-btn" title="자동사냥 켜기/끄기 (Space)">
+        <div class="auto-ring"></div>
+        <span class="auto-title">AUTO</span>
+        <span class="auto-sub" id="autoStateLabel">OFF</span>
+      </button>
+    </div>
+
+    <!-- 하단 중앙: 묵직한 석재/금속 질감 클래식 HUD -->
+    <div class="bottom-classic-hud">
+      <div class="hud-main-deck">
+        <!-- 좌측: 붉은 HP 구슬/바 & 푸른 MP 구슬/바 -->
+        <div class="hud-vitals-cluster">
+          <div class="vital-orb-group">
+            <div class="vital-orb hp-orb">
+              <div class="orb-fill" id="orbHpFill"></div>
+              <div class="orb-gloss"></div>
+              <span class="orb-label">HP</span>
+            </div>
+            <div class="vital-bar-stack">
+              <div class="heavy-bar hp">
+                <div class="heavy-bar-fill" id="hudHpBarFill"></div>
+                <span class="heavy-bar-text" id="hudHpBarText">180 / 180</span>
+              </div>
+              <div class="heavy-bar mp">
+                <div class="heavy-bar-fill" id="hudMpBarFill"></div>
+                <span class="heavy-bar-text" id="hudMpBarText">40 / 40</span>
+              </div>
+            </div>
+            <div class="vital-orb mp-orb">
+              <div class="orb-fill" id="orbMpFill"></div>
+              <div class="orb-gloss"></div>
+              <span class="orb-label">MP</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 우측: 1~8번 단축키 퀵슬롯 -->
+        <div class="quickslots-bar" id="quickslotsBar">
+          <!-- JS로 1~8번 클래식 퀵슬롯 렌더링 -->
+        </div>
+      </div>
+
+      <!-- 하단 얇은 EXP(%) 바 -->
+      <div class="exp-strip-wrap">
+        <div class="exp-segments"></div>
+        <div class="exp-strip-fill" id="hudExpFill"></div>
+        <span class="exp-strip-text" id="hudExpText">EXP 0.00%</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 공통 모달 창 컨테이너 (인벤토리 / 장비 / 강화 대장간 / 변신 / 상점 / 창고 / 랭킹 / 자동사냥 설정) -->
+  <div id="modalBackdrop" class="modal-backdrop hidden">
+    <div class="classic-modal stone-panel" id="classicModalBox">
+      <div class="modal-titlebar">
+        <h2 id="modalTitleText">인벤토리</h2>
+        <button type="button" id="btnCloseModal" class="modal-close-btn">✕</button>
+      </div>
+      <div id="modalBodyContent" class="modal-body-content"></div>
+    </div>
+  </div>
+
+  <!-- 강화 주문서 대상 선택 안내 플로팅 배너 -->
+  <div id="enchantCursorBanner" class="enchant-cursor-banner hidden">
+    <span id="enchantCursorText">📜 [무기 마법 주문서] 강화할 장비를 선택하세요!</span>
+    <button type="button" id="btnCancelEnchantMode" class="btn-small-cancel">취소</button>
+  </div>
+
+  <script src="js/storage.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/data.js"></script>
+  <script src="js/sprites.js"></script>
+  <script src="js/game.js"></script>
+  <script src="js/ui.js"></script>
+</body>
+</html>
