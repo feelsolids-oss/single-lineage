@@ -4,6 +4,7 @@
 
 import { StorageService } from '../net/storage.js';
 import { SessionManager } from '../net/session.js';
+import { SocialService } from '../net/social.js';
 import { SoundEngine } from '../audio/soundEngine.js';
 import { GameData } from '../data/gameData.js';
 import { SpriteBank } from '../render/spriteBank.js';
@@ -12,7 +13,9 @@ import {
   MAX_LEVEL,
   isMaxLevel,
   getEnchantChance,
-  calcEnchantFee
+  calcEnchantFee,
+  clampAlignment,
+  getAlignmentTier
 } from '../core/rules.js';
 
 let uiInitialized = false;
@@ -32,6 +35,25 @@ export function initUI() {
   let legendaryBadgeTimer = null;
   let wasLegendaryOnCooldown = false;
   let deathToastHideTimer = null;
+
+  // Stage 4: 소셜 패널 4종(파티 / 1:1 거래 / 우편 / 결의단·공용창고) 및 PvP UI 상태
+  const SOCIAL_MODAL_TYPES = new Set(['party', 'trade', 'mail', 'guild']);
+  let socialFeedback = null; // { tone: 'ok'|'warn'|'err', text: string }
+  let socialUiBusy = false;
+  let socialModalPollTimer = null;
+  let directPeerTargetDraft = '';
+  let partyInviteTargetDraft = '';
+  let tradeRequestTargetDraft = '';
+  let tradeOfferDraft = { tradeId: '', cur: 0, selectedKeys: {}, qtys: {}, lastSeenVersion: -1 };
+  let mailSubTab = 'inbox'; // 'inbox' | 'sent' | 'compose'
+  let mailCache = { inbox: [], sent: [], loadedAt: 0 };
+  let selectedMailId = '';
+  let selectedMailDetail = null;
+  let mailComposeDraft = { recipientName: '', title: '', body: '', cur: 0, selectedKeys: {}, qtys: {} };
+  let guildCreateDraft = { name: '', notice: '' };
+  let guildWarehouseCache = { guildId: '', warehouseCur: 0, items: [], myRole: null, error: null };
+  let guildDepDraft = { cur: 0, itemKey: '', qty: 1 };
+  let guildWdDraft = { cur: 0, whId: '', qty: 1 };
 
   // DOM 요소 캐시
   const els = {
@@ -212,63 +234,45 @@ export function initUI() {
     }
     const styleEl = document.createElement('style');
     styleEl.id = 'valtraStage3HudStyles';
-    styleEl.textContent = `
-      .legendary-cd-badge {
-        margin-top: 5px;
-        padding: 3px 8px;
-        border-radius: 3px;
-        font-size: 11px;
-        font-weight: 800;
-        letter-spacing: 0.2px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        white-space: nowrap;
-      }
-      .legendary-cd-badge.ready {
-        background: rgba(24, 48, 30, 0.88);
-        border: 1px solid rgba(74, 222, 128, 0.55);
-        color: #86efac;
-      }
-      .legendary-cd-badge.cooldown {
-        background: rgba(54, 28, 16, 0.90);
-        border: 1px solid rgba(251, 191, 36, 0.55);
-        color: #fde047;
-      }
-      .death-penalty-toast {
-        margin-top: 6px;
-        padding: 6px 14px;
-        border-radius: 4px;
-        background: rgba(34, 14, 14, 0.92);
-        border: 1px solid #ef4444;
-        color: #fecaca;
-        font-size: 12px;
-        font-weight: 800;
-        text-align: center;
-        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.65);
-        pointer-events: none;
-      }
-      .death-penalty-toast.protected {
-        background: rgba(16, 38, 28, 0.92);
-        border-color: #4ade80;
-        color: #bbf7d0;
-      }
-      .forge-fee-line {
-        margin: 6px 0 4px;
-        font-size: 12px;
-        font-weight: 700;
-        color: #fde68a;
-      }
-      .forge-fee-line.insufficient {
-        color: #f87171;
-      }
-      .forge-disable-reason {
-        margin-bottom: 6px;
-        font-size: 11.5px;
-        font-weight: 700;
-        color: #fca5a5;
-      }
-    `;
+    styleEl.textContent = [
+      '.legendary-cd-badge{margin-top:5px;padding:3px 8px;border-radius:3px;font-size:11px;font-weight:800;letter-spacing:.2px;display:flex;align-items:center;justify-content:center;white-space:nowrap}',
+      '.legendary-cd-badge.ready{background:rgba(24,48,30,.88);border:1px solid rgba(74,222,128,.55);color:#86efac}',
+      '.legendary-cd-badge.cooldown{background:rgba(54,28,16,.9);border:1px solid rgba(251,191,36,.55);color:#fde047}',
+      '.death-penalty-toast{margin-top:6px;padding:6px 14px;border-radius:4px;background:rgba(34,14,14,.92);border:1px solid #ef4444;color:#fecaca;font-size:12px;font-weight:800;text-align:center;box-shadow:0 4px 14px rgba(0,0,0,.65);pointer-events:none}',
+      '.death-penalty-toast.protected{background:rgba(16,38,28,.92);border-color:#4ade80;color:#bbf7d0}',
+      '.forge-fee-line{margin:6px 0 4px;font-size:12px;font-weight:700;color:#fde68a}.forge-fee-line.insufficient{color:#f87171}',
+      '.forge-disable-reason{margin-bottom:6px;font-size:11.5px;font-weight:700;color:#fca5a5}',
+      '.alignment-tag{padding:1px 6px;border-radius:3px;font-size:10.5px;font-weight:800;letter-spacing:.2px}',
+      '.alignment-tag.lawful{background:rgba(30,58,138,.45);border:1px solid rgba(96,165,250,.65);color:#93c5fd}',
+      '.alignment-tag.neutral{background:rgba(41,37,36,.65);border:1px solid rgba(168,162,158,.45);color:#e7e5e4}',
+      '.alignment-tag.chaotic{background:rgba(127,29,29,.55);border:1px solid rgba(248,113,113,.72);color:#fca5a5}',
+      '.menu-icon-btn{position:relative}',
+      '.social-notif-dot{position:absolute;top:-4px;right:-4px;min-width:15px;height:15px;padding:0 3px;border-radius:999px;background:#dc2626;border:1px solid #fef08a;color:#fff;font-size:9px;font-weight:900;line-height:13px;text-align:center;box-shadow:0 2px 6px rgba(0,0,0,.8)}',
+      '.social-hub-tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid #3f3322}',
+      '.social-tab-btn{flex:1 1 auto;padding:6px 10px;background:#17130e;border:1px solid #59472e;border-radius:4px;color:#d6c5a5;font-size:12px;font-weight:800;cursor:pointer}',
+      '.social-tab-btn.active{background:linear-gradient(180deg,#6e4f20,#3e2b10);border-color:#ffd86b;color:#fff7dc}',
+      '.social-banner{margin-bottom:10px;padding:7px 10px;border-radius:4px;font-size:12px;font-weight:700}',
+      '.social-banner.ok{background:rgba(20,52,34,.85);border:1px solid #4ade80;color:#bbf7d0}',
+      '.social-banner.warn{background:rgba(66,42,14,.88);border:1px solid #fbbf24;color:#fde68a}',
+      '.social-banner.err{background:rgba(64,18,18,.9);border:1px solid #f87171;color:#fecaca}',
+      '.social-box{margin-bottom:10px;padding:10px;background:rgba(16,13,10,.9);border:1px solid #473926;border-radius:4px}',
+      '.social-box-title{font-size:12.5px;font-weight:800;color:#ffd86b;margin-bottom:7px;display:flex;align-items:center;justify-content:space-between;gap:6px}',
+      '.social-two-col{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:10px}',
+      '.social-input,.social-select,.social-textarea{background:#0d0b08;border:1px solid #5a4830;border-radius:3px;color:#f5ebd6;padding:5px 8px;font-size:12px}',
+      '.social-textarea{width:100%;min-height:58px;resize:vertical}',
+      '.social-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border-bottom:1px solid rgba(90,72,48,.35);font-size:12px}',
+      '.social-row:last-child{border-bottom:none}',
+      '.social-pill{display:inline-block;padding:1px 6px;border-radius:3px;font-size:10.5px;font-weight:800;border:1px solid #6b5537;background:#1f1912;color:#f3dfb8}',
+      '.social-pill.ok{border-color:#4ade80;color:#86efac;background:rgba(20,56,34,.7)}',
+      '.social-pill.warn{border-color:#fbbf24;color:#fde047;background:rgba(62,40,12,.7)}',
+      '.social-pill.danger{border-color:#f87171;color:#fca5a5;background:rgba(68,18,18,.7)}',
+      '.social-muted{font-size:11.5px;color:#9c8f7a}.social-sub{font-size:11px;color:#b8a78c}',
+      '.social-scroll{max-height:145px;overflow-y:auto;border:1px solid #3c3020;border-radius:3px;margin-bottom:8px}',
+      '.social-card{padding:8px;background:#14100c;border:1px solid #57462e;border-radius:4px}.social-card.ok{border-color:#4ade80}',
+      '.social-flex{display:flex;flex-wrap:wrap;gap:6px;align-items:center}',
+      '.btn-classic.danger{border-color:#ef4444;color:#fecaca;background:linear-gradient(180deg,#5c1c1c,#341010)}',
+      '.btn-classic:disabled{opacity:.46;cursor:not-allowed}'
+    ].join('');
     document.head.appendChild(styleEl);
   }
 
@@ -363,6 +367,29 @@ export function initUI() {
         els.hudLayer.appendChild(badge);
       }
       els.hudOnlineBadge = badge;
+    }
+
+    const menuGrid = document.querySelector('.top-menu-grid');
+    if (menuGrid && !menuGrid.querySelector('[data-modal="party"]')) {
+      const socialMenus = [
+        { modal: 'party', ico: '👥', lbl: '파티', title: '4인 파티 및 협동 사냥', badgeId: 'hudBadgeParty' },
+        { modal: 'trade', ico: '🤝', lbl: '거래', title: '1:1 안전 거래', badgeId: 'hudBadgeTrade' },
+        { modal: 'mail', ico: '✉', lbl: '우편', title: '에스크로 우편함', badgeId: 'hudBadgeMail' },
+        { modal: 'guild', ico: '🚩', lbl: '결의단', title: '결의단 및 공용 창고', badgeId: 'hudBadgeGuild' }
+      ];
+      socialMenus.forEach((sm) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'menu-icon-btn';
+        btn.dataset.modal = sm.modal;
+        btn.title = sm.title;
+        btn.innerHTML = `
+          <span class="m-ico">${sm.ico}</span>
+          <span class="m-lbl">${sm.lbl}</span>
+          <span id="${sm.badgeId}" class="social-notif-dot hidden">0</span>
+        `;
+        menuGrid.appendChild(btn);
+      });
     }
   }
 
@@ -531,6 +558,19 @@ export function initUI() {
     }
   });
 
+  window.addEventListener('valtra-social-updated', (e) => {
+    updateSocialNotificationBadges(e.detail || null);
+    if (SOCIAL_MODAL_TYPES.has(activeModalType) && !socialUiBusy) {
+      const focusedTag = document.activeElement?.tagName;
+      const typingInsideModal =
+        ['INPUT', 'TEXTAREA', 'SELECT'].includes(focusedTag) &&
+        els.modalBodyContent?.contains(document.activeElement);
+      if (!typingInsideModal && (activeModalType === 'party' || activeModalType === 'trade')) {
+        renderActiveModal();
+      }
+    }
+  });
+
   window.addEventListener('valtra-storage-status', (e) => {
     const detail = e.detail;
     if (!detail) return;
@@ -659,19 +699,24 @@ export function initUI() {
     els.hudNickname.textContent = p.nickname;
     els.hudClassName.textContent = p.className;
 
-    // 성향치 (로우풀 / 뉴트럴 / 카오틱)
-    const align = Math.max(0, Math.min(1000, Math.round(p.alignment ?? 500)));
-    if (align >= 600) {
+    // 성향치 (로우풀 700~1000 / 뉴트럴 300~699 / 카오틱 0~299)
+    const align = clampAlignment(p.alignment ?? st.social?.alignmentScore ?? 500);
+    const alignTier = getAlignmentTier(align);
+    if (alignTier === 'lawful') {
       els.hudAlignment.className = 'alignment-tag lawful';
       els.hudAlignment.textContent = `로우풀 ${align.toLocaleString()}`;
-    } else if (align < 400) {
+    } else if (alignTier === 'chaotic') {
       els.hudAlignment.className = 'alignment-tag chaotic';
       els.hudAlignment.textContent = `카오틱 ${align.toLocaleString()}`;
     } else {
       els.hudAlignment.className = 'alignment-tag neutral';
       els.hudAlignment.textContent = `뉴트럴 ${align.toLocaleString()}`;
     }
+    const pkCnt = Math.max(0, Math.floor(Number(st.social?.pkCount || 0)));
+    const lawCnt = Math.max(0, Math.floor(Number(st.social?.lawfulKills || 0)));
+    els.hudAlignment.title = `성향치 ${align} (0~299 카오틱 / 300~699 뉴트럴 / 700~1000 로우풀) · PK ${pkCnt} / 심판 ${lawCnt}`;
     els.hudAcStat.textContent = `방어 ${d.def}`;
+    updateSocialNotificationBadges(st.social || null);
 
     // HP / MP 바 및 하단 구슬
     const hpCur = Math.ceil(p.hp);
@@ -828,11 +873,35 @@ export function initUI() {
     }
 
     els.modalBackdrop.classList.remove('hidden');
+    if (socialModalPollTimer) {
+      clearInterval(socialModalPollTimer);
+      socialModalPollTimer = null;
+    }
+    if (SOCIAL_MODAL_TYPES.has(activeModalType)) {
+      socialFeedback = null;
+      GameEngine.refreshSocialState?.({ silent: true }).then(() => {
+        if (SOCIAL_MODAL_TYPES.has(activeModalType) && !socialUiBusy) {
+          const focusedTag = document.activeElement?.tagName;
+          const typingInsideModal =
+            ['INPUT', 'TEXTAREA', 'SELECT'].includes(focusedTag) &&
+            els.modalBodyContent?.contains(document.activeElement);
+          if (!typingInsideModal) renderActiveModal();
+        }
+      }).catch(() => {});
+      socialModalPollTimer = setInterval(() => {
+        if (!SOCIAL_MODAL_TYPES.has(activeModalType)) return;
+        GameEngine.refreshSocialState?.({ silent: true }).catch(() => {});
+      }, 3500);
+    }
     renderActiveModal();
   }
 
   function closeModal() {
     activeModalType = null;
+    if (socialModalPollTimer) {
+      clearInterval(socialModalPollTimer);
+      socialModalPollTimer = null;
+    }
     setEnchantPendingMode(null);
     lastEnchantFeedback = null;
     els.modalBackdrop.classList.add('hidden');
@@ -875,6 +944,22 @@ export function initUI() {
       case 'autosetting':
         els.modalTitleText.textContent = '⚙ 자동사냥 · 자동물약 · 귀환 설정';
         renderAutoSettingModal(st);
+        break;
+      case 'party':
+        els.modalTitleText.textContent = '👥 4인 협동 파티 및 접속 동료';
+        renderPartyModal(st);
+        break;
+      case 'trade':
+        els.modalTitleText.textContent = '🤝 1:1 행 잠금 안전 거래소';
+        renderTradeModal(st);
+        break;
+      case 'mail':
+        els.modalTitleText.textContent = '✉ 에스크로 우편함';
+        renderMailModal(st);
+        break;
+      case 'guild':
+        els.modalTitleText.textContent = '🚩 결의단 및 공용 창고';
+        renderGuildModal(st);
         break;
     }
   }
@@ -1383,51 +1468,17 @@ export function initUI() {
 
     const canStrike = Boolean(targetItem && !atCap && scrollCnt > 0 && curVal >= requiredFee);
 
-    body.innerHTML = `
-      <div class="inv-gold-bar">
-        <span>보유 크로니아: <strong>${curVal.toLocaleString()} 크로니아</strong></span>
-        <span style="font-size:11px; color:#cbb894;">축복의 강화 서 사용 시 성공 확률 보정 및 +1 ~ +3 도약!</span>
-      </div>
-
-      <div class="sub-tabs">
-        <button class="sub-tab-btn ${forgeScrollId === 'weapon_scroll' ? 'active' : ''}" data-fscroll="weapon_scroll">
-          무기 강화 두루마리 (${p.consumables.weapon_scroll || 0})
-        </button>
-        <button class="sub-tab-btn ${forgeScrollId === 'armor_scroll' ? 'active' : ''}" data-fscroll="armor_scroll">
-          방어구 강화 두루마리 (${p.consumables.armor_scroll || 0})
-        </button>
-        <button class="sub-tab-btn ${forgeScrollId === 'blessed_scroll' ? 'active' : ''}" data-fscroll="blessed_scroll">
-          축복의 강화 서 (${p.consumables.blessed_scroll || 0})
-        </button>
-      </div>
-
-      <div class="forge-box">
-        <div style="font-size:12px; color:#d6c39d;">"무기는 +6, 방어구는 +4까지 내 이름을 걸고 안전하게 벼려주지. 그 이상은 운명에 맡기게!"</div>
-        <div class="forge-slots">
-          <div class="forge-slot ${scrollCnt > 0 ? 'filled' : ''}">
-            <strong style="color:#ffd86b;">${scrollTpl.name}</strong>
-            <span>보유: ${scrollCnt}장 · ${isBlessed ? '예상 +1~+3 도약' : '예상 +1 상승'}</span>
-          </div>
-          <span style="font-size:20px; color:#cfa863;">+</span>
-          <div class="forge-slot ${targetItem ? 'filled' : ''}">
-            <strong style="color:#fff;">${targetItem ? `+${curEnchant} ${targetItem.name}` : '대상 장비 없음'}</strong>
-            <span style="color:#a99b84;">${targetItem ? `${targetItem.equipCategory === 'weapon' ? '무기' : '방어구'} (상한 +${maxEnhance})` : '-'}</span>
-          </div>
-        </div>
-        ${rateBadge}
-        ${feeLineHtml}
-        ${disableReason ? `<div class="forge-disable-reason">⚠ ${escapeHtml(disableReason)}</div>` : ''}
-        ${lastEnchantFeedback ? `<div style="margin:8px 0; font-size:12.5px; font-weight:800; color:${lastEnchantFeedback.vaporized ? '#93c5fd' : '#ffd86b'};">${escapeHtml(lastEnchantFeedback.text)}</div>` : ''}
-        <div>
-          <button class="btn-classic gold" id="btnStrikeAnvil" style="padding:10px 24px; font-size:14px;" ${canStrike ? '' : 'disabled'}>
-            🔨 모루 위에서 강화 시도${targetItem && !atCap ? ` (${requiredFee.toLocaleString()} 크로니아)` : ''}
-          </button>
-        </div>
-      </div>
-
-      <div style="font-size:12px; font-weight:800; color:#cfa863; margin-bottom:6px;">강화할 장비 선택</div>
-      <div class="item-grid" id="forgeEquipGrid"></div>
-    `;
+    body.innerHTML = `<div class="inv-gold-bar"><span>보유 크로니아: <strong>${curVal.toLocaleString()} 크로니아</strong></span><span style="font-size:11px;color:#cbb894">축복의 강화 서 사용 시 성공 확률 보정 및 +1 ~ +3 도약!</span></div>` +
+      `<div class="sub-tabs">` +
+      `<button class="sub-tab-btn ${forgeScrollId === 'weapon_scroll' ? 'active' : ''}" data-fscroll="weapon_scroll">무기 강화 두루마리 (${p.consumables.weapon_scroll || 0})</button>` +
+      `<button class="sub-tab-btn ${forgeScrollId === 'armor_scroll' ? 'active' : ''}" data-fscroll="armor_scroll">방어구 강화 두루마리 (${p.consumables.armor_scroll || 0})</button>` +
+      `<button class="sub-tab-btn ${forgeScrollId === 'blessed_scroll' ? 'active' : ''}" data-fscroll="blessed_scroll">축복의 강화 서 (${p.consumables.blessed_scroll || 0})</button></div>` +
+      `<div class="forge-box"><div style="font-size:12px;color:#d6c39d">"무기는 +6, 방어구는 +4까지 내 이름을 걸고 안전하게 벼려주지. 그 이상은 운명에 맡기게!"</div>` +
+      `<div class="forge-slots"><div class="forge-slot ${scrollCnt > 0 ? 'filled' : ''}"><strong style="color:#ffd86b">${scrollTpl.name}</strong><span>보유: ${scrollCnt}장 · ${isBlessed ? '예상 +1~+3 도약' : '예상 +1 상승'}</span></div><span style="font-size:20px;color:#cfa863">+</span><div class="forge-slot ${targetItem ? 'filled' : ''}"><strong style="color:#fff">${targetItem ? `+${curEnchant} ${targetItem.name}` : '대상 장비 없음'}</strong><span style="color:#a99b84">${targetItem ? `${targetItem.equipCategory === 'weapon' ? '무기' : '방어구'} (상한 +${maxEnhance})` : '-'}</span></div></div>` +
+      `${rateBadge}${feeLineHtml}${disableReason ? `<div class="forge-disable-reason">⚠ ${escapeHtml(disableReason)}</div>` : ''}` +
+      `${lastEnchantFeedback ? `<div style="margin:8px 0;font-size:12.5px;font-weight:800;color:${lastEnchantFeedback.vaporized ? '#93c5fd' : '#ffd86b'}">${escapeHtml(lastEnchantFeedback.text)}</div>` : ''}` +
+      `<div><button class="btn-classic gold" id="btnStrikeAnvil" style="padding:10px 24px;font-size:14px" ${canStrike ? '' : 'disabled'}>🔨 모루 위에서 강화 시도${targetItem && !atCap ? ` (${requiredFee.toLocaleString()} 크로니아)` : ''}</button></div></div>` +
+      `<div style="font-size:12px;font-weight:800;color:#cfa863;margin-bottom:6px">강화할 장비 선택</div><div class="item-grid" id="forgeEquipGrid"></div>`;
 
     body.querySelectorAll('[data-fscroll]').forEach((btn) => {
       btn.onclick = () => {
@@ -1961,6 +2012,639 @@ export function initUI() {
       SessionManager.clearSession();
       window.location.reload();
     };
+  }
+
+  // ==========================================================================
+  // [Stage 4] 소셜 허브 알림 배지 · 접속 유저 상호작용/PvP · 소셜 UI 패널 4종
+  // ==========================================================================
+  const CLASS_KOR_MAP = { knight: '철갑기사', elf: '숲의 엘프', wizard: '흑마법사', dark: '그림자 암살자' };
+  const SOCIAL_ERR_MAP = {
+    ACTION_IN_FLIGHT: '이전 요청을 처리 중입니다.',
+    INVALID_SESSION: '세션이 만료되었습니다. 다시 입장해주세요.',
+    ALREADY_IN_PARTY: '이미 소속된 파티가 있습니다.',
+    TARGET_ALREADY_IN_PARTY: '대상이 이미 다른 파티 소속입니다.',
+    PARTY_FULL: '파티 정원(4명)이 가득 찼습니다.',
+    NOT_PARTY_LEADER: '파티장만 초대할 수 있습니다.',
+    INVITE_NOT_FOUND: '유효한 파티 초대가 없습니다.',
+    SELF_TRADE_NOT_ALLOWED: '자기 자신과는 거래할 수 없습니다.',
+    CHARACTER_IN_ACTIVE_TRADE: '이미 진행 중인 거래가 있습니다.',
+    ITEM_EQUIPPED: '장착 중 장비는 해제 후 이용할 수 있습니다.',
+    ITEM_IN_WAREHOUSE: '창고 물품은 가방으로 꺼낸 뒤 이용할 수 있습니다.',
+    INSUFFICIENT_CURRENCY: '보유 크로니아가 부족합니다.',
+    INSUFFICIENT_ITEM_QTY: '보유 아이템 수량이 부족합니다.',
+    OFFER_VERSION_MISMATCH: '제시 내역이 변경되어 확정 버전이 갱신되었습니다.',
+    SELF_MAIL_NOT_ALLOWED: '자기 자신에게는 발송할 수 없습니다.',
+    RECIPIENT_NOT_FOUND: '같은 방에서 해당 닉네임을 찾을 수 없습니다.',
+    MAIL_ALREADY_CLAIMED: '이미 수령 완료된 우편입니다.',
+    UNCLAIMED_ATTACHMENTS: '미수령 첨부가 남아 있어 삭제할 수 없습니다.',
+    ALREADY_IN_GUILD: '이미 소속된 결의단이 있습니다.',
+    GUILD_NAME_TAKEN: '이미 사용 중인 결의단 이름입니다.',
+    INVALID_GUILD_NAME: '결의단 이름은 2~16자로 입력하세요.',
+    GUILD_FULL: '결의단 정원이 가득 찼습니다.',
+    FORBIDDEN_NOT_GUILD_MEMBER: '결의단 단원 전용입니다 (403).',
+    FORBIDDEN_INSUFFICIENT_ROLE: '단장 권한이 필요합니다 (403).',
+    FORBIDDEN_WAREHOUSE_ROLE: '공용 창고 출고는 단장·간부 전용입니다 (403).',
+    INSUFFICIENT_WAREHOUSE_CURRENCY: '공용 창고 크로니아가 부족합니다.',
+    INSUFFICIENT_WAREHOUSE_ITEM: '공용 창고 아이템 수량이 부족합니다.',
+    WAREHOUSE_NOT_EMPTY: '공용 창고 자산을 모두 출고한 뒤 해산할 수 있습니다.',
+    SAFE_ZONE_PROTECTED: '안전지대 보호 — 안전지대에서는 PvP 공격이 차단됩니다.',
+    PVP_BEGINNER_PROTECTED: '초보자 보호 — Lv.5 이하 모험가는 PvP가 차단됩니다.',
+    FRIENDLY_FIRE_BLOCKED: '아군 공격 불가 — 파티·결의단원은 공격할 수 없습니다.',
+    ZONE_MISMATCH: '대상과 같은 사냥터에 있을 때만 공격할 수 있습니다.'
+  };
+
+  const formatClassLabel = (cid) => GameData.CLASSES[cid]?.name || CLASS_KOR_MAP[cid] || '모험가';
+  const formatGuildRoleLabel = (r) => (r === 'leader' || r === 'master' ? '단장' : r === 'officer' ? '간부' : '단원');
+  const translateSocialError = (c, fb = '요청을 처리할 수 없습니다.') => SOCIAL_ERR_MAP[c] || fb;
+  const pillHtml = (cls, txt) => `<span class="social-pill${cls ? ` ${cls}` : ''}">${txt}</span>`;
+  const btnHtml = (cls, attr, txt) => `<button type="button" class="btn-classic${cls ? ` ${cls}` : ''}" ${attr}>${txt}</button>`;
+  const boxHtml = (title, right, body, extra = '') =>
+    `<div class="social-box"${extra}><div class="social-box-title"><span>${title}</span>${right || ''}</div>${body}</div>`;
+
+  function formatSocialItemLabel(itemId, enhance = 0, qty = 1) {
+    const id = String(itemId || '');
+    const tpl = GameData.EQUIP_TEMPLATES[id] || GameData.CONSUMABLES[id] || null;
+    const enh = Math.max(0, Math.floor(Number(enhance) || 0));
+    const cnt = Math.max(1, Math.floor(Number(qty) || 1));
+    return `${enh > 0 ? `+${enh} ` : ''}${tpl?.name || id || '물품'}${cnt > 1 ? ` x${cnt.toLocaleString()}` : ''}`;
+  }
+
+  function setBadgeCount(id, count) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const n = Math.max(0, Math.floor(Number(count) || 0));
+    el.textContent = n > 9 ? '9+' : String(n);
+    el.classList.toggle('hidden', n <= 0);
+  }
+
+  function updateSocialNotificationBadges(socInput = null) {
+    const soc = socInput || GameEngine.getSocialState?.() || null;
+    if (!soc) return;
+    setBadgeCount('hudBadgeParty', Array.isArray(soc.partyInvites) ? soc.partyInvites.length : 0);
+    setBadgeCount('hudBadgeTrade', soc.trade && (soc.trade.status === 'requested' || soc.trade.status === 'active') ? 1 : 0);
+    setBadgeCount('hudBadgeMail', Math.max(Number(soc.unclaimedMailCount || 0), Number(soc.unreadMailCount || 0)));
+    setBadgeCount('hudBadgeGuild', 0);
+  }
+
+  const getMyCharacterId = (st) =>
+    String(st?.player?.id || SessionManager.getSession()?.characterId || StorageService.getSession()?.characterId || '');
+
+  function resolvePeerCharacterId(rawInput, st) {
+    const clean = String(rawInput || '').trim();
+    if (!clean) return '';
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(clean) || clean.startsWith('local_')) return clean;
+    const low = clean.toLowerCase();
+    for (const arr of [GameEngine.getOnlinePeers?.() || [], st?.social?.partyMembers || [], st?.social?.guildMembers || []]) {
+      const hit = arr.find((x) => String(x.name || '').trim().toLowerCase() === low);
+      if (hit?.character_id) return String(hit.character_id);
+    }
+    return '';
+  }
+
+  function collectTradeableInventoryEntries(player) {
+    const tradeable = [];
+    const equipped = [];
+    const slots = { weapon: '무기', helm: '투구', armor: '갑옷', sub: '보조' };
+    ['weapon', 'helm', 'armor', 'sub'].forEach((s) => {
+      const eq = player?.equipment?.[s];
+      if (!eq) return;
+      const enh = Math.max(0, Math.floor(Number(eq.enchant ?? eq.enhance ?? 0)));
+      equipped.push({ slot: s, slotLabel: slots[s], label: `${enh > 0 ? `+${enh} ` : ''}${eq.name || eq.itemId || s}` });
+    });
+    (player?.bagEquips || []).forEach((eq, idx) => {
+      const itemId = String(eq?.templateId || eq?.itemId || '');
+      if (!itemId) return;
+      const enh = Math.max(0, Math.floor(Number(eq.enchant ?? eq.enhance ?? 0)));
+      tradeable.push({ key: `eq_${idx}_${itemId}_${enh}`, isEquip: true, itemId, enhance: enh, maxQty: 1, label: `${enh > 0 ? `+${enh} ` : ''}${eq.name || formatSocialItemLabel(itemId, 0, 1)}` });
+    });
+    Object.entries(player?.consumables || {}).forEach(([itemId, rawCnt]) => {
+      const maxQty = Math.floor(Number(rawCnt) || 0);
+      if (maxQty > 0) tradeable.push({ key: `st_${itemId}`, isEquip: false, itemId, enhance: 0, maxQty, label: `${GameData.CONSUMABLES[itemId]?.name || itemId} (보유 ${maxQty.toLocaleString()}개)` });
+    });
+    return { tradeable, equipped };
+  }
+
+  function buildBagChecklistHtml(player, draft, prefix, noun) {
+    const { tradeable, equipped } = collectTradeableInventoryEntries(player);
+    const bag = tradeable.length
+      ? tradeable
+          .map((e) => {
+            const q = Math.max(1, Math.min(e.maxQty, Number(draft.qtys[e.key] || 1)));
+            const r = e.isEquip
+              ? pillHtml('', '장비 1개')
+              : `<input type="number" class="social-input inp-${prefix}-qty" data-entry-key="${escapeHtml(e.key)}" min="1" max="${e.maxQty}" value="${q}" style="width:68px"/>`;
+            return `<div class="social-row"><label class="social-flex"><input type="checkbox" class="chk-${prefix}-item" data-entry-key="${escapeHtml(e.key)}" ${draft.selectedKeys[e.key] ? 'checked' : ''}/><span>${escapeHtml(e.label)}</span></label>${r}</div>`;
+          })
+          .join('')
+      : `<div class="social-muted">${noun} 가능한 미장착 아이템이 없습니다.</div>`;
+    const eqs = equipped
+      .map((eq) => `<div class="social-row" style="opacity:.55"><label class="social-flex"><input type="checkbox" disabled/><span>[${escapeHtml(eq.slotLabel)}] ${escapeHtml(eq.label)}</span></label>${pillHtml('warn', `장착 중 · ${noun} 불가`)}</div>`)
+      .join('');
+    return `<div class="social-scroll">${bag}${eqs}</div>`;
+  }
+
+  function bindBagChecklistEvents(body, draft, prefix) {
+    body.querySelectorAll(`.chk-${prefix}-item`).forEach((c) => { c.onchange = () => { draft.selectedKeys[c.dataset.entryKey] = c.checked; }; });
+    body.querySelectorAll(`.inp-${prefix}-qty`).forEach((i) => { i.oninput = () => { draft.qtys[i.dataset.entryKey] = Math.max(1, Math.floor(Number(i.value) || 1)); }; });
+  }
+
+  function collectDraftItems(player, draft) {
+    return collectTradeableInventoryEntries(player)
+      .tradeable.filter((e) => draft.selectedKeys[e.key])
+      .map((e) => ({ item_id: e.itemId, enhance: e.enhance, qty: e.isEquip ? 1 : Math.max(1, Math.min(e.maxQty, Math.floor(Number(draft.qtys[e.key] || 1)))) }));
+  }
+
+  async function runGuardedSocialUiAction(btn, taskFn) {
+    if (socialUiBusy) {
+      socialFeedback = { tone: 'warn', text: '⏳ 이전 요청 처리 중입니다 (중복 클릭 차단).' };
+      const b = els.modalBodyContent?.querySelector('#socialActionBanner');
+      if (b) {
+        b.className = 'social-banner warn';
+        b.textContent = socialFeedback.text;
+        b.classList.remove('hidden');
+      }
+      return { ok: false, inFlight: true, code: 'ACTION_IN_FLIGHT' };
+    }
+    socialUiBusy = true;
+    if (btn) btn.disabled = true;
+    try {
+      return await taskFn();
+    } finally {
+      socialUiBusy = false;
+      if (SOCIAL_MODAL_TYPES.has(activeModalType)) renderActiveModal();
+      updateHud();
+    }
+  }
+
+  const bindGuardedClick = (root, sel, fn) => {
+    const b = root.querySelector(sel);
+    if (b) b.onclick = () => runGuardedSocialUiAction(b, () => fn(b));
+  };
+  const bindVal = (root, sel, cb) => {
+    const el = root.querySelector(sel);
+    if (el) el.oninput = () => cb(el.value);
+  };
+  async function execMut(fn, opts, okFn, tone = 'ok') {
+    const res = await GameEngine.runSocialAssetMutation(fn, opts);
+    if (res?.ok) socialFeedback = { tone, text: typeof okFn === 'function' ? await okFn(res) : okFn };
+    else socialFeedback = { tone: 'err', text: translateSocialError(res?.code || res?.error, res?.error) };
+    return res;
+  }
+
+  function buildSocialHubTopHtml(activeTab, st) {
+    const p = st.player;
+    const soc = st.social || {};
+    const curVal = Math.max(0, Math.floor(Number(p.cur ?? p.gold ?? 0)));
+    const alignVal = clampAlignment(p.alignment ?? soc.alignmentScore ?? 500);
+    const tier = getAlignmentTier(alignVal);
+    const alignLbl = `${tier === 'lawful' ? '로우풀' : tier === 'chaotic' ? '카오틱' : '뉴트럴'} ${alignVal}`;
+    const pInv = Array.isArray(soc.partyInvites) ? soc.partyInvites.length : 0;
+    const mCnt = Math.max(Number(soc.unclaimedMailCount || 0), Number(soc.unreadMailCount || 0));
+    const hasTr = soc.trade && (soc.trade.status === 'requested' || soc.trade.status === 'active');
+    const peers = GameEngine.getOnlinePeers?.() || [];
+    const curMap = GameData.MAPS[p.mapId];
+    const zPill = curMap?.isSafeZone
+      ? pillHtml('ok', `${escapeHtml(curMap.name)} [안전지대 · PvP 보호]`)
+      : pillHtml('danger', `${escapeHtml(curMap?.name || p.mapId)} [필드 사냥터 · PvP 가능]`);
+
+    const peersHtml = peers.length
+      ? peers
+          .map((pr) => {
+            const pv = pr.canPvp ? '⚔ PvP 공격' : `🛡 PvP (${escapeHtml(pr.pvpBlockLabel || '보호')})`;
+            const da = `data-peer-id="${escapeHtml(pr.character_id)}" data-peer-name="${escapeHtml(pr.name)}"`;
+            return `<div class="social-row"><div><strong>${escapeHtml(pr.name)}</strong> <span class="social-sub">(${escapeHtml(pr.className)} · Lv.${pr.level} · ${escapeHtml(pr.mapName)})</span>${pr.sameParty ? ' ' + pillHtml('ok', '파티원') : ''}${pr.sameGuild ? ' ' + pillHtml('ok', '결의단원') : ''}</div><div class="social-flex">${btnHtml('btn-peer-party', da, '파티 초대')}${btnHtml('btn-peer-trade', da, '1:1 거래')}${btnHtml('btn-peer-mail', `data-peer-name="${escapeHtml(pr.name)}"`, '우편 쓰기')}${btnHtml(`${pr.canPvp ? 'danger ' : ''}btn-peer-pvp`, da, pv)}</div></div>`;
+          })
+          .join('')
+      : '<div class="social-muted">현재 감지된 다른 온라인 동료가 없습니다. 아래 입력란으로 닉네임·ID를 지정할 수 있습니다.</div>';
+
+    const tab = (k, lbl) => `<button type="button" class="social-tab-btn${activeTab === k ? ' active' : ''}" data-social-tab="${k}">${lbl}</button>`;
+    const banner = socialFeedback
+      ? `<div id="socialActionBanner" class="social-banner ${escapeHtml(socialFeedback.tone || 'warn')}">${escapeHtml(socialFeedback.text)}</div>`
+      : '<div id="socialActionBanner" class="social-banner warn hidden"></div>';
+
+    return `<div class="inv-gold-bar social-flex" style="margin-bottom:8px"><span>보유: <strong>${curVal.toLocaleString()} 크로니아</strong></span><span>성향: ${pillHtml(tier === 'lawful' ? 'ok' : tier === 'chaotic' ? 'danger' : '', escapeHtml(alignLbl))}</span>${zPill}</div>` +
+      `<div class="social-hub-tabs">${tab('party', `👥 파티${pInv ? ` (${pInv})` : ''}`)}${tab('trade', `🤝 1:1 거래${hasTr ? ' (진행)' : ''}`)}${tab('mail', `✉ 우편${mCnt ? ` (${mCnt})` : ''}`)}${tab('guild', '🚩 결의단')}${btnHtml('', 'id="btnRefreshSocialModal"', '🔄 동기화')}</div>` +
+      banner +
+      boxHtml(
+        '🌐 접속 영웅 상호작용 & 필드 PvP',
+        '<span class="social-sub">안전지대 · 초보자(Lv.5 이하) · 아군 보호</span>',
+        `${peersHtml}<div class="social-flex" style="margin-top:7px"><input type="text" id="inputDirectPeerTarget" class="social-input" style="flex:1 1 180px" placeholder="대상 닉네임 또는 캐릭터 ID" value="${escapeHtml(directPeerTargetDraft)}"/>${btnHtml('danger', 'id="btnDirectPvpAttack"', '⚔ 대상 PvP 공격')}</div>`
+      );
+  }
+
+  function bindSocialHubCommonEvents(body, st) {
+    body.querySelectorAll('[data-social-tab]').forEach((b) => {
+      b.onclick = () => {
+        if (b.dataset.socialTab && b.dataset.socialTab !== activeModalType) {
+          activeModalType = b.dataset.socialTab;
+          socialFeedback = null;
+          renderActiveModal();
+        }
+      };
+    });
+    bindGuardedClick(body, '#btnRefreshSocialModal', async () => {
+      await GameEngine.refreshSocialState?.({ silent: false });
+      if (activeModalType === 'mail') await reloadMailBoxData();
+      else if (activeModalType === 'guild') await reloadGuildWarehouseData();
+      socialFeedback = { tone: 'ok', text: '✓ 소셜·성향 상태를 최신화했습니다.' };
+    });
+    bindVal(body, '#inputDirectPeerTarget', (v) => { directPeerTargetDraft = v; });
+    bindGuardedClick(body, '#btnDirectPvpAttack', async () => {
+      const targetId = resolvePeerCharacterId(body.querySelector('#inputDirectPeerTarget')?.value, st);
+      if (!targetId) {
+        if (GameData.MAPS[st.player?.mapId]?.isSafeZone) {
+          const m = translateSocialError('SAFE_ZONE_PROTECTED');
+          GameEngine.log(`🛡 [PvP 차단] ${m}`, 'warn');
+          socialFeedback = { tone: 'warn', text: `🛡 ${m}` };
+          return;
+        }
+        socialFeedback = { tone: 'err', text: '공격할 동료 닉네임 또는 캐릭터 ID를 입력하세요.' };
+        return;
+      }
+      const r = await GameEngine.attackPlayerTarget(targetId);
+      socialFeedback = { tone: r?.ok ? 'ok' : 'warn', text: r?.message || translateSocialError(r?.code) };
+    });
+    body.querySelectorAll('.btn-peer-party').forEach((b) => {
+      b.onclick = () =>
+        runGuardedSocialUiAction(b, async () => {
+          if (!st.social?.party) {
+            const cr = await SocialService.createParty(st.session.secretCode);
+            if (!cr?.ok) { socialFeedback = { tone: 'err', text: translateSocialError(cr?.code, cr?.error) }; return; }
+          }
+          const inv = await SocialService.inviteToParty(b.dataset.peerId);
+          await GameEngine.refreshSocialState?.({ silent: true });
+          if (inv?.ok) { activeModalType = 'party'; socialFeedback = { tone: 'ok', text: `👥 ${b.dataset.peerName || '동료'}님에게 파티 초대를 보냈습니다.` }; }
+          else socialFeedback = { tone: 'err', text: translateSocialError(inv?.code, inv?.error) };
+        });
+    });
+    body.querySelectorAll('.btn-peer-trade').forEach((b) => {
+      b.onclick = () =>
+        runGuardedSocialUiAction(b, async () => {
+          const req = await SocialService.requestTrade(b.dataset.peerId);
+          await GameEngine.refreshSocialState?.({ silent: true });
+          if (req?.ok) { activeModalType = 'trade'; socialFeedback = { tone: 'ok', text: `🤝 ${b.dataset.peerName || '동료'}님에게 1:1 거래를 요청했습니다.` }; }
+          else socialFeedback = { tone: 'err', text: translateSocialError(req?.code, req?.error) };
+        });
+    });
+    body.querySelectorAll('.btn-peer-mail').forEach((b) => {
+      b.onclick = () => { mailComposeDraft.recipientName = b.dataset.peerName || ''; mailSubTab = 'compose'; activeModalType = 'mail'; socialFeedback = null; renderActiveModal(); };
+    });
+    body.querySelectorAll('.btn-peer-pvp').forEach((b) => {
+      b.onclick = () =>
+        runGuardedSocialUiAction(b, async () => {
+          const r = await GameEngine.attackPlayerTarget(b.dataset.peerId);
+          socialFeedback = { tone: r?.ok ? 'ok' : 'warn', text: r?.message || translateSocialError(r?.code) };
+        });
+    });
+  }
+
+  function renderPartyModal(st) {
+    const body = els.modalBodyContent;
+    const soc = st.social || {};
+    const party = soc.party || null;
+    const members = Array.isArray(soc.partyMembers) ? soc.partyMembers : [];
+    const invites = Array.isArray(soc.partyInvites) ? soc.partyInvites : [];
+    const cnt = party ? Math.max(1, Number(party.member_count || members.length || 1)) : 0;
+    const isLeader = Boolean(party && String(party.leader_character_id) === getMyCharacterId(st));
+
+    const invHtml = invites.length
+      ? invites.map((i) => `<div class="social-row"><span><strong>${escapeHtml(i.leader_name || i.invited_by_name || '파티장')}</strong>님의 초대 (${Number(i.member_count || 1)}/${Number(i.max_members || 4)}명)</span>${btnHtml('gold btn-party-accept', `data-party-id="${escapeHtml(i.party_id)}"`, '초대 수락')}</div>`).join('')
+      : '<div class="social-muted">수신된 파티 초대가 없습니다.</div>';
+
+    const mainHtml = !party
+      ? boxHtml('파티 미가입 상태', pillHtml('', '협동 보너스 2인 110% · 3인 120% · 4인 130%'), `<div class="social-muted" style="margin-bottom:8px">최대 4인 파티 사냥 시 협동 보너스 경험치를 분배합니다.</div>${btnHtml('gold', 'id="btnPartyCreate"', '👥 4인 파티 생성하기')}`)
+      : boxHtml(
+          `활성 파티원 목록 (${cnt} / 4명)`,
+          pillHtml('ok', `협동 EXP 보너스 ${100 + (cnt - 1) * 10}%`),
+          `<div class="social-sub" style="margin-bottom:6px">보너스율: 1인 100% · 2인 110% · 3인 120% · 4인 130%</div>` +
+            members.map((m) => `<div class="social-row"><div>${pillHtml(m.is_leader ? 'warn' : '', m.is_leader ? '👑 파티장' : '파티원')} <strong>${escapeHtml(m.name || '모험가')}</strong> <span class="social-sub">(${escapeHtml(formatClassLabel(m.class_id))} · Lv.${Number(m.level || 1)})</span></div>${pillHtml('ok', '참여 중')}</div>`).join('') +
+            `<div class="social-flex" style="margin-top:8px"><input type="text" id="inputPartyInviteTarget" class="social-input" style="flex:1 1 180px" placeholder="초대할 동료 닉네임 또는 ID" value="${escapeHtml(partyInviteTargetDraft)}" ${!isLeader || cnt >= 4 ? 'disabled' : ''}/>${btnHtml('gold', `id="btnPartyInvite" ${!isLeader || cnt >= 4 ? 'disabled' : ''}`, cnt >= 4 ? '정원 마감(4/4)' : isLeader ? '파티 초대' : '파티장 전용')}${btnHtml('danger', 'id="btnPartyLeave"', '파티 탈퇴')}</div>`
+        );
+
+    body.innerHTML = buildSocialHubTopHtml('party', st) + mainHtml + boxHtml(`📨 받은 파티 초대 (${invites.length}건)`, '', invHtml);
+    bindSocialHubCommonEvents(body, st);
+    bindGuardedClick(body, '#btnPartyCreate', () => execMut(() => SocialService.createParty(st.session.secretCode), { flushBefore: false, reloadAfter: false, broadcastDomain: 'party' }, '👥 새 파티(최대 4인)를 결성했습니다!'));
+    bindVal(body, '#inputPartyInviteTarget', (v) => { partyInviteTargetDraft = v; });
+    bindGuardedClick(body, '#btnPartyInvite', async () => {
+      const tid = resolvePeerCharacterId(body.querySelector('#inputPartyInviteTarget')?.value, st);
+      if (!tid) { socialFeedback = { tone: 'err', text: '초대할 동료 닉네임 또는 캐릭터 ID를 입력하세요.' }; return; }
+      await execMut(() => SocialService.inviteToParty(tid), { flushBefore: false, reloadAfter: false, broadcastDomain: 'party', targetCharacterId: tid }, () => { partyInviteTargetDraft = ''; return '👥 파티 초대를 발송했습니다.'; });
+    });
+    bindGuardedClick(body, '#btnPartyLeave', () => execMut(() => SocialService.leaveParty(), { flushBefore: false, reloadAfter: false, broadcastDomain: 'party' }, (r) => (r.disbanded ? '파티가 해산되었습니다.' : '파티에서 탈퇴했습니다.')));
+    body.querySelectorAll('.btn-party-accept').forEach((b) => {
+      b.onclick = () => runGuardedSocialUiAction(b, () => execMut(() => SocialService.acceptPartyInvite(b.dataset.partyId), { flushBefore: false, reloadAfter: false, broadcastDomain: 'party' }, '👥 파티에 합류했습니다!'));
+    });
+  }
+
+  function renderTradeModal(st) {
+    const body = els.modalBodyContent;
+    const soc = st.social || {};
+    const tr = soc.trade || null;
+    const myId = getMyCharacterId(st);
+    const curHold = Math.max(0, Math.floor(Number(st.player?.cur ?? st.player?.gold ?? 0)));
+    let html = '';
+
+    if (!tr) {
+      tradeOfferDraft = { tradeId: '', cur: 0, selectedKeys: {}, qtys: {}, lastSeenVersion: -1 };
+      html = boxHtml('진행 중인 1:1 거래 없음', pillHtml('', '행 잠금 · 버전 검증'), `<div class="social-flex"><input type="text" id="inputTradeTarget" class="social-input" style="flex:1 1 200px" placeholder="거래 상대 닉네임 또는 캐릭터 ID" value="${escapeHtml(tradeRequestTargetDraft)}"/>${btnHtml('gold', 'id="btnTradeRequest"', '🤝 1:1 거래 요청')}</div>`);
+    } else if (tr.status === 'requested') {
+      const amInit = String(tr.initiator_character_id) === myId;
+      html = boxHtml(
+        '1:1 거래 요청 대기 중',
+        pillHtml('warn', '수락 대기'),
+        amInit
+          ? `<div class="social-sub" style="margin-bottom:8px"><strong>${escapeHtml(tr.partner_name || '상대방')}</strong>님의 수락을 대기 중입니다.</div>${btnHtml('danger', 'id="btnTradeCancel"', '요청 취소')}`
+          : `<div class="social-sub" style="margin-bottom:8px"><strong>${escapeHtml(tr.initiator_name || '모험가')}</strong>님의 1:1 거래 요청입니다.</div><div class="social-flex">${btnHtml('gold', 'id="btnTradeAccept"', '거래 수락')}${btnHtml('danger', 'id="btnTradeReject"', '거절')}</div>`
+      );
+    } else {
+      const amInit = String(tr.initiator_character_id) === myId;
+      const pName = amInit ? tr.partner_name || '상대방' : tr.initiator_name || '상대방';
+      const myCur = Math.max(0, Number(amInit ? tr.initiator_cur : tr.partner_cur) || 0);
+      const prtCur = Math.max(0, Number(amInit ? tr.partner_cur : tr.initiator_cur) || 0);
+      const myOk = Boolean(amInit ? tr.initiator_confirmed : tr.partner_confirmed);
+      const prtOk = Boolean(amInit ? tr.partner_confirmed : tr.initiator_confirmed);
+      const myIt = amInit ? soc.tradeInitiatorItems || [] : soc.tradePartnerItems || [];
+      const prtIt = amInit ? soc.tradePartnerItems || [] : soc.tradeInitiatorItems || [];
+      const ver = Math.max(0, Math.floor(Number(tr.offer_version) || 0));
+      if (tradeOfferDraft.tradeId !== tr.id) tradeOfferDraft = { tradeId: tr.id, cur: myCur, selectedKeys: {}, qtys: {}, lastSeenVersion: ver };
+      tradeOfferDraft.lastSeenVersion = ver;
+      const fmt = (arr) => (arr.length ? arr.map((it) => `<div>• ${escapeHtml(formatSocialItemLabel(it.item_id, it.enhance ?? it.enchant ?? 0, it.qty ?? 1))}</div>`).join('') : '<div class="social-muted">아이템 없음</div>');
+      const card = (who, ok, c, arr) => `<div class="social-card${ok ? ' ok' : ''}"><div class="social-box-title"><span>${who}</span>${pillHtml(ok ? 'ok' : '', ok ? '✓ 확정 완료' : '미확정')}</div><div>💰 ${c.toLocaleString()} 크로니아</div>${fmt(arr)}</div>`;
+      const rst = ver > 0 && !myOk && !prtOk ? `<div class="social-banner warn">⚠ 제시 내역 변경으로 양측 확정이 해제되었습니다 (오퍼 버전 v${ver}).</div>` : '';
+      html =
+        rst +
+        boxHtml(
+          `🤝 ${escapeHtml(pName)}님과의 1:1 거래`,
+          pillHtml('warn', `오퍼 버전 v${ver}`),
+          `<div class="social-two-col">${card('내 제시 목록', myOk, myCur, myIt)}${card(`${escapeHtml(pName)} 제시 목록`, prtOk, prtCur, prtIt)}</div>` +
+            `<div class="social-flex" style="margin-bottom:6px"><span class="social-sub">제시 크로니아:</span><input type="number" id="inputTradeOfferCur" class="social-input" min="0" max="${curHold}" value="${Math.max(0, Math.floor(Number(tradeOfferDraft.cur) || 0))}" style="width:130px"/></div>` +
+            buildBagChecklistHtml(st.player, tradeOfferDraft, 'trade', '거래') +
+            `<div class="social-flex" style="justify-content:space-between">${btnHtml('', 'id="btnTradeSetOffer"', '제시 내역 등록/갱신')}<div class="social-flex">${btnHtml('gold', `id="btnTradeConfirm" ${myOk ? 'disabled' : ''}`, myOk ? `상대 확정 대기 (v${ver})` : `거래 확정 (v${ver})`)}${btnHtml('danger', 'id="btnTradeCancel"', '거래 취소')}</div></div>`
+        );
+    }
+
+    body.innerHTML = buildSocialHubTopHtml('trade', st) + html;
+    bindSocialHubCommonEvents(body, st);
+    bindVal(body, '#inputTradeTarget', (v) => { tradeRequestTargetDraft = v; });
+    bindGuardedClick(body, '#btnTradeRequest', async () => {
+      const tid = resolvePeerCharacterId(body.querySelector('#inputTradeTarget')?.value, st);
+      if (!tid) { socialFeedback = { tone: 'err', text: '거래 상대 닉네임 또는 ID를 입력하세요.' }; return; }
+      await execMut(() => SocialService.requestTrade(tid), { flushBefore: true, reloadAfter: false, broadcastDomain: 'trade', targetCharacterId: tid }, () => { tradeRequestTargetDraft = ''; return '🤝 1:1 거래 요청을 보냈습니다.'; });
+    });
+    if (tr) {
+      bindGuardedClick(body, '#btnTradeAccept', () => execMut(() => SocialService.respondTrade(tr.id, true), { flushBefore: false, reloadAfter: false, broadcastDomain: 'trade' }, '🤝 거래를 수락했습니다.'));
+      bindGuardedClick(body, '#btnTradeReject', () => execMut(() => SocialService.respondTrade(tr.id, false), { flushBefore: false, reloadAfter: false, broadcastDomain: 'trade' }, '거래 요청을 거절했습니다.', 'warn'));
+      bindVal(body, '#inputTradeOfferCur', (v) => { tradeOfferDraft.cur = Math.max(0, Math.floor(Number(v) || 0)); });
+      bindBagChecklistEvents(body, tradeOfferDraft, 'trade');
+      bindGuardedClick(body, '#btnTradeSetOffer', async () => {
+        const items = collectDraftItems(st.player, tradeOfferDraft);
+        if (items.length > 12) { socialFeedback = { tone: 'err', text: '최대 12종까지 등록 가능합니다.' }; return; }
+        await execMut(() => SocialService.setTradeOffer(tr.id, { cur: Math.max(0, Math.floor(Number(tradeOfferDraft.cur) || 0)), items }), { flushBefore: true, reloadAfter: false, broadcastDomain: 'trade' }, (r) => `📦 제시 내역 갱신 (오퍼 버전 v${r.offer_version})`);
+      });
+      bindGuardedClick(body, '#btnTradeConfirm', async () => {
+        const ver = Math.max(0, Math.floor(Number(tr.offer_version) || 0));
+        const r = await execMut(() => SocialService.confirmTrade(tr.id, ver), { flushBefore: false, reloadAfter: true, broadcastDomain: 'trade' }, (res) => {
+          if (res.settled) {
+            tradeOfferDraft = { tradeId: '', cur: 0, selectedKeys: {}, qtys: {}, lastSeenVersion: -1 };
+            SoundEngine.playGoldDrop();
+            GameEngine.log('🤝 [1:1 거래 체결] 크로니아와 아이템이 교환되었습니다!', 'enchant-ok');
+            return '✓ 거래가 최종 체결되어 자산이 동기화되었습니다!';
+          }
+          return `✓ 거래 확정 등록 (v${ver}) — 상대 확정을 대기합니다.`;
+        });
+        if (!r?.ok) await GameEngine.refreshSocialState?.({ silent: true });
+      });
+      bindGuardedClick(body, '#btnTradeCancel', () => execMut(() => SocialService.cancelTrade(tr.id), { flushBefore: false, reloadAfter: false, broadcastDomain: 'trade' }, () => { tradeOfferDraft = { tradeId: '', cur: 0, selectedKeys: {}, qtys: {}, lastSeenVersion: -1 }; return '거래가 취소되었습니다.'; }, 'warn'));
+    }
+  }
+
+  async function reloadMailBoxData() {
+    const [i, o] = await Promise.all([SocialService.listMails('inbox', 30), SocialService.listMails('sent', 30)]);
+    if (i?.ok) mailCache.inbox = Array.isArray(i.mails) ? i.mails : [];
+    if (o?.ok) mailCache.sent = Array.isArray(o.mails) ? o.mails : [];
+    mailCache.loadedAt = Date.now();
+  }
+
+  function renderMailModal(st) {
+    const body = els.modalBodyContent;
+    if (Date.now() - mailCache.loadedAt > 4000 && !socialUiBusy) {
+      mailCache.loadedAt = Date.now();
+      reloadMailBoxData().then(() => {
+        const t = document.activeElement?.tagName;
+        if (activeModalType === 'mail' && !socialUiBusy && !(['INPUT', 'TEXTAREA', 'SELECT'].includes(t) && body.contains(document.activeElement))) renderMailModal(GameEngine.getState());
+      }).catch(() => {});
+    }
+    const curHold = Math.max(0, Math.floor(Number(st.player?.cur ?? st.player?.gold ?? 0)));
+    let sub = '';
+    if (mailSubTab === 'compose') {
+      sub =
+        '<div class="social-banner warn">💡 발송 즉시 첨부 크로니아와 아이템이 에스크로 차감되며 수신자 수령 시 지급됩니다.</div>' +
+        boxHtml(
+          '✍ 새 우편 작성 (최대 5종 첨부)',
+          '',
+          `<div style="display:grid;gap:6px;margin-bottom:8px"><input type="text" id="inputMailRecipient" class="social-input" maxlength="16" placeholder="수신 캐릭터 닉네임" value="${escapeHtml(mailComposeDraft.recipientName)}"/><input type="text" id="inputMailTitle" class="social-input" maxlength="80" placeholder="우편 제목" value="${escapeHtml(mailComposeDraft.title)}"/><textarea id="inputMailBody" class="social-textarea" maxlength="500" placeholder="우편 본문">${escapeHtml(mailComposeDraft.body)}</textarea><div class="social-flex"><span class="social-sub">첨부 크로니아:</span><input type="number" id="inputMailCur" class="social-input" min="0" max="${curHold}" value="${Math.max(0, Math.floor(Number(mailComposeDraft.cur) || 0))}" style="width:130px"/></div></div>` +
+            buildBagChecklistHtml(st.player, mailComposeDraft, 'mail', '첨부') +
+            btnHtml('gold', 'id="btnMailSend"', '📨 에스크로 우편 발송')
+        );
+    } else {
+      const list = mailSubTab === 'sent' ? mailCache.sent : mailCache.inbox;
+      const rows = list.length
+        ? list.map((m) => {
+            const mid = String(m.id || m.mail_id || '');
+            const ac = Math.max(0, Number(m.attached_cur ?? m.cur ?? 0));
+            const ic = Array.isArray(m.items) ? m.items.length : Number(m.item_count || 0);
+            const has = Boolean(m.has_attachments || ac > 0 || ic > 0);
+            const b = has ? pillHtml(m.claimed_at ? '' : 'warn', m.claimed_at ? '수령 완료' : '첨부 미수령') : pillHtml(m.is_read ? '' : 'ok', m.is_read ? '읽음' : '새 우편');
+            return `<div class="social-row"><div><strong>${escapeHtml(m.title || '(제목 없음)')}</strong><div class="social-sub">${escapeHtml(mailSubTab === 'sent' ? `받는이: ${m.recipient_name || ''}` : `보낸이: ${m.sender_name || ''}`)}${ac > 0 ? ` · 💰 ${ac.toLocaleString()}` : ''}${ic > 0 ? ` · 📦 ${ic}종` : ''}</div></div><div class="social-flex">${b}${btnHtml('btn-mail-open', `data-mail-id="${escapeHtml(mid)}"`, '열람')}</div></div>`;
+          }).join('')
+        : '<div class="social-muted">우편이 없습니다.</div>';
+
+      let det = '<div class="social-muted">목록에서 [열람]을 선택하세요.</div>';
+      if (selectedMailDetail && String(selectedMailDetail.id || selectedMailDetail.mail_id) === selectedMailId) {
+        const d = selectedMailDetail;
+        const dc = Math.max(0, Number(d.attached_cur ?? d.cur ?? 0));
+        const di = Array.isArray(d.items) ? d.items : [];
+        const has = Boolean(d.has_attachments || dc > 0 || di.length > 0);
+        const clm = Boolean(d.claimed_at);
+        const blk = mailSubTab === 'inbox' && has && !clm;
+        const att = has
+          ? `<div class="social-card" style="margin-bottom:8px"><div class="social-sub">첨부 (${clm ? '수령 완료' : '에스크로 보관 중'})</div>${dc > 0 ? `<div>• 💰 ${dc.toLocaleString()} 크로니아</div>` : ''}${di.map((it) => `<div>• 📦 ${escapeHtml(formatSocialItemLabel(it.item_id, it.enhance ?? it.enchant ?? 0, it.qty ?? 1))}</div>`).join('')}</div>`
+          : '';
+        const acts = mailSubTab === 'inbox'
+          ? `<div class="social-flex">${has ? btnHtml('gold', `id="btnMailClaim" ${has && !clm ? '' : 'disabled'}`, clm ? '수령 완료' : '첨부 수령') : ''}${btnHtml('danger', `id="btnMailDelete" ${blk ? 'disabled' : ''}`, '우편 삭제')}${blk ? '<span class="social-sub">🔒 미수령 첨부 보호</span>' : ''}</div>`
+          : '';
+        det = `<div><strong>${escapeHtml(d.title || '')}</strong><div class="social-sub" style="margin-bottom:6px">${escapeHtml(d.sender_name || '')} → ${escapeHtml(d.recipient_name || '')}</div><div class="social-card" style="margin-bottom:8px;white-space:pre-wrap">${escapeHtml(d.body || '(본문 없음)')}</div>${att}${acts}</div>`;
+      }
+      sub = boxHtml(mailSubTab === 'sent' ? '📤 발신함' : '📥 수신함', '', `<div class="social-scroll">${rows}</div>`) + boxHtml('📜 우편 상세', '', det, ' id="mailDetailPane"');
+    }
+
+    body.innerHTML =
+      buildSocialHubTopHtml('mail', st) +
+      `<div class="social-flex" style="margin-bottom:8px">${btnHtml(mailSubTab === 'inbox' ? 'gold' : '', 'id="btnMailTabInbox"', `📥 수신함 (${mailCache.inbox.length})`)}${btnHtml(mailSubTab === 'sent' ? 'gold' : '', 'id="btnMailTabSent"', `📤 발신함 (${mailCache.sent.length})`)}${btnHtml(mailSubTab === 'compose' ? 'gold' : '', 'id="btnMailTabCompose"', '✍ 우편 쓰기')}</div>` +
+      sub;
+    bindSocialHubCommonEvents(body, st);
+    ['Inbox', 'Sent', 'Compose'].forEach((k) => { body.querySelector(`#btnMailTab${k}`).onclick = () => { mailSubTab = k.toLowerCase(); renderMailModal(GameEngine.getState()); }; });
+
+    if (mailSubTab === 'compose') {
+      bindVal(body, '#inputMailRecipient', (v) => { mailComposeDraft.recipientName = v; });
+      bindVal(body, '#inputMailTitle', (v) => { mailComposeDraft.title = v; });
+      bindVal(body, '#inputMailBody', (v) => { mailComposeDraft.body = v; });
+      bindVal(body, '#inputMailCur', (v) => { mailComposeDraft.cur = Math.max(0, Math.floor(Number(v) || 0)); });
+      bindBagChecklistEvents(body, mailComposeDraft, 'mail');
+      bindGuardedClick(body, '#btnMailSend', async () => {
+        const recipientName = (mailComposeDraft.recipientName || '').trim();
+        const title = (mailComposeDraft.title || '').trim();
+        if (!recipientName || !title) { socialFeedback = { tone: 'err', text: '수신 닉네임과 제목을 입력하세요.' }; return; }
+        const items = collectDraftItems(st.player, mailComposeDraft);
+        if (items.length > 5) { socialFeedback = { tone: 'err', text: '첨부 아이템은 최대 5종입니다.' }; return; }
+        await execMut(
+          () => SocialService.sendMail({ recipientName, title, body: mailComposeDraft.body || '', cur: Math.max(0, Math.floor(Number(mailComposeDraft.cur) || 0)), items }),
+          { flushBefore: true, reloadAfter: true, broadcastDomain: 'mail' },
+          async () => {
+            mailComposeDraft = { recipientName: '', title: '', body: '', cur: 0, selectedKeys: {}, qtys: {} };
+            await reloadMailBoxData();
+            mailSubTab = 'sent';
+            SoundEngine.playGoldDrop();
+            return `📨 [${recipientName}]님에게 에스크로 우편을 발송했습니다.`;
+          }
+        );
+      });
+    } else {
+      body.querySelectorAll('.btn-mail-open').forEach((b) => {
+        b.onclick = () => runGuardedSocialUiAction(b, async () => {
+          const rd = await SocialService.readMail(b.dataset.mailId);
+          if (rd?.ok && rd.mail) { selectedMailId = b.dataset.mailId; selectedMailDetail = rd.mail; await reloadMailBoxData(); await GameEngine.refreshSocialState?.({ silent: true }); }
+          else socialFeedback = { tone: 'err', text: translateSocialError(rd?.code, rd?.error) };
+        });
+      });
+      if (selectedMailId) {
+        bindGuardedClick(body, '#btnMailClaim', () => execMut(() => SocialService.claimMail(selectedMailId), { flushBefore: false, reloadAfter: true }, async () => {
+          const rd = await SocialService.readMail(selectedMailId);
+          if (rd?.ok && rd.mail) selectedMailDetail = rd.mail;
+          await reloadMailBoxData();
+          SoundEngine.playGoldDrop();
+          GameEngine.log('✉ [우편 첨부 수령] 크로니아 및 아이템을 수령했습니다!', 'enchant-ok');
+          return '✓ 첨부 자산을 수령했습니다!';
+        }));
+        bindGuardedClick(body, '#btnMailDelete', async () => {
+          const r = await SocialService.deleteMail(selectedMailId);
+          if (r?.ok) { selectedMailId = ''; selectedMailDetail = null; await reloadMailBoxData(); await GameEngine.refreshSocialState?.({ silent: true }); socialFeedback = { tone: 'ok', text: '우편을 삭제했습니다.' }; }
+          else socialFeedback = { tone: 'err', text: translateSocialError(r?.code, r?.error) };
+        });
+      }
+    }
+  }
+
+  async function reloadGuildWarehouseData(guildId = null) {
+    const r = await SocialService.listGuildWarehouse(guildId);
+    if (r?.ok) guildWarehouseCache = { guildId: String(r.guild_id || guildId || ''), warehouseCur: Math.max(0, Number(r.warehouse_cur || 0)), items: Array.isArray(r.items) ? r.items : [], myRole: r.my_role || null, error: null };
+    else guildWarehouseCache.error = r?.code || r?.error || null;
+  }
+
+  function renderGuildModal(st) {
+    const body = els.modalBodyContent;
+    const soc = st.social || {};
+    const guild = soc.guild || null;
+    const myRole = soc.guildMyRole || null;
+    const members = Array.isArray(soc.guildMembers) ? soc.guildMembers : [];
+    const pub = Array.isArray(soc.publicGuilds) ? soc.publicGuilds : [];
+    const myId = getMyCharacterId(st);
+    const curHold = Math.max(0, Math.floor(Number(st.player?.cur ?? st.player?.gold ?? 0)));
+    let html = '';
+
+    if (!guild) {
+      const okFee = curHold >= SocialService.GUILD_CREATION_FEE;
+      const pubHtml = pub.length
+        ? pub.map((g) => `<div class="social-row"><div><strong>🚩 ${escapeHtml(g.name || '결의단')}</strong> <span class="social-sub">(단장: ${escapeHtml(g.leader_name || '')} · ${Number(g.member_count || 1)}/${Number(g.max_members || 10)}명)</span></div>${btnHtml('gold btn-guild-join', `data-guild-id="${escapeHtml(g.id)}"`, '가입하기')}</div>`).join('')
+        : '<div class="social-muted">창설된 결의단이 없습니다.</div>';
+      html =
+        boxHtml('🚩 새 결의단 창설', pillHtml('warn', '창설 비용: 1,000 크로니아'), `<div style="display:grid;gap:6px;margin-bottom:8px"><input type="text" id="inputGuildName" class="social-input" maxlength="16" placeholder="결의단 이름 (2~16자)" value="${escapeHtml(guildCreateDraft.name)}"/><input type="text" id="inputGuildNotice" class="social-input" maxlength="120" placeholder="결의단 강령 (선택)" value="${escapeHtml(guildCreateDraft.notice)}"/></div>${btnHtml('gold', `id="btnGuildCreate" ${okFee ? '' : 'disabled'}`, okFee ? '결의단 창설 (1,000 크로니아)' : '크로니아 부족 (1,000 필요)')}`) +
+        boxHtml(`📜 활성 결의단 목록 (${pub.length}개)`, '', pubHtml);
+    } else {
+      if (guildWarehouseCache.guildId !== String(guild.id) && !socialUiBusy) {
+        guildWarehouseCache.guildId = String(guild.id);
+        reloadGuildWarehouseData(guild.id).then(() => {
+          const t = document.activeElement?.tagName;
+          if (activeModalType === 'guild' && !socialUiBusy && !(['INPUT', 'TEXTAREA', 'SELECT'].includes(t) && body.contains(document.activeElement))) renderGuildModal(GameEngine.getState());
+        }).catch(() => {});
+      }
+      const amLeader = myRole === 'leader' || myRole === 'master';
+      const canWd = amLeader || myRole === 'officer';
+      const whCur = Math.max(0, Number(guildWarehouseCache.guildId === String(guild.id) ? guildWarehouseCache.warehouseCur : soc.guildWarehouseSummary?.warehouse_cur ?? guild.warehouse_cur ?? 0));
+      const whItems = guildWarehouseCache.guildId === String(guild.id) ? guildWarehouseCache.items : [];
+      const mRows = members.map((m) => {
+        const mid = String(m.character_id || '');
+        const rl = formatGuildRoleLabel(m.role);
+        const nxt = m.role === 'officer' ? 'member' : 'officer';
+        const btns = amLeader && mid && mid !== myId
+          ? `${btnHtml('btn-guild-role', `data-target-id="${escapeHtml(mid)}" data-role="${nxt}"`, m.role === 'officer' ? '단원 변경' : '간부 임명')}${btnHtml('gold btn-guild-role', `data-target-id="${escapeHtml(mid)}" data-role="leader"`, '단장 위임')}`
+          : '';
+        return `<div class="social-row"><div>${pillHtml(m.role === 'leader' ? 'warn' : m.role === 'officer' ? 'ok' : '', rl)} <strong>${escapeHtml(m.name || '단원')}</strong> <span class="social-sub">(${escapeHtml(formatClassLabel(m.class_id || m.class))} · Lv.${Number(m.level || 1)})</span></div><div class="social-flex">${btns}</div></div>`;
+      }).join('');
+      const depOpts = '<option value="">-- 입고 아이템 선택 --</option>' + collectTradeableInventoryEntries(st.player).tradeable.map((e) => `<option value="${escapeHtml(e.key)}" ${guildDepDraft.itemKey === e.key ? 'selected' : ''}>${escapeHtml(e.label)}</option>`).join('');
+      const wdOpts = '<option value="">-- 출고 아이템 선택 --</option>' + whItems.map((w) => `<option value="${escapeHtml(String(w.id || ''))}" ${guildWdDraft.whId === String(w.id || '') ? 'selected' : ''}>${escapeHtml(formatSocialItemLabel(w.item_id, w.enhance ?? 0, w.qty ?? 1))}</option>`).join('');
+      const whList = whItems.length ? whItems.map((w) => `<div>• 📦 ${escapeHtml(formatSocialItemLabel(w.item_id, w.enhance ?? 0, w.qty ?? 1))}</div>`).join('') : '<div class="social-muted">보관 아이템이 없습니다.</div>';
+
+      html =
+        boxHtml(
+          `🚩 결의단 [${escapeHtml(guild.name || '')}] (${Number(guild.member_count || members.length || 1)}/${Number(guild.max_members || 10)}명)`,
+          pillHtml('ok', `내 직책: ${formatGuildRoleLabel(myRole)}`),
+          `<div class="social-sub" style="margin-bottom:6px">강령: ${escapeHtml(guild.notice || '강령 없음')}</div><div class="social-scroll">${mRows}</div><div class="social-flex" style="justify-content:space-between"><span class="social-muted">※ 창고 자산 잔존 시 최후 1인 해산 보호(WAREHOUSE_NOT_EMPTY)</span>${btnHtml('danger', 'id="btnGuildLeave"', '결의단 탈퇴 / 해산')}</div>`
+        ) +
+        boxHtml(
+          '🏛 결의단 공용 창고',
+          pillHtml('warn', `보관 크로니아: ${whCur.toLocaleString()} 크로니아`),
+          `<div class="social-scroll" style="padding:6px">${whList}</div><div class="social-two-col" style="margin-bottom:0">` +
+            `<div class="social-card"><div class="social-sub" style="margin-bottom:5px">⬇ 입고 (전 단원 가능)</div><div style="display:grid;gap:5px"><input type="number" id="inputGuildDepCur" class="social-input" min="0" max="${curHold}" value="${Math.max(0, Math.floor(Number(guildDepDraft.cur) || 0))}"/><select id="selGuildDepItem" class="social-select">${depOpts}</select><input type="number" id="inputGuildDepQty" class="social-input" min="1" max="9999" value="${Math.max(1, Math.floor(Number(guildDepDraft.qty) || 1))}"/>${btnHtml('gold', 'id="btnGuildDeposit"', '공용 창고 입고')}</div></div>` +
+            `<div class="social-card"><div class="social-sub" style="margin-bottom:5px">⬆ 출고 (단장·간부 전용)</div>${canWd ? '' : '<div class="social-sub" style="color:#fca5a5;margin-bottom:5px">🔒 단장·간부 전용(403 권한 제한)</div>'}<div style="display:grid;gap:5px"><input type="number" id="inputGuildWdCur" class="social-input" min="0" max="${whCur}" value="${Math.max(0, Math.floor(Number(guildWdDraft.cur) || 0))}" ${canWd ? '' : 'disabled'}/><select id="selGuildWdItem" class="social-select" ${canWd ? '' : 'disabled'}>${wdOpts}</select><input type="number" id="inputGuildWdQty" class="social-input" min="1" max="9999" value="${Math.max(1, Math.floor(Number(guildWdDraft.qty) || 1))}" ${canWd ? '' : 'disabled'}/>${btnHtml('gold', `id="btnGuildWithdraw" ${canWd ? '' : 'disabled'}`, canWd ? '공용 창고 출고' : '출고 불가 (단장·간부 전용 403)')}</div></div></div>`
+        );
+    }
+
+    body.innerHTML = buildSocialHubTopHtml('guild', st) + html;
+    bindSocialHubCommonEvents(body, st);
+    bindVal(body, '#inputGuildName', (v) => { guildCreateDraft.name = v; });
+    bindVal(body, '#inputGuildNotice', (v) => { guildCreateDraft.notice = v; });
+    bindGuardedClick(body, '#btnGuildCreate', async () => {
+      const name = (guildCreateDraft.name || '').trim();
+      await execMut(() => SocialService.createGuild(name, (guildCreateDraft.notice || '').trim()), { flushBefore: true, reloadAfter: true, broadcastDomain: 'guild' }, async (r) => {
+        guildCreateDraft = { name: '', notice: '' };
+        await reloadGuildWarehouseData(r.guild_id || r.guild?.id);
+        SoundEngine.playGoldDrop();
+        GameEngine.log(`🚩 결의단 [${name}] 창설! (-1,000 크로니아)`, 'enchant-ok');
+        return `🚩 결의단 [${name}] 창설 완료! (-1,000 크로니아)`;
+      });
+    });
+    body.querySelectorAll('.btn-guild-join').forEach((b) => {
+      b.onclick = () => runGuardedSocialUiAction(b, () => execMut(() => SocialService.joinGuild(b.dataset.guildId), { flushBefore: false, reloadAfter: true, broadcastDomain: 'guild' }, async () => { await reloadGuildWarehouseData(b.dataset.guildId); return '🚩 결의단에 가입했습니다!'; }));
+    });
+    body.querySelectorAll('.btn-guild-role').forEach((b) => {
+      b.onclick = () => runGuardedSocialUiAction(b, () => execMut(() => SocialService.setGuildRole(b.dataset.targetId, b.dataset.role), { flushBefore: false, reloadAfter: false, broadcastDomain: 'guild' }, `✓ 직책을 [${formatGuildRoleLabel(b.dataset.role)}](으)로 변경했습니다.`));
+    });
+    if (guild) {
+      bindGuardedClick(body, '#btnGuildLeave', () => execMut(() => SocialService.leaveGuild(), { flushBefore: false, reloadAfter: true, broadcastDomain: 'guild' }, (r) => { guildWarehouseCache = { guildId: '', warehouseCur: 0, items: [], myRole: null, error: null }; return r.disbanded ? '결의단이 해산되었습니다.' : '결의단에서 탈퇴했습니다.'; }));
+      bindVal(body, '#inputGuildDepCur', (v) => { guildDepDraft.cur = Math.max(0, Math.floor(Number(v) || 0)); });
+      const dSel = body.querySelector('#selGuildDepItem');
+      if (dSel) dSel.onchange = () => { guildDepDraft.itemKey = dSel.value; };
+      bindVal(body, '#inputGuildDepQty', (v) => { guildDepDraft.qty = Math.max(1, Math.floor(Number(v) || 1)); });
+      bindGuardedClick(body, '#btnGuildDeposit', async () => {
+        const cur = Math.max(0, Math.floor(Number(guildDepDraft.cur) || 0));
+        const ch = collectTradeableInventoryEntries(st.player).tradeable.find((e) => e.key === guildDepDraft.itemKey);
+        const items = ch ? [{ item_id: ch.itemId, enhance: ch.enhance, qty: ch.isEquip ? 1 : Math.max(1, Math.min(ch.maxQty, Math.floor(Number(guildDepDraft.qty) || 1))) }] : [];
+        if (cur <= 0 && !items.length) { socialFeedback = { tone: 'err', text: '입고할 크로니아 또는 아이템을 선택하세요.' }; return; }
+        await execMut(() => SocialService.depositGuildWarehouse({ cur, items }), { flushBefore: true, reloadAfter: true, broadcastDomain: 'guild' }, async () => { guildDepDraft = { cur: 0, itemKey: '', qty: 1 }; await reloadGuildWarehouseData(guild.id); SoundEngine.playGoldDrop(); return '🏛 공용 창고 입고 완료!'; });
+      });
+      bindVal(body, '#inputGuildWdCur', (v) => { guildWdDraft.cur = Math.max(0, Math.floor(Number(v) || 0)); });
+      const wSel = body.querySelector('#selGuildWdItem');
+      if (wSel) wSel.onchange = () => { guildWdDraft.whId = wSel.value; };
+      bindVal(body, '#inputGuildWdQty', (v) => { guildWdDraft.qty = Math.max(1, Math.floor(Number(v) || 1)); });
+      bindGuardedClick(body, '#btnGuildWithdraw', async () => {
+        const cur = Math.max(0, Math.floor(Number(guildWdDraft.cur) || 0));
+        const whRow = guildWdDraft.whId && guildWarehouseCache.items.find((i) => String(i.id) === guildWdDraft.whId);
+        const items = guildWdDraft.whId ? [{ warehouse_item_id: guildWdDraft.whId, qty: Math.max(1, Math.min(Math.max(1, Number(whRow?.qty || 1)), Math.floor(Number(guildWdDraft.qty) || 1))) }] : [];
+        if (cur <= 0 && !items.length) { socialFeedback = { tone: 'err', text: '출고할 크로니아 또는 아이템을 선택하세요.' }; return; }
+        await execMut(() => SocialService.withdrawGuildWarehouse({ cur, items }), { flushBefore: false, reloadAfter: true, broadcastDomain: 'guild' }, async () => { guildWdDraft = { cur: 0, whId: '', qty: 1 }; await reloadGuildWarehouseData(guild.id); SoundEngine.playGoldDrop(); return '🏛 공용 창고 출고 완료!'; });
+      });
+    }
   }
 
   // ==========================================================================

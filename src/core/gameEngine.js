@@ -3,9 +3,8 @@
    ========================================================================== */
 
 import { StorageService } from '../net/storage.js';
-import { RealtimeClient } from '../net/realtime.js';
-import { PresenceManager } from '../net/presence.js';
 import { SessionManager } from '../net/session.js';
+import { SocialService } from '../net/social.js';
 import { RemotePlayers } from '../game/remotePlayers.js';
 import { SoundEngine } from '../audio/soundEngine.js';
 import { GameData } from '../data/gameData.js';
@@ -17,8 +16,39 @@ import {
   calcExpNeeded,
   calcMeleeDamage,
   rollEnchantStep,
-  calcEnchantFee
+  calcEnchantFee,
+  clampAlignment,
+  getAlignmentTier,
+  canEngagePvp,
+  calcMonsterAlignmentRecovery
 } from './rules.js';
+
+let RealtimeClient = {
+  on: () => () => {},
+  connectRoom: async () => ({ ok: false }),
+  disconnectRoom: async () => {},
+  sendMove: () => false,
+  sendFx: () => false,
+  sendState: () => false,
+  getMetrics: () => ({ status: 'IDLE', txPerSec: 0, rxPerSec: 0, p50Ms: 0, p95Ms: 0 })
+};
+let PresenceManager = {
+  attach: () => {},
+  detach: () => {},
+  updateState: () => {},
+  onChange: () => () => {},
+  getOnlineList: () => [],
+  getOnlineCount: () => 0
+};
+const mpModulesReady = Promise.all([
+  import('../net/realtime.js'),
+  import('../net/presence.js')
+])
+  .then(([rtMod, prMod]) => {
+    RealtimeClient = rtMod.RealtimeClient;
+    PresenceManager = prMod.PresenceManager;
+  })
+  .catch(() => {});
 
 export const GameEngine = (() => {
   const TILE_W = 84;
@@ -94,6 +124,10 @@ export const GameEngine = (() => {
   // 멀티플레이어 실시간 동기화 및 FPS 계측 상태
   let netUnsubs = [];
   let presenceHeartbeatTimer = null;
+  let socialPollTimer = null;
+  let socialSyncInFlight = false;
+  let socialMutationLockCount = 0;
+  let lastTrackedActiveTradeId = null;
   let activeCharacterId = '';
   let mpConnectSeq = 0;
   let lastSnapshotX = NaN;
@@ -101,6 +135,30 @@ export const GameEngine = (() => {
   let lastSnapshotMap = '';
   const frameTimestamps = [];
   let currentFps = 60;
+
+  // Stage 4: 소셜(파티·1:1 거래·우편·결의단/공용창고) 및 성향치(0~1000)·PvP 상태 캐시
+  let socialState = {
+    loaded: false,
+    mutationInFlight: false,
+    alignmentScore: 500,
+    alignmentTier: 'neutral',
+    pkCount: 0,
+    lawfulKills: 0,
+    party: null,
+    partyMembers: [],
+    partyInvites: [],
+    trade: null,
+    tradeInitiatorItems: [],
+    tradePartnerItems: [],
+    unreadMailCount: 0,
+    unclaimedMailCount: 0,
+    guild: null,
+    guildMyRole: null,
+    guildMembers: [],
+    guildWarehouseSummary: null,
+    publicGuilds: [],
+    lastSyncedAt: 0
+  };
 
   // Stage 3: 전설 드롭 계정당 1일 1회(UTC) 서버 권위 쿨다운 캐시 및 in-flight 가드
   let legendaryClaimInFlight = false;
@@ -532,6 +590,10 @@ export const GameEngine = (() => {
       clearInterval(presenceHeartbeatTimer);
       presenceHeartbeatTimer = null;
     }
+    if (socialPollTimer) {
+      clearInterval(socialPollTimer);
+      socialPollTimer = null;
+    }
     for (const off of netUnsubs) {
       try {
         off();
@@ -539,6 +601,7 @@ export const GameEngine = (() => {
     }
     netUnsubs = [];
     activeCharacterId = '';
+    await mpModulesReady;
     PresenceManager.detach();
     RemotePlayers.clear();
     await RealtimeClient.disconnectRoom();
@@ -556,6 +619,8 @@ export const GameEngine = (() => {
       } catch (_) {}
     }
     netUnsubs = [];
+    await mpModulesReady;
+    if (seq !== mpConnectSeq) return;
     PresenceManager.detach();
     RemotePlayers.clear();
 
@@ -596,6 +661,37 @@ export const GameEngine = (() => {
       PresenceManager.onChange((list) => {
         RemotePlayers.syncFromPresence(list, characterId);
         callbacks.onHudUpdate();
+        emitSocialStateEvent();
+      }),
+      RealtimeClient.on('state', (pkt) => {
+        if (!player || !pkt || typeof pkt !== 'object' || String(pkt.fromId || pkt.attackerId || '') === characterId) return;
+        if (pkt.type === 'social_sync') {
+          if (!pkt.targetId || String(pkt.targetId) === characterId || ['party_exp', 'party', 'guild', 'trade'].includes(pkt.domain)) {
+            (pkt.reloadChar ? reloadAuthoritativeCharacter({ preserveLocalPosition: true }) : Promise.resolve())
+              .then(() => refreshSocialState({ silent: true }))
+              .catch(() => {});
+          }
+        } else if (pkt.type === 'pvp_sync' && String(pkt.targetId || '') === characterId) {
+          const dead = Boolean(pkt.killed);
+          const who = String(pkt.attackerName || '상대 모험가');
+          const dmg = Math.max(1, Math.floor(Number(pkt.damage || 1)));
+          reloadAuthoritativeCharacter({ preserveLocalPosition: !dead })
+            .then(() => {
+              if (dead) {
+                const msg = `💀 [PvP 피격 후송] ${who}의 공격(${dmg} 피해)으로 [속삭임 섬]에 후송되었습니다.`;
+                log(msg, 'warn');
+                if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+                  window.dispatchEvent(new CustomEvent('valtra-player-death', { detail: { level: player?.level || 1, newbieProtected: false, lostExp: Number(pkt.expLost || 0), remainExp: player?.exp || 0, message: msg } }));
+                }
+              } else {
+                actorState.hitFlashTimer = 0.12;
+                addFloatingText(player.x, player.y, `-${dmg}`, 'player_hit');
+                log(`⚔ [PvP 피격] ${who}에게 ${dmg} 피해!`, 'warn');
+              }
+              return refreshSocialState({ silent: true });
+            })
+            .catch(() => {});
+        }
       })
     );
 
@@ -674,7 +770,23 @@ export const GameEngine = (() => {
     log(`[발트라 대륙] ${player.nickname}(${player.className}, Lv.${player.level})님 환영합니다!`, 'enchant-ok');
     log(`조작: 바닥/몬스터 클릭 또는 WASD 이동 | 우하단 [AUTO] 자동사냥`, 'info');
     legendaryClaimInFlight = false;
+    socialMutationLockCount = 0;
+    lastTrackedActiveTradeId = null;
+    socialState = {
+      ...socialState,
+      loaded: false,
+      mutationInFlight: false,
+      alignmentScore: clampAlignment(player.alignment ?? 500),
+      alignmentTier: getAlignmentTier(player.alignment ?? 500)
+    };
     refreshLegendaryCooldown().catch(() => {});
+    refreshSocialState({ silent: true }).catch(() => {});
+    if (socialPollTimer) clearInterval(socialPollTimer);
+    socialPollTimer = setInterval(() => {
+      if (player && running) {
+        refreshSocialState({ silent: true }).catch(() => {});
+      }
+    }, 10000);
     callbacks.onHudUpdate();
     connectMultiplayer().catch(() => {});
   }
@@ -859,8 +971,8 @@ export const GameEngine = (() => {
 
     window.addEventListener('keydown', (e) => {
       if (!player) return;
-      // 입력창 포커스 중이면 무시
-      if (['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) return;
+      // 입력창·선택창 포커스 중이면 무시
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
 
       const k = e.key.toLowerCase();
       keysHeld[k] = true;
@@ -1880,13 +1992,47 @@ export const GameEngine = (() => {
       });
     }
 
-    // 통계, 성향치(로우풀 상승), 경험치 지급
+    // 통계, 성향치(서버 권위 회복 연동), 파티/솔로 경험치 지급
     player.stats.kills = (player.stats.kills || 0) + 1;
-    player.alignment = Math.max(
-      0,
-      Math.min(1000, (player.alignment ?? 500) + Number(mob.tpl.lawGain ?? 15))
+
+    const prevAlign = clampAlignment(player.alignment ?? 500);
+    if (prevAlign < 1000) {
+      const localRec = calcMonsterAlignmentRecovery({
+        currentScore: prevAlign,
+        monsterLevel: mob.tpl.level || 1,
+        isBoss: Boolean(mob.tpl.isBoss)
+      });
+      player.alignment = localRec.nextScore;
+      socialState.alignmentScore = localRec.nextScore;
+      socialState.alignmentTier = localRec.nextTier;
+
+      SocialService.recoverAlignment({
+        monsterId: mob.tpl.id || 'monster',
+        monsterLevel: mob.tpl.level || 1,
+        isBoss: Boolean(mob.tpl.isBoss)
+      })
+        .then((recRes) => {
+          if (recRes?.ok && player) {
+            player.alignment = clampAlignment(recRes.alignment_score);
+            socialState.alignmentScore = player.alignment;
+            socialState.alignmentTier = getAlignmentTier(player.alignment);
+            callbacks.onHudUpdate();
+            emitSocialStateEvent();
+          }
+        })
+        .catch(() => {});
+    }
+
+    const activePartyCount = Number(
+      socialState.party?.member_count || socialState.partyMembers?.length || 0
     );
-    grantExp(mob.tpl.exp, mob.tpl.name);
+    if (activePartyCount >= 2 && SessionManager.getToken()) {
+      distributePartyKillExp(mob.tpl).catch(() => {
+        if (player) grantExp(mob.tpl.exp, mob.tpl.name);
+      });
+    } else {
+      grantExp(mob.tpl.exp, mob.tpl.name);
+    }
 
     // 1) 크로니아 금화 바닥 드롭
     const goldAmt = GameData.RULES.rollCurrencyDrop(mob.tpl.goldMin, mob.tpl.goldMax);
@@ -2613,15 +2759,510 @@ export const GameEngine = (() => {
     return actorState.autoHunt;
   }
 
-  async function saveCurrentCharacter(silent = false) {
+  async function saveCurrentCharacter(silent = false, { force = false } = {}) {
     if (!player || !session.nickname) return;
+    if (!force && socialMutationLockCount > 0) {
+      return { ok: true, skipped: 'SOCIAL_MUTATION_IN_FLIGHT' };
+    }
     const res = await StorageService.saveGame(session.secretCode, session.nickname, session.pin, player);
     if (!res || !res.ok) {
       log('⚠ 서버 저장에 실패했습니다. 상단 경고 배너와 네트워크 상태를 확인해주세요.', 'warn');
-    } else if (!silent) {
-      log('💾 캐릭터 상태가 안전하게 저장되었습니다.', 'exp');
+    } else {
+      autoSaveTimer = 0;
+      if (!silent) {
+        log('💾 캐릭터 상태가 안전하게 저장되었습니다.', 'exp');
+      }
     }
     return res;
+  }
+
+  // ==========================================================================
+  // Stage 4: 소셜 상태 동기화 · 자산 변동 후 권위 캐릭터 재동기화 · 파티 EXP · 필드 PvP
+  // ==========================================================================
+  function getSocialState() {
+    const score = clampAlignment(player?.alignment ?? socialState.alignmentScore ?? 500);
+    return {
+      ...socialState,
+      mutationInFlight: socialMutationLockCount > 0,
+      alignmentScore: score,
+      alignmentTier: getAlignmentTier(score)
+    };
+  }
+
+  function emitSocialStateEvent() {
+    if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('valtra-social-updated', {
+          detail: getSocialState()
+        })
+      );
+    }
+  }
+
+  function hydrateEquipFromRpcRow(row, seq) {
+    const tpl = GameData.EQUIP_TEMPLATES[row.item_id] || null;
+    const slot = row.equip_slot || tpl?.slot || 'weapon';
+    const equipCategory = tpl?.equipCategory || (slot === 'weapon' ? 'weapon' : 'armor');
+    const enhanceVal = Math.max(0, Math.floor(Number(row.enhance ?? 0) || 0));
+    return {
+      uid: `eq_srv_${row.id || seq}_${Math.random().toString(36).slice(2, 6)}`,
+      rowId: row.id ?? null,
+      bagSlot: row.bag_slot ?? null,
+      templateId: row.item_id,
+      itemId: row.item_id,
+      name: tpl?.name || row.item_id,
+      slot,
+      equipCategory,
+      iconType: tpl?.iconType || (slot === 'weapon' ? 'sword_iron' : 'armor_plate'),
+      rarity: tpl?.rarity || 'common',
+      grade: tpl?.grade || 'common',
+      enchant: enhanceVal,
+      enhance: enhanceVal
+    };
+  }
+
+  async function reloadAuthoritativeCharacter({ preserveLocalPosition = true } = {}) {
+    if (!player) return { ok: false, code: 'NO_PLAYER' };
+    const token = SessionManager.getToken() || StorageService.getSession()?.token || '';
+    if (!token) {
+      callbacks.onInventoryChanged();
+      callbacks.onHudUpdate();
+      emitSocialStateEvent();
+      return { ok: true, offline: true };
+    }
+
+    const prevLevel = player.level;
+    const rpcRes = await SessionManager.callAuthedRpc('api_get_character', {});
+    if (!rpcRes || !rpcRes.ok || !rpcRes.character) {
+      return rpcRes || { ok: false, code: 'RELOAD_FAILED' };
+    }
+
+    const c = rpcRes.character;
+    const newLevel = Math.max(1, Math.min(MAX_LEVEL, Math.floor(Number(c.level) || player.level)));
+    const newExp = isMaxLevel(newLevel) ? 0 : Math.max(0, Math.floor(Number(c.exp) || 0));
+    const needed = Math.max(1, calcExpNeeded(newLevel));
+
+    player.id = c.id || player.id;
+    player.level = newLevel;
+    player.exp = newExp;
+    player.expPct = isMaxLevel(newLevel)
+      ? 100
+      : Number(Math.min(100, (newExp / needed) * 100).toFixed(2));
+    player.cur = Math.max(0, Math.floor(Number(c.cur ?? player.cur ?? 0)));
+    player.gold = player.cur;
+    if (!player.warehouse) player.warehouse = { cur: 0, gold: 0, equips: [] };
+    player.warehouse.cur = Math.max(0, Math.floor(Number(c.warehouse_cur ?? player.warehouse.cur ?? 0)));
+    player.warehouse.gold = player.warehouse.cur;
+    player.statPoints = Math.max(0, Math.floor(Number(c.stat_points ?? player.statPoints ?? 0)));
+    player.powerScore = Math.max(120, Math.floor(Number(c.power_score ?? player.powerScore ?? 120)));
+    player.alignment = clampAlignment(rpcRes.alignment ?? player.alignment ?? 500);
+    player.guild = rpcRes.guild || null;
+
+    const nextEquip = { weapon: null, helm: null, armor: null, sub: null };
+    const nextConsumables = {};
+    const nextBagEquips = [];
+    const nextWhEquips = [];
+
+    (rpcRes.items || []).forEach((row, idx) => {
+      if (!row || !row.item_id) return;
+      if (row.equipped) {
+        const inst = hydrateEquipFromRpcRow(row, idx);
+        if (Object.prototype.hasOwnProperty.call(nextEquip, inst.slot)) {
+          nextEquip[inst.slot] = inst;
+        }
+        return;
+      }
+      const isKnownCons = Boolean(GameData.CONSUMABLES[row.item_id]);
+      const isKnownEquip = Boolean(GameData.EQUIP_TEMPLATES[row.item_id]);
+      const isStackable =
+        isKnownCons ||
+        (!isKnownEquip && !row.equip_slot && (row.bag_slot === null || Number(row.bag_slot) < 50));
+      if (isStackable) {
+        nextConsumables[row.item_id] = (nextConsumables[row.item_id] || 0) + Math.max(1, Number(row.qty || 1));
+      } else {
+        nextBagEquips.push(hydrateEquipFromRpcRow(row, idx));
+      }
+    });
+
+    (rpcRes.warehouse || []).forEach((row, idx) => {
+      if (!row || !row.item_id) return;
+      nextWhEquips.push(hydrateEquipFromRpcRow(row, 1000 + idx));
+    });
+
+    player.equipment = nextEquip;
+    player.consumables = nextConsumables;
+    player.bagEquips = nextBagEquips;
+    player.warehouse.equips = nextWhEquips;
+
+    recalcStats();
+
+    const serverMap = normalizeMapId(c.zone_id || c.last_map || player.mapId);
+    if (!preserveLocalPosition && serverMap !== player.mapId) {
+      enterMap(serverMap, Number(c.last_x ?? 13), Number(c.last_y ?? 15), true);
+    }
+    if (typeof c.hp === 'number' && Number.isFinite(c.hp)) {
+      if (!preserveLocalPosition || newLevel > prevLevel) {
+        player.hp = Math.min(derivedStats.maxHp, Math.max(1, Math.round(c.hp)));
+      } else {
+        player.hp = Math.min(derivedStats.maxHp, Math.max(1, player.hp));
+      }
+    }
+    if (newLevel > prevLevel) {
+      player.hp = derivedStats.maxHp;
+      player.mp = derivedStats.maxMp;
+      SoundEngine.playLevelUp();
+      triggerScreenFlash('rgba(250, 204, 21, 1)', 0.25);
+      spawnBurstParticles(player.x, player.y, '#fde047', 24);
+      addFloatingText(player.x, player.y - 0.3, `LEVEL UP! Lv.${newLevel}`, 'crit');
+    }
+
+    socialState.alignmentScore = player.alignment;
+    socialState.alignmentTier = getAlignmentTier(player.alignment);
+    if (rpcRes.alignment_detail) {
+      socialState.pkCount = Math.max(0, Number(rpcRes.alignment_detail.pk_count || 0));
+      socialState.lawfulKills = Math.max(0, Number(rpcRes.alignment_detail.lawful_kills || 0));
+    }
+
+    autoSaveTimer = 0;
+    if (activeCharacterId) {
+      PresenceManager.updateState(buildPresenceProfile());
+    }
+    callbacks.onInventoryChanged();
+    callbacks.onHudUpdate();
+    emitSocialStateEvent();
+    return { ok: true, character: c };
+  }
+
+  async function refreshSocialState({ silent = true } = {}) {
+    if (!player || socialSyncInFlight) return getSocialState();
+    socialSyncInFlight = true;
+
+    try {
+      const prevActiveTradeId = lastTrackedActiveTradeId;
+      const [alignRes, partyRes, tradeRes, mailRes, guildRes] = await Promise.allSettled([
+        SocialService.getAlignment(),
+        SocialService.getPartyState(),
+        SocialService.getTradeState(),
+        SocialService.listMails('inbox', 30),
+        SocialService.getGuildState()
+      ]);
+
+      if (alignRes.status === 'fulfilled' && alignRes.value?.ok) {
+        const sc = clampAlignment(alignRes.value.alignment_score);
+        player.alignment = sc;
+        socialState.alignmentScore = sc;
+        socialState.alignmentTier = getAlignmentTier(sc);
+        socialState.pkCount = Math.max(0, Number(alignRes.value.pk_count || 0));
+        socialState.lawfulKills = Math.max(0, Number(alignRes.value.lawful_kills || 0));
+      }
+
+      if (partyRes.status === 'fulfilled' && partyRes.value?.ok) {
+        socialState.party = partyRes.value.party || null;
+        socialState.partyMembers = Array.isArray(partyRes.value.members) ? partyRes.value.members : [];
+        socialState.partyInvites = Array.isArray(partyRes.value.invites) ? partyRes.value.invites : [];
+      }
+
+      if (tradeRes.status === 'fulfilled' && tradeRes.value?.ok) {
+        const tr = tradeRes.value.trade || null;
+        socialState.trade = tr;
+        socialState.tradeInitiatorItems = Array.isArray(tradeRes.value.initiator_items)
+          ? tradeRes.value.initiator_items
+          : [];
+        socialState.tradePartnerItems = Array.isArray(tradeRes.value.partner_items)
+          ? tradeRes.value.partner_items
+          : [];
+
+        if (tr && tr.status === 'active') {
+          lastTrackedActiveTradeId = tr.id;
+        } else if (!tr && prevActiveTradeId) {
+          lastTrackedActiveTradeId = null;
+          const settledCheck = await SocialService.getTradeState(prevActiveTradeId).catch(() => null);
+          if (settledCheck?.ok && settledCheck?.trade?.status === 'completed') {
+            await reloadAuthoritativeCharacter({ preserveLocalPosition: true });
+            log('🤝 1:1 거래가 최종 체결되어 크로니아와 인벤토리가 최신화되었습니다!', 'enchant-ok');
+          }
+        }
+      }
+
+      if (mailRes.status === 'fulfilled' && mailRes.value?.ok) {
+        const inboxList = Array.isArray(mailRes.value.mails) ? mailRes.value.mails : [];
+        socialState.unreadMailCount = inboxList.filter((m) => !m.is_read).length;
+        socialState.unclaimedMailCount = inboxList.filter((m) => m.can_claim || (m.has_attachments && !m.claimed_at)).length;
+      }
+
+      if (guildRes.status === 'fulfilled' && guildRes.value?.ok) {
+        socialState.guild = guildRes.value.guild || null;
+        socialState.guildMyRole = guildRes.value.my_role || null;
+        socialState.guildMembers = Array.isArray(guildRes.value.members) ? guildRes.value.members : [];
+        socialState.guildWarehouseSummary = guildRes.value.warehouse_summary || null;
+        socialState.publicGuilds = Array.isArray(guildRes.value.public_guilds)
+          ? guildRes.value.public_guilds
+          : [];
+      }
+
+      socialState.loaded = true;
+      socialState.lastSyncedAt = Date.now();
+    } catch (err) {
+      if (!silent) {
+        log(`⚠ 소셜 상태 동기화 중 오류가 발생했습니다: ${err?.message || '알 수 없는 오류'}`, 'warn');
+      }
+    } finally {
+      socialSyncInFlight = false;
+      callbacks.onHudUpdate();
+      emitSocialStateEvent();
+    }
+
+    return getSocialState();
+  }
+
+  async function runSocialAssetMutation(
+    actionFn,
+    {
+      flushBefore = false,
+      reloadAfter = true,
+      preserveLocalPosition = true,
+      broadcastDomain = null,
+      targetCharacterId = null
+    } = {}
+  ) {
+    socialMutationLockCount += 1;
+    emitSocialStateEvent();
+    try {
+      if (flushBefore && player && SessionManager.getToken()) {
+        await saveCurrentCharacter(true, { force: true });
+      }
+      const res = await actionFn();
+      if (res && (res.ok === true || res.settled === true)) {
+        if (reloadAfter) {
+          await reloadAuthoritativeCharacter({ preserveLocalPosition });
+        }
+        await refreshSocialState({ silent: true });
+        if (broadcastDomain) {
+          RealtimeClient.sendState({
+            type: 'social_sync',
+            domain: broadcastDomain,
+            fromId: activeCharacterId,
+            targetId: targetCharacterId || null,
+            reloadChar: Boolean(reloadAfter),
+            ts: Date.now()
+          });
+        }
+      }
+      return res;
+    } finally {
+      socialMutationLockCount = Math.max(0, socialMutationLockCount - 1);
+      emitSocialStateEvent();
+      callbacks.onHudUpdate();
+    }
+  }
+
+  async function distributePartyKillExp(mobTpl) {
+    if (!player || !mobTpl) return null;
+    socialMutationLockCount += 1;
+    try {
+      const distRes = await SocialService.distributePartyExp({
+        baseExp: mobTpl.exp,
+        monsterId: mobTpl.id
+      });
+      if (distRes?.ok) {
+        await reloadAuthoritativeCharacter({ preserveLocalPosition: true });
+        const share = Number(distRes.exp_per_member || 0);
+        log(
+          `🤝 [파티 협동 ${distRes.member_count}인 · ${distRes.bonus_pct}%] ${mobTpl.name} 처치 경험치 +${share.toLocaleString()} EXP 분배!`,
+          'exp'
+        );
+        RealtimeClient.sendState({
+          type: 'social_sync',
+          domain: 'party_exp',
+          fromId: activeCharacterId,
+          reloadChar: true,
+          ts: Date.now()
+        });
+        return distRes;
+      }
+      grantExp(mobTpl.exp, mobTpl.name);
+      return distRes;
+    } finally {
+      socialMutationLockCount = Math.max(0, socialMutationLockCount - 1);
+    }
+  }
+
+  const PVP_REJECT_MESSAGES = {
+    SELF_ATTACK_NOT_ALLOWED: '자기 자신은 공격할 수 없습니다.',
+    SAFE_ZONE_PROTECTED: '안전지대 보호 — 마을 및 안전지대에서는 PvP 공격이 차단됩니다.',
+    PVP_BEGINNER_PROTECTED: '초보자 보호 — Lv.5 이하 모험가는 PvP 교전이 차단됩니다.',
+    FRIENDLY_FIRE_BLOCKED: '아군 공격 불가 — 동일 파티 또는 동일 결의단원은 공격할 수 없습니다.',
+    ZONE_MISMATCH: '대상과 같은 필드 사냥터에 있을 때만 교전할 수 있습니다.',
+    TARGET_ALREADY_DEAD: '대상이 이미 전투 불능 상태이거나 마을로 후송되었습니다.',
+    ACTION_IN_FLIGHT: '이전 PvP 공격 요청을 처리 중입니다.'
+  };
+  const translatePvpRejectReason = (code) => PVP_REJECT_MESSAGES[code] || '대상을 공격할 수 없는 상태입니다.';
+
+  function getOnlinePeers() {
+    const myId = String(
+      player?.id || activeCharacterId || SessionManager.getSession()?.characterId || StorageService.getSession()?.characterId || ''
+    );
+    const byId = new Map();
+    const clsNames = { knight: '철갑기사', elf: '숲의 엘프', wizard: '흑마법사', dark: '그림자 암살자' };
+    const myZone = player?.mapId || 'whisper_isle';
+    const putPeer = (cidRaw, name, clsKey, lv, mapRaw, isOnline, x, y) => {
+      const cid = String(cidRaw || '').trim();
+      if (!cid || cid === myId || byId.has(cid)) return;
+      const mapKey = normalizeMapId(mapRaw || myZone);
+      const ck = clsKey || 'knight';
+      byId.set(cid, {
+        character_id: cid,
+        name: name || '모험가',
+        classId: ck,
+        className: GameData.CLASSES[ck]?.name || clsNames[ck] || '철갑기사',
+        level: Math.max(1, Number(lv || 1)),
+        map: mapKey,
+        mapName: GameData.MAPS[mapKey]?.name || mapKey,
+        x,
+        y,
+        isOnline
+      });
+    };
+
+    for (const p of PresenceManager.getOnlineList()) putPeer(p.character_id, p.name, p.classId, p.level, p.map, true, p.x, p.y);
+    for (const pm of socialState.partyMembers) putPeer(pm.character_id, pm.name, pm.class_id, pm.level, myZone, false);
+    for (const gm of socialState.guildMembers) putPeer(gm.character_id, gm.name, gm.class_id || gm.class, gm.level, myZone, false);
+
+    const blockLabels = {
+      SAFE_ZONE_PROTECTED: '안전지대 보호',
+      PVP_BEGINNER_PROTECTED: '초보자 보호',
+      FRIENDLY_FIRE_BLOCKED: '아군 공격 불가',
+      ZONE_MISMATCH: '다른 지역'
+    };
+
+    return Array.from(byId.values()).map((peer) => {
+      const sameParty = socialState.partyMembers.some((m) => String(m.character_id) === peer.character_id);
+      const sameGuild = socialState.guildMembers.some((m) => String(m.character_id) === peer.character_id);
+      const check = canEngagePvp({
+        attacker: { id: myId || 'me', level: player?.level || 1, hp: player?.hp || 100 },
+        target: { id: peer.character_id, level: peer.level, hp: 100 },
+        attackerZone: myZone,
+        targetZone: peer.isOnline ? peer.map : myZone,
+        sameParty,
+        sameGuild
+      });
+      const sameZone = !peer.isOnline || peer.map === myZone;
+      const canPvp = check.allowed && sameZone;
+      const reason = !check.allowed ? check.reason : !sameZone ? 'ZONE_MISMATCH' : null;
+      return {
+        ...peer,
+        sameParty,
+        sameGuild,
+        canPvp,
+        pvpBlockReason: reason,
+        pvpBlockLabel: blockLabels[reason] || null
+      };
+    });
+  }
+
+  async function attackPlayerTarget(targetCharacterId, targetMeta = null) {
+    if (!player) return { ok: false, code: 'NO_PLAYER', message: '접속 중인 캐릭터가 없습니다.' };
+    const cleanTargetId = String(targetCharacterId || '').trim();
+    if (!cleanTargetId) {
+      return { ok: false, code: 'INVALID_TARGET', message: '공격할 대상 캐릭터를 선택해주세요.' };
+    }
+
+    const myId = String(
+      player.id ||
+        activeCharacterId ||
+        SessionManager.getSession()?.characterId ||
+        StorageService.getSession()?.characterId ||
+        'me'
+    );
+    const peer = getOnlinePeers().find((p) => p.character_id === cleanTargetId) || targetMeta || null;
+    const targetName = String(peer?.name || '상대 모험가');
+    const myZone = player.mapId || 'whisper_isle';
+    const targetZone = peer?.isOnline && peer?.map ? peer.map : (targetMeta?.zone || null);
+
+    const sameParty = socialState.partyMembers.some(
+      (m) => String(m.character_id) === cleanTargetId
+    );
+    const sameGuild = socialState.guildMembers.some(
+      (m) => String(m.character_id) === cleanTargetId
+    );
+
+    const preCheck = canEngagePvp({
+      attacker: { id: myId, level: player.level, hp: player.hp },
+      target: {
+        id: cleanTargetId,
+        level: peer?.level ? Number(peer.level) : 40,
+        hp: 100
+      },
+      attackerZone: myZone,
+      targetZone: targetZone || myZone,
+      sameParty,
+      sameGuild
+    });
+
+    if (!preCheck.allowed) {
+      const msg = translatePvpRejectReason(preCheck.reason);
+      log(`🛡 [PvP 차단] ${msg}`, 'warn');
+      return { ok: false, code: preCheck.reason, reason: preCheck.reason, message: msg };
+    }
+
+    const res = await runSocialAssetMutation(
+      () =>
+        SocialService.attackPlayer({
+          targetCharacterId: cleanTargetId,
+          attackerZone: myZone,
+          targetZone
+        }),
+      {
+        flushBefore: true,
+        reloadAfter: false,
+        preserveLocalPosition: true
+      }
+    );
+
+    if (!res?.ok) {
+      const code = res?.code || res?.reason || 'PVP_FAILED';
+      const msg = translatePvpRejectReason(code);
+      log(`🛡 [PvP 차단] ${msg}`, 'warn');
+      return { ...res, ok: false, code, message: msg };
+    }
+
+    if (peer?.isOnline && Number.isFinite(Number(peer.x)) && Number.isFinite(Number(peer.y))) {
+      spawnBurstParticles(Number(peer.x), Number(peer.y), res.killed ? '#ef4444' : '#fb923c', res.killed ? 24 : 12);
+      addFloatingText(Number(peer.x), Number(peer.y), `-${res.damage}`, 'crit');
+    }
+
+    RealtimeClient.sendState({
+      type: 'pvp_sync',
+      attackerId: myId,
+      attackerName: player.nickname,
+      targetId: cleanTargetId,
+      damage: res.damage,
+      killed: Boolean(res.killed),
+      expLost: Number(res.target_exp_lost || 0),
+      loot: res.loot || null,
+      ts: Date.now()
+    });
+
+    if (res.killed) {
+      await reloadAuthoritativeCharacter({ preserveLocalPosition: true });
+      await refreshSocialState({ silent: true });
+      const tierKor = res.attacker_tier === 'lawful' ? '로우풀' : res.attacker_tier === 'chaotic' ? '카오틱' : '뉴트럴';
+      const dNum = Number(res.attacker_alignment_delta || 0);
+      log(`⚔ [PvP 처치] ${targetName} 제압! (${res.damage} 피해 · 성향 ${res.attacker_alignment_before} → ${res.attacker_alignment} [${tierKor}, ${dNum >= 0 ? `+${dNum}` : dNum}])`, dNum >= 0 ? 'enchant-ok' : 'warn');
+      if (res.loot?.dropped) {
+        if (res.loot.kind === 'item') {
+          const tpl = GameData.EQUIP_TEMPLATES[res.loot.item_id] || GameData.CONSUMABLES[res.loot.item_id];
+          const enh = Number(res.loot.enhance || 0) > 0 ? `+${res.loot.enhance} ` : '';
+          const qty = Number(res.loot.qty || 1) > 1 ? ` x${res.loot.qty}` : '';
+          log(`★ [카오틱 전리품] ${targetName}에게서 [${enh}${tpl?.name || res.loot.item_id}${qty}] 노획!`, 'legend');
+        } else if (res.loot.kind === 'currency') {
+          log(`💰 [카오틱 전리품] ${targetName}에게서 ${Number(res.loot.cur_amount || 0).toLocaleString()} 크로니아 노획!`, 'drop');
+        }
+      }
+      return { ...res, message: `${targetName} 처치! (${res.damage} 피해, 성향 ${res.attacker_alignment_before} → ${res.attacker_alignment})` };
+    }
+    log(`⚔ [PvP 타격] ${targetName}에게 ${res.damage} 피해! (HP ${res.target_hp_after}/${res.target_max_hp})`, 'info');
+    return { ...res, message: `${targetName}에게 ${res.damage} 피해! (HP ${res.target_hp_after}/${res.target_max_hp})` };
   }
 
   // ==========================================================================
@@ -3338,7 +3979,8 @@ export const GameEngine = (() => {
       bossAlive: monsters.some((m) => m.tpl.isBoss),
       onlineCount: Math.max(1, PresenceManager.getOnlineCount()),
       remoteOnMapCount: RemotePlayers.getVisibleCount(mapId),
-      legendaryCooldown: getLiveLegendaryCooldown()
+      legendaryCooldown: getLiveLegendaryCooldown(),
+      social: getSocialState()
     };
   }
 
@@ -3351,6 +3993,12 @@ export const GameEngine = (() => {
     getLegendaryCooldownState: getLiveLegendaryCooldown,
     refreshLegendaryCooldown,
     tryClaimLegendaryDrop,
+    getSocialState,
+    refreshSocialState,
+    reloadAuthoritativeCharacter,
+    runSocialAssetMutation,
+    getOnlinePeers,
+    attackPlayerTarget,
     applyDamageToPlayer,
     recalcStats,
     getState,
