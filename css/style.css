@@ -1,5 +1,5 @@
 /* ==========================================================================
-   크로니클 오브 아덴 - 클래식 2.5D 다크 판타지 HUD & 모달 스타일
+   발트라 연대기 - 클래식 2.5D 다크 판타지 HUD & 모달 스타일
    ========================================================================== */
 
 :root {
@@ -1695,6 +1695,45 @@ html, body {
   width: 18px;
   height: 18px;
   accent-color: #d97706;
+}
+
+/* 저장 실패 및 세션 만료 최상단 고정 경고 배너 */
+.save-alert-banner {
+  position: fixed;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 600;
+  min-width: 300px;
+  max-width: min(560px, 92vw);
+  padding: 9px 16px;
+  background: linear-gradient(90deg, #450a0a, #7f1d1d, #450a0a);
+  border: 2px solid #f87171;
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.9);
+  color: #fef2f2;
+  font-size: 12.5px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  pointer-events: auto;
+}
+.save-alert-banner.session-expired {
+  border-color: #fbbf24;
+  background: linear-gradient(90deg, #3b1d06, #78350f, #3b1d06);
+}
+.save-alert-banner .banner-dismiss-btn {
+  padding: 3px 9px;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  border-radius: 4px;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
 }
 
 /* ==========================================================================
