@@ -1,0 +1,443 @@
+import { describe, it, expect, vi } from 'vitest';
+import {
+  validateItemsDoc,
+  validateMonstersDoc
+} from '../../src/data/schema.js';
+import { createContentRegistry } from '../../src/data/registry.js';
+import {
+  DEFAULT_CONTENT_DOCS,
+  loadAllContent
+} from '../../src/data/loader.js';
+import {
+  MONSTER_STATES,
+  createMonsterState,
+  updateMonsterAI
+} from '../../src/ai/monsterAI.js';
+import { stepMeleeBehavior } from '../../src/ai/behaviors/melee.js';
+import { stepRangedBehavior } from '../../src/ai/behaviors/ranged.js';
+import { stepFleeBehavior } from '../../src/ai/behaviors/flee.js';
+import { stepSummonerBehavior } from '../../src/ai/behaviors/summoner.js';
+
+describe('schema.js & registry.js — 콘텐츠 JSON 검증, 중복 차단, 교차참조 무결성', () => {
+  it('T2-2: 필수 필드 누락 항목이 있어도 크래시 없이 파일·ID·필드명을 경고하고 정상 항목만 반환해야 한다', () => {
+    const warnSpy = vi.fn();
+    const doc = {
+      schemaVersion: 1,
+      monsters: [
+        ...DEFAULT_CONTENT_DOCS.monsters.monsters,
+        {
+          id: 'broken_no_hp',
+          name: '체력누락몹',
+          level: 3,
+          atk: 10,
+          def: 2,
+          exp: 18,
+          speed: 2.0,
+          aggroRange: 4.5,
+          leashRange: 10.0,
+          attackInterval: 1.4,
+          ai: 'melee',
+          dropTable: 'drops_orc_warrior',
+          sprite: 'orc_warrior'
+        }
+      ]
+    };
+
+    const res = validateMonstersDoc(doc, {
+      file: 'data/monsters.json',
+      logger: warnSpy
+    });
+
+    expect(res.valid.length).toBe(DEFAULT_CONTENT_DOCS.monsters.monsters.length);
+    expect(res.errors.length).toBe(1);
+    expect(res.errors[0]).toMatchObject({
+      file: 'data/monsters.json',
+      id: 'broken_no_hp',
+      field: 'hp'
+    });
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    const loggedText = warnSpy.mock.calls[0][0];
+    expect(loggedText).toContain('data/monsters.json');
+    expect(loggedText).toContain('broken_no_hp');
+    expect(loggedText).toContain('hp');
+  });
+
+  it('잘못된 schemaVersion 입력 시 예외 없이 빈 유효 목록과 $root 에러를 반환해야 한다', () => {
+    const res = validateItemsDoc(
+      { schemaVersion: 99, items: DEFAULT_CONTENT_DOCS.items.items },
+      { file: 'data/items.json', logger: null }
+    );
+    expect(res.ok).toBe(false);
+    expect(res.valid).toEqual([]);
+    expect(res.errors).toHaveLength(1);
+    expect(res.errors[0]).toMatchObject({
+      file: 'data/items.json',
+      id: '$root',
+      field: 'schemaVersion'
+    });
+  });
+
+  it('동일 도메인 중복 ID 등록 시 첫 항목을 보존하고 getDuplicateErrors에 기록해야 한다', () => {
+    const warnSpy = vi.fn();
+    const reg = createContentRegistry({ logger: warnSpy });
+    const firstOk = reg.register('items', 'test_potion', { id: 'test_potion', name: '원본물약' });
+    const secondOk = reg.register('items', 'test_potion', { id: 'test_potion', name: '중복물약' });
+
+    expect(firstOk).toBe(true);
+    expect(secondOk).toBe(false);
+    expect(reg.get('items', 'test_potion').name).toBe('원본물약');
+    expect(reg.getDuplicateErrors()).toHaveLength(1);
+    expect(reg.getDuplicateErrors()[0]).toMatchObject({
+      domain: 'items',
+      id: 'test_potion'
+    });
+  });
+
+  it('존재하지 않는 dropTable, summonMonsterId, spawns[].monsterId, portals[].toMap 참조를 모두 검출해야 한다', () => {
+    const reg = createContentRegistry({ logger: null });
+    reg.register('items', 'red_potion', { id: 'red_potion' });
+    reg.register('drops', 'drops_ok', [{ itemId: 'red_potion', min: 1, max: 1, chance: 0.5 }]);
+    reg.register('monsters', 'bad_refs_mob', {
+      id: 'bad_refs_mob',
+      dropTable: 'drops_missing',
+      summonMonsterId: 'ghost_minion'
+    });
+    reg.register('maps', 'broken_map', {
+      id: 'broken_map',
+      spawns: [{ monsterId: 'missing_spawn_mob', count: 2 }],
+      portals: [{ x: 5, y: 5, toMap: 'nowhere_zone', toX: 6, toY: 6 }]
+    });
+
+    const xref = reg.validateCrossReferences();
+    expect(xref.ok).toBe(false);
+    const fields = xref.errors.map((e) => `${e.domain}:${e.field}`).sort();
+    expect(fields).toEqual([
+      'maps:portals[0].toMap',
+      'maps:spawns[0].monsterId',
+      'monsters:dropTable',
+      'monsters:summonMonsterId'
+    ]);
+  });
+});
+
+describe('loader.js & mapGen.js — 실제 데이터 5종 적재 및 무코드(0줄 변경) 확장', () => {
+  it('현재 저장소의 data/*.json 5종 로드 시 에러 0건으로 맵 5종·몬스터 9종·드롭 9종·직업 4종·전체 아이템이 적재되어야 한다', () => {
+    const content = loadAllContent(DEFAULT_CONTENT_DOCS, { logger: null });
+    expect(content.errors).toEqual([]);
+    expect(content.registry.count('maps')).toBe(5);
+    expect(content.registry.count('monsters')).toBe(9);
+    expect(content.registry.count('drops')).toBe(9);
+    expect(content.registry.count('classes')).toBe(4);
+    expect(content.registry.count('items')).toBe(DEFAULT_CONTENT_DOCS.items.items.length);
+    expect(Object.keys(content.MAPS)).toEqual([
+      'whisper_isle',
+      'ash_forest',
+      'waveend_isle',
+      'scale_valley',
+      'hellfire_plain'
+    ]);
+  });
+
+  it('T2-3: 코드 수정 0줄로 JSON에 신규 몬스터(moss_guardian)와 신규 맵(mist_hollow) 추가 시 즉시 빌드되어야 한다', () => {
+    const customDocs = {
+      ...DEFAULT_CONTENT_DOCS,
+      drops: {
+        schemaVersion: 1,
+        tables: {
+          ...DEFAULT_CONTENT_DOCS.drops.tables,
+          drops_moss_guardian: [
+            { itemId: 'cur', min: 150, max: 260, chance: 1.0 },
+            { itemId: 'star_iron', min: 1, max: 1, chance: 0.15 }
+          ]
+        }
+      },
+      monsters: {
+        schemaVersion: 1,
+        monsters: [
+          ...DEFAULT_CONTENT_DOCS.monsters.monsters,
+          {
+            id: 'moss_guardian',
+            name: '이끼 수호병',
+            level: 8,
+            isBoss: false,
+            ai: 'melee',
+            attackType: 'melee',
+            hp: 280,
+            atk: 24,
+            def: 7,
+            exp: 105,
+            lawGain: 32,
+            speed: 1.9,
+            attackRange: 1.5,
+            attackInterval: 1.4,
+            aggroRange: 5.0,
+            leashRange: 11.0,
+            dropTable: 'drops_moss_guardian',
+            sprite: 'moss_golem_custom',
+            size: 'large'
+          }
+        ]
+      },
+      maps: {
+        schemaVersion: 1,
+        maps: [
+          ...DEFAULT_CONTENT_DOCS.maps.maps.map((m) =>
+            m.id === 'ash_forest'
+              ? {
+                  ...m,
+                  portals: [
+                    ...m.portals,
+                    {
+                      id: 'portal_ash_to_mist',
+                      name: '안개 분지 입구',
+                      x: 38.0,
+                      y: 22.0,
+                      toMap: 'mist_hollow',
+                      toX: 6.5,
+                      toY: 6.5
+                    }
+                  ]
+                }
+              : m
+          ),
+          {
+            id: 'mist_hollow',
+            name: '안개 분지',
+            type: 'field',
+            tileset: 'ash_woods',
+            width: 28,
+            height: 28,
+            safe: false,
+            spawnX: 6.5,
+            spawnY: 6.5,
+            spawns: [
+              {
+                monsterId: 'moss_guardian',
+                count: 5,
+                area: { cx: 15.0, cy: 15.0, spread: 4.5 }
+              }
+            ],
+            portals: [
+              {
+                id: 'portal_mist_to_ash',
+                name: '잿빛 숲 복귀진',
+                x: 5.0,
+                y: 5.0,
+                toMap: 'ash_forest',
+                toX: 36.0,
+                toY: 22.0
+              }
+            ]
+          }
+        ]
+      }
+    };
+
+    const expanded = loadAllContent(customDocs, { logger: null });
+    expect(expanded.errors).toEqual([]);
+    expect(expanded.registry.count('maps')).toBe(6);
+    expect(expanded.registry.count('monsters')).toBe(10);
+    expect(expanded.MAPS.mist_hollow.tiles).toHaveLength(28);
+    expect(expanded.MAPS.mist_hollow.spawnZones[0].monsterId).toBe('moss_guardian');
+    expect(expanded.MONSTERS.moss_guardian.goldMin).toBe(150);
+    expect(expanded.MONSTERS.moss_guardian.drops[0].id).toBe('star_iron');
+  });
+});
+
+describe('monsterAI.js & behaviors — 5상태 전이, 리쉬 회복, 4종 전투 행동', () => {
+  const mobMap = Object.fromEntries(
+    DEFAULT_CONTENT_DOCS.monsters.monsters.map((m) => [m.id, m])
+  );
+
+  it('idle 상태에서 대기 타이머 만료 후 patrol 상태로 전이하여 본진 반경 내 배회해야 한다', () => {
+    const mob = createMonsterState(mobMap.orc_warrior, { x: 15, y: 15 }, 'm_patrol');
+    expect(mob.aiState).toBe(MONSTER_STATES.IDLE);
+
+    updateMonsterAI(mob, { rng: () => 0.2 }, 1.5);
+    expect(mob.aiState).toBe(MONSTER_STATES.PATROL);
+
+    const stepRes = updateMonsterAI(mob, { rng: () => 0.2 }, 0.2);
+    expect(stepRes.state).toBe(MONSTER_STATES.PATROL);
+    expect(stepRes.moved).toBe(true);
+    expect(Math.hypot(mob.x - mob.homeX, mob.y - mob.homeY)).toBeLessThanOrEqual(4.5);
+  });
+
+  it('평화 상태에서 타겟이 aggroRange에 진입하면 chase로, attackRange에 진입하면 attack으로 전이해야 한다', () => {
+    const mob = createMonsterState(mobMap.orc_warrior, { x: 10, y: 10 }, 'm_aggro');
+    const chaseRes = updateMonsterAI(
+      mob,
+      { target: { x: 13.5, y: 10, hp: 200 } },
+      0.1
+    );
+    expect(chaseRes.state).toBe(MONSTER_STATES.CHASE);
+    expect(chaseRes.moved).toBe(true);
+
+    const atkRes = updateMonsterAI(
+      mob,
+      { target: { x: mob.x + 0.9, y: mob.y, hp: 200 } },
+      0.1
+    );
+    expect(atkRes.state).toBe(MONSTER_STATES.ATTACK);
+  });
+
+  it('T2-5: 리쉬 반경(leashRange) 초과 시 return으로 전이하여 본진으로 복귀하고 도착 시 HP가 100% 회복되어야 한다', () => {
+    const mob = createMonsterState(mobMap.orc_warrior, { x: 12, y: 12 }, 'm_leash');
+    mob.aiState = MONSTER_STATES.CHASE;
+    mob.hp = 25;
+    mob.x = mob.homeX + mobMap.orc_warrior.leashRange + 1.5;
+
+    const nearbyTarget = { x: mob.x + 0.4, y: mob.y, hp: 200 };
+    const firstTick = updateMonsterAI(mob, { target: nearbyTarget }, 0.1);
+    expect(firstTick.state).toBe(MONSTER_STATES.RETURN);
+
+    let returned = false;
+    for (let i = 0; i < 80; i += 1) {
+      const r = updateMonsterAI(mob, { target: nearbyTarget }, 0.15);
+      if (r.returnedHome) {
+        returned = true;
+        break;
+      }
+    }
+    expect(returned).toBe(true);
+    expect(mob.aiState).toBe(MONSTER_STATES.IDLE);
+    expect(mob.hp).toBe(mob.maxHp);
+  });
+
+  it('melee.js: 사거리 밖에서는 추격 이동하고 사거리 내에서는 attackInterval 쿨타임에 맞춰 근접 타격해야 한다', () => {
+    const mob = createMonsterState(mobMap.wolf_kin, { x: 10, y: 10 }, 'm_melee', {
+      attackCd: 0
+    });
+    const hits = [];
+    const target = { x: 14, y: 10, hp: 200 };
+
+    const chase = stepMeleeBehavior(mob, { target, onAttack: (_, p) => hits.push(p) }, 0.1);
+    expect(chase.state).toBe('chase');
+    expect(chase.moved).toBe(true);
+    expect(hits).toHaveLength(0);
+
+    mob.x = 13.0;
+    const hit1 = stepMeleeBehavior(mob, { target, onAttack: (_, p) => hits.push(p) }, 0.1);
+    expect(hit1.attacked).toBe(true);
+    expect(hits).toHaveLength(1);
+    expect(hits[0].kind).toBe('melee');
+
+    const cooldownTick = stepMeleeBehavior(
+      mob,
+      { target, onAttack: (_, p) => hits.push(p) },
+      0.1
+    );
+    expect(cooldownTick.attacked).toBe(false);
+    expect(hits).toHaveLength(1);
+  });
+
+  it('ranged.js: 사거리 내 투사체 발사 후 쿨다운 중 타겟이 근접하면 후진 카이팅으로 거리를 벌려야 한다', () => {
+    const mob = createMonsterState(mobMap.hoof_archer, { x: 10, y: 10 }, 'm_ranged', {
+      attackCd: 0
+    });
+    const shots = [];
+    const shotRes = stepRangedBehavior(
+      mob,
+      { target: { x: 13.5, y: 10, hp: 200 }, onAttack: (_, p) => shots.push(p) },
+      0.1
+    );
+    expect(shotRes.attacked).toBe(true);
+    expect(shots[0].kind).toBe('projectile');
+
+    const closeTarget = { x: 10.9, y: 10, hp: 200 };
+    const beforeDist = Math.hypot(closeTarget.x - mob.x, closeTarget.y - mob.y);
+    const kiteRes = stepRangedBehavior(mob, { target: closeTarget }, 0.1);
+    const afterDist = Math.hypot(closeTarget.x - mob.x, closeTarget.y - mob.y);
+    expect(kiteRes.moved).toBe(true);
+    expect(afterDist).toBeGreaterThan(beforeDist);
+  });
+
+  it('flee.js: 체력이 임계값 초과면 정상 공격하고, 이하로 떨어지면 리쉬 보호 반경 내에서 가속 도주해야 한다', () => {
+    const mob = createMonsterState(mobMap.flame_imp, { x: 20, y: 20 }, 'm_flee', {
+      attackCd: 0
+    });
+    mob.hp = 220;
+    const normalRes = stepFleeBehavior(mob, { target: { x: 23, y: 20, hp: 200 } }, 0.1);
+    expect(normalRes.fleeing).toBe(false);
+    expect(normalRes.attacked).toBe(true);
+
+    mob.hp = 60;
+    const chaser = { x: 18, y: 20, hp: 200 };
+    for (let i = 0; i < 90; i += 1) {
+      const fleeRes = stepFleeBehavior(mob, { target: chaser }, 0.15);
+      expect(fleeRes.fleeing).toBe(true);
+    }
+    const homeDist = Math.hypot(mob.x - mob.homeX, mob.y - mob.homeY);
+    expect(homeDist).toBeLessThanOrEqual(mobMap.flame_imp.leashRange * 0.88 + 1e-6);
+  });
+
+  it('flee.js: 정면 도주 경로가 장애물로 막혀 있을 때 측면 조향 각도로 우회 탈출해야 한다', () => {
+    const mob = createMonsterState(mobMap.flame_imp, { x: 20, y: 20 }, 'm_flee_obs');
+    mob.hp = 50;
+    const chaser = { x: 18, y: 20, hp: 200 };
+    const blockEast = (nx, ny) => !(nx > 20.02 && Math.abs(ny - 20) < 0.85);
+
+    for (let i = 0; i < 8; i += 1) {
+      stepFleeBehavior(mob, { target: chaser, canMoveTo: blockEast }, 0.1);
+    }
+    expect(Math.abs(mob.y - 20)).toBeGreaterThan(0.25);
+    expect(Math.hypot(mob.x - chaser.x, mob.y - chaser.y)).toBeGreaterThan(2.05);
+  });
+
+  it('summoner.js: maxSummons(2마리) 상한까지만 하수인을 소환하고 상한 도달 시 추가 소환을 멈춰야 한다', () => {
+    const necro = createMonsterState(mobMap.ash_necromancer, { x: 15, y: 15 }, 'm_necro');
+    const minions = [];
+    const ctx = {
+      target: { x: 18, y: 15, hp: 200 },
+      countActiveSummons: () => minions.length,
+      onSummon: (_, info) => minions.push(info)
+    };
+
+    const s1 = stepSummonerBehavior(necro, ctx, 0.1);
+    necro.summonCd = 0;
+    const s2 = stepSummonerBehavior(necro, ctx, 0.1);
+    necro.summonCd = 0;
+    const s3 = stepSummonerBehavior(necro, ctx, 0.1);
+
+    expect(s1.summoned).toBe(true);
+    expect(s2.summoned).toBe(true);
+    expect(s3.summoned).toBe(false);
+    expect(minions).toHaveLength(2);
+  });
+
+  it('summoner.js: 소환된 하수인(isSummonedMinion: true)은 연쇄 소환을 절대 수행하지 않아야 한다', () => {
+    const minion = createMonsterState(
+      mobMap.ash_necromancer,
+      { x: 15, y: 15 },
+      'm_minion',
+      { isSummonedMinion: true, summonerUid: 'm_necro' }
+    );
+    const onSummon = vi.fn();
+    const res = stepSummonerBehavior(
+      minion,
+      { target: { x: 18, y: 15, hp: 200 }, onSummon },
+      0.1
+    );
+    expect(res.summoned).toBe(false);
+    expect(onSummon).not.toHaveBeenCalled();
+  });
+
+  it('stunTimer > 0 기절 상태에서는 이동과 공격이 모두 잠기고 타이머만 차감되어야 한다', () => {
+    const mob = createMonsterState(mobMap.orc_warrior, { x: 10, y: 10 }, 'm_stun', {
+      attackCd: 0
+    });
+    mob.aiState = MONSTER_STATES.ATTACK;
+    mob.stunTimer = 1.5;
+
+    const onAttack = vi.fn();
+    const res = updateMonsterAI(
+      mob,
+      { target: { x: 10.6, y: 10, hp: 200 }, onAttack },
+      0.5
+    );
+    expect(res.stunned).toBe(true);
+    expect(res.moved).toBe(false);
+    expect(res.attacked).toBe(false);
+    expect(onAttack).not.toHaveBeenCalled();
+    expect(mob.stunTimer).toBeCloseTo(1.0, 5);
+  });
+});

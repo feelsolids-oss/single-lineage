@@ -10,6 +10,7 @@ import { RemotePlayers } from '../game/remotePlayers.js';
 import { SoundEngine } from '../audio/soundEngine.js';
 import { GameData } from '../data/gameData.js';
 import { SpriteBank } from '../render/spriteBank.js';
+import { createMonsterState, updateMonsterAI } from '../ai/monsterAI.js';
 
 export const GameEngine = (() => {
   const TILE_W = 84;
@@ -68,7 +69,8 @@ export const GameEngine = (() => {
   // 키보드 WASD / 방향키 상태
   const keysHeld = {};
 
-  // 현재 맵 내 동적 객체들
+  // 현재 맵 내 동적 객체들 및 맵별 바닥 드롭 영속 보관소(B5 해소)
+  const groundDropsByMap = new Map();
   let monsters = [];
   let respawnQueue = [];
   let projectiles = [];
@@ -245,6 +247,42 @@ export const GameEngine = (() => {
     return mapId || 'whisper_isle';
   }
 
+  function getMapDrops(mapId) {
+    const normId = normalizeMapId(mapId);
+    if (!groundDropsByMap.has(normId)) {
+      groundDropsByMap.set(normId, []);
+    }
+    return groundDropsByMap.get(normId);
+  }
+
+  function getGroundDropCount(mapId = player?.mapId) {
+    if (!mapId) return 0;
+    const normId = normalizeMapId(mapId);
+    const list = groundDropsByMap.get(normId);
+    return Array.isArray(list) ? list.length : 0;
+  }
+
+  function isPointInSafePad(map, wx, wy) {
+    if (!map) return false;
+    if (map.isSafeZone || map.safe) return true;
+    if (
+      Number.isFinite(map.spawnX) &&
+      Number.isFinite(map.spawnY) &&
+      Math.hypot(wx - map.spawnX, wy - map.spawnY) < 3.5
+    ) {
+      return true;
+    }
+    if (Array.isArray(map.portals)) {
+      for (let i = 0; i < map.portals.length; i++) {
+        const pt = map.portals[i];
+        if (Math.hypot(wx - pt.x, wy - pt.y) < 3.5) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   function buildPresenceProfile() {
     if (!player) return null;
     const polyActive =
@@ -386,6 +424,7 @@ export const GameEngine = (() => {
     if (!player.buffs) player.buffs = { hasteRemainSec: 0 };
     if (!player.stats) player.stats = { kills: 0, bossKills: 0, maxEnchantReached: 0 };
 
+    groundDropsByMap.clear();
     recalcStats();
     enterMap(player.mapId, player.x, player.y, true);
 
@@ -417,20 +456,26 @@ export const GameEngine = (() => {
     actorState.interactTarget = null;
     actorState.portalCd = 1.2;
     projectiles = [];
-    groundDrops = [];
+    groundDrops = getMapDrops(map.id);
     monsters = [];
     respawnQueue = [];
     groundEffects = [];
 
-    if (map.id === 'ash_forest') {
+    if (!map.isSafeZone) {
       forestBossKillGauge = 0;
       initForestMonsters(map);
       if (!silent) {
-        log(`[잿빛 숲] 전투 지역에 진입했습니다. 몬스터 처치 시 보스 '잿불왕 무덤군주'가 출현합니다!`, 'warn');
+        const bossTpl =
+          GameData.MONSTERS[map.bossMonsterId || 'ember_tomb_lord'] ||
+          GameData.MONSTERS.ember_tomb_lord;
+        log(
+          `[${map.name}] 전투 지역에 진입했습니다. 몬스터 처치 시 보스 '${bossTpl?.name || '잿불왕 무덤군주'}'가 출현합니다!`,
+          'warn'
+        );
       }
     } else {
       if (!silent) {
-        log(`[속삭임 섬] 안전지대에 도착했습니다. 체력과 마나가 빠르게 회복됩니다.`, 'exp');
+        log(`[${map.name}] 안전지대에 도착했습니다. 체력과 마나가 빠르게 회복됩니다.`, 'exp');
       }
     }
 
@@ -451,21 +496,22 @@ export const GameEngine = (() => {
 
   function initForestMonsters(map) {
     let uid = 1;
-    map.spawnZones.forEach((zone) => {
+    (map.spawnZones || []).forEach((zone) => {
       for (let i = 0; i < zone.count; i++) {
-        spawnMonsterInZone(zone, `mob_${uid++}`);
+        spawnMonsterInZone(zone, `mob_${map.id}_${uid++}`, map);
       }
     });
   }
 
   function findWalkablePointNear(map, cx, cy, spread) {
-    for (let attempt = 0; attempt < 15; attempt++) {
+    const maxW = map.width || map.size;
+    const maxH = map.height || map.size;
+    for (let attempt = 0; attempt < 18; attempt++) {
       const ang = Math.random() * Math.PI * 2;
       const dist = Math.random() * spread;
-      const wx = Math.max(2.5, Math.min(map.size - 2.5, cx + Math.cos(ang) * dist));
-      const wy = Math.max(2.5, Math.min(map.size - 2.5, cy + Math.sin(ang) * dist));
-      // 입구 안전 반경 침범 방지
-      if (map.id === 'ash_forest' && Math.hypot(wx - 6.0, wy - 6.0) < 4.5) continue;
+      const wx = Math.max(2.5, Math.min(maxW - 2.5, cx + Math.cos(ang) * dist));
+      const wy = Math.max(2.5, Math.min(maxH - 2.5, cy + Math.sin(ang) * dist));
+      if (!map.isSafeZone && isPointInSafePad(map, wx, wy)) continue;
       if (!isBlockedByProp(map, wx, wy, 0.45)) {
         return { x: wx, y: wy };
       }
@@ -473,72 +519,65 @@ export const GameEngine = (() => {
     return { x: cx, y: cy };
   }
 
-  function spawnMonsterInZone(zone, uid) {
-    const map = GameData.MAPS.ash_forest;
+  function spawnMonsterInZone(zone, uid, targetMap = null) {
+    const map = targetMap || GameData.MAPS[player?.mapId] || GameData.MAPS.ash_forest;
     const tpl = GameData.MONSTERS[zone.monsterId];
-    if (!tpl) return;
+    if (!tpl || !map) return null;
     const pos = findWalkablePointNear(map, zone.cx, zone.cy, zone.spread);
 
-    monsters.push({
-      uid: uid || `mob_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      monsterId: tpl.id,
+    const mob = createMonsterState(
       tpl,
-      x: pos.x,
-      y: pos.y,
-      homeX: zone.cx,
-      homeY: zone.cy,
-      zoneRef: zone,
-      hp: tpl.maxHp,
-      maxHp: tpl.maxHp,
-      facing: Math.random() < 0.5 ? -1 : 1,
-      pose: 'idle',
-      animTimer: Math.random() * 2,
-      attackAnimTimer: 0,
-      attackCd: 0.4 + Math.random() * 0.5,
-      wanderTimer: 1.5 + Math.random() * 3,
-      wanderDir: null,
-      stunTimer: 0,
-      hitFlashTimer: 0
-    });
+      { x: pos.x, y: pos.y, homeX: zone.cx, homeY: zone.cy },
+      uid,
+      {
+        zoneRef: zone,
+        facing: Math.random() < 0.5 ? -1 : 1,
+        animTimer: Math.random() * 2,
+        attackCd: 0.35 + Math.random() * 0.45,
+        idleTimer: 1.0 + Math.random() * 2.2
+      }
+    );
+    monsters.push(mob);
+    return mob;
   }
 
   function spawnFieldBoss() {
-    const map = GameData.MAPS.ash_forest;
-    if (player.mapId !== 'ash_forest') return;
+    const map = GameData.MAPS[player?.mapId];
+    if (!map || map.isSafeZone) return;
     if (monsters.some((m) => m.tpl.isBoss)) return;
 
-    const tpl = GameData.MONSTERS.ember_tomb_lord;
-    // 플레이어로부터 적당히 가깝거나 고대 제단 근처에 강림
-    const distToAltar = Math.hypot(player.x - map.bossSpawnX, player.y - map.bossSpawnY);
-    let bx = map.bossSpawnX;
-    let by = map.bossSpawnY;
+    const bossId = map.bossMonsterId || 'ember_tomb_lord';
+    const tpl = GameData.MONSTERS[bossId] || GameData.MONSTERS.ember_tomb_lord;
+    if (!tpl) return;
+
+    const maxW = map.width || map.size;
+    const maxH = map.height || map.size;
+    const altarX = Number(map.bossSpawnX ?? maxW * 0.72);
+    const altarY = Number(map.bossSpawnY ?? maxH * 0.72);
+    const distToAltar = Math.hypot(player.x - altarX, player.y - altarY);
+    let bx = altarX;
+    let by = altarY;
     if (distToAltar > 16) {
-      const pos = findWalkablePointNear(map, Math.min(36, player.x + 5.5), Math.min(36, player.y + 5.5), 3.0);
+      const pos = findWalkablePointNear(
+        map,
+        Math.min(maxW - 4, player.x + 5.5),
+        Math.min(maxH - 4, player.y + 5.5),
+        3.0
+      );
       bx = pos.x;
       by = pos.y;
     }
 
-    const boss = {
-      uid: `boss_${Date.now()}`,
-      monsterId: tpl.id,
+    const boss = createMonsterState(
       tpl,
-      x: bx,
-      y: by,
-      homeX: bx,
-      homeY: by,
-      zoneRef: null,
-      hp: tpl.maxHp,
-      maxHp: tpl.maxHp,
-      facing: -1,
-      pose: 'idle',
-      animTimer: 0,
-      attackAnimTimer: 0,
-      attackCd: 0.5,
-      wanderTimer: 2,
-      wanderDir: null,
-      stunTimer: 0,
-      hitFlashTimer: 0
-    };
+      { x: bx, y: by, homeX: bx, homeY: by },
+      `boss_${Date.now()}`,
+      {
+        facing: -1,
+        attackCd: 0.5,
+        idleTimer: 1.5
+      }
+    );
 
     monsters.push(boss);
     SoundEngine.playBossSpawn();
@@ -547,13 +586,15 @@ export const GameEngine = (() => {
     spawnBurstParticles(bx, by, '#ef4444', 36);
     groundEffects.push({ type: 'meteor_ring', x: bx, y: by, radius: 3.2, life: 0.8, maxLife: 0.8, color: '#ef4444' });
 
-    const msg = `☠ [필드 보스 출현] 잿빛 숲에 '잿불왕 무덤군주'가 강림했습니다! 미니맵의 노란 해골 표식을 확인하세요!`;
+    const msg = `☠ [필드 보스 출현] ${map.name}에 '${tpl.name}'가 강림했습니다! 미니맵의 노란 해골 표식을 확인하세요!`;
     log(msg, 'warn');
     StorageService.pushGlobalNotice(session.secretCode, msg, 'red');
   }
 
   function isBlockedByProp(map, wx, wy, actorRadius = 0.4) {
-    if (wx < 1.5 || wy < 1.5 || wx > map.size - 1.5 || wy > map.size - 1.5) return true;
+    const maxW = map.width || map.size;
+    const maxH = map.height || map.size;
+    if (wx < 1.5 || wy < 1.5 || wx > maxW - 1.5 || wy > maxH - 1.5) return true;
     for (let i = 0; i < map.props.length; i++) {
       const p = map.props[i];
       const r = (p.radius || 0.45) + actorRadius * 0.65;
@@ -796,12 +837,12 @@ export const GameEngine = (() => {
       saveCurrentCharacter(true);
     }
 
-    // 몬스터 리스폰 큐 처리
-    if (player.mapId === 'ash_forest') {
+    // 몬스터 리스폰 큐 처리 (모든 비안전 필드 맵 지원)
+    if (map && !map.isSafeZone) {
       for (let i = respawnQueue.length - 1; i >= 0; i--) {
         respawnQueue[i].timer -= dt;
         if (respawnQueue[i].timer <= 0) {
-          spawnMonsterInZone(respawnQueue[i].zone);
+          spawnMonsterInZone(respawnQueue[i].zone, undefined, map);
           respawnQueue.splice(i, 1);
         }
       }
@@ -812,9 +853,10 @@ export const GameEngine = (() => {
   function updateAutoPotionAndReturn() {
     if (!player || !derivedStats || player.hp <= 0) return;
     const hpPct = (player.hp / derivedStats.maxHp) * 100;
+    const curMap = GameData.MAPS[player.mapId];
 
     // 1. 긴급 자동 귀환 (사냥터에서만 발동)
-    if (player.mapId !== 'whisper_isle' && hpPct <= player.autoSettings.autoReturnPct) {
+    if (curMap && !curMap.isSafeZone && hpPct <= player.autoSettings.autoReturnPct) {
       if ((player.consumables.return_scroll || 0) > 0) {
         if (actorState.autoHunt) {
           actorState.autoHunt = false;
@@ -1130,6 +1172,7 @@ export const GameEngine = (() => {
     const finalDmg = Math.round(rawDmg);
     mob.hp = Math.max(0, mob.hp - finalDmg);
     mob.hitFlashTimer = 0.11; // 몹 피격 시 하얀색 플래시!
+    mob.provoked = true;
 
     // 사운드 & 타격 이펙트
     if (!opts.silentSlash) {
@@ -1169,8 +1212,8 @@ export const GameEngine = (() => {
     const sk = cls.primarySkill;
     if (!sk) return;
 
-    if (player.mapId === 'whisper_isle') {
-      log('안전지대(속삭임 섬)에서는 공격 스킬을 사용할 수 없습니다.', 'info');
+    if (GameData.MAPS[player.mapId]?.isSafeZone) {
+      log('안전지대에서는 공격 스킬을 사용할 수 없습니다.', 'info');
       return;
     }
     if (actorState.primarySkillCd > 0) {
@@ -1366,99 +1409,99 @@ export const GameEngine = (() => {
   // ==========================================================================
   function updateMonsters(dt) {
     const map = GameData.MAPS[player.mapId];
-    if (map.isSafeZone) return;
+    if (!map || map.isSafeZone) return;
 
-    for (const mob of monsters) {
+    const targetInSafe = Boolean(
+      map.isSafeZone || map.safe || isPointInSafePad(map, player.x, player.y)
+    );
+
+    const canMoveMonster = (nx, ny, radius = 0.35) => {
+      if (isPointInSafePad(map, nx, ny)) return false;
+      if (isBlockedByProp(map, nx, ny, radius)) return false;
+      for (let i = 0; i < map.npcs.length; i++) {
+        if (Math.hypot(nx - map.npcs[i].x, ny - map.npcs[i].y) < 1.1) {
+          return false;
+        }
+      }
+      return true;
+    };
+
+    const aiCtx = {
+      target: player && player.hp > 0 ? player : null,
+      isTargetInSafeZone: targetInSafe,
+      isPointInSafePad: (nx, ny) => isPointInSafePad(map, nx, ny),
+      canMoveTo: canMoveMonster,
+      countActiveSummons: (summoner) =>
+        monsters.filter((m) => m.hp > 0 && m.summonerUid === summoner.uid).length,
+      onSummon: (summoner, info) => {
+        const aliveTotal = monsters.filter((m) => m.hp > 0).length;
+        if (aliveTotal >= 40) return;
+        const subTpl = GameData.MONSTERS[info.monsterId];
+        if (!subTpl) return;
+        const minion = createMonsterState(
+          subTpl,
+          {
+            x: info.x,
+            y: info.y,
+            homeX: summoner.homeX ?? summoner.x,
+            homeY: summoner.homeY ?? summoner.y
+          },
+          undefined,
+          {
+            isSummonedMinion: true,
+            summonerUid: summoner.uid
+          }
+        );
+        minion.provoked = true;
+        monsters.push(minion);
+        spawnBurstParticles(info.x, info.y, '#c084fc', 10);
+        addFloatingText(info.x, info.y - 0.25, '하수인 소환!', 'crit');
+      },
+      onAttack: (attacker, atkInfo) => {
+        executeMonsterAttack(attacker, atkInfo);
+      }
+    };
+
+    const snapshot = [...monsters];
+    for (const mob of snapshot) {
       if (mob.hp <= 0) continue;
-      mob.animTimer += dt;
-      if (mob.hitFlashTimer > 0) mob.hitFlashTimer -= dt;
-      if (mob.attackAnimTimer > 0) mob.attackAnimTimer -= dt;
-      if (mob.attackCd > 0) mob.attackCd -= dt;
-
-      // 스턴(기절) 상태일 때는 행동 불가!
-      if (mob.stunTimer > 0) {
-        mob.stunTimer = Math.max(0, mob.stunTimer - dt);
-        mob.pose = 'idle';
-        continue;
-      }
-
-      const distToPlayer = Math.hypot(player.x - mob.x, player.y - mob.y);
-      const distFromStart = Math.hypot(player.x - 6.0, player.y - 6.0);
-      const playerInSafePad = distFromStart < 3.6;
-
-      if (!playerInSafePad && distToPlayer <= mob.tpl.aggroRange) {
-        // 플레이어 방향 바라보기
-        const mIso = worldToIso(mob.x, mob.y);
-        const pIso = worldToIso(player.x, player.y);
-        mob.facing = pIso.ix >= mIso.ix ? 1 : -1;
-
-        if (distToPlayer <= mob.tpl.attackRange) {
-          mob.pose = mob.attackAnimTimer > 0 ? 'attack' : 'idle';
-          if (mob.attackCd <= 0) {
-            mob.attackCd = mob.tpl.attackInterval;
-            mob.attackAnimTimer = 0.3;
-            executeMonsterAttack(mob);
-          }
-        } else {
-          // 추격
-          const dx = (player.x - mob.x) / distToPlayer;
-          const dy = (player.y - mob.y) / distToPlayer;
-          const nx = mob.x + dx * mob.tpl.moveSpeed * dt;
-          const ny = mob.y + dy * mob.tpl.moveSpeed * dt;
-          if (!isBlockedByProp(map, nx, ny, 0.35)) {
-            mob.x = nx;
-            mob.y = ny;
-          }
-          mob.pose = 'walk';
-        }
-      } else {
-        // 평화 배회
-        mob.wanderTimer -= dt;
-        if (mob.wanderTimer <= 0) {
-          mob.wanderTimer = 2 + Math.random() * 3;
-          if (Math.random() < 0.55) {
-            const ang = Math.random() * Math.PI * 2;
-            mob.wanderDir = { x: Math.cos(ang), y: Math.sin(ang), remain: 1.1 };
-          } else {
-            mob.wanderDir = null;
-          }
-        }
-
-        if (mob.wanderDir && mob.wanderDir.remain > 0) {
-          mob.wanderDir.remain -= dt;
-          const nx = mob.x + mob.wanderDir.x * mob.tpl.moveSpeed * 0.45 * dt;
-          const ny = mob.y + mob.wanderDir.y * mob.tpl.moveSpeed * 0.45 * dt;
-          if (
-            Math.hypot(nx - mob.homeX, ny - mob.homeY) < 6.5 &&
-            Math.hypot(nx - 6.0, ny - 6.0) > 4.5 &&
-            !isBlockedByProp(map, nx, ny, 0.35)
-          ) {
-            mob.x = nx;
-            mob.y = ny;
-            mob.pose = 'walk';
-          } else {
-            mob.pose = 'idle';
-          }
-        } else {
-          mob.pose = 'idle';
-        }
-      }
+      updateMonsterAI(mob, aiCtx, dt);
     }
   }
 
-  function executeMonsterAttack(mob) {
-    if (mob.tpl.attackType === 'bow') {
-      spawnProjectile({
-        fromPlayer: false,
-        kind: 'bone_arrow',
-        x: mob.x,
-        y: mob.y,
-        speed: 10.5,
-        atk: mob.tpl.atk,
-        color: '#e5e7eb'
-      });
+  function executeMonsterAttack(mob, atkInfo = null) {
+    const kind =
+      atkInfo?.kind ||
+      (mob.tpl.attackType === 'bow' || mob.tpl.attackType === 'magic'
+        ? 'projectile'
+        : 'melee');
+    const attackType = atkInfo?.attackType || mob.tpl.attackType || 'melee';
+    const dmg = Number(atkInfo?.damage ?? mob.tpl.atk ?? 10);
+
+    if (kind === 'projectile') {
+      if (attackType === 'magic') {
+        spawnProjectile({
+          fromPlayer: false,
+          kind: 'enemy_magic',
+          x: mob.x,
+          y: mob.y,
+          speed: 9.8,
+          atk: dmg,
+          color: mob.tpl.id === 'flame_imp' ? '#fb923c' : '#c084fc'
+        });
+      } else {
+        spawnProjectile({
+          fromPlayer: false,
+          kind: 'bone_arrow',
+          x: mob.x,
+          y: mob.y,
+          speed: 10.5,
+          atk: dmg,
+          color: '#e5e7eb'
+        });
+      }
     } else {
-      if (mob.tpl.isBoss) {
+      if (mob.tpl.isBoss || attackType === 'boss_flame') {
         groundEffects.push({
           type: 'meteor_ring',
           x: player.x,
@@ -1469,12 +1512,12 @@ export const GameEngine = (() => {
           color: '#ef4444'
         });
       }
-      applyDamageToPlayer(mob.tpl.atk, mob.tpl.isBoss);
+      applyDamageToPlayer(dmg, Boolean(mob.tpl.isBoss));
     }
   }
 
   function applyDamageToPlayer(rawAtk, isBossHit = false) {
-    if (!player || player.mapId === 'whisper_isle') return;
+    if (!player || GameData.MAPS[player.mapId]?.isSafeZone) return;
     // 회피 판정
     if (!isBossHit && Math.random() < 0.08) {
       addFloatingText(player.x, player.y, '회피', 'miss');
@@ -1511,58 +1554,91 @@ export const GameEngine = (() => {
       actorState.targetMonster = null;
     }
 
+    // 소환된 하수인은 경험치·화폐·아이템 드롭 및 보스 게이지 부여 없이 소멸만 처리 (어뷰징 원천 차단)
+    if (mob.isSummonedMinion) {
+      spawnBurstParticles(mob.x, mob.y, '#a855f7', 10);
+      return;
+    }
+
+    // 소환 술사 본체 사망 시 해당 술사가 소환한 생존 하수인도 동반 소멸
+    for (let i = monsters.length - 1; i >= 0; i--) {
+      const m = monsters[i];
+      if (m.summonerUid === mob.uid) {
+        m.hp = 0;
+        if (actorState.targetMonster === m) {
+          actorState.targetMonster = null;
+        }
+        spawnBurstParticles(m.x, m.y, '#a855f7', 8);
+        monsters.splice(i, 1);
+      }
+    }
+
     // 리스폰 예약 (일반 몬스터)
     if (!mob.tpl.isBoss && mob.zoneRef) {
-      respawnQueue.push({ zone: mob.zoneRef, timer: 5.5 + Math.random() * 2.5 });
+      const baseRespawn = Number(mob.zoneRef.respawnSec ?? 6.5);
+      respawnQueue.push({
+        zone: mob.zoneRef,
+        timer: Math.max(2.5, baseRespawn - 1.0 + Math.random() * 2.0)
+      });
     }
 
     // 통계, 성향치(로우풀 상승), 경험치 지급
     player.stats.kills = (player.stats.kills || 0) + 1;
-    player.alignment = Math.max(0, Math.min(1000, (player.alignment ?? 500) + mob.tpl.lawGain));
+    player.alignment = Math.max(
+      0,
+      Math.min(1000, (player.alignment ?? 500) + Number(mob.tpl.lawGain ?? 15))
+    );
     grantExp(mob.tpl.exp, mob.tpl.name);
 
     // 1) 크로니아 금화 바닥 드롭
-    const goldAmt = Math.floor(mob.tpl.goldMin + Math.random() * (mob.tpl.goldMax - mob.tpl.goldMin + 1));
-    spawnGroundDrop({
-      kind: 'gold',
-      amount: goldAmt,
-      name: `${goldAmt.toLocaleString()} 크로니아`,
-      iconType: 'gold',
-      rarity: 'common',
-      x: mob.x + (Math.random() - 0.5) * 0.5,
-      y: mob.y + (Math.random() - 0.5) * 0.5
-    });
+    const goldAmt = GameData.RULES.rollCurrencyDrop(mob.tpl.goldMin, mob.tpl.goldMax);
+    if (goldAmt > 0) {
+      spawnGroundDrop({
+        kind: 'gold',
+        amount: goldAmt,
+        name: `${goldAmt.toLocaleString()} 크로니아`,
+        iconType: 'gold',
+        rarity: 'common',
+        x: mob.x + (Math.random() - 0.5) * 0.5,
+        y: mob.y + (Math.random() - 0.5) * 0.5
+      });
+    }
 
-    // 2) 아이템 & 장비 확률 드롭
+    // 2) 아이템·재료·장비 확률 드롭 (min..max 수량 반영)
     let droppedLegend = false;
     let droppedAnyItem = false;
-    mob.tpl.drops.forEach((entry) => {
-      if (Math.random() <= entry.chance) {
+    const rolledEntries = GameData.RULES.rollDrops(mob.tpl.drops || []);
+    rolledEntries.forEach((entry) => {
+      const dropId = entry.id || entry.itemId || entry.equipId;
+      const qty = GameData.RULES.rollCurrencyDrop(entry.min ?? 1, entry.max ?? 1);
+      if (entry.kind === 'equip' || entry.equipId || GameData.EQUIP_TEMPLATES[dropId]) {
+        const eTpl = GameData.EQUIP_TEMPLATES[dropId];
+        if (!eTpl) return;
         droppedAnyItem = true;
-        if (entry.itemId) {
-          const cTpl = GameData.CONSUMABLES[entry.itemId];
-          spawnGroundDrop({
-            kind: 'consumable',
-            itemId: cTpl.id,
-            name: cTpl.name,
-            iconType: cTpl.iconType,
-            rarity: cTpl.rarity,
-            x: mob.x + (Math.random() - 0.5) * 0.9,
-            y: mob.y + (Math.random() - 0.5) * 0.9
-          });
-        } else if (entry.equipId) {
-          const eTpl = GameData.EQUIP_TEMPLATES[entry.equipId];
-          if (eTpl.rarity === 'legend') droppedLegend = true;
-          spawnGroundDrop({
-            kind: 'equip',
-            templateId: eTpl.templateId,
-            name: eTpl.name,
-            iconType: eTpl.iconType,
-            rarity: eTpl.rarity,
-            x: mob.x + (Math.random() - 0.5) * 0.9,
-            y: mob.y + (Math.random() - 0.5) * 0.9
-          });
-        }
+        if (eTpl.rarity === 'legend') droppedLegend = true;
+        spawnGroundDrop({
+          kind: 'equip',
+          templateId: eTpl.templateId,
+          name: eTpl.name,
+          iconType: eTpl.iconType,
+          rarity: eTpl.rarity,
+          x: mob.x + (Math.random() - 0.5) * 0.9,
+          y: mob.y + (Math.random() - 0.5) * 0.9
+        });
+      } else if (GameData.CONSUMABLES[dropId]) {
+        const cTpl = GameData.CONSUMABLES[dropId];
+        droppedAnyItem = true;
+        spawnGroundDrop({
+          kind: cTpl.slot === 'material' ? 'material' : 'consumable',
+          itemId: cTpl.id,
+          amount: qty,
+          count: qty,
+          name: qty > 1 ? `${cTpl.name} x${qty}` : cTpl.name,
+          iconType: cTpl.iconType,
+          rarity: cTpl.rarity,
+          x: mob.x + (Math.random() - 0.5) * 0.9,
+          y: mob.y + (Math.random() - 0.5) * 0.9
+        });
       }
     });
 
@@ -1572,10 +1648,10 @@ export const GameEngine = (() => {
       SoundEngine.playGoldDrop();
     }
 
-    // 필드 보스 '잿불왕 무덤군주' 처치 보상 & 전광판 알림!
+    // 필드 보스 처치 보상 & 전광판 알림!
+    const curMap = GameData.MAPS[player.mapId];
     if (mob.tpl.isBoss) {
       player.stats.bossKills = (player.stats.bossKills || 0) + 1;
-      // 보스 처치 시 전설 아이템이 하나도 안 떴다면 75% 확률로 현재 직업 맞춤 전설 장비 보장 드롭!
       if (!droppedLegend && Math.random() < 0.75) {
         const classLegendMap = {
           knight: ['sword_judgment', 'sword_hellfire', 'armor_goldplate', 'helm_tomblord'],
@@ -1586,28 +1662,29 @@ export const GameEngine = (() => {
         const pool = classLegendMap[player.classId] || ['sword_hellfire'];
         const chosenId = pool[Math.floor(Math.random() * pool.length)];
         const eTpl = GameData.EQUIP_TEMPLATES[chosenId];
-        spawnGroundDrop({
-          kind: 'equip',
-          templateId: eTpl.templateId,
-          name: eTpl.name,
-          iconType: eTpl.iconType,
-          rarity: 'legend',
-          x: mob.x + 0.25,
-          y: mob.y + 0.25
-        });
+        if (eTpl) {
+          spawnGroundDrop({
+            kind: 'equip',
+            templateId: eTpl.templateId,
+            name: eTpl.name,
+            iconType: eTpl.iconType,
+            rarity: 'legend',
+            x: mob.x + 0.25,
+            y: mob.y + 0.25
+          });
+        }
       }
 
-      const bossMsg = `★ [보스 토벌] ${player.nickname}님이 필드 보스 '잿불왕 무덤군주'를 처치하였습니다! ★`;
+      const bossMsg = `★ [보스 토벌] ${player.nickname}님이 필드 보스 '${mob.tpl.name}'를 처치하였습니다! ★`;
       log(bossMsg, 'legend');
       StorageService.pushGlobalNotice(session.secretCode, bossMsg, 'gold');
       SoundEngine.playEnchantSuccess(8);
       saveCurrentCharacter(true);
-    } else if (player.mapId === 'ash_forest') {
-      // 일반 몬스터 처치 시 보스 강림 게이지 누적
+    } else if (curMap && !curMap.isSafeZone) {
       const bossAlive = monsters.some((m) => m.tpl.isBoss);
       if (!bossAlive) {
         forestBossKillGauge += 1;
-        const needed = GameData.MAPS.ash_forest.killsForBoss;
+        const needed = Number(curMap.killsForBoss ?? 18);
         if (forestBossKillGauge >= needed) {
           forestBossKillGauge = 0;
           spawnFieldBoss();
@@ -1650,12 +1727,16 @@ export const GameEngine = (() => {
     player.expPct = Number(((player.exp / needed) * 100).toFixed(2));
   }
 
-  function spawnGroundDrop(dropObj) {
-    groundDrops.push({
+  function spawnGroundDrop(dropObj, targetMapId = player?.mapId) {
+    const bucket = getMapDrops(targetMapId || player?.mapId || 'whisper_isle');
+    const ttl = Number(dropObj?.ttl ?? 60);
+    bucket.push({
       ...dropObj,
       uid: `drop_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      createdAt: Date.now(),
       age: 0,
-      life: 75
+      ttl,
+      life: ttl
     });
   }
 
@@ -1669,10 +1750,11 @@ export const GameEngine = (() => {
       player.gold = player.cur;
       SoundEngine.playGoldDrop();
       log(`💰 ${d.amount.toLocaleString()} 크로니아를 획득했습니다.`, 'gold');
-    } else if (d.kind === 'consumable') {
-      player.consumables[d.itemId] = (player.consumables[d.itemId] || 0) + 1;
+    } else if (d.kind === 'consumable' || d.kind === 'material') {
+      const qty = Math.max(1, Math.floor(Number(d.amount ?? d.count ?? 1)));
+      player.consumables[d.itemId] = (player.consumables[d.itemId] || 0) + qty;
       SoundEngine.playItemDrop(false);
-      log(`📦 [${d.name}] 1개를 획득했습니다.`, 'drop');
+      log(`📦 [${d.name}] ${qty}개를 획득했습니다.`, 'drop');
     } else if (d.kind === 'equip') {
       const tpl = GameData.EQUIP_TEMPLATES[d.templateId];
       if (!tpl) return;
@@ -1782,10 +1864,15 @@ export const GameEngine = (() => {
   }
 
   function updateDropsAndParticles(dt) {
-    for (let i = groundDrops.length - 1; i >= 0; i--) {
-      groundDrops[i].age += dt;
-      groundDrops[i].life -= dt;
-      if (groundDrops[i].life <= 0) groundDrops.splice(i, 1);
+    for (const dropList of groundDropsByMap.values()) {
+      for (let i = dropList.length - 1; i >= 0; i--) {
+        dropList[i].age += dt;
+        dropList[i].ttl = (dropList[i].ttl ?? dropList[i].life ?? 60) - dt;
+        dropList[i].life = dropList[i].ttl;
+        if (dropList[i].ttl <= 0) {
+          dropList.splice(i, 1);
+        }
+      }
     }
 
     for (let i = floatingTexts.length - 1; i >= 0; i--) {
@@ -2450,7 +2537,7 @@ export const GameEngine = (() => {
   }
 
   function drawMonsterEntity(mob, sx, sy) {
-    const spr = SpriteBank.getActorSprite(mob.monsterId);
+    const spr = SpriteBank.getActorSprite(mob.tpl?.sprite || mob.monsterId);
     const frames = spr.frames[mob.pose] || spr.frames.idle;
     const speed = mob.pose === 'walk' ? 7 : mob.pose === 'attack' ? 10 : 2.5;
     const fIdx = Math.abs(Math.floor(mob.animTimer * speed)) % frames.length;
@@ -2508,11 +2595,22 @@ export const GameEngine = (() => {
       ctx.fillRect(Math.round(sx - barW * 0.5), Math.round(barY), Math.round(barW * hpRatio), 4);
     }
 
+    const mobLabel = mob.tpl.isBoss
+      ? `☠ ${mob.tpl.name} (보스)`
+      : mob.isSummonedMinion
+        ? `[소환] Lv.${mob.tpl.level} ${mob.tpl.name}`
+        : `Lv.${mob.tpl.level} ${mob.tpl.name}`;
+    const mobColor = mob.tpl.isBoss
+      ? '#fbbf24'
+      : mob.isSummonedMinion
+        ? '#d8b4fe'
+        : '#fca5a5';
+
     drawNameTag(
       sx,
       barY - 6,
-      mob.tpl.isBoss ? `☠ ${mob.tpl.name} (보스)` : `Lv.${mob.tpl.level} ${mob.tpl.name}`,
-      mob.tpl.isBoss ? '#fbbf24' : '#fca5a5',
+      mobLabel,
+      mobColor,
       null,
       !mob.tpl.isBoss
     );
@@ -2833,6 +2931,7 @@ export const GameEngine = (() => {
       onlineCount: Math.max(1, PresenceManager.getOnlineCount()),
       remoteTotalCount: RemotePlayers.getCount(),
       remoteOnMapCount: RemotePlayers.getVisibleCount(mapId),
+      activeMonsterCount: monsters.filter((m) => m.hp > 0).length,
       fps: currentFps
     };
   }
@@ -2845,6 +2944,8 @@ export const GameEngine = (() => {
       player,
       derivedStats,
       actorState,
+      monsters,
+      activeMonsterCount: monsters.filter((m) => m.hp > 0).length,
       forestBossKillGauge,
       bossAlive: monsters.some((m) => m.tpl.isBoss),
       onlineCount: Math.max(1, PresenceManager.getOnlineCount()),
@@ -2857,6 +2958,7 @@ export const GameEngine = (() => {
     startSession,
     disconnectMultiplayer,
     getNetMetrics,
+    getGroundDropCount,
     recalcStats,
     getState,
     useQuickslot,

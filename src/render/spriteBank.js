@@ -497,6 +497,197 @@ export const SpriteBank = (() => {
     actorFrames.ember_tomb_lord = { frames: sets, white, w: W, h: H, scale: 2.35 };
   }
 
+  // 신규 2단계 몬스터 4종 전용 도트 베이킹 (이리수인 / 반마족 궁수 / 불꽃 임프 / 잿빛 강령술사)
+  function bakeStage2Monsters() {
+    const counts = { idle: 2, walk: 4, attack: 3 };
+
+    // 1) wolf_kin (이리수인: 잿빛·은회색 털, 붉은 안광, 전경 자세 + 발톱 참격)
+    {
+      const W = 42;
+      const H = 44;
+      const sets = { idle: [], walk: [], attack: [] };
+      const white = { idle: [], walk: [], attack: [] };
+      Object.keys(counts).forEach((pose) => {
+        for (let s = 0; s < counts[pose]; s++) {
+          const { c, ctx } = makeCanvas(W, H);
+          const cx = 20;
+          const baseY = 39;
+          const bob = pose === 'walk' && s % 2 === 0 ? -2 : 0;
+          const stride = pose === 'walk' ? (s === 0 ? -3 : s === 2 ? 3 : 0) : 0;
+          const lunge = pose === 'attack' && s === 1 ? 3 : 0;
+
+          // 꼬리 & 뒷다리
+          px(ctx, cx - 12, baseY - 16 + bob, 6, 4, '#52525b');
+          px(ctx, cx - 14, baseY - 18 + bob, 4, 3, '#94a3b8');
+          px(ctx, cx - 5 + stride, baseY - 10, 4, 10, '#3f3f46');
+          px(ctx, cx + 2 - stride, baseY - 10, 4, 10, '#52525b');
+
+          // 전경 야수 상체 (잿빛·은회색 털)
+          px(ctx, cx - 6 + lunge, baseY - 24 + bob, 14, 14, '#52525b');
+          px(ctx, cx - 4 + lunge, baseY - 22 + bob, 10, 10, '#94a3b8');
+          px(ctx, cx - 2 + lunge, baseY - 20 + bob, 6, 6, '#cbd5e1');
+
+          // 뾰족한 귀 & 늑대 주둥이 + 붉은 안광
+          px(ctx, cx - 2 + lunge, baseY - 32 + bob, 9, 8, '#52525b');
+          px(ctx, cx - 1 + lunge, baseY - 36 + bob, 3, 4, '#71717a');
+          px(ctx, cx + 3 + lunge, baseY - 36 + bob, 3, 4, '#71717a');
+          px(ctx, cx + 6 + lunge, baseY - 29 + bob, 5, 4, '#71717a');
+          px(ctx, cx + 4 + lunge, baseY - 30 + bob, 2, 2, '#ef4444');
+          px(ctx, cx + 7 + lunge, baseY - 26 + bob, 3, 1, '#f8fafc');
+
+          // 날카로운 은빛 발톱 & 할퀴기 궤적
+          if (pose === 'attack' && s === 1) {
+            for (let k = 0; k < 9; k++) {
+              px(ctx, cx + 9 + k, baseY - 27 + k, 2, 2, '#f87171');
+              px(ctx, cx + 11 + k, baseY - 29 + k, 2, 2, '#fef08a');
+            }
+          } else {
+            px(ctx, cx + 7 + lunge, baseY - 19 + bob, 5, 3, '#cbd5e1');
+          }
+
+          sets[pose].push(c);
+          white[pose].push(makeWhiteSilhouette(c));
+        }
+      });
+      actorFrames.wolf_kin = { frames: sets, white, w: W, h: H, scale: 2.02 };
+    }
+
+    // 2) hoof_archer (반마족 궁수: 적갈색 반마 하체·청동 갑주·대형 장궁 사격)
+    {
+      const W = 48;
+      const H = 50;
+      const sets = { idle: [], walk: [], attack: [] };
+      const white = { idle: [], walk: [], attack: [] };
+      Object.keys(counts).forEach((pose) => {
+        for (let s = 0; s < counts[pose]; s++) {
+          const { c, ctx } = makeCanvas(W, H);
+          const cx = 22;
+          const baseY = 44;
+          const bob = pose === 'walk' && s % 2 === 0 ? -2 : 0;
+          const step = pose === 'walk' ? (s === 0 ? -2 : s === 2 ? 2 : 0) : 0;
+
+          // 4족 적갈색 반마 하체 & 발굽
+          px(ctx, cx - 11 + step, baseY - 11, 4, 11, '#7c2d12');
+          px(ctx, cx - 5 - step, baseY - 11, 4, 11, '#431407');
+          px(ctx, cx + 2 + step, baseY - 11, 4, 11, '#7c2d12');
+          px(ctx, cx + 7 - step, baseY - 11, 4, 11, '#431407');
+          px(ctx, cx - 13, baseY - 20 + bob, 24, 10, '#9a3412');
+          px(ctx, cx - 11, baseY - 18 + bob, 20, 7, '#b45309');
+          px(ctx, cx - 16, baseY - 21 + bob, 4, 7, '#431407');
+
+          // 상체 청동 흉갑 & 투구
+          px(ctx, cx - 3, baseY - 32 + bob, 11, 13, '#44403c');
+          px(ctx, cx - 1, baseY - 30 + bob, 7, 9, '#cfa863');
+          px(ctx, cx - 2, baseY - 40 + bob, 9, 8, '#57534e');
+          px(ctx, cx - 1, baseY - 43 + bob, 7, 3, '#f59e0b');
+          px(ctx, cx + 4, baseY - 37 + bob, 2, 2, '#fef08a');
+
+          // 대형 장궁 & 당겨진 시위
+          const pull = pose === 'attack' && s === 0 ? 3 : 0;
+          px(ctx, cx + 10, baseY - 36 + bob, 2, 17, '#d97706');
+          px(ctx, cx + 8, baseY - 38 + bob, 2, 3, '#d97706');
+          px(ctx, cx + 8, baseY - 20 + bob, 2, 3, '#d97706');
+          px(ctx, cx + 8 - pull, baseY - 35 + bob, 1, 15, '#e5e7eb');
+          if (pose !== 'attack' || s <= 1) {
+            px(ctx, cx + 6 - pull, baseY - 28 + bob, 10 + pull, 2, '#fde047');
+            px(ctx, cx + 15, baseY - 29 + bob, 3, 4, '#f8fafc');
+          }
+
+          sets[pose].push(c);
+          white[pose].push(makeWhiteSilhouette(c));
+        }
+      });
+      actorFrames.hoof_archer = { frames: sets, white, w: W, h: H, scale: 2.08 };
+    }
+
+    // 3) flame_imp (불꽃 임프: 소형 주홍·황금 화염 악마, 뿔·날개 + 화염구 투척)
+    {
+      const W = 36;
+      const H = 40;
+      const sets = { idle: [], walk: [], attack: [] };
+      const white = { idle: [], walk: [], attack: [] };
+      Object.keys(counts).forEach((pose) => {
+        for (let s = 0; s < counts[pose]; s++) {
+          const { c, ctx } = makeCanvas(W, H);
+          const cx = 18;
+          const baseY = 34;
+          const hover = (pose === 'walk' || pose === 'idle') && s % 2 === 1 ? -2 : 0;
+          const wingY = s % 2 === 0 ? -3 : 1;
+
+          // 박쥐형 화염 날개
+          px(ctx, cx - 12, baseY - 22 + hover + wingY, 8, 9, '#7f1d1d');
+          px(ctx, cx - 10, baseY - 20 + hover + wingY, 5, 6, '#ea580c');
+
+          // 다리 & 주홍 몸체
+          px(ctx, cx - 4, baseY - 8 + hover, 3, 8, '#991b1b');
+          px(ctx, cx + 2, baseY - 8 + hover, 3, 8, '#991b1b');
+          px(ctx, cx - 5, baseY - 20 + hover, 11, 12, '#dc2626');
+          px(ctx, cx - 3, baseY - 18 + hover, 7, 8, '#f97316');
+
+          // 악마 뿔 머리 & 황금 눈
+          px(ctx, cx - 4, baseY - 28 + hover, 9, 8, '#dc2626');
+          px(ctx, cx - 5, baseY - 32 + hover, 2, 4, '#27272a');
+          px(ctx, cx + 4, baseY - 32 + hover, 2, 4, '#27272a');
+          px(ctx, cx + 1, baseY - 25 + hover, 3, 2, '#fef08a');
+
+          // 손끝 화염구 투척 모션
+          if (pose === 'attack' && s >= 1) {
+            px(ctx, cx + 7, baseY - 23 + hover, 7, 7, '#f97316');
+            px(ctx, cx + 9, baseY - 21 + hover, 4, 4, '#fef08a');
+          } else {
+            px(ctx, cx + 6, baseY - 19 + hover, 4, 4, '#fb923c');
+          }
+
+          sets[pose].push(c);
+          white[pose].push(makeWhiteSilhouette(c));
+        }
+      });
+      actorFrames.flame_imp = { frames: sets, white, w: W, h: H, scale: 1.92 };
+    }
+
+    // 4) ash_necromancer (잿빛 강령술사: 자색·잿빛 후드 로브, 해골 지팡이, 보랏빛 영혼 구슬)
+    {
+      const W = 42;
+      const H = 46;
+      const sets = { idle: [], walk: [], attack: [] };
+      const white = { idle: [], walk: [], attack: [] };
+      Object.keys(counts).forEach((pose) => {
+        for (let s = 0; s < counts[pose]; s++) {
+          const { c, ctx } = makeCanvas(W, H);
+          const cx = 19;
+          const baseY = 41;
+          const bob = pose === 'walk' && s % 2 === 0 ? -1 : 0;
+
+          // 잿빛·자색 로브 자락
+          px(ctx, cx - 8, baseY - 24 + bob, 16, 23, '#27272a');
+          px(ctx, cx - 6, baseY - 23 + bob, 12, 21, '#3b0764');
+          px(ctx, cx - 2, baseY - 22 + bob, 4, 19, '#6b21a8');
+          px(ctx, cx - 9, baseY - 25 + bob, 5, 6, '#52525b');
+          px(ctx, cx + 4, baseY - 25 + bob, 5, 6, '#52525b');
+
+          // 깊은 후드와 보랏빛 안광
+          px(ctx, cx - 5, baseY - 35 + bob, 11, 11, '#3f3f46');
+          px(ctx, cx - 3, baseY - 32 + bob, 8, 7, '#09090b');
+          px(ctx, cx + 1, baseY - 30 + bob, 3, 2, '#e879f9');
+
+          // 해골 마도 지팡이 & 영혼 구슬 시전
+          const lift = pose === 'attack' && s === 1 ? -4 : 0;
+          px(ctx, cx + 9, baseY - 30 + lift, 2, 27, '#57534e');
+          px(ctx, cx + 7, baseY - 35 + lift, 6, 5, '#e4e4e7');
+          px(ctx, cx + 9, baseY - 33 + lift, 2, 2, '#a855f7');
+          if (pose === 'attack' && s >= 1) {
+            px(ctx, cx + 5, baseY - 39 + lift, 10, 10, 'rgba(192, 132, 252, 0.55)');
+            px(ctx, cx + 8, baseY - 37 + lift, 4, 4, '#f0abfc');
+          }
+
+          sets[pose].push(c);
+          white[pose].push(makeWhiteSilhouette(c));
+        }
+      });
+      actorFrames.ash_necromancer = { frames: sets, white, w: W, h: H, scale: 2.05 };
+    }
+  }
+
   function bakeHumanoidActor(id, cfg) {
     const W = 40;
     const H = 44;
@@ -646,6 +837,7 @@ export const SpriteBank = (() => {
     bakeBruteActor('bear_kin', 'bear_kin');
     bakeBruteActor('stone_golem', 'stone_golem');
     bakeEmberTombLord();
+    bakeStage2Monsters();
 
     // --- 거점 NPC 3종 ---
     bakeHumanoidActor('npc_dora', {
@@ -838,120 +1030,128 @@ export const SpriteBank = (() => {
   // 4. 아이템 / 두루마리 / 스킬 32x32 도트 아이콘 베이킹
   // ==========================================================================
   function getIconCanvas(iconType) {
-    if (iconCache[iconType]) return iconCache[iconType];
+    const key = typeof iconType === 'string' && iconType.trim() ? iconType.trim() : 'fallback_gem';
+    if (iconCache[key]) return iconCache[key];
     const { c, ctx } = makeCanvas(24, 24);
 
-    if (iconType.startsWith('potion_')) {
+    if (key.startsWith('potion_')) {
       const col =
-        iconType === 'potion_red' ? ['#dc2626', '#f87171'] :
-        iconType === 'potion_orange' ? ['#ea580c', '#fdba74'] :
+        key === 'potion_red' ? ['#dc2626', '#f87171'] :
+        key === 'potion_orange' ? ['#ea580c', '#fdba74'] :
         ['#16a34a', '#86efac'];
       px(ctx, 9, 3, 6, 3, '#a16207'); // 코르크 마개
       px(ctx, 8, 6, 8, 2, '#cbd5e1'); // 유리병 목
       px(ctx, 5, 8, 14, 12, '#1e293b');
       px(ctx, 6, 9, 12, 10, col[0]);
       px(ctx, 8, 10, 4, 5, col[1]); // 광택
-    } else if (iconType.startsWith('scroll_')) {
+    } else if (key.startsWith('scroll_')) {
       const seal =
-        iconType === 'scroll_weapon' ? '#ef4444' :
-        iconType === 'scroll_armor' ? '#3b82f6' :
-        iconType === 'scroll_blessed' ? '#eab308' :
-        iconType === 'scroll_poly' ? '#a855f7' :
-        iconType === 'scroll_return' ? '#22c55e' : '#38bdf8';
+        key === 'scroll_weapon' ? '#ef4444' :
+        key === 'scroll_armor' ? '#3b82f6' :
+        key === 'scroll_blessed' ? '#eab308' :
+        key === 'scroll_poly' ? '#a855f7' :
+        key === 'scroll_return' ? '#22c55e' : '#38bdf8';
       px(ctx, 4, 4, 16, 16, '#d6c7a9');
       px(ctx, 5, 5, 14, 14, '#efe4cc');
       px(ctx, 3, 4, 18, 2, '#a16207');
       px(ctx, 3, 18, 18, 2, '#a16207');
       px(ctx, 8, 9, 8, 6, seal);
       px(ctx, 10, 10, 4, 4, '#fffbeb');
-    } else if (iconType.startsWith('sword_')) {
+    } else if (key.startsWith('sword_')) {
       const blade =
-        iconType === 'sword_legend' ? '#fde047' :
-        iconType === 'sword_flame' ? '#fb923c' :
-        iconType === 'sword_gold' ? '#facc15' :
-        iconType === 'sword_blue' ? '#60a5fa' : '#cbd5e1';
+        key === 'sword_legend' ? '#fde047' :
+        key === 'sword_flame' ? '#fb923c' :
+        key === 'sword_gold' ? '#facc15' :
+        key === 'sword_blue' ? '#60a5fa' : '#cbd5e1';
       for (let i = 0; i < 13; i++) {
         px(ctx, 6 + i, 16 - i, 3, 3, blade);
       }
       px(ctx, 4, 14, 7, 2, '#cfa863');
       px(ctx, 3, 18, 4, 3, '#78350f');
-    } else if (iconType.startsWith('bow_')) {
+    } else if (key.startsWith('bow_')) {
       const col =
-        iconType === 'bow_legend' ? '#ef4444' :
-        iconType === 'bow_moon' ? '#93c5fd' :
-        iconType === 'bow_fire' ? '#f97316' : '#b45309';
+        key === 'bow_legend' ? '#ef4444' :
+        key === 'bow_moon' ? '#93c5fd' :
+        key === 'bow_fire' ? '#f97316' : '#b45309';
       px(ctx, 6, 4, 10, 2, col);
       px(ctx, 15, 6, 3, 12, col);
       px(ctx, 6, 18, 10, 2, col);
       px(ctx, 6, 5, 1, 14, '#e5e7eb');
       px(ctx, 5, 11, 14, 2, '#fde047');
-    } else if (iconType.startsWith('staff_')) {
+    } else if (key.startsWith('staff_')) {
       const orb =
-        iconType === 'staff_legend' ? '#fde047' :
-        iconType === 'staff_purple' ? '#c084fc' :
-        iconType === 'staff_blue' ? '#38bdf8' : '#a855f7';
+        key === 'staff_legend' ? '#fde047' :
+        key === 'staff_purple' ? '#c084fc' :
+        key === 'staff_blue' ? '#38bdf8' : '#a855f7';
       for (let i = 0; i < 14; i++) {
         px(ctx, 4 + i, 18 - i, 2, 2, '#78350f');
       }
       px(ctx, 15, 3, 6, 6, orb);
       px(ctx, 17, 4, 2, 2, '#ffffff');
-    } else if (iconType.startsWith('dual_')) {
+    } else if (key.startsWith('dual_')) {
       const col =
-        iconType === 'dual_legend' ? '#fde047' :
-        iconType === 'dual_purple' ? '#c084fc' :
-        iconType === 'dual_red' ? '#f87171' : '#94a3b8';
+        key === 'dual_legend' ? '#fde047' :
+        key === 'dual_purple' ? '#c084fc' :
+        key === 'dual_red' ? '#f87171' : '#94a3b8';
       for (let i = 0; i < 12; i++) {
         px(ctx, 4 + i, 16 - i, 2, 2, col);
         px(ctx, 8 + i, 17 - i, 2, 2, col);
       }
       px(ctx, 3, 17, 3, 3, '#cfa863');
       px(ctx, 7, 18, 3, 3, '#cfa863');
-    } else if (iconType.startsWith('helm_')) {
+    } else if (key.startsWith('helm_')) {
       const col =
-        iconType === 'helm_crown' ? '#facc15' :
-        iconType === 'helm_gold' ? '#eab308' :
-        iconType === 'helm_hood' ? '#581c87' :
-        iconType === 'helm_leather' ? '#166534' : '#94a3b8';
+        key === 'helm_crown' ? '#facc15' :
+        key === 'helm_gold' ? '#eab308' :
+        key === 'helm_hood' ? '#581c87' :
+        key === 'helm_leather' ? '#166534' : '#94a3b8';
       px(ctx, 5, 6, 14, 13, col);
       px(ctx, 8, 12, 8, 4, '#0f172a');
-    } else if (iconType.startsWith('armor_')) {
+    } else if (key.startsWith('armor_')) {
       const col =
-        iconType === 'armor_legend' ? '#b91c1c' :
-        iconType === 'armor_hero' ? '#7e22ce' :
-        iconType === 'armor_gold' ? '#ca8a04' :
-        iconType === 'armor_robe' ? '#3b0764' :
-        iconType === 'armor_leather' ? '#166534' : '#64748b';
+        key === 'armor_legend' ? '#b91c1c' :
+        key === 'armor_hero' ? '#7e22ce' :
+        key === 'armor_gold' ? '#ca8a04' :
+        key === 'armor_robe' ? '#3b0764' :
+        key === 'armor_leather' ? '#166534' : '#64748b';
       px(ctx, 5, 4, 14, 16, col);
       px(ctx, 8, 6, 8, 4, '#fde047');
-    } else if (iconType.startsWith('shield_')) {
-      const col = iconType === 'shield_gold' ? '#eab308' : '#94a3b8';
+    } else if (key.startsWith('shield_')) {
+      const col = key === 'shield_gold' ? '#eab308' : '#94a3b8';
       px(ctx, 5, 4, 14, 15, '#475569');
       px(ctx, 7, 6, 10, 11, col);
       px(ctx, 11, 8, 2, 7, '#cfa863');
-    } else if (iconType.startsWith('cloak_') || iconType.startsWith('boots_')) {
+    } else if (key.startsWith('cloak_') || key.startsWith('boots_')) {
       const col =
-        iconType === 'cloak_red' ? '#b91c1c' :
-        iconType === 'cloak_purple' ? '#6b21a8' :
-        iconType === 'boots_dark' ? '#3f3f46' : '#15803d';
+        key === 'cloak_red' ? '#b91c1c' :
+        key === 'cloak_purple' ? '#6b21a8' :
+        key === 'boots_dark' ? '#3f3f46' : '#15803d';
       px(ctx, 6, 4, 12, 16, col);
       px(ctx, 8, 4, 8, 3, '#cfa863');
-    } else if (iconType.startsWith('skill_')) {
+    } else if (key.startsWith('skill_')) {
       // 직업 전용 스킬 아이콘
       const bg =
-        iconType === 'skill_knight' ? '#b45309' :
-        iconType === 'skill_elf' ? '#15803d' :
-        iconType === 'skill_wizard' ? '#b91c1c' : '#6b21a8';
+        key === 'skill_knight' ? '#b45309' :
+        key === 'skill_elf' ? '#15803d' :
+        key === 'skill_wizard' ? '#b91c1c' : '#6b21a8';
       px(ctx, 2, 2, 20, 20, bg);
       px(ctx, 5, 5, 14, 14, '#fef08a');
       px(ctx, 8, 8, 8, 8, '#ffffff');
-    } else {
+    } else if (key === 'gold') {
       // 크로니아 금화 동전 더미
       px(ctx, 5, 12, 14, 7, '#ca8a04');
       px(ctx, 7, 8, 10, 8, '#facc15');
       px(ctx, 9, 10, 5, 3, '#fef9c3');
+    } else {
+      // 미등록 아이템 아이콘 안전 폴백 (전리품 보석 주머니 도트)
+      px(ctx, 7, 5, 10, 3, '#cfa863');
+      px(ctx, 5, 8, 14, 11, '#581c87');
+      px(ctx, 7, 9, 10, 9, '#9333ea');
+      px(ctx, 9, 11, 5, 4, '#f0abfc');
+      px(ctx, 10, 12, 2, 2, '#ffffff');
     }
 
-    iconCache[iconType] = c;
+    iconCache[key] = c;
     return c;
   }
 
@@ -963,10 +1163,24 @@ export const SpriteBank = (() => {
     initialized = true;
   }
 
+  function resolveFallbackActorKey(rawKey) {
+    const lower = String(rawKey || '').toLowerCase();
+    if (/(archer|bow|ranger|sniper)/.test(lower)) return 'skeleton_archer';
+    if (/(wiz|mage|necro|warlock|shaman|imp)/.test(lower)) return 'ash_necromancer';
+    if (/(golem|giant|titan|colossus)/.test(lower)) return 'stone_golem';
+    if (/(bear|wolf|beast|hound|fang)/.test(lower)) return 'wolf_kin';
+    return 'orc_warrior';
+  }
+
   function getActorSprite(actorKey) {
     init();
-    const resolvedKey = LEGACY_ACTOR_MAP[actorKey] || actorKey;
-    return actorFrames[resolvedKey] || actorFrames.knight;
+    const key = typeof actorKey === 'string' && actorKey.trim() ? actorKey.trim() : '';
+    const resolvedKey = LEGACY_ACTOR_MAP[key] || key;
+    if (actorFrames[resolvedKey]) {
+      return actorFrames[resolvedKey];
+    }
+    const fallbackKey = resolveFallbackActorKey(resolvedKey);
+    return actorFrames[fallbackKey] || actorFrames.orc_warrior || actorFrames.knight;
   }
 
   function getPropSprite(propType) {
