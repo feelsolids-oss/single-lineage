@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* ==========================================================================
-   verify-backend.mjs - 발트라 연대기 v2 백엔드 보안·잠금·왕복 실측 스크립트
-   - 외부 의존성 없이 Node.js 내장 fetch 만으로 V1~V6 검증 수행
+   verify-backend.mjs - 발트라 연대기 v2 백엔드 보안·잠금·전설상한·Lv.40 왕복 실측 스크립트
+   - 외부 의존성 없이 Node.js 내장 fetch 만으로 V1~V8 검증 수행
    ========================================================================== */
 
 import { existsSync, readFileSync } from 'node:fs';
@@ -82,7 +82,8 @@ function countForbiddenKeys(obj, forbiddenSet) {
 }
 
 async function main() {
-  const roomCode = `vfy_${String(Date.now()).slice(-6)}`;
+  const randSuffix = Math.random().toString(36).slice(2, 5);
+  const roomCode = `vfy_${String(Date.now()).slice(-6)}_${randSuffix}`;
   const heroName = '검증수호자';
   const heroPin = '5824';
 
@@ -118,6 +119,11 @@ async function main() {
     const exposedRows = Array.isArray(json) ? json.length : 0;
     if ((status !== 401 && status !== 403) || exposedRows !== 0) {
       throw new Error(`예상 HTTP 401/403 및 노출 0행, 실제 HTTP=${status}, 노출=${exposedRows}행`);
+    }
+    const legTable = await requestJson('GET', '/rest/v1/legendary_drop_claims?select=*');
+    const legRows = Array.isArray(legTable.json) ? legTable.json.length : 0;
+    if ((legTable.status !== 401 && legTable.status !== 403) || legRows !== 0) {
+      throw new Error(`legendary_drop_claims 직접 조회 미차단: HTTP=${legTable.status}`);
     }
     return `HTTP=${status}, code=${json?.code || 'BLOCKED'}, exposed_rows=${exposedRows}`;
   });
@@ -285,6 +291,138 @@ async function main() {
     }
 
     return `1st_ok=${first.json.ok}, 2nd_code=${second.json.code}, retry_after_sec=${second.json.retry_after_sec}`;
+  });
+
+  // 7) V7_LEGENDARY_DAILY_CAP_ATOMIC (T3-3)
+  await runCheck('V7_LEGENDARY_DAILY_CAP_ATOMIC', async () => {
+    // 미인증 호출 차단 확인
+    const unauth = await requestJson('POST', '/rest/v1/rpc/api_get_legendary_cooldown', {});
+    if (unauth.status !== 200 || unauth.json?.ok !== false) {
+      throw new Error(`미인증 쿨다운 조회가 차단되지 않음: ${unauth.text}`);
+    }
+
+    // 초기 상태: can_claim === true
+    const initCd = await requestJson('POST', '/rest/v1/rpc/api_get_legendary_cooldown', {
+      p_token: sessionToken
+    });
+    if (
+      initCd.status !== 200 ||
+      initCd.json?.ok !== true ||
+      initCd.json?.can_claim !== true ||
+      initCd.json?.claimed_today !== false
+    ) {
+      throw new Error(`초기 전설 쿨다운 상태 불일치: ${initCd.text}`);
+    }
+
+    // 1차 전설 획득 요청 -> allowed === true 승인
+    const claim1 = await requestJson('POST', '/rest/v1/rpc/api_claim_legendary_drop', {
+      p_item_id: 'sword_judgment',
+      p_monster_id: 'ember_tomb_lord',
+      p_token: sessionToken
+    });
+    if (
+      claim1.status !== 200 ||
+      claim1.json?.allowed !== true ||
+      claim1.json?.can_claim !== false ||
+      claim1.json?.item_id !== 'sword_judgment' ||
+      !(Number(claim1.json?.remaining_seconds) > 0)
+    ) {
+      throw new Error(`1차 전설 드롭 승인 실패: ${claim1.text}`);
+    }
+
+    // 직후 2차 연속 요청 -> allowed === false & DAILY_CAP_REACHED 차단
+    const claim2 = await requestJson('POST', '/rest/v1/rpc/api_claim_legendary_drop', {
+      p_item_id: 'bow_abyss',
+      p_monster_id: 'ember_tomb_lord',
+      p_token: sessionToken
+    });
+    const remSec = Number(claim2.json?.remaining_seconds || 0);
+    if (
+      claim2.status !== 200 ||
+      claim2.json?.allowed !== false ||
+      claim2.json?.can_claim !== false ||
+      claim2.json?.reason !== 'DAILY_CAP_REACHED' ||
+      claim2.json?.last_item_id !== 'sword_judgment' ||
+      !(remSec > 0)
+    ) {
+      throw new Error(`2차 전설 드롭 일일 상한 차단 실패: ${claim2.text}`);
+    }
+
+    // 쿨다운 재조회 일관성 확인
+    const afterCd = await requestJson('POST', '/rest/v1/rpc/api_get_legendary_cooldown', {
+      p_token: sessionToken
+    });
+    if (
+      afterCd.json?.can_claim !== false ||
+      afterCd.json?.claimed_today !== true ||
+      afterCd.json?.last_item_id !== 'sword_judgment' ||
+      !(Number(afterCd.json?.remaining_seconds) > 0)
+    ) {
+      throw new Error(`획득 후 쿨다운 재조회 불일치: ${afterCd.text}`);
+    }
+
+    return `init_can_claim=${initCd.json.can_claim}, 1st_allowed=${claim1.json.allowed}(${claim1.json.item_id}), 2nd_allowed=${claim2.json.allowed}(${claim2.json.reason}), remaining_sec=${remSec}`;
+  });
+
+  // 8) V8_LV40_SAVE_ROUNDTRIP
+  await runCheck('V8_LV40_SAVE_ROUNDTRIP', async () => {
+    const lv40Items = [
+      { item_id: 'sword_judgment',  enhance: 12, qty: 1,   bag_slot: null, equip_slot: 'weapon', equipped: true },
+      { item_id: 'helm_tomblord',   enhance: 9,  qty: 1,   bag_slot: null, equip_slot: 'helm',   equipped: true },
+      { item_id: 'armor_goldplate', enhance: 9,  qty: 1,   bag_slot: null, equip_slot: 'armor',  equipped: true },
+      { item_id: 'ar_sub_hero',     enhance: 8,  qty: 1,   bag_slot: null, equip_slot: 'sub',    equipped: true },
+      { item_id: 'conc_potion',     enhance: 0,  qty: 150, bag_slot: 0,    equip_slot: null,     equipped: false }
+    ];
+
+    const save40 = await requestJson('POST', '/rest/v1/rpc/api_save_progress', {
+      p_token: sessionToken,
+      p_patch: {
+        level: 40,
+        exp: 1446578,
+        cur: 1250000,
+        warehouse_cur: 450000,
+        stat_points: 117,
+        alignment: 920,
+        last_map: 'hellfire_plain',
+        last_x: 21,
+        last_y: 19,
+        items: lv40Items
+      }
+    });
+
+    if (save40.status !== 200 || save40.json?.ok !== true) {
+      throw new Error(`Lv.40 저장 실패: ${save40.text}`);
+    }
+    const rejected40 = save40.json.rejected || [];
+    if (rejected40.length !== 0) {
+      throw new Error(`Lv.40 저장 필드 거부 발생: rejected=${JSON.stringify(rejected40)}`);
+    }
+
+    const get40 = await requestJson('POST', '/rest/v1/rpc/api_get_character', {
+      p_token: sessionToken
+    });
+    const c = get40.json?.character || {};
+    const weaponRow = (get40.json?.items || []).find(
+      (it) => it.equipped === true && it.equip_slot === 'weapon'
+    );
+    const expectedPower = 40 * 120 + (12 + 9 + 9 + 8) * 45; // 6510
+
+    if (
+      c.level !== 40 ||
+      Number(c.exp) !== 1446578 ||
+      Number(c.cur) !== 1250000 ||
+      Number(c.warehouse_cur) !== 450000 ||
+      c.last_map !== 'hellfire_plain' ||
+      c.power_score !== expectedPower ||
+      weaponRow?.item_id !== 'sword_judgment' ||
+      weaponRow?.enhance !== 12
+    ) {
+      throw new Error(
+        `Lv.40 복원 불일치: level=${c.level}, exp=${c.exp}, cur=${c.cur}, wh=${c.warehouse_cur}, power=${c.power_score}, weapon=${JSON.stringify(weaponRow)}`
+      );
+    }
+
+    return `level=${c.level}, exp=${c.exp}, cur=${c.cur}, warehouse_cur=${c.warehouse_cur}, weapon=${weaponRow.item_id}+${weaponRow.enhance}, power_score=${c.power_score}`;
   });
 
   console.log(`=== 검증 요약: ${passed} passed / ${failed} failed ===`);

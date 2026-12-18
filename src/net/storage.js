@@ -1,7 +1,8 @@
 /* ==========================================================================
    StorageService - 발트라 연대기 비공개 10인 v2 RPC 전용 클라이언트
    - 모든 서버 통신은 POST /rest/v1/rpc/<fn> 으로만 수행 (테이블 직접 조회 0건)
-   - 무증상 localStorage 폴백 완전 제거 + 직렬 저장 큐 + 실패/세션만료 배너 즉시 표시
+   - 무증상 localStorage 세이브 폴백 제거 + 직렬 저장 큐 + 실패/세션만료 배너 즉시 표시
+   - Stage 3: Lv.40 확장 저장 정합성 및 전설 드롭 계정당 1일 1회(UTC) 서버 권위 RPC 래퍼
    ========================================================================== */
 
 import { GameData } from '../data/gameData.js';
@@ -11,6 +12,9 @@ export const StorageService = (() => {
   const SUPABASE_KEY = 'sb_publishable_ngK_Vk-kiXooV5eCx5HPwQ_0Ftj6UcK';
 
   const SESSION_STORAGE_KEY = 'valtra_session_v2';
+  const LOCAL_LEGENDARY_CLAIM_KEY = 'valtra_legendary_claim_utc_v1';
+  const MAX_CHARACTER_LEVEL = 40;
+  const MAX_EQUIP_ENHANCE = 15;
   const MAX_PLAYERS_PER_ROOM = 10;
   const DEFAULT_SECRET_CODE = '1234';
 
@@ -180,7 +184,7 @@ export const StorageService = (() => {
     return parsed;
   }
 
-  // ---- 캐릭터 직렬화 / 역직렬화 (P0-2 기존 구조 및 P0-3~4 구조 양방향 호환) ----
+  // ---- 캐릭터 직렬화 / 역직렬화 (Lv.40 및 Stage 3 수식 정합성) ----
   function clampInt(val, min, max) {
     const n = Math.round(Number(val) || 0);
     return Math.max(min, Math.min(max, n));
@@ -188,6 +192,12 @@ export const StorageService = (() => {
 
   function getGameDataRef() {
     return typeof GameData !== 'undefined' ? GameData : null;
+  }
+
+  function fallbackExpNeeded(level) {
+    const lv = clampInt(level || 1, 1, MAX_CHARACTER_LEVEL);
+    const lateMult = lv >= 20 ? 1 + (lv - 19) * 0.06 : 1;
+    return Math.floor(110 * Math.pow(lv, 2.35) * lateMult);
   }
 
   function serializeCharacterItems(characterData) {
@@ -201,7 +211,7 @@ export const StorageService = (() => {
       if (eq && itemId) {
         items.push({
           item_id: String(itemId),
-          enhance: clampInt(eq.enchant ?? eq.enhance ?? 0, 0, 12),
+          enhance: clampInt(eq.enchant ?? eq.enhance ?? 0, 0, MAX_EQUIP_ENHANCE),
           qty: 1,
           bag_slot: null,
           equip_slot: slot,
@@ -238,7 +248,7 @@ export const StorageService = (() => {
         const slot = ['weapon', 'helm', 'armor', 'sub'].includes(eq.slot) ? eq.slot : null;
         items.push({
           item_id: String(itemId),
-          enhance: clampInt(eq.enchant ?? eq.enhance ?? 0, 0, 12),
+          enhance: clampInt(eq.enchant ?? eq.enhance ?? 0, 0, MAX_EQUIP_ENHANCE),
           qty: 1,
           bag_slot: bagSlot++,
           equip_slot: slot,
@@ -257,7 +267,7 @@ export const StorageService = (() => {
         const slot = ['weapon', 'helm', 'armor', 'sub'].includes(eq.slot) ? eq.slot : null;
         items.push({
           item_id: String(itemId),
-          enhance: clampInt(eq.enchant ?? eq.enhance ?? 0, 0, 12),
+          enhance: clampInt(eq.enchant ?? eq.enhance ?? 0, 0, MAX_EQUIP_ENHANCE),
           qty: 1,
           bag_slot: whSlot++,
           equip_slot: slot,
@@ -277,13 +287,13 @@ export const StorageService = (() => {
     const warehouseCur = Math.max(0, Math.floor(Number(d.warehouse?.cur ?? d.warehouse?.gold ?? 0)));
 
     return {
-      level: clampInt(d.level || 1, 1, 40),
+      level: clampInt(d.level || 1, 1, MAX_CHARACTER_LEVEL),
       exp: Math.max(0, Math.floor(Number(d.exp || 0))),
       cur,
       warehouse_cur: warehouseCur,
       stat_points: clampInt(d.statPoints ?? d.stat_points ?? 0, 0, 400),
       alignment: clampInt(d.alignment ?? 500, 0, 1000),
-      last_map: String(d.mapId || d.last_map || 'village').slice(0, 32),
+      last_map: String(d.mapId || d.last_map || 'whisper_isle').slice(0, 32),
       last_x: clampInt(d.x ?? d.last_x ?? 13, 0, 200),
       last_y: clampInt(d.y ?? d.last_y ?? 15, 0, 200),
       client_prefs: {
@@ -312,7 +322,7 @@ export const StorageService = (() => {
     const tpl = gd?.EQUIP_TEMPLATES?.[row.item_id] || null;
     const slot = row.equip_slot || tpl?.slot || 'weapon';
     const equipCategory = tpl?.equipCategory || (slot === 'weapon' ? 'weapon' : 'armor');
-    const enhanceVal = Number(row.enhance || 0);
+    const enhanceVal = clampInt(row.enhance || 0, 0, MAX_EQUIP_ENHANCE);
 
     return {
       uid: `eq_v2_${row.id || seq}_${Math.random().toString(36).slice(2, 6)}`,
@@ -323,6 +333,7 @@ export const StorageService = (() => {
       equipCategory,
       iconType: tpl?.iconType || (slot === 'weapon' ? 'sword_iron' : 'armor_plate'),
       rarity: tpl?.rarity || 'common',
+      grade: tpl?.grade || 'common',
       enchant: enhanceVal,
       enhance: enhanceVal
     };
@@ -334,10 +345,10 @@ export const StorageService = (() => {
     const prefs = c.client_prefs && typeof c.client_prefs === 'object' ? c.client_prefs : {};
     const classId = c.class_id || 'knight';
     const cls = gd?.CLASSES?.[classId] || null;
-    const level = Number(c.level || 1);
-    const exp = Number(c.exp || 0);
-    const curVal = Number(c.cur ?? 5000);
-    const whCurVal = Number(c.warehouse_cur ?? 0);
+    const level = clampInt(c.level || 1, 1, MAX_CHARACTER_LEVEL);
+    const exp = Math.max(0, Number(c.exp || 0));
+    const curVal = Math.max(0, Number(c.cur ?? 5000));
+    const whCurVal = Math.max(0, Number(c.warehouse_cur ?? 0));
 
     const equipment = {
       weapon: null,
@@ -359,7 +370,7 @@ export const StorageService = (() => {
         return;
       }
 
-      const isKnownConsumable = Boolean(gd?.CONSUMABLES?.[row.item_id]);
+      const isKnownConsumable = Boolean(gd?.CONSUMABLES?.[row.item_id] || gd?.MATERIALS?.[row.item_id]);
       const isKnownEquip = Boolean(gd?.EQUIP_TEMPLATES?.[row.item_id]);
       const looksLikeConsumable =
         isKnownConsumable ||
@@ -377,10 +388,12 @@ export const StorageService = (() => {
       warehouseEquips.push(hydrateEquipItem(row, 1000 + idx));
     });
 
-    const expNeeded = gd?.getExpNeeded ? gd.getExpNeeded(level) : Math.floor(90 * Math.pow(level, 1.55));
+    const expNeeded = gd?.getExpNeeded ? gd.getExpNeeded(level) : fallbackExpNeeded(level);
     const computedExpPct = Number(((exp / Math.max(1, expNeeded)) * 100).toFixed(2));
-    const defaultHp = (cls?.baseHp || 200) + (level - 1) * (cls?.hpPerLv || 20) + 40;
-    const defaultMp = (cls?.baseMp || 50) + (level - 1) * (cls?.mpPerLv || 6) + 20;
+    const hpGrowth = cls?.hpPerLv ?? cls?.growth?.hpPerLevel ?? 20;
+    const mpGrowth = cls?.mpPerLv ?? cls?.growth?.mpPerLevel ?? 6;
+    const defaultHp = (cls?.baseHp || 200) + (level - 1) * hpGrowth + 40;
+    const defaultMp = (cls?.baseMp || 50) + (level - 1) * mpGrowth + 20;
 
     return {
       id: c.id,
@@ -398,7 +411,7 @@ export const StorageService = (() => {
       statPoints: Number(c.stat_points || 0),
       powerScore: Number(c.power_score || 120),
       alignment: Number(rpcPayload?.alignment ?? 500),
-      mapId: c.last_map || 'village',
+      mapId: c.last_map || 'whisper_isle',
       x: typeof prefs.x === 'number' ? prefs.x : Number(c.last_x ?? 13),
       y: typeof prefs.y === 'number' ? prefs.y : Number(c.last_y ?? 15),
       equipment,
@@ -470,7 +483,7 @@ export const StorageService = (() => {
           const info = {
             nickname: res.existing.name,
             name: res.existing.name,
-            level: Number(res.existing.level || 1),
+            level: clampInt(res.existing.level || 1, 1, MAX_CHARACTER_LEVEL),
             classId: res.existing.class_id || 'knight'
           };
           peekCache[cacheKey] = info;
@@ -750,9 +763,9 @@ export const StorageService = (() => {
 
       if (res?.ok && Array.isArray(res.rankings)) {
         return res.rankings.map((r) => {
-          const level = Number(r.level || 1);
-          const exp = Number(r.exp || 0);
-          const expNeeded = gd?.getExpNeeded ? gd.getExpNeeded(level) : Math.floor(90 * Math.pow(level, 1.55));
+          const level = clampInt(r.level || 1, 1, MAX_CHARACTER_LEVEL);
+          const exp = Math.max(0, Number(r.exp || 0));
+          const expNeeded = gd?.getExpNeeded ? gd.getExpNeeded(level) : fallbackExpNeeded(level);
           const expPct = Number(((exp / Math.max(1, expNeeded)) * 100).toFixed(2));
           const classId = r.class_id || 'knight';
           const className = gd?.CLASSES?.[classId]?.name || CLASS_LABELS[classId] || '철갑기사';
@@ -790,10 +803,271 @@ export const StorageService = (() => {
     return [];
   }
 
+  // ---- 공개 API 5: 전설 드롭 계정당 1일 1회(UTC) 서버 권위 쿨다운 조회·획득 ----
+  function computeUtcDailyWindow(nowMs = Date.now()) {
+    const now = new Date(nowMs);
+    const dayKey = now.toISOString().slice(0, 10);
+    const nextResetMs = Date.UTC(
+      now.getUTCFullYear(),
+      now.getUTCMonth(),
+      now.getUTCDate() + 1,
+      0,
+      0,
+      0,
+      0
+    );
+    return {
+      dayKey,
+      nowIso: now.toISOString(),
+      nextResetAt: new Date(nextResetMs).toISOString(),
+      remainingSeconds: Math.max(1, Math.ceil((nextResetMs - nowMs) / 1000))
+    };
+  }
+
+  function readLocalLegendaryClaim() {
+    if (typeof localStorage === 'undefined') return null;
+    try {
+      const raw = localStorage.getItem(LOCAL_LEGENDARY_CLAIM_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function writeLocalLegendaryClaim(record) {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      localStorage.setItem(LOCAL_LEGENDARY_CLAIM_KEY, JSON.stringify(record));
+    } catch (_) {}
+  }
+
+  function normalizeCooldownPayload(raw, win, source = 'remote') {
+    const claimedToday = Boolean(raw?.claimed_today);
+    const canClaim =
+      raw?.can_claim !== undefined ? Boolean(raw.can_claim) : !claimedToday;
+    const nextResetAt = raw?.next_reset_at || win.nextResetAt;
+    const remainingSeconds = claimedToday
+      ? Math.max(1, Math.round(Number(raw?.remaining_seconds ?? win.remainingSeconds)))
+      : 0;
+    const lastItemId = raw?.last_item_id ?? null;
+    const lastClaimedAt = raw?.last_claimed_at ?? null;
+
+    return {
+      ok: Boolean(raw?.ok ?? true),
+      source,
+      code: raw?.code || null,
+      can_claim: canClaim,
+      canClaim,
+      claimed_today: claimedToday,
+      claimedToday,
+      last_item_id: lastItemId,
+      lastItemId,
+      last_claimed_at: lastClaimedAt,
+      lastClaimedAt,
+      next_reset_at: nextResetAt,
+      nextResetAt,
+      remaining_seconds: remainingSeconds,
+      remainingSeconds
+    };
+  }
+
+  async function getLegendaryCooldown() {
+    readSessionStorage();
+    const activeToken = currentSession?.token || readSessionStorage()?.token || null;
+    const win = computeUtcDailyWindow();
+
+    if (activeToken) {
+      try {
+        const res = await callRpc('api_get_legendary_cooldown', {
+          p_token: activeToken
+        });
+        if (res?.ok === false && res?.code === 'INVALID_SESSION') {
+          clearSession();
+        }
+        return normalizeCooldownPayload(res, win, 'remote');
+      } catch (err) {
+        return {
+          ok: false,
+          source: 'remote',
+          code: err?.code || 'NETWORK_ERROR',
+          can_claim: false,
+          canClaim: false,
+          claimed_today: false,
+          claimedToday: false,
+          last_item_id: null,
+          lastItemId: null,
+          last_claimed_at: null,
+          lastClaimedAt: null,
+          next_reset_at: win.nextResetAt,
+          nextResetAt: win.nextResetAt,
+          remaining_seconds: 0,
+          remainingSeconds: 0
+        };
+      }
+    }
+
+    // 오프라인/로컬 폴백 모드: localStorage UTC 일자 버킷 기준
+    const localRec = readLocalLegendaryClaim();
+    const claimedToday = Boolean(localRec && localRec.dayKey === win.dayKey);
+    return normalizeCooldownPayload(
+      {
+        ok: true,
+        can_claim: !claimedToday,
+        claimed_today: claimedToday,
+        last_item_id: claimedToday ? localRec.itemId || null : null,
+        last_claimed_at: claimedToday ? localRec.claimedAt || null : null,
+        next_reset_at: win.nextResetAt,
+        remaining_seconds: claimedToday ? win.remainingSeconds : 0
+      },
+      win,
+      'local'
+    );
+  }
+
+  async function claimLegendaryDrop(params = {}, maybeMonsterId = null) {
+    const isStringArg = typeof params === 'string';
+    const cleanItemId = String(
+      isStringArg ? params : params?.itemId ?? params?.item_id ?? ''
+    ).trim();
+    const rawMonsterId = isStringArg
+      ? maybeMonsterId
+      : params?.monsterId ?? params?.monster_id ?? null;
+    const cleanMonsterId =
+      rawMonsterId && String(rawMonsterId).trim()
+        ? String(rawMonsterId).trim()
+        : null;
+
+    const win = computeUtcDailyWindow();
+    if (!cleanItemId || !/^[a-z0-9_]+$/.test(cleanItemId)) {
+      return {
+        ok: false,
+        source: 'validation',
+        allowed: false,
+        can_claim: false,
+        canClaim: false,
+        code: 'INVALID_ITEM_ID',
+        reason: 'INVALID_ITEM_ID',
+        next_reset_at: win.nextResetAt,
+        nextResetAt: win.nextResetAt,
+        remaining_seconds: 0,
+        remainingSeconds: 0
+      };
+    }
+
+    const activeToken = currentSession?.token || readSessionStorage()?.token || null;
+    if (activeToken) {
+      try {
+        const res = await callRpc('api_claim_legendary_drop', {
+          p_item_id: cleanItemId,
+          p_monster_id: cleanMonsterId,
+          p_token: activeToken
+        });
+        if (res?.ok === false && res?.code === 'INVALID_SESSION') {
+          clearSession();
+        }
+        const allowed = Boolean(res?.allowed);
+        const remSec = Math.max(
+          0,
+          Math.round(Number(res?.remaining_seconds ?? win.remainingSeconds))
+        );
+        const nextResetAt = res?.next_reset_at || win.nextResetAt;
+        return {
+          ok: Boolean(res?.ok ?? false),
+          source: 'remote',
+          allowed,
+          can_claim: Boolean(res?.can_claim ?? false),
+          canClaim: Boolean(res?.can_claim ?? false),
+          claimed_today: Boolean(res?.claimed_today ?? true),
+          claimedToday: Boolean(res?.claimed_today ?? true),
+          item_id: res?.item_id || (allowed ? cleanItemId : null),
+          itemId: res?.item_id || (allowed ? cleanItemId : null),
+          claimed_at: res?.claimed_at || null,
+          claimedAt: res?.claimed_at || null,
+          reason: res?.reason || res?.code || null,
+          code: res?.code || null,
+          last_item_id: res?.last_item_id || res?.item_id || null,
+          lastItemId: res?.last_item_id || res?.item_id || null,
+          last_claimed_at: res?.last_claimed_at || res?.claimed_at || null,
+          lastClaimedAt: res?.last_claimed_at || res?.claimed_at || null,
+          next_reset_at: nextResetAt,
+          nextResetAt,
+          remaining_seconds: remSec,
+          remainingSeconds: remSec
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          source: 'remote',
+          allowed: false,
+          can_claim: false,
+          canClaim: false,
+          code: err?.code || 'NETWORK_ERROR',
+          reason: 'NETWORK_ERROR',
+          next_reset_at: win.nextResetAt,
+          nextResetAt: win.nextResetAt,
+          remaining_seconds: 0,
+          remainingSeconds: 0
+        };
+      }
+    }
+
+    // 오프라인/로컬 폴백 모드에서만 로컬 UTC 일일 1회 제한 수행
+    const localRec = readLocalLegendaryClaim();
+    if (localRec && localRec.dayKey === win.dayKey) {
+      return {
+        ok: true,
+        source: 'local',
+        allowed: false,
+        can_claim: false,
+        canClaim: false,
+        claimed_today: true,
+        claimedToday: true,
+        reason: 'DAILY_CAP_REACHED',
+        last_item_id: localRec.itemId || null,
+        lastItemId: localRec.itemId || null,
+        last_claimed_at: localRec.claimedAt || null,
+        lastClaimedAt: localRec.claimedAt || null,
+        next_reset_at: win.nextResetAt,
+        nextResetAt: win.nextResetAt,
+        remaining_seconds: win.remainingSeconds,
+        remainingSeconds: win.remainingSeconds
+      };
+    }
+
+    writeLocalLegendaryClaim({
+      dayKey: win.dayKey,
+      itemId: cleanItemId,
+      monsterId: cleanMonsterId,
+      claimedAt: win.nowIso
+    });
+
+    return {
+      ok: true,
+      source: 'local',
+      allowed: true,
+      can_claim: false,
+      canClaim: false,
+      claimed_today: true,
+      claimedToday: true,
+      item_id: cleanItemId,
+      itemId: cleanItemId,
+      claimed_at: win.nowIso,
+      claimedAt: win.nowIso,
+      next_reset_at: win.nextResetAt,
+      nextResetAt: win.nextResetAt,
+      remaining_seconds: win.remainingSeconds,
+      remainingSeconds: win.remainingSeconds
+    };
+  }
+
   return {
+    MAX_CHARACTER_LEVEL,
     MAX_PLAYERS_PER_ROOM,
     DEFAULT_SECRET_CODE,
     getSession,
+    setSession,
     clearSession,
     getRegisteredCount,
     getRegisteredCountAsync,
@@ -803,6 +1077,11 @@ export const StorageService = (() => {
     saveGame,
     pushGlobalNotice,
     getGlobalNotices,
-    getRankings
+    getRankings,
+    getLegendaryCooldown,
+    claimLegendaryDrop
   };
 })();
+
+export const getLegendaryCooldown = StorageService.getLegendaryCooldown;
+export const claimLegendaryDrop = StorageService.claimLegendaryDrop;
