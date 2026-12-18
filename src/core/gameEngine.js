@@ -3,6 +3,10 @@
    ========================================================================== */
 
 import { StorageService } from '../net/storage.js';
+import { RealtimeClient } from '../net/realtime.js';
+import { PresenceManager } from '../net/presence.js';
+import { SessionManager } from '../net/session.js';
+import { RemotePlayers } from '../game/remotePlayers.js';
 import { SoundEngine } from '../audio/soundEngine.js';
 import { GameData } from '../data/gameData.js';
 import { SpriteBank } from '../render/spriteBank.js';
@@ -74,6 +78,17 @@ export const GameEngine = (() => {
   let groundEffects = []; // 이동 초록 마커, 유성 폭발 원, 스턴 충격파 등
   let forestBossKillGauge = 0;
   let autoSaveTimer = 0;
+
+  // 멀티플레이어 실시간 동기화 및 FPS 계측 상태
+  let netUnsubs = [];
+  let presenceHeartbeatTimer = null;
+  let activeCharacterId = '';
+  let mpConnectSeq = 0;
+  let lastSnapshotX = NaN;
+  let lastSnapshotY = NaN;
+  let lastSnapshotMap = '';
+  const frameTimestamps = [];
+  let currentFps = 60;
 
   // UI 콜백 훅
   let callbacks = {
@@ -230,6 +245,124 @@ export const GameEngine = (() => {
     return mapId || 'whisper_isle';
   }
 
+  function buildPresenceProfile() {
+    if (!player) return null;
+    const polyActive =
+      player.polymorph?.activeId && player.polymorph.remainSec > 0
+        ? player.polymorph.activeId
+        : null;
+    return {
+      name: player.nickname,
+      classId: player.classId,
+      polyId: polyActive,
+      level: player.level,
+      map: player.mapId,
+      x: Number(player.x.toFixed(2)),
+      y: Number(player.y.toFixed(2)),
+      dir: actorState.facing,
+      anim: actorState.pose
+    };
+  }
+
+  async function disconnectMultiplayer() {
+    mpConnectSeq += 1;
+    if (presenceHeartbeatTimer) {
+      clearInterval(presenceHeartbeatTimer);
+      presenceHeartbeatTimer = null;
+    }
+    for (const off of netUnsubs) {
+      try {
+        off();
+      } catch (_) {}
+    }
+    netUnsubs = [];
+    activeCharacterId = '';
+    PresenceManager.detach();
+    RemotePlayers.clear();
+    await RealtimeClient.disconnectRoom();
+  }
+
+  async function connectMultiplayer() {
+    const seq = ++mpConnectSeq;
+    if (presenceHeartbeatTimer) {
+      clearInterval(presenceHeartbeatTimer);
+      presenceHeartbeatTimer = null;
+    }
+    for (const off of netUnsubs) {
+      try {
+        off();
+      } catch (_) {}
+    }
+    netUnsubs = [];
+    PresenceManager.detach();
+    RemotePlayers.clear();
+
+    if (!player) return;
+
+    const characterId = String(
+      player.id ||
+        SessionManager.getSession()?.characterId ||
+        StorageService.getSession()?.characterId ||
+        `${session.secretCode}:${session.nickname}`
+    );
+    activeCharacterId = characterId;
+
+    SessionManager.bindUnloadFlush(() =>
+      player ? { player, roomCode: session.secretCode, session } : null
+    );
+    SessionManager.recordPositionSnapshot(player, session.secretCode);
+    lastSnapshotX = player.x;
+    lastSnapshotY = player.y;
+    lastSnapshotMap = player.mapId;
+
+    netUnsubs.push(
+      RealtimeClient.on('move', (pkt) => {
+        RemotePlayers.onMovePacket(pkt, characterId);
+      }),
+      RealtimeClient.on('fx', (pkt) => {
+        if (
+          player &&
+          pkt &&
+          String(pkt.id || '') !== characterId &&
+          normalizeMapId(pkt.map) === player.mapId &&
+          Number.isFinite(Number(pkt.x)) &&
+          Number.isFinite(Number(pkt.y))
+        ) {
+          spawnBurstParticles(Number(pkt.x), Number(pkt.y), pkt.color || '#fde047', 12);
+        }
+      }),
+      PresenceManager.onChange((list) => {
+        RemotePlayers.syncFromPresence(list, characterId);
+        callbacks.onHudUpdate();
+      })
+    );
+
+    const initialProfile = buildPresenceProfile();
+    const connRes = await RealtimeClient.connectRoom({
+      roomCode: session.secretCode,
+      characterId,
+      profile: initialProfile
+    });
+
+    if (seq !== mpConnectSeq || !player) return;
+
+    if (connRes?.ok) {
+      PresenceManager.attach({
+        roomCode: session.secretCode,
+        characterId,
+        initialProfile: buildPresenceProfile() || initialProfile
+      });
+      RemotePlayers.syncFromPresence(PresenceManager.getOnlineList(), characterId);
+      callbacks.onHudUpdate();
+
+      presenceHeartbeatTimer = setInterval(() => {
+        if (player) {
+          PresenceManager.updateState(buildPresenceProfile());
+        }
+      }, 15000);
+    }
+  }
+
   function startSession(secretCode, nickname, pin, characterData) {
     SpriteBank.init();
     if (!canvas) initCanvas();
@@ -269,6 +402,7 @@ export const GameEngine = (() => {
     log(`[발트라 대륙] ${player.nickname}(${player.className}, Lv.${player.level})님 환영합니다!`, 'enchant-ok');
     log(`조작: 바닥/몬스터 클릭 또는 WASD 이동 | 우하단 [AUTO] 자동사냥`, 'info');
     callbacks.onHudUpdate();
+    connectMultiplayer().catch(() => {});
   }
 
   function enterMap(mapId, spawnX, spawnY, silent = false) {
@@ -305,6 +439,13 @@ export const GameEngine = (() => {
     camera.isoY = iy;
 
     spawnBurstParticles(player.x, player.y, '#60a5fa', 18);
+    SessionManager.recordPositionSnapshot(player, session.secretCode);
+    lastSnapshotX = player.x;
+    lastSnapshotY = player.y;
+    lastSnapshotMap = player.mapId;
+    if (activeCharacterId) {
+      PresenceManager.updateState(buildPresenceProfile());
+    }
     callbacks.onHudUpdate();
   }
 
@@ -479,6 +620,15 @@ export const GameEngine = (() => {
     window.addEventListener('keyup', (e) => {
       keysHeld[e.key.toLowerCase()] = false;
     });
+
+    window.addEventListener('focusin', (e) => {
+      const tag = e.target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') {
+        Object.keys(keysHeld).forEach((k) => {
+          keysHeld[k] = false;
+        });
+      }
+    });
   }
 
   function handleCanvasClick(sx, sy) {
@@ -560,6 +710,13 @@ export const GameEngine = (() => {
     lastTime = now;
     worldTime += dt;
 
+    frameTimestamps.push(now);
+    const fpsCutoff = now - 1000;
+    while (frameTimestamps.length > 0 && frameTimestamps[0] < fpsCutoff) {
+      frameTimestamps.shift();
+    }
+    currentFps = frameTimestamps.length;
+
     try {
       if (player) {
         updateTimersAndBuffs(dt);
@@ -568,6 +725,19 @@ export const GameEngine = (() => {
         updateMonsters(dt);
         updateProjectiles(dt);
         updateDropsAndParticles(dt);
+        const wallNow = Date.now();
+        RealtimeClient.sendMove(buildPresenceProfile(), wallNow);
+        if (
+          player.mapId !== lastSnapshotMap ||
+          Math.abs(player.x - lastSnapshotX) > 0.02 ||
+          Math.abs(player.y - lastSnapshotY) > 0.02
+        ) {
+          SessionManager.recordPositionSnapshot(player, session.secretCode);
+          lastSnapshotX = player.x;
+          lastSnapshotY = player.y;
+          lastSnapshotMap = player.mapId;
+        }
+        RemotePlayers.update(dt, wallNow);
         updateCamera(dt);
         renderWorld();
         renderMinimap();
@@ -1043,6 +1213,16 @@ export const GameEngine = (() => {
     actorState.primarySkillCd = sk.cooldown;
     actorState.attackAnimTimer = 0.36;
     facePoint(target.x, target.y);
+    if (activeCharacterId) {
+      RealtimeClient.sendFx({
+        id: activeCharacterId,
+        type: 'burst',
+        map: player.mapId,
+        x: Number(target.x.toFixed(2)),
+        y: Number(target.y.toFixed(2)),
+        color: '#fde047'
+      });
+    }
 
     // 1) 철갑기사: 충격 스턴 (2초 기절!)
     if (sk.id === 'shock_stun') {
@@ -1454,6 +1634,17 @@ export const GameEngine = (() => {
       spawnBurstParticles(player.x, player.y, '#fde047', 28);
       addFloatingText(player.x, player.y - 0.3, `LEVEL UP! Lv.${player.level}`, 'crit');
       log(`★ 축하합니다! 레벨 ${player.level} 달성! 최대 HP/MP와 공격력이 상승했습니다.`, 'enchant-ok');
+      if (activeCharacterId) {
+        PresenceManager.updateState(buildPresenceProfile());
+        RealtimeClient.sendFx({
+          id: activeCharacterId,
+          type: 'burst',
+          map: player.mapId,
+          x: Number(player.x.toFixed(2)),
+          y: Number(player.y.toFixed(2)),
+          color: '#fde047'
+        });
+      }
     }
 
     player.expPct = Number(((player.exp / needed) * 100).toFixed(2));
@@ -1865,6 +2056,9 @@ export const GameEngine = (() => {
       player.polymorph.remainSec = 0;
       recalcStats();
       log('변신을 해제했습니다.', 'info');
+      if (activeCharacterId) {
+        PresenceManager.updateState(buildPresenceProfile());
+      }
       callbacks.onInventoryChanged();
       return { ok: true };
     }
@@ -1885,6 +2079,9 @@ export const GameEngine = (() => {
     triggerScreenFlash('rgba(192, 132, 252, 1)', 0.28);
     spawnBurstParticles(player.x, player.y, '#c084fc', 26);
     log(`💀 [${poly.name}] 변신 성공! 공격속도 ${poly.atkSpeedMult}배, 이동속도 ${poly.moveSpeedMult}배 증가!`, 'enchant-ok');
+    if (activeCharacterId) {
+      PresenceManager.updateState(buildPresenceProfile());
+    }
     saveCurrentCharacter(true);
     callbacks.onInventoryChanged();
     return { ok: true };
@@ -2029,7 +2226,10 @@ export const GameEngine = (() => {
       });
     });
 
-    // 3-6) 플레이어 캐릭터
+    // 3-6) 동일 맵 원격 플레이어 캐릭터 (120ms 보간 + Y-깊이정렬)
+    renderList.push(...RemotePlayers.collectRenderables(player.mapId, worldToScreen, ctx, Date.now()));
+
+    // 3-7) 내 플레이어 캐릭터
     const playerPos = worldToScreen(player.x, player.y);
     renderList.push({
       depthY: playerPos.iy,
@@ -2616,6 +2816,9 @@ export const GameEngine = (() => {
       }
     });
 
+    // 동일 맵 원격 아군 위치 (에메랄드 점)
+    RemotePlayers.drawMinimapDots(minimapCtx, player.mapId, scaleX, scaleY, Date.now());
+
     // 플레이어 위치 (밝은 흰색 점 + 테두리)
     minimapCtx.fillStyle = '#ffffff';
     minimapCtx.beginPath();
@@ -2623,21 +2826,37 @@ export const GameEngine = (() => {
     minimapCtx.fill();
   }
 
+  function getNetMetrics() {
+    const mapId = player?.mapId || '';
+    return {
+      ...RealtimeClient.getMetrics(),
+      onlineCount: Math.max(1, PresenceManager.getOnlineCount()),
+      remoteTotalCount: RemotePlayers.getCount(),
+      remoteOnMapCount: RemotePlayers.getVisibleCount(mapId),
+      fps: currentFps
+    };
+  }
+
   // 외부 UI 조회용 상태 스냅샷 반환
   function getState() {
+    const mapId = player?.mapId || '';
     return {
       session,
       player,
       derivedStats,
       actorState,
       forestBossKillGauge,
-      bossAlive: monsters.some((m) => m.tpl.isBoss)
+      bossAlive: monsters.some((m) => m.tpl.isBoss),
+      onlineCount: Math.max(1, PresenceManager.getOnlineCount()),
+      remoteOnMapCount: RemotePlayers.getVisibleCount(mapId)
     };
   }
 
-  return {
+  const publicApi = {
     setCallbacks,
     startSession,
+    disconnectMultiplayer,
+    getNetMetrics,
     recalcStats,
     getState,
     useQuickslot,
@@ -2654,4 +2873,10 @@ export const GameEngine = (() => {
     enterMap,
     log
   };
+
+  if (typeof window !== 'undefined') {
+    window.GameEngine = publicApi;
+  }
+
+  return publicApi;
 })();

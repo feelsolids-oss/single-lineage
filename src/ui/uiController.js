@@ -3,6 +3,7 @@
    ========================================================================== */
 
 import { StorageService } from '../net/storage.js';
+import { SessionManager } from '../net/session.js';
 import { SoundEngine } from '../audio/soundEngine.js';
 import { GameData } from '../data/gameData.js';
 import { SpriteBank } from '../render/spriteBank.js';
@@ -64,6 +65,7 @@ export function initUI() {
     hudHasteBadge: document.getElementById('hudHasteBadge'),
 
     minimapZoneName: document.getElementById('minimapZoneName'),
+    hudOnlineBadge: document.getElementById('hudOnlineBadge'),
     btnSoundToggle: document.getElementById('btnSoundToggle'),
     btnManualSave: document.getElementById('btnManualSave'),
 
@@ -185,6 +187,104 @@ export function initUI() {
     els.selectedClassDesc.innerHTML = `<strong>[${cur.name} (${cur.subTitle})]</strong> ${cur.desc}`;
   }
 
+  function mountHudEnhancements() {
+    if (els.hudGoldText?.parentElement) {
+      els.hudGoldText.parentElement.style.whiteSpace = 'nowrap';
+    }
+
+    if (!els.hudOnlineBadge) {
+      const badge = document.createElement('div');
+      badge.id = 'hudOnlineBadge';
+      badge.className = 'online-count-badge';
+      badge.style.width = '100%';
+      badge.style.justifyContent = 'center';
+      badge.style.marginBottom = '4px';
+      badge.textContent = '🟢 접속 1 / 10명';
+
+      const minimapPanel = els.minimapZoneName?.closest('.minimap-panel');
+      const canvasWrap = minimapPanel?.querySelector('.minimap-canvas-wrap');
+      if (minimapPanel && canvasWrap) {
+        minimapPanel.insertBefore(badge, canvasWrap);
+      } else if (els.hudLayer) {
+        els.hudLayer.appendChild(badge);
+      }
+      els.hudOnlineBadge = badge;
+    }
+  }
+
+  function bootIntoWorld(code, nickname, pin, charData) {
+    els.loginOverlay.classList.add('hidden');
+    els.hudLayer.classList.remove('hidden');
+
+    buildQuickslotsUI(charData.classId);
+    setupSecondarySkillButton(charData.classId);
+    loadInitialMarquee(code);
+
+    GameEngine.startSession(code, nickname, pin, charData);
+    updateHud();
+
+    const characterId =
+      charData.id ||
+      SessionManager.getSession()?.characterId ||
+      StorageService.getSession()?.characterId ||
+      null;
+    window.dispatchEvent(
+      new CustomEvent('valtra-world-entered', {
+        detail: { secretCode: code, nickname, characterId }
+      })
+    );
+  }
+
+  async function tryAutoRestoreSession() {
+    if (!SessionManager.getToken()) return;
+
+    // 탭 새로고침 직전 로컬 스냅샷을 미리 읽어 두어 서버 비동기 플러시 지연 시에도 정밀 복원 보장
+    let localSnap = null;
+    try {
+      const rawSnap = sessionStorage.getItem('valtra_pos_snapshot_v2');
+      if (rawSnap) localSnap = JSON.parse(rawSnap);
+    } catch (_) {}
+
+    els.loginErrorMsg.style.color = '#fde047';
+    els.loginErrorMsg.textContent = '기존 접속 세션을 복구하는 중...';
+
+    const res = await SessionManager.restoreCharacterSession();
+    if (res?.ok && res.data) {
+      const restoredCode = res.session?.roomCode || '1234';
+      const restoredName = res.session?.nickname || res.data.nickname;
+      const normRestoredMap =
+        res.data.mapId === 'village'
+          ? 'whisper_isle'
+          : res.data.mapId === 'forest'
+            ? 'ash_forest'
+            : res.data.mapId;
+
+      if (
+        localSnap &&
+        Date.now() - Number(localSnap.savedAt || 0) <= 15000 &&
+        String(localSnap.roomCode || '').trim().toLowerCase() === restoredCode.toLowerCase() &&
+        String(localSnap.nickname || '').trim().toLowerCase() === String(restoredName || '').toLowerCase() &&
+        localSnap.mapId === normRestoredMap &&
+        Number.isFinite(Number(localSnap.x)) &&
+        Number.isFinite(Number(localSnap.y))
+      ) {
+        const mapDef = GameData.MAPS[normRestoredMap];
+        const maxBound = (mapDef?.size || 40) - 1.5;
+        res.data.x = Math.max(1.5, Math.min(maxBound, Number(localSnap.x)));
+        res.data.y = Math.max(1.5, Math.min(maxBound, Number(localSnap.y)));
+      }
+
+      els.loginErrorMsg.textContent = '';
+      bootIntoWorld(restoredCode, restoredName, '', res.data);
+      GameEngine.log(`⚡ 세션이 복구되어 이전 위치(${res.elapsedMs}ms)에서 이어합니다.`, 'exp');
+      GameEngine.saveCurrentCharacter(true);
+      return;
+    }
+
+    els.loginErrorMsg.style.color = '#ff6b6b';
+    els.loginErrorMsg.textContent = '';
+  }
+
   async function handleEnterWorld() {
     SoundEngine.unlock();
     const code = els.inputSecretCode.value.trim() || '1234';
@@ -206,18 +306,13 @@ export function initUI() {
         els.loginErrorMsg.textContent = saveRes?.error || '신규 캐릭터 서버 생성 및 저장에 실패했습니다. 잠시 후 다시 시도해주세요.';
         return;
       }
+      const latestSess = StorageService.getSession();
+      if (latestSess?.characterId && !charData.id) {
+        charData.id = latestSess.characterId;
+      }
     }
 
-    els.loginOverlay.classList.add('hidden');
-    els.hudLayer.classList.remove('hidden');
-
-    buildQuickslotsUI(charData.classId);
-    setupSecondarySkillButton(charData.classId);
-    loadInitialMarquee(code);
-
-    GameEngine.startSession(code, nickname, pin, charData);
-    updateHud();
-    window.dispatchEvent(new CustomEvent('valtra-world-entered', { detail: { secretCode: code, nickname } }));
+    bootIntoWorld(code, nickname, pin, charData);
   }
 
   // ==========================================================================
@@ -447,10 +542,19 @@ export function initUI() {
       els.hudHasteBadge.classList.add('hidden');
     }
 
-    // 미니맵 지역명 표시
+    // 미니맵 지역명 및 실시간 동접 인원 배지 표시
     const map = GameData.MAPS[p.mapId];
     els.minimapZoneName.textContent = map.isSafeZone ? `${map.name} [안전지대]` : `${map.name} [사냥터]`;
     els.minimapZoneName.className = `zone-title ${map.isSafeZone ? 'safe' : 'danger'}`;
+
+    if (els.hudOnlineBadge) {
+      const onlineCnt = Math.max(1, Number(st.onlineCount || 1));
+      const sameMapPeers = Number(st.remoteOnMapCount || 0);
+      els.hudOnlineBadge.textContent =
+        sameMapPeers > 0
+          ? `🟢 접속 ${onlineCnt} / 10명 (${sameMapPeers}명 동행)`
+          : `🟢 접속 ${onlineCnt} / 10명`;
+    }
 
     // 잿빛 숲 필드 보스 강림 게이지
     if (p.mapId === 'ash_forest') {
@@ -1549,6 +1653,8 @@ export function initUI() {
 
     body.querySelector('#btnSwitchChar').onclick = async () => {
       await GameEngine.saveCurrentCharacter(false);
+      await GameEngine.disconnectMultiplayer();
+      SessionManager.clearSession();
       window.location.reload();
     };
   }
@@ -1647,6 +1753,12 @@ export function initUI() {
     }
   });
 
+  mountHudEnhancements();
   bindHudButtons();
   initLoginScreen();
+
+  const optionalChat = import.meta.glob('./chatPanel.js');
+  Object.values(optionalChat).forEach((load) => load().then((m) => m.initChatPanel?.()));
+
+  tryAutoRestoreSession();
 }
