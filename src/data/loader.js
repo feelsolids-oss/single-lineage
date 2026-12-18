@@ -1,0 +1,239 @@
+/* ==========================================================================
+   loader.js - 발트라 연대기 통합 콘텐츠 로더
+   - 5대 JSON(items, classes, drops, monsters, maps) 스키마·중복·교차참조 검증
+   - 불량 항목 발견 시 크래시 없이 경고 출력 후 건너뛰고 엔진 런타임 구조로 변환
+   ========================================================================== */
+
+import itemsDocDefault from '../../data/items.json' with { type: 'json' };
+import classesDocDefault from '../../data/classes.json' with { type: 'json' };
+import dropsDocDefault from '../../data/drops.json' with { type: 'json' };
+import monstersDocDefault from '../../data/monsters.json' with { type: 'json' };
+import mapsDocDefault from '../../data/maps.json' with { type: 'json' };
+
+import {
+  validateItemsDoc,
+  validateClassesDoc,
+  validateDropsDoc,
+  validateMonstersDoc,
+  validateMapsDoc
+} from './schema.js';
+import { createContentRegistry } from './registry.js';
+import { buildMapFromDefinition } from '../world/mapGen.js';
+
+export const DEFAULT_CONTENT_DOCS = Object.freeze({
+  items: itemsDocDefault,
+  classes: classesDocDefault,
+  drops: dropsDocDefault,
+  monsters: monstersDocDefault,
+  maps: mapsDocDefault
+});
+
+export const GRADE_TO_RARITY = Object.freeze({
+  common: 'common',
+  rare: 'rare',
+  unique: 'hero',
+  legendary: 'legend'
+});
+
+const VALID_RUNTIME_EQUIP_SLOTS = new Set(['weapon', 'helm', 'armor', 'sub']);
+
+export function loadAllContent(
+  docs = DEFAULT_CONTENT_DOCS,
+  { logger = console.warn } = {}
+) {
+  const emit = typeof logger === 'function' ? logger : null;
+  const sourceDocs = {
+    ...DEFAULT_CONTENT_DOCS,
+    ...(docs || {})
+  };
+
+  const rItems = validateItemsDoc(sourceDocs.items, {
+    file: 'data/items.json',
+    logger
+  });
+  const rClasses = validateClassesDoc(sourceDocs.classes, {
+    file: 'data/classes.json',
+    logger
+  });
+  const rDrops = validateDropsDoc(sourceDocs.drops, {
+    file: 'data/drops.json',
+    logger
+  });
+  const rMonsters = validateMonstersDoc(sourceDocs.monsters, {
+    file: 'data/monsters.json',
+    logger
+  });
+  const rMaps = validateMapsDoc(sourceDocs.maps, {
+    file: 'data/maps.json',
+    logger
+  });
+
+  const registry = createContentRegistry({ logger });
+  registry.registerAll('items', rItems.valid);
+  registry.registerAll('classes', rClasses.valid);
+  registry.registerAll('drops', rDrops.valid);
+  registry.registerAll('monsters', rMonsters.valid);
+  registry.registerAll('maps', rMaps.valid);
+
+  const crossRef = registry.validateCrossReferences();
+  if (!crossRef.ok && emit) {
+    for (const err of crossRef.errors) {
+      emit(`[ContentLoader] Cross-reference error (${err.domain}.${err.id}): ${err.message}`);
+    }
+  }
+
+  const errors = [
+    ...rItems.errors,
+    ...rClasses.errors,
+    ...rDrops.errors,
+    ...rMonsters.errors,
+    ...rMaps.errors,
+    ...registry.getDuplicateErrors(),
+    ...crossRef.errors
+  ];
+
+  const ITEMS = {};
+  const MATERIALS = {};
+  const CONSUMABLES = {};
+  const EQUIP_TEMPLATES = {};
+
+  for (const item of registry.getAll('items')) {
+    const rarity = item.rarity || GRADE_TO_RARITY[item.grade] || 'common';
+    const iconType = item.iconType || item.sprite;
+
+    if (item.stackable === true) {
+      const normalized = {
+        ...item,
+        rarity,
+        iconType,
+        healHp: Number(item.healHp ?? item.heal ?? 0),
+        shortName: item.shortName || item.name,
+        kind: item.kind || (item.slot === 'material' ? 'material' : 'misc')
+      };
+      ITEMS[item.id] = normalized;
+      if (item.slot === 'consumable' || item.slot === 'material') {
+        CONSUMABLES[item.id] = normalized;
+      }
+      if (item.slot === 'material') {
+        MATERIALS[item.id] = normalized;
+      }
+    } else {
+      const resolvedSlot =
+        item.equipSlot ||
+        (VALID_RUNTIME_EQUIP_SLOTS.has(item.slot) ? item.slot : 'sub');
+      const normalized = {
+        ...item,
+        templateId: item.id,
+        slot: resolvedSlot,
+        equipCategory:
+          item.equipCategory || (resolvedSlot === 'weapon' ? 'weapon' : 'armor'),
+        rarity,
+        iconType,
+        atk: Number(item.atk ?? 0),
+        def: Number(item.def ?? 0),
+        bonusHp: Number(item.bonusHp ?? 0),
+        bonusMp: Number(item.bonusMp ?? 0),
+        critBonus: Number(item.critBonus ?? 0),
+        classes: Array.isArray(item.classes)
+          ? [...item.classes]
+          : ['knight', 'elf', 'wizard', 'dark']
+      };
+      ITEMS[item.id] = normalized;
+      EQUIP_TEMPLATES[item.id] = normalized;
+    }
+  }
+
+  const allValidItems = registry.getAll('items');
+  const SHOP_CATALOG = {
+    consumables: allValidItems
+      .filter((item) => item.shopCategory === 'consumables')
+      .map((item) => item.id),
+    equipment: allValidItems
+      .filter((item) => item.shopCategory === 'equipment')
+      .map((item) => item.id)
+  };
+
+  const CLASSES = {};
+  for (const cls of registry.getAll('classes')) {
+    CLASSES[cls.id] = {
+      ...cls,
+      hpPerLv: Number(cls.hpPerLv ?? cls.growth?.hpPerLevel ?? 20),
+      mpPerLv: Number(cls.mpPerLv ?? cls.growth?.mpPerLevel ?? 6),
+      atkPerLv: Number(cls.atkPerLv ?? cls.growth?.atkPerLevel ?? 3),
+      defPerLv: Number(cls.defPerLv ?? cls.growth?.defPerLevel ?? 0.8)
+    };
+  }
+
+  const DROP_TABLES = {};
+  for (const [tableId, entries] of Object.entries(registry.getMap('drops'))) {
+    DROP_TABLES[tableId] = Array.isArray(entries)
+      ? entries.map((entry) => ({ ...entry }))
+      : [];
+  }
+
+  const MONSTERS = {};
+  for (const mob of registry.getAll('monsters')) {
+    const table = DROP_TABLES[mob.dropTable] || [];
+    const curRow = table.find((entry) => entry.itemId === 'cur');
+    const goldMin = Number(curRow?.min ?? mob.goldMin ?? 0);
+    const goldMax = Number(curRow?.max ?? mob.goldMax ?? goldMin);
+
+    const drops = table
+      .filter((entry) => entry.itemId !== 'cur' && Boolean(ITEMS[entry.itemId]))
+      .map((entry) => {
+        const isEquip = Boolean(EQUIP_TEMPLATES[entry.itemId]);
+        if (isEquip) {
+          return {
+            kind: 'equip',
+            id: entry.itemId,
+            equipId: entry.itemId,
+            min: entry.min,
+            max: entry.max,
+            chance: entry.chance
+          };
+        }
+        return {
+          kind: 'consumable',
+          id: entry.itemId,
+          itemId: entry.itemId,
+          min: entry.min,
+          max: entry.max,
+          chance: entry.chance
+        };
+      });
+
+    MONSTERS[mob.id] = {
+      ...mob,
+      maxHp: mob.hp,
+      moveSpeed: mob.speed,
+      goldMin,
+      goldMax,
+      drops
+    };
+  }
+
+  const MAPS = {};
+  for (const mapDef of registry.getAll('maps')) {
+    const validSpawns = Array.isArray(mapDef.spawns)
+      ? mapDef.spawns.filter((sp) => Boolean(MONSTERS[sp.monsterId]))
+      : [];
+    MAPS[mapDef.id] = buildMapFromDefinition({
+      ...mapDef,
+      spawns: validSpawns
+    });
+  }
+
+  return {
+    registry,
+    errors,
+    ITEMS,
+    MATERIALS,
+    CONSUMABLES,
+    EQUIP_TEMPLATES,
+    SHOP_CATALOG,
+    CLASSES,
+    DROP_TABLES,
+    MONSTERS,
+    MAPS
+  };
+}

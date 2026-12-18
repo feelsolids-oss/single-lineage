@@ -1,0 +1,412 @@
+{
+  "schemaVersion": 1,
+  "maps": [
+    {
+      "id": "whisper_isle",
+      "name": "속삭임 섬",
+      "type": "town",
+      "tileset": "isle_plaza",
+      "width": 26,
+      "height": 26,
+      "safe": true,
+      "spawnX": 13.0,
+      "spawnY": 14.8,
+      "plazaBounds": {
+        "minX": 8,
+        "maxX": 18,
+        "minY": 8,
+        "maxY": 18
+      },
+      "propCount": 0,
+      "bgm": "town_whisper",
+      "ambient": "breeze",
+      "props": [
+        { "type": "building_shop", "x": 9.2, "y": 7.2, "radius": 1.45, "label": "도라의 잡화점" },
+        { "type": "building_forge", "x": 16.8, "y": 7.2, "radius": 1.45, "label": "강화 대장간" },
+        { "type": "building_vault", "x": 7.3, "y": 14.5, "radius": 1.35, "label": "결의단 창고" },
+        { "type": "monument", "x": 13.0, "y": 13.0, "radius": 0.9 },
+        { "type": "torch", "x": 10.5, "y": 10.2, "radius": 0.35 },
+        { "type": "torch", "x": 15.5, "y": 10.2, "radius": 0.35 },
+        { "type": "torch", "x": 10.5, "y": 15.8, "radius": 0.35 },
+        { "type": "torch", "x": 15.5, "y": 15.8, "radius": 0.35 },
+        { "type": "torch", "x": 19.2, "y": 8.0, "radius": 0.35 },
+        { "type": "torch", "x": 21.6, "y": 6.2, "radius": 0.35 },
+        { "type": "torch", "x": 21.0, "y": 21.6, "radius": 0.35 },
+        { "type": "tree_oak", "x": 4.5, "y": 5.2, "radius": 0.55 },
+        { "type": "tree_oak", "x": 6.2, "y": 4.3, "radius": 0.55 },
+        { "type": "tree_oak", "x": 21.5, "y": 10.5, "radius": 0.55 },
+        { "type": "tree_oak", "x": 22.2, "y": 14.5, "radius": 0.55 },
+        { "type": "tree_oak", "x": 21.4, "y": 19.2, "radius": 0.55 },
+        { "type": "tree_oak", "x": 16.4, "y": 21.8, "radius": 0.55 },
+        { "type": "tree_oak", "x": 9.5, "y": 21.2, "radius": 0.55 },
+        { "type": "tree_oak", "x": 5.2, "y": 19.2, "radius": 0.55 },
+        { "type": "tree_oak", "x": 4.2, "y": 11.5, "radius": 0.55 },
+        { "type": "tree_oak", "x": 11.2, "y": 17.6, "radius": 0.55 },
+        { "type": "tree_oak", "x": 15.4, "y": 17.8, "radius": 0.55 },
+        { "type": "tree_oak", "x": 3.5, "y": 15.8, "radius": 0.55 },
+        { "type": "tree_oak", "x": 22.6, "y": 18.0, "radius": 0.55 },
+        { "type": "tree_oak", "x": 13.6, "y": 22.4, "radius": 0.55 },
+        { "type": "rock", "x": 5.5, "y": 7.8, "radius": 0.55 },
+        { "type": "rock", "x": 20.4, "y": 16.2, "radius": 0.55 },
+        { "type": "rock", "x": 7.8, "y": 19.8, "radius": 0.55 },
+        { "type": "rock", "x": 22.0, "y": 4.6, "radius": 0.55 }
+      ],
+      "npcs": [
+        {
+          "id": "npc_dora",
+          "name": "잡화 상인 도라",
+          "roleTitle": "<물약·두루마리·장비>",
+          "spriteId": "npc_dora",
+          "modal": "shop",
+          "x": 10.3,
+          "y": 9.0
+        },
+        {
+          "id": "npc_blacksmith",
+          "name": "강화의 대장장이 철루",
+          "roleTitle": "<무기·방어구 인챈트>",
+          "spriteId": "npc_blacksmith",
+          "modal": "forge",
+          "x": 16.2,
+          "y": 9.0
+        },
+        {
+          "id": "npc_warehouse",
+          "name": "창고지기 도린",
+          "roleTitle": "<아이템·크로니아 보관>",
+          "spriteId": "npc_warehouse",
+          "modal": "warehouse",
+          "x": 9.0,
+          "y": 14.8
+        }
+      ],
+      "spawns": [],
+      "portals": [
+        {
+          "id": "portal_to_ash_forest",
+          "name": "잿빛 숲 입구",
+          "subLabel": "[사냥터 이동]",
+          "x": 20.6,
+          "y": 5.8,
+          "toMap": "ash_forest",
+          "toX": 6.8,
+          "toY": 6.8
+        },
+        {
+          "id": "portal_to_waveend_isle",
+          "name": "파도끝 섬 선착장",
+          "subLabel": "[초급 해안 사냥터]",
+          "x": 19.5,
+          "y": 21.6,
+          "toMap": "waveend_isle",
+          "toX": 6.5,
+          "toY": 27.5
+        }
+      ]
+    },
+    {
+      "id": "ash_forest",
+      "name": "잿빛 숲",
+      "type": "field",
+      "tileset": "ash_woods",
+      "width": 44,
+      "height": 44,
+      "safe": false,
+      "spawnX": 6.8,
+      "spawnY": 6.8,
+      "bossSpawnX": 34.0,
+      "bossSpawnY": 34.0,
+      "bossMonsterId": "ember_tomb_lord",
+      "killsForBoss": 18,
+      "seed": 918273,
+      "bgm": "field_ash_forest",
+      "ambient": "forest_wind",
+      "props": [
+        { "type": "torch", "x": 8.8, "y": 5.4, "radius": 0.35 },
+        { "type": "torch", "x": 5.2, "y": 8.8, "radius": 0.35 },
+        { "type": "torch", "x": 31.0, "y": 31.0, "radius": 0.35 },
+        { "type": "torch", "x": 37.0, "y": 31.0, "radius": 0.35 },
+        { "type": "torch", "x": 31.0, "y": 37.0, "radius": 0.35 },
+        { "type": "torch", "x": 37.0, "y": 37.0, "radius": 0.35 },
+        { "type": "ruin_pillar", "x": 31.5, "y": 34.0, "radius": 0.6 },
+        { "type": "ruin_pillar", "x": 36.5, "y": 34.0, "radius": 0.6 }
+      ],
+      "npcs": [],
+      "spawns": [
+        {
+          "monsterId": "orc_warrior",
+          "count": 5,
+          "respawnSec": 6.0,
+          "area": { "cx": 13.5, "cy": 13.0, "spread": 4.8 }
+        },
+        {
+          "monsterId": "skeleton_archer",
+          "count": 4,
+          "respawnSec": 6.5,
+          "area": { "cx": 21.5, "cy": 14.0, "spread": 5.0 }
+        },
+        {
+          "monsterId": "wolf_kin",
+          "count": 3,
+          "respawnSec": 6.5,
+          "area": { "cx": 14.5, "cy": 23.5, "spread": 4.8 }
+        },
+        {
+          "monsterId": "bear_kin",
+          "count": 3,
+          "respawnSec": 7.0,
+          "area": { "cx": 24.5, "cy": 23.5, "spread": 5.2 }
+        },
+        {
+          "monsterId": "stone_golem",
+          "count": 3,
+          "respawnSec": 7.5,
+          "area": { "cx": 28.5, "cy": 29.0, "spread": 5.2 }
+        }
+      ],
+      "portals": [
+        {
+          "id": "portal_to_whisper_isle",
+          "name": "속삭임 섬 귀환진",
+          "subLabel": "[안전지대 이동]",
+          "x": 5.5,
+          "y": 5.5,
+          "toMap": "whisper_isle",
+          "toX": 18.8,
+          "toY": 6.2
+        },
+        {
+          "id": "portal_to_scale_valley",
+          "name": "비늘 골짜기 협로",
+          "subLabel": "[중급 협곡 사냥터]",
+          "x": 37.5,
+          "y": 9.5,
+          "toMap": "scale_valley",
+          "toX": 6.5,
+          "toY": 31.0
+        }
+      ]
+    },
+    {
+      "id": "waveend_isle",
+      "name": "파도끝 섬",
+      "type": "field",
+      "tileset": "wave_coast",
+      "width": 34,
+      "height": 34,
+      "safe": false,
+      "spawnX": 6.5,
+      "spawnY": 27.5,
+      "bossSpawnX": 26.5,
+      "bossSpawnY": 8.5,
+      "bossMonsterId": "ember_tomb_lord",
+      "killsForBoss": 18,
+      "seed": 314159,
+      "bgm": "field_coast",
+      "ambient": "waves",
+      "props": [
+        { "type": "torch", "x": 4.2, "y": 26.2, "radius": 0.35 },
+        { "type": "torch", "x": 29.0, "y": 12.8, "radius": 0.35 },
+        { "type": "ruin_pillar", "x": 24.0, "y": 8.5, "radius": 0.6 },
+        { "type": "ruin_pillar", "x": 29.0, "y": 8.5, "radius": 0.6 }
+      ],
+      "npcs": [],
+      "spawns": [
+        {
+          "monsterId": "orc_warrior",
+          "count": 5,
+          "respawnSec": 6.0,
+          "area": { "cx": 12.5, "cy": 23.0, "spread": 4.5 }
+        },
+        {
+          "monsterId": "skeleton_archer",
+          "count": 5,
+          "respawnSec": 6.5,
+          "area": { "cx": 17.5, "cy": 19.5, "spread": 4.8 }
+        },
+        {
+          "monsterId": "wolf_kin",
+          "count": 4,
+          "respawnSec": 6.5,
+          "area": { "cx": 21.0, "cy": 15.0, "spread": 4.5 }
+        },
+        {
+          "monsterId": "bear_kin",
+          "count": 2,
+          "respawnSec": 7.0,
+          "area": { "cx": 23.5, "cy": 11.5, "spread": 3.8 }
+        }
+      ],
+      "portals": [
+        {
+          "id": "portal_wave_to_whisper",
+          "name": "속삭임 섬 나루터",
+          "subLabel": "[안전지대 이동]",
+          "x": 4.5,
+          "y": 28.5,
+          "toMap": "whisper_isle",
+          "toX": 18.5,
+          "toY": 19.6
+        },
+        {
+          "id": "portal_wave_to_ash",
+          "name": "잿빛 숲 해안길",
+          "subLabel": "[잿빛 숲 이동]",
+          "x": 29.0,
+          "y": 15.0,
+          "toMap": "ash_forest",
+          "toX": 7.4,
+          "toY": 7.4
+        }
+      ]
+    },
+    {
+      "id": "scale_valley",
+      "name": "비늘 골짜기",
+      "type": "field",
+      "tileset": "valley_ruins",
+      "width": 38,
+      "height": 38,
+      "safe": false,
+      "spawnX": 6.5,
+      "spawnY": 31.0,
+      "bossSpawnX": 30.0,
+      "bossSpawnY": 8.5,
+      "bossMonsterId": "ember_tomb_lord",
+      "killsForBoss": 18,
+      "seed": 527194,
+      "bgm": "field_valley",
+      "ambient": "wind",
+      "props": [
+        { "type": "torch", "x": 4.2, "y": 29.6, "radius": 0.35 },
+        { "type": "torch", "x": 34.8, "y": 6.5, "radius": 0.35 },
+        { "type": "ruin_pillar", "x": 27.5, "y": 8.5, "radius": 0.6 },
+        { "type": "ruin_pillar", "x": 32.5, "y": 10.5, "radius": 0.6 }
+      ],
+      "npcs": [],
+      "spawns": [
+        {
+          "monsterId": "wolf_kin",
+          "count": 4,
+          "respawnSec": 6.5,
+          "area": { "cx": 13.0, "cy": 26.5, "spread": 4.8 }
+        },
+        {
+          "monsterId": "bear_kin",
+          "count": 4,
+          "respawnSec": 7.0,
+          "area": { "cx": 18.5, "cy": 21.5, "spread": 5.0 }
+        },
+        {
+          "monsterId": "hoof_archer",
+          "count": 5,
+          "respawnSec": 7.0,
+          "area": { "cx": 23.5, "cy": 16.5, "spread": 5.0 }
+        },
+        {
+          "monsterId": "stone_golem",
+          "count": 4,
+          "respawnSec": 7.5,
+          "area": { "cx": 27.0, "cy": 12.5, "spread": 4.5 }
+        }
+      ],
+      "portals": [
+        {
+          "id": "portal_valley_to_ash",
+          "name": "잿빛 숲 귀환로",
+          "subLabel": "[잿빛 숲 이동]",
+          "x": 4.5,
+          "y": 32.0,
+          "toMap": "ash_forest",
+          "toX": 35.6,
+          "toY": 10.4
+        },
+        {
+          "id": "portal_valley_to_hellfire",
+          "name": "업화 벌판 관문",
+          "subLabel": "[상급 화염 사냥터]",
+          "x": 33.0,
+          "y": 6.5,
+          "toMap": "hellfire_plain",
+          "toX": 6.5,
+          "toY": 33.0
+        }
+      ]
+    },
+    {
+      "id": "hellfire_plain",
+      "name": "업화 벌판",
+      "type": "field",
+      "tileset": "hellfire_waste",
+      "width": 40,
+      "height": 40,
+      "safe": false,
+      "spawnX": 6.5,
+      "spawnY": 33.0,
+      "bossSpawnX": 21.0,
+      "bossSpawnY": 19.0,
+      "bossMonsterId": "ember_tomb_lord",
+      "killsForBoss": 18,
+      "seed": 774209,
+      "bgm": "field_hellfire",
+      "ambient": "ember",
+      "props": [
+        { "type": "torch", "x": 18.2, "y": 16.2, "radius": 0.35 },
+        { "type": "torch", "x": 23.8, "y": 16.2, "radius": 0.35 },
+        { "type": "torch", "x": 18.2, "y": 21.8, "radius": 0.35 },
+        { "type": "torch", "x": 23.8, "y": 21.8, "radius": 0.35 },
+        { "type": "ruin_pillar", "x": 18.0, "y": 19.0, "radius": 0.6 },
+        { "type": "ruin_pillar", "x": 24.0, "y": 19.0, "radius": 0.6 }
+      ],
+      "npcs": [],
+      "spawns": [
+        {
+          "monsterId": "hoof_archer",
+          "count": 4,
+          "respawnSec": 7.0,
+          "area": { "cx": 13.0, "cy": 26.5, "spread": 4.8 }
+        },
+        {
+          "monsterId": "stone_golem",
+          "count": 4,
+          "respawnSec": 7.5,
+          "area": { "cx": 13.5, "cy": 13.5, "spread": 4.8 }
+        },
+        {
+          "monsterId": "flame_imp",
+          "count": 5,
+          "respawnSec": 7.0,
+          "area": { "cx": 28.5, "cy": 12.5, "spread": 5.0 }
+        },
+        {
+          "monsterId": "ash_necromancer",
+          "count": 3,
+          "respawnSec": 8.5,
+          "area": { "cx": 28.5, "cy": 26.5, "spread": 4.6 }
+        }
+      ],
+      "portals": [
+        {
+          "id": "portal_hellfire_to_valley",
+          "name": "비늘 골짜기 퇴로",
+          "subLabel": "[비늘 골짜기 이동]",
+          "x": 4.5,
+          "y": 34.0,
+          "toMap": "scale_valley",
+          "toX": 31.2,
+          "toY": 6.4
+        },
+        {
+          "id": "portal_hellfire_to_whisper",
+          "name": "속삭임 섬 고대 귀환진",
+          "subLabel": "[안전지대 직통]",
+          "x": 34.5,
+          "y": 34.5,
+          "toMap": "whisper_isle",
+          "toX": 13.0,
+          "toY": 15.2
+        }
+      ]
+    }
+  ]
+}
