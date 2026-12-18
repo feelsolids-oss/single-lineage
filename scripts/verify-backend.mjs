@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* ==========================================================================
-   verify-backend.mjs - 발트라 연대기 v2 백엔드 보안·잠금·전설상한·Lv.40 왕복 실측 스크립트
-   - 외부 의존성 없이 Node.js 내장 fetch 만으로 V1~V8 검증 수행
+   verify-backend.mjs - 발트라 연대기 v2 백엔드 보안·잠금·전설상한·Lv.40·4인파티 실측 스크립트
+   - 외부 의존성 없이 Node.js 내장 fetch 만으로 V1~V9 검증 수행
    ========================================================================== */
 
 import { existsSync, readFileSync } from 'node:fs';
@@ -124,6 +124,13 @@ async function main() {
     const legRows = Array.isArray(legTable.json) ? legTable.json.length : 0;
     if ((legTable.status !== 401 && legTable.status !== 403) || legRows !== 0) {
       throw new Error(`legendary_drop_claims 직접 조회 미차단: HTTP=${legTable.status}`);
+    }
+    for (const socialTbl of ['parties', 'party_members', 'guild_warehouse_items']) {
+      const socRes = await requestJson('GET', `/rest/v1/${socialTbl}?select=*`);
+      const socRows = Array.isArray(socRes.json) ? socRes.json.length : 0;
+      if ((socRes.status !== 401 && socRes.status !== 403) || socRows !== 0) {
+        throw new Error(`${socialTbl} 직접 조회 미차단: HTTP=${socRes.status}`);
+      }
     }
     return `HTTP=${status}, code=${json?.code || 'BLOCKED'}, exposed_rows=${exposedRows}`;
   });
@@ -423,6 +430,209 @@ async function main() {
     }
 
     return `level=${c.level}, exp=${c.exp}, cur=${c.cur}, warehouse_cur=${c.warehouse_cur}, weapon=${weaponRow.item_id}+${weaponRow.enhance}, power_score=${c.power_score}`;
+  });
+
+  // 9) V9_PARTY_4P_LIFECYCLE_CAP_EXP_AND_DELEGATION (Stage 4 / P4-1)
+  await runCheck('V9_PARTY_4P_LIFECYCLE_CAP_EXP_AND_DELEGATION', async () => {
+    const specs = [
+      { name: '파티선봉1', cls: 'knight' },
+      { name: '파티동료2', cls: 'elf' },
+      { name: '파티동료3', cls: 'wizard' },
+      { name: '파티동료4', cls: 'dark' },
+      { name: '파티후보5', cls: 'knight' }
+    ];
+    const roster = [];
+
+    try {
+      // 1. 테스트 캐릭터 5명(4인 파티 + 5번째 초과 검증용 1명) 생성 및 초기 EXP=0 확인
+      for (const sp of specs) {
+        const cr = await requestJson('POST', '/rest/v1/rpc/api_create_character', {
+          p_room: roomCode,
+          p_name: sp.name,
+          p_class: sp.cls,
+          p_pin: '4141'
+        });
+        if (cr.status !== 200 || cr.json?.ok !== true || !cr.json?.character_id) {
+          throw new Error(`파티 검증 캐릭터(${sp.name}) 생성 실패: ${cr.text}`);
+        }
+        roster.push({
+          name: sp.name,
+          cls: sp.cls,
+          id: cr.json.character_id,
+          token: cr.json.session_token
+        });
+      }
+
+      const [c1, c2, c3, c4, c5] = roster;
+
+      // 파티장(c1) 파티 생성 및 중복 생성 차단 확인
+      const createPartyRes = await requestJson('POST', '/rest/v1/rpc/api_party_create', {
+        p_session_token: c1.token,
+        p_room_id: roomCode
+      });
+      if (
+        createPartyRes.status !== 200 ||
+        createPartyRes.json?.ok !== true ||
+        createPartyRes.json?.party?.leader_character_id !== c1.id ||
+        createPartyRes.json?.party?.max_members !== 4 ||
+        createPartyRes.json?.members?.length !== 1
+      ) {
+        throw new Error(`파티 생성 실패: ${createPartyRes.text}`);
+      }
+      const partyId = createPartyRes.json.party.id;
+
+      const dupCreate = await requestJson('POST', '/rest/v1/rpc/api_party_create', {
+        p_session_token: c1.token,
+        p_room_id: roomCode
+      });
+      if (dupCreate.json?.ok !== false || dupCreate.json?.code !== 'ALREADY_IN_PARTY') {
+        throw new Error(`중복 파티 생성 미차단: ${dupCreate.text}`);
+      }
+
+      // 정원 미만 상태에서 c2, c3, c4, c5 초대 발행 (동시 수락 경쟁 시 5번째 수락 차단까지 함께 검증)
+      for (const target of [c2, c3, c4, c5]) {
+        const invRes = await requestJson('POST', '/rest/v1/rpc/api_party_invite', {
+          p_session_token: c1.token,
+          p_target_character_id: target.id
+        });
+        if (invRes.status !== 200 || invRes.json?.ok !== true || invRes.json?.status !== 'invited') {
+          throw new Error(`${target.name} 초대 실패: ${invRes.text}`);
+        }
+      }
+
+      // c2 초대 목록 조회 확인
+      const c2PreState = await requestJson('POST', '/rest/v1/rpc/api_party_get_state', {
+        p_session_token: c2.token
+      });
+      if (!Array.isArray(c2PreState.json?.invites) || c2PreState.json.invites.length !== 1) {
+        throw new Error(`초대 목록 조회 불일치: ${c2PreState.text}`);
+      }
+
+      // c2 -> c3 -> c4 순서대로 수락하여 4인 파티 완성
+      for (const member of [c2, c3, c4]) {
+        const accRes = await requestJson('POST', '/rest/v1/rpc/api_party_accept', {
+          p_session_token: member.token,
+          p_party_id: partyId
+        });
+        if (accRes.status !== 200 || accRes.json?.ok !== true) {
+          throw new Error(`${member.name} 파티 수락 실패: ${accRes.text}`);
+        }
+      }
+
+      const fullState = await requestJson('POST', '/rest/v1/rpc/api_party_get_state', {
+        p_session_token: c1.token
+      });
+      if (
+        fullState.json?.ok !== true ||
+        fullState.json?.party?.member_count !== 4 ||
+        fullState.json?.members?.length !== 4
+      ) {
+        throw new Error(`4인 파티 구성 상태 불일치: ${fullState.text}`);
+      }
+
+      // 2. 제5의 캐릭터(c5) 수락 시도 및 추가 초대 시도 모두 PARTY_FULL 차단 확인
+      const fifthAccept = await requestJson('POST', '/rest/v1/rpc/api_party_accept', {
+        p_session_token: c5.token,
+        p_party_id: partyId
+      });
+      if (fifthAccept.json?.ok !== false || fifthAccept.json?.code !== 'PARTY_FULL') {
+        throw new Error(`5인째 수락 PARTY_FULL 미차단: ${fifthAccept.text}`);
+      }
+
+      const fifthInvite = await requestJson('POST', '/rest/v1/rpc/api_party_invite', {
+        p_session_token: c1.token,
+        p_target_character_id: c5.id
+      });
+      if (fifthInvite.json?.ok !== false || fifthInvite.json?.code !== 'PARTY_FULL') {
+        throw new Error(`4인 만원 상태 추가 초대 PARTY_FULL 미차단: ${fifthInvite.text}`);
+      }
+
+      // 과다 EXP 입력 상한 가드 확인
+      const overCapExp = await requestJson('POST', '/rest/v1/rpc/api_party_distribute_exp', {
+        p_session_token: c1.token,
+        p_base_exp: 500000,
+        p_monster_id: 'ember_tomb_lord'
+      });
+      if (overCapExp.json?.ok !== false || overCapExp.json?.code !== 'EXP_CAP_EXCEEDED') {
+        throw new Error(`비정상 과다 EXP 상한 가드 미작동: ${overCapExp.text}`);
+      }
+
+      // 3. 4인 파티 보스(ember_tomb_lord, base_exp=7800) 처치 EXP 전원 분배 및 DB 재조회 검증
+      //    4인 협동 보너스 130%: floor((7800 * 1.30) / 4) = 2535 EXP/인
+      //    Lv.1->2(110) + Lv.2->3(560) + Lv.3->4(1454) = 2124 소모 -> 전원 Lv.4, 잔여 EXP 411
+      const distRes = await requestJson('POST', '/rest/v1/rpc/api_party_distribute_exp', {
+        p_session_token: c1.token,
+        p_base_exp: 7800,
+        p_monster_id: 'ember_tomb_lord'
+      });
+      if (
+        distRes.status !== 200 ||
+        distRes.json?.ok !== true ||
+        distRes.json?.member_count !== 4 ||
+        distRes.json?.bonus_pct !== 130 ||
+        Number(distRes.json?.exp_per_member) !== 2535 ||
+        distRes.json?.distributions?.length !== 4
+      ) {
+        throw new Error(`4인 보스 EXP 분배 응답 불일치: ${distRes.text}`);
+      }
+
+      for (const member of [c1, c2, c3, c4]) {
+        const reload = await requestJson('POST', '/rest/v1/rpc/api_get_character', {
+          p_token: member.token
+        });
+        const ch = reload.json?.character || {};
+        if (ch.level !== 4 || Number(ch.exp) !== 411) {
+          throw new Error(
+            `${member.name} DB EXP 반영 불일치: 예상 Lv.4/EXP=411(총 +2535), 실제 Lv.${ch.level}/EXP=${ch.exp}`
+          );
+        }
+      }
+
+      // 미가입 5번째 캐릭터는 Lv.1 / EXP 0 유지 확인
+      const c5Reload = await requestJson('POST', '/rest/v1/rpc/api_get_character', {
+        p_token: c5.token
+      });
+      if (c5Reload.json?.character?.level !== 1 || Number(c5Reload.json?.character?.exp) !== 0) {
+        throw new Error(`비파티원(c5)에게 EXP가 잘못 지급됨: ${c5Reload.text}`);
+      }
+
+      // 4. 파티장(c1) 탈퇴 시 최초 합류 파티원(c2)에게 파티장 자동 위임 확인
+      const leaveLeader = await requestJson('POST', '/rest/v1/rpc/api_party_leave', {
+        p_session_token: c1.token
+      });
+      if (
+        leaveLeader.status !== 200 ||
+        leaveLeader.json?.ok !== true ||
+        leaveLeader.json?.disbanded !== false ||
+        leaveLeader.json?.remaining_count !== 3 ||
+        leaveLeader.json?.new_leader_character_id !== c2.id
+      ) {
+        throw new Error(`파티장 자동 위임 실패: ${leaveLeader.text}`);
+      }
+
+      const afterLeaveState = await requestJson('POST', '/rest/v1/rpc/api_party_get_state', {
+        p_session_token: c2.token
+      });
+      const c2Row = (afterLeaveState.json?.members || []).find((m) => m.character_id === c2.id);
+      if (
+        afterLeaveState.json?.party?.leader_character_id !== c2.id ||
+        afterLeaveState.json?.members?.length !== 3 ||
+        c2Row?.is_leader !== true
+      ) {
+        throw new Error(`위임 후 파티 상태 재조회 불일치: ${afterLeaveState.text}`);
+      }
+
+      return `members=4/4, 5th_accept=${fifthAccept.json.code}, 5th_invite=${fifthInvite.json.code}, boss_exp_each=+${distRes.json.exp_per_member}(4명 전원 Lv.1/0->Lv.4/411), delegated_leader=${c2.name}`;
+    } finally {
+      // 남은 파티원 전원 탈퇴(해산) 정리
+      for (const m of roster) {
+        if (m?.token) {
+          await requestJson('POST', '/rest/v1/rpc/api_party_leave', {
+            p_session_token: m.token
+          }).catch(() => {});
+        }
+      }
+    }
   });
 
   console.log(`=== 검증 요약: ${passed} passed / ${failed} failed ===`);
