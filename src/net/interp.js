@@ -1,0 +1,183 @@
+/* ==========================================================================
+   interp.js - 발트라 연대기 120ms 지연 선형 보간 및 장거리·맵전환 스냅 버퍼
+   - DOM / 브라우저 전역 / 네트워크 의존 0건 (순수 ESM 모듈)
+   ========================================================================== */
+
+import { NET_CONFIG } from './netConfig.js';
+
+export function createInterpBuffer(options = {}) {
+  const interpDelayMs = Number(options.interpDelayMs ?? NET_CONFIG.INTERP_DELAY_MS);
+  const snapDistanceTiles = Number(options.snapDistanceTiles ?? NET_CONFIG.SNAP_DISTANCE_TILES);
+  const staleMs = Number(options.staleMs ?? NET_CONFIG.PRESENCE_STALE_MS);
+  const maxSnapshots = Math.max(2, Number(options.maxSnapshots ?? 12));
+
+  const entities = new Map();
+
+  function cloneOut(snap, overrides = {}) {
+    return {
+      x: snap.x,
+      y: snap.y,
+      t: snap.t,
+      map: snap.map,
+      dir: snap.dir,
+      anim: snap.anim,
+      name: snap.name,
+      classId: snap.classId,
+      polyId: snap.polyId,
+      level: snap.level,
+      snapped: Boolean(snap.snapped),
+      ...overrides
+    };
+  }
+
+  function pushSnapshot(entityId, snapshot, recvNowMs) {
+    const id = entityId !== null && entityId !== undefined ? String(entityId).trim() : '';
+    if (!id || !snapshot) return false;
+
+    const x = Number(snapshot.x);
+    const y = Number(snapshot.y);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+
+    const rawT =
+      typeof recvNowMs === 'number' && Number.isFinite(recvNowMs)
+        ? recvNowMs
+        : typeof snapshot.ts === 'number' && Number.isFinite(snapshot.ts)
+          ? snapshot.ts
+          : typeof snapshot.t === 'number' && Number.isFinite(snapshot.t)
+            ? snapshot.t
+            : Date.now();
+
+    const entry = entities.get(id);
+    const last = entry && entry.snapshots.length > 0
+      ? entry.snapshots[entry.snapshots.length - 1]
+      : null;
+
+    const nextMap = String(snapshot.map ?? snapshot.mapId ?? (last ? last.map : ''));
+    const nextSnap = {
+      x,
+      y,
+      t: rawT,
+      map: nextMap,
+      dir: snapshot.dir ?? (last ? last.dir : 1),
+      anim: String(snapshot.anim ?? snapshot.pose ?? 'idle'),
+      name: snapshot.name ?? (last ? last.name : ''),
+      classId: snapshot.classId ?? (last ? last.classId : 'knight'),
+      polyId: snapshot.polyId !== undefined ? snapshot.polyId : (last ? last.polyId : null),
+      level: Number(snapshot.level ?? (last ? last.level : 1)),
+      snapped: false
+    };
+
+    const shouldSnap =
+      !last ||
+      nextSnap.map !== last.map ||
+      Math.hypot(x - last.x, y - last.y) >= snapDistanceTiles;
+
+    if (shouldSnap) {
+      nextSnap.snapped = true;
+      entities.set(id, {
+        snapshots: [nextSnap],
+        lastUpdatedAt: rawT
+      });
+      return true;
+    }
+
+    nextSnap.t = Math.max(rawT, last.t);
+    entry.snapshots.push(nextSnap);
+    while (entry.snapshots.length > maxSnapshots) {
+      entry.snapshots.shift();
+    }
+    entry.lastUpdatedAt = nextSnap.t;
+    return true;
+  }
+
+  function sample(entityId, nowMs = Date.now()) {
+    const id = entityId !== null && entityId !== undefined ? String(entityId).trim() : '';
+    const entry = entities.get(id);
+    if (!entry || entry.snapshots.length === 0) return null;
+
+    const snaps = entry.snapshots;
+    const first = snaps[0];
+    const last = snaps[snaps.length - 1];
+    const targetT = Number(nowMs) - interpDelayMs;
+
+    if (snaps.length === 1 || targetT <= first.t) {
+      return cloneOut(first);
+    }
+
+    if (targetT >= last.t) {
+      const idleDecay = Number(nowMs) - last.t > 450 && last.anim === 'walk';
+      return cloneOut(last, {
+        anim: idleDecay ? 'idle' : last.anim
+      });
+    }
+
+    for (let i = 0; i < snaps.length - 1; i += 1) {
+      const s0 = snaps[i];
+      const s1 = snaps[i + 1];
+      if (s0.t <= targetT && targetT <= s1.t) {
+        const span = s1.t - s0.t;
+        const alpha = span <= 0 ? 1 : (targetT - s0.t) / span;
+        return {
+          x: s0.x + (s1.x - s0.x) * alpha,
+          y: s0.y + (s1.y - s0.y) * alpha,
+          t: targetT,
+          map: s1.map,
+          dir: s1.dir,
+          anim: s1.anim,
+          name: s1.name,
+          classId: s1.classId,
+          polyId: s1.polyId,
+          level: s1.level,
+          snapped: false
+        };
+      }
+    }
+
+    return cloneOut(last);
+  }
+
+  function sampleAll(nowMs = Date.now()) {
+    const out = [];
+    for (const id of entities.keys()) {
+      const s = sample(id, nowMs);
+      if (s) {
+        out.push({ id, ...s });
+      }
+    }
+    return out;
+  }
+
+  function remove(entityId) {
+    const id = entityId !== null && entityId !== undefined ? String(entityId).trim() : '';
+    return entities.delete(id);
+  }
+
+  function clear() {
+    entities.clear();
+  }
+
+  function size() {
+    return entities.size;
+  }
+
+  function pruneStale(nowMs = Date.now()) {
+    const removed = [];
+    for (const [id, entry] of entities.entries()) {
+      if (Number(nowMs) - entry.lastUpdatedAt > staleMs) {
+        entities.delete(id);
+        removed.push(id);
+      }
+    }
+    return removed;
+  }
+
+  return {
+    pushSnapshot,
+    sample,
+    sampleAll,
+    remove,
+    clear,
+    size,
+    pruneStale
+  };
+}
