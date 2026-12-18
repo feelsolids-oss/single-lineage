@@ -11,6 +11,12 @@ const SpriteBank = (() => {
   const iconCache = {};   // iconType -> canvas
   let initialized = false;
 
+  const LEGACY_ACTOR_MAP = {
+    hell_skeleton_lord: 'ember_tomb_lord',
+    poly_death_lord: 'poly_oblivion_knight',
+    npc_merchant: 'npc_dora'
+  };
+
   function makeCanvas(w, h) {
     const c = document.createElement('canvas');
     c.width = w;
@@ -64,7 +70,7 @@ const SpriteBank = (() => {
       }
     }
 
-    // 타일 경계 음영선 (클래식 리니지 특유의 묵직한 타일 결)
+    // 타일 경계 음영선 (다크 판타지 특유의 묵직한 석재/토양 타일 결)
     ctx.fillStyle = borderDark;
     for (let i = 0; i < 16; i++) {
       px(ctx, 32 - i * 2, i, 2, 1, borderDark);
@@ -75,7 +81,7 @@ const SpriteBank = (() => {
   }
 
   function bakeAllTiles() {
-    // 0: 짙은 다크판타지 잔디
+    // 0: 짙은 다크 판타지 잔디
     for (let v = 0; v < 4; v++) {
       tileSprites[`0_${v}`] = bakeDiamondTile(
         ['#182515', '#1b2a17', '#152012', '#1f301a'],
@@ -84,7 +90,7 @@ const SpriteBank = (() => {
         10 + v
       );
     }
-    // 1: 마을 회색 돌바닥
+    // 1: 거점 광장 회색 돌바닥
     for (let v = 0; v < 3; v++) {
       const tile = bakeDiamondTile(
         ['#34373a', '#2e3134', '#3b3e42', '#292c2f'],
@@ -228,8 +234,8 @@ const SpriteBank = (() => {
       px(ctx, cx - 5, headY, 11, 5, '#18181b');
       px(ctx, cx - 4, headY + 5, 9, 4, '#991b1b'); // 붉은 복면
       px(ctx, cx + 1, headY + 3, 2, 2, '#fef08a'); // 날카로운 안광
-    } else if (cfg.helmType === 'death_crown') {
-      px(ctx, cx - 4, headY + 1, 9, 8, '#e7e2d8'); // 해골 두개골
+    } else if (cfg.helmType === 'oblivion_crown') {
+      px(ctx, cx - 4, headY + 1, 9, 8, '#e7e2d8'); // 고대 두개골
       px(ctx, cx - 2, headY + 4, 2, 2, '#ef4444'); // 붉은 안광
       px(ctx, cx + 2, headY + 4, 2, 2, '#ef4444');
       px(ctx, cx - 5, headY - 2, 11, 3, '#ca8a04'); // 황금 왕관
@@ -337,7 +343,7 @@ const SpriteBank = (() => {
     }
   }
 
-  // 대형 몬스터: 버그베어 & 돌 골렘 (46 x 50 도트)
+  // 대형 몬스터: 곰수인 & 돌 골렘 (46 x 50 도트)
   function bakeBruteActor(id, kind) {
     const W = 46;
     const H = 50;
@@ -353,8 +359,8 @@ const SpriteBank = (() => {
         const legL = pose === 'walk' ? (s === 0 ? -2 : s === 2 ? 2 : 0) : 0;
         const legR = -legL;
 
-        if (kind === 'bugbear') {
-          // 거대한 갈색 털 근육질 몸체
+        if (kind === 'bear_kin') {
+          // 곰수인: 거대한 갈색 털 근육질 야수 몸체
           px(ctx, cx - 6 + legL, baseY - 10, 5, 10, '#451a03');
           px(ctx, cx + 2 + legR, baseY - 10, 5, 10, '#451a03');
           px(ctx, cx - 9, baseY - 27 + bob, 19, 18, '#5c2b0e');
@@ -362,7 +368,7 @@ const SpriteBank = (() => {
           // 철제 어깨 갑옷 & 가죽 띠
           px(ctx, cx - 10, baseY - 27 + bob, 6, 6, '#52525b');
           px(ctx, cx - 8, baseY - 14 + bob, 17, 3, '#27272a');
-          // 야수 머리 & 송곳니
+          // 곰수인 머리 & 송곳니
           px(ctx, cx - 5, baseY - 35 + bob, 11, 9, '#713f12');
           px(ctx, cx + 2, baseY - 32 + bob, 2, 2, '#ef4444');
           px(ctx, cx + 3, baseY - 28 + bob, 2, 2, '#fef3c7');
@@ -404,8 +410,8 @@ const SpriteBank = (() => {
     actorFrames[id] = { frames: sets, white, w: W, h: H, scale: 2.1 };
   }
 
-  // 필드 보스: '지옥의 해골군주' (58 x 64 대형 위압감 도트 스프라이트)
-  function bakeHellSkeletonLord() {
+  // 필드 보스: '잿불왕 무덤군주' (58 x 64 대형 위압감 도트 스프라이트)
+  function bakeEmberTombLord() {
     const W = 58;
     const H = 64;
     const sets = { idle: [], walk: [], attack: [] };
@@ -432,10 +438,10 @@ const SpriteBank = (() => {
         px(ctx, cx - 6 + legL, baseY - 8, 5, 3, '#cfa863');
         px(ctx, cx + 2 + legR, baseY - 8, 5, 3, '#cfa863');
 
-        // 흑금 해골 흉갑 & 가시 견갑
+        // 흑금 흉갑 & 가시 견갑
         px(ctx, cx - 9, baseY - 35 + bob, 19, 22, '#18181b');
         px(ctx, cx - 7, baseY - 33 + bob, 15, 18, '#27272a');
-        // 해골 갈비뼈 금장 문양
+        // 고대 흉골 금장 문양
         px(ctx, cx - 5, baseY - 30 + bob, 11, 2, '#d4d4d8');
         px(ctx, cx - 5, baseY - 26 + bob, 11, 2, '#d4d4d8');
         px(ctx, cx - 4, baseY - 22 + bob, 9, 2, '#a1a1aa');
@@ -447,7 +453,7 @@ const SpriteBank = (() => {
         px(ctx, cx - 14, baseY - 39 + bob, 2, 3, '#eab308');
         px(ctx, cx + 13, baseY - 39 + bob, 2, 3, '#eab308');
 
-        // 해골군주 머리 + 타오르는 안광 + 황금 뿔 왕관
+        // 무덤군주 두개골 + 타오르는 안광 + 황금 뿔 왕관
         const headY = baseY - 47 + bob;
         px(ctx, cx - 5, headY + 2, 11, 10, '#e4e4e7');
         px(ctx, cx - 3, headY + 5, 3, 3, '#ef4444');
@@ -460,9 +466,9 @@ const SpriteBank = (() => {
         px(ctx, cx - 1, headY - 6, 3, 5, '#fde047');
         px(ctx, cx + 5, headY - 5, 2, 4, '#fde047');
 
-        // 지옥불 대검 (데스나이트의 불검)
+        // 타오르는 대검 (업화의 대검)
         if (pose === 'attack' && s === 1) {
-          // 전방 지옥불 참격!
+          // 전방 업화 참격!
           px(ctx, cx + 8, baseY - 26, 22, 4, '#fef08a');
           px(ctx, cx + 9, baseY - 28, 20, 2, '#f97316');
           px(ctx, cx + 9, baseY - 22, 20, 2, '#dc2626');
@@ -488,7 +494,7 @@ const SpriteBank = (() => {
     renderPose('walk', 4);
     renderPose('attack', 3);
 
-    actorFrames.hell_skeleton_lord = { frames: sets, white, w: W, h: H, scale: 2.35 };
+    actorFrames.ember_tomb_lord = { frames: sets, white, w: W, h: H, scale: 2.35 };
   }
 
   function bakeHumanoidActor(id, cfg) {
@@ -569,7 +575,7 @@ const SpriteBank = (() => {
       bladeColor: '#cbd5e1'
     });
 
-    // --- 변신 3종 (오크 전사 / 붉은 기사 / 해골군주 데스) ---
+    // --- 변신 3종 (오크 전사 / 붉은 기사 / 망각의 기사) ---
     bakeHumanoidActor('poly_orc', {
       helmType: 'orc_helm',
       skinColor: '#4d7c0f',
@@ -600,8 +606,8 @@ const SpriteBank = (() => {
       scale: 2.12
     });
 
-    bakeHumanoidActor('poly_death_lord', {
-      helmType: 'death_crown',
+    bakeHumanoidActor('poly_oblivion_knight', {
+      helmType: 'oblivion_crown',
       isSkeleton: true,
       armorOverlay: '#27272a',
       pauldronColor: '#3f3f46',
@@ -637,12 +643,12 @@ const SpriteBank = (() => {
       scale: 2.0
     });
 
-    bakeBruteActor('bugbear', 'bugbear');
+    bakeBruteActor('bear_kin', 'bear_kin');
     bakeBruteActor('stone_golem', 'stone_golem');
-    bakeHellSkeletonLord();
+    bakeEmberTombLord();
 
-    // --- 마을 NPC 3종 ---
-    bakeHumanoidActor('npc_merchant', {
+    // --- 거점 NPC 3종 ---
+    bakeHumanoidActor('npc_dora', {
       helmType: 'npc_cap',
       hatColor: '#991b1b',
       skinColor: '#f3d2b3',
@@ -707,7 +713,7 @@ const SpriteBank = (() => {
       propSprites.tree_oak = { canvas: c, anchorY: 76, scale: 2.15 };
     }
 
-    // 2) 망자의 숲 죽은 고목 (tree_dead: 48 x 70)
+    // 2) 잿빛 숲 죽은 고목 (tree_dead: 48 x 70)
     {
       const { c, ctx } = makeCanvas(48, 70);
       px(ctx, 21, 38, 7, 27, '#29201b');
@@ -737,7 +743,7 @@ const SpriteBank = (() => {
       propSprites.rock = { canvas: c, anchorY: 23, scale: 2.0 };
     }
 
-    // 4) 망자의 숲 묘비 (tombstone: 24 x 28)
+    // 4) 잿빛 숲 묘비 (tombstone: 24 x 28)
     {
       const { c, ctx } = makeCanvas(24, 28);
       px(ctx, 6, 7, 12, 17, '#3f3f46');
@@ -748,7 +754,7 @@ const SpriteBank = (() => {
       propSprites.tombstone = { canvas: c, anchorY: 24, scale: 1.95 };
     }
 
-    // 5) 고대 유적 기둥 & 마을 중앙 기념비
+    // 5) 고대 유적 기둥 & 광장 중앙 기념비
     {
       const { c, ctx } = makeCanvas(32, 54);
       px(ctx, 8, 42, 16, 8, '#27272a');
@@ -829,7 +835,7 @@ const SpriteBank = (() => {
   }
 
   // ==========================================================================
-  // 4. 아이템 / 주문서 / 스킬 32x32 도트 아이콘 베이킹
+  // 4. 아이템 / 두루마리 / 스킬 32x32 도트 아이콘 베이킹
   // ==========================================================================
   function getIconCanvas(iconType) {
     if (iconCache[iconType]) return iconCache[iconType];
@@ -939,7 +945,7 @@ const SpriteBank = (() => {
       px(ctx, 5, 5, 14, 14, '#fef08a');
       px(ctx, 8, 8, 8, 8, '#ffffff');
     } else {
-      // 골드(아데나) 동전 더미
+      // 크로니아 금화 동전 더미
       px(ctx, 5, 12, 14, 7, '#ca8a04');
       px(ctx, 7, 8, 10, 8, '#facc15');
       px(ctx, 9, 10, 5, 3, '#fef9c3');
@@ -959,7 +965,8 @@ const SpriteBank = (() => {
 
   function getActorSprite(actorKey) {
     init();
-    return actorFrames[actorKey] || actorFrames.knight;
+    const resolvedKey = LEGACY_ACTOR_MAP[actorKey] || actorKey;
+    return actorFrames[resolvedKey] || actorFrames.knight;
   }
 
   function getPropSprite(propType) {

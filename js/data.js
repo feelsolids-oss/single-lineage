@@ -1,9 +1,9 @@
 /* ==========================================================================
-   GameData - 직업 4종, 스킬, 소모품/주문서, 장비, 강화 규칙, 변신 3종, 맵 2종, 몬스터/보스
+   GameData - 발트라 연대기 직업 4종, 스킬, 소모품/두루마리, 장비, 강화 규칙, 변신 3종, 맵 2종, 몬스터/보스
    ========================================================================== */
 
 const GameData = (() => {
-  // 1. 직업 4종 정의 (클래식 오마주)
+  // 1. 직업 4종 정의 (다크 판타지 정통 클래스)
   const CLASSES = {
     knight: {
       id: 'knight',
@@ -158,7 +158,7 @@ const GameData = (() => {
     }
   };
 
-  // 2. 소모품 & 마법 주문서 (퀵슬롯 1~7 및 특수 주문서)
+  // 2. 소모품 & 강화 두루마리 (퀵슬롯 1~7 및 특수 두루마리)
   const CONSUMABLES = {
     red_potion: {
       id: 'red_potion',
@@ -186,7 +186,7 @@ const GameData = (() => {
     },
     teleport_scroll: {
       id: 'teleport_scroll',
-      name: '순간이동서',
+      name: '순간이동 두루마리',
       shortName: '순간이동',
       kind: 'consumable',
       iconType: 'scroll_blue',
@@ -197,19 +197,19 @@ const GameData = (() => {
     },
     return_scroll: {
       id: 'return_scroll',
-      name: '마을귀환서',
-      shortName: '마을귀환',
+      name: '귀환 두루마리',
+      shortName: '귀환서',
       kind: 'consumable',
       iconType: 'scroll_return',
       rarity: 'common',
       price: 100,
       sellPrice: 35,
-      desc: '안전지대인 [말하는 마을] 광장으로 즉시 귀환합니다.'
+      desc: '안전지대인 [속삭임 섬] 광장으로 즉시 귀환합니다.'
     },
     weapon_scroll: {
       id: 'weapon_scroll',
-      name: '무기 마법 주문서',
-      shortName: '데이(무기)',
+      name: '무기 강화 두루마리',
+      shortName: '무기강화서',
       kind: 'scroll_enchant',
       enchantTarget: 'weapon',
       blessed: false,
@@ -221,8 +221,8 @@ const GameData = (() => {
     },
     armor_scroll: {
       id: 'armor_scroll',
-      name: '방어구 마법 주문서',
-      shortName: '젤(방어구)',
+      name: '방어구 강화 두루마리',
+      shortName: '갑주강화서',
       kind: 'scroll_enchant',
       enchantTarget: 'armor',
       blessed: false,
@@ -246,8 +246,8 @@ const GameData = (() => {
     },
     blessed_scroll: {
       id: 'blessed_scroll',
-      name: '축복의 강화서',
-      shortName: '축복주문서',
+      name: '축복의 강화 서',
+      shortName: '축복강화서',
       kind: 'scroll_enchant',
       enchantTarget: 'any',
       blessed: true,
@@ -255,18 +255,18 @@ const GameData = (() => {
       rarity: 'hero',
       price: 6800,
       sellPrice: 2400,
-      desc: '무기·방어구 공용 축복 주문서! 강화 성공 시 +1 ~ +3 랜덤 상승하며 성공 확률이 소폭 보정됩니다.'
+      desc: '무기·방어구 공용 축복 두루마리! 강화 성공 시 +1 ~ +3 랜덤 상승하며 성공 확률이 소폭 보정됩니다.'
     },
     poly_scroll: {
       id: 'poly_scroll',
-      name: '변신 주문서',
-      shortName: '변신주문서',
+      name: '변신 두루마리',
+      shortName: '변신서',
       kind: 'consumable',
       iconType: 'scroll_poly',
       rarity: 'rare',
       price: 380,
       sellPrice: 120,
-      desc: '[변신] 창에서 오크 전사, 붉은 기사, 해골군주(데스)로 600초간 변신할 때 사용합니다.'
+      desc: '[변신] 창에서 오크 전사, 붉은 기사, 망각의 기사로 600초간 변신할 때 사용합니다.'
     }
   };
 
@@ -403,9 +403,9 @@ const GameData = (() => {
     },
 
     // --- 영웅(Hero) 무기 (상위 몬스터 드롭) ---
-    wp_knight_3: {
-      templateId: 'wp_knight_3',
-      name: '싸울아비 장검',
+    sword_oath: {
+      templateId: 'sword_oath',
+      name: '서약의 장검',
       slot: 'weapon',
       equipCategory: 'weapon',
       iconType: 'sword_gold',
@@ -417,7 +417,7 @@ const GameData = (() => {
       critBonus: 0.07,
       price: 12000,
       sellPrice: 3600,
-      desc: '고대 무사들의 혼이 깃든 예리하고 위엄 있는 영웅 장검입니다.'
+      desc: '고대 기사의 맹세가 깃든 예리하고 위엄 있는 영웅 장검입니다.'
     },
     wp_elf_3: {
       templateId: 'wp_elf_3',
@@ -451,9 +451,9 @@ const GameData = (() => {
       sellPrice: 3600,
       desc: '심연의 마력을 증폭시켜 파괴적인 폭발 마법을 구사하게 합니다.'
     },
-    wp_dark_3: {
-      templateId: 'wp_dark_3',
-      name: '흑왕도',
+    dual_obsidian: {
+      templateId: 'dual_obsidian',
+      name: '칠흑의 쌍검',
       slot: 'weapon',
       equipCategory: 'weapon',
       iconType: 'dual_purple',
@@ -464,13 +464,13 @@ const GameData = (() => {
       critBonus: 0.13,
       price: 12000,
       sellPrice: 3600,
-      desc: '어둠의 군주가 하사했다고 전해지는 치명적인 암살 쌍검입니다.'
+      desc: '심연의 어둠에서 벼려낸 치명적인 영웅 등급 암살 쌍검입니다.'
     },
 
-    // --- 전설(Legend) 무기 (보스 '지옥의 해골군주' 전용 드롭 - 전광판 알림!) ---
-    wp_leg_knight: {
-      templateId: 'wp_leg_knight',
-      name: '진명황의 집행검',
+    // --- 전설(Legend) 무기 (보스 '잿불왕 무덤군주' 전용 드롭 - 전광판 알림!) ---
+    sword_judgment: {
+      templateId: 'sword_judgment',
+      name: '심판의 대검',
       slot: 'weapon',
       equipCategory: 'weapon',
       iconType: 'sword_legend',
@@ -482,11 +482,11 @@ const GameData = (() => {
       critBonus: 0.12,
       price: 50000,
       sellPrice: 15000,
-      desc: '[전설] 아덴 대륙 최강의 절대 검. 일격마다 황금빛 파멸의 검기가 뿜어져 나옵니다.'
+      desc: '[전설] 발트라의 옛 재판관이 남긴 절대 대검. 일격마다 황금빛 파멸의 검기가 뿜어져 나옵니다.'
     },
-    wp_leg_death: {
-      templateId: 'wp_leg_death',
-      name: '데스나이트의 불검',
+    sword_hellfire: {
+      templateId: 'sword_hellfire',
+      name: '업화의 대검',
       slot: 'weapon',
       equipCategory: 'weapon',
       iconType: 'sword_flame',
@@ -498,11 +498,11 @@ const GameData = (() => {
       critBonus: 0.11,
       price: 42000,
       sellPrice: 13000,
-      desc: '[전설] 지옥의 해골군주가 휘두르던 지옥불의 마검. 모든 직업이 장착할 수 있습니다.'
+      desc: '[전설] 잿불왕 무덤군주가 휘두르던 업화의 마검. 모든 직업이 장착할 수 있습니다.'
     },
-    wp_leg_elf: {
-      templateId: 'wp_leg_elf',
-      name: '악마왕의 장궁',
+    bow_abyss: {
+      templateId: 'bow_abyss',
+      name: '심연의 대궁',
       slot: 'weapon',
       equipCategory: 'weapon',
       iconType: 'bow_legend',
@@ -514,11 +514,11 @@ const GameData = (() => {
       critBonus: 0.15,
       price: 46000,
       sellPrice: 14000,
-      desc: '[전설] 붉은 마기가 깃든 전설의 활. 쏘아낸 화살이 대기를 찢으며 적을 관통합니다.'
+      desc: '[전설] 심연의 마력이 깃든 전설의 활. 쏘아낸 화살이 대기를 가르며 적을 관통합니다.'
     },
-    wp_leg_wiz: {
-      templateId: 'wp_leg_wiz',
-      name: '제로스의 지팡이',
+    staff_ember: {
+      templateId: 'staff_ember',
+      name: '잿불의 마도장',
       slot: 'weapon',
       equipCategory: 'weapon',
       iconType: 'staff_legend',
@@ -531,11 +531,11 @@ const GameData = (() => {
       critBonus: 0.14,
       price: 46000,
       sellPrice: 14000,
-      desc: '[전설] 대마법사의 정수가 봉인된 절대 마도구. 압도적인 마법 공격력을 발휘합니다.'
+      desc: '[전설] 고대 대마도사의 정수가 봉인된 절대 마도구. 압도적인 마법 공격력을 발휘합니다.'
     },
-    wp_leg_dark: {
-      templateId: 'wp_leg_dark',
-      name: '포효의 이도류',
+    dual_thunder: {
+      templateId: 'dual_thunder',
+      name: '뇌명의 쌍검',
       slot: 'weapon',
       equipCategory: 'weapon',
       iconType: 'dual_legend',
@@ -547,7 +547,7 @@ const GameData = (() => {
       critBonus: 0.18,
       price: 46000,
       sellPrice: 14000,
-      desc: '[전설] 베는 순간 야수의 포효가 울려 퍼지는 전설의 쌍수 마검입니다.'
+      desc: '[전설] 베는 순간 천둥의 울림이 퍼지는 전설의 쌍수 마검입니다.'
     },
 
     // --- 방어구: 투구(helm) ---
@@ -611,9 +611,9 @@ const GameData = (() => {
       sellPrice: 110,
       desc: '어둠 속에 숨어들기 적합한 검은 복면입니다.'
     },
-    ar_helm_rare: {
-      templateId: 'ar_helm_rare',
-      name: '무관의 투구',
+    helm_warden: {
+      templateId: 'helm_warden',
+      name: '파수꾼의 투구',
       slot: 'helm',
       equipCategory: 'armor',
       iconType: 'helm_gold',
@@ -624,11 +624,11 @@ const GameData = (() => {
       bonusHp: 40,
       price: 2600,
       sellPrice: 820,
-      desc: '전장의 지휘관들에게 지급되던 견고한 명품 투구입니다.'
+      desc: '발트라 변경 수비대 지휘관들에게 지급되던 견고한 명품 투구입니다.'
     },
-    ar_helm_leg: {
-      templateId: 'ar_helm_leg',
-      name: '해골군주의 왕관',
+    helm_tomblord: {
+      templateId: 'helm_tomblord',
+      name: '무덤군주의 왕관',
       slot: 'helm',
       equipCategory: 'armor',
       iconType: 'helm_crown',
@@ -641,7 +641,7 @@ const GameData = (() => {
       critBonus: 0.05,
       price: 36000,
       sellPrice: 11000,
-      desc: '[전설] 지옥의 해골군주 머리 위에서 타오르던 불멸의 황금 왕관입니다.'
+      desc: '[전설] 잿불왕 무덤군주의 머리 위에서 타오르던 불멸의 황금 왕관입니다.'
     },
 
     // --- 방어구: 갑옷(armor) ---
@@ -678,7 +678,7 @@ const GameData = (() => {
     },
     ar_robe_1: {
       templateId: 'ar_robe_1',
-      name: '흑마법 로브',
+      name: '망령 로브',
       slot: 'armor',
       equipCategory: 'armor',
       iconType: 'armor_robe',
@@ -689,7 +689,7 @@ const GameData = (() => {
       bonusMp: 45,
       price: 600,
       sellPrice: 200,
-      desc: '마력 회복을 돕는 룬 자수가 새겨진 흑색 로브입니다.'
+      desc: '룬 자수가 새겨진 흑마법사의 기본 로브입니다.'
     },
     ar_leather_1: {
       templateId: 'ar_leather_1',
@@ -706,9 +706,9 @@ const GameData = (() => {
       sellPrice: 200,
       desc: '민첩한 움직임을 방해하지 않는 경량 흑가죽 갑옷입니다.'
     },
-    ar_plate_rare: {
-      templateId: 'ar_plate_rare',
-      name: '무관의 갑옷',
+    armor_warden: {
+      templateId: 'armor_warden',
+      name: '파수꾼의 판금',
       slot: 'armor',
       equipCategory: 'armor',
       iconType: 'armor_gold',
@@ -738,9 +738,9 @@ const GameData = (() => {
       sellPrice: 3400,
       desc: '잊혀진 고대 왕국의 비술로 제련된 영웅 등급 갑주입니다.'
     },
-    ar_armor_leg: {
-      templateId: 'ar_armor_leg',
-      name: '지옥군주의 갑옷',
+    armor_goldplate: {
+      templateId: 'armor_goldplate',
+      name: '금빛 판금',
       slot: 'armor',
       equipCategory: 'armor',
       iconType: 'armor_legend',
@@ -752,7 +752,7 @@ const GameData = (() => {
       bonusMp: 90,
       price: 45000,
       sellPrice: 14000,
-      desc: '[전설] 지옥의 화염 속에서도 타지 않는 절대 방어의 흑금 갑주입니다.'
+      desc: '[전설] 업화의 불길 속에서도 빛을 잃지 않는 절대 방어의 금빛 갑주입니다.'
     },
 
     // --- 보조 방어구: 방패/망토/부츠(sub) ---
@@ -816,9 +816,9 @@ const GameData = (() => {
       sellPrice: 130,
       desc: '발소리를 흡수하는 가볍고 단단한 전투 부츠입니다.'
     },
-    ar_sub_rare: {
-      templateId: 'ar_sub_rare',
-      name: '마법 방어 망토',
+    cloak_ward: {
+      templateId: 'cloak_ward',
+      name: '주문 저항 망토',
       slot: 'sub',
       equipCategory: 'armor',
       iconType: 'cloak_red',
@@ -829,7 +829,7 @@ const GameData = (() => {
       bonusHp: 55,
       price: 2500,
       sellPrice: 780,
-      desc: '마법 저항 실로 직조된 붉은 명품 망토입니다.'
+      desc: '마력 저항 실로 직조된 붉은 명품 망토입니다.'
     },
     ar_sub_hero: {
       templateId: 'ar_sub_hero',
@@ -909,14 +909,14 @@ const GameData = (() => {
       desc: '정예 붉은 기사로 변신합니다. 공격속도 1.42배, 이동속도 1.18배 증가.'
     },
     {
-      id: 'death_lord',
-      name: '해골군주(데스)',
+      id: 'oblivion_knight',
+      name: '망각의 기사',
       atkSpeedMult: 1.60,
       moveSpeedMult: 1.25,
       bonusAtk: 10,
       duration: 600,
-      badgeText: '변신: 데스',
-      desc: '로망의 데스나이트 변신! 전설적인 검속(공격속도 1.60배)과 이동속도 1.25배를 발휘합니다.'
+      badgeText: '변신: 망각기사',
+      desc: '고대 전장의 망각의 기사로 변신! 전설적인 검속(공격속도 1.60배)과 이동속도 1.25배를 발휘합니다.'
     }
   ];
 
@@ -949,13 +949,13 @@ const GameData = (() => {
       'ar_leather_1',
       'ar_shield_1',
       'ar_cloak_1',
-      'ar_helm_rare',
-      'ar_plate_rare',
-      'ar_sub_rare'
+      'helm_warden',
+      'armor_warden',
+      'cloak_ward'
     ]
   };
 
-  // 7. 몬스터 4종 + 필드 보스 '지옥의 해골군주'
+  // 7. 몬스터 4종 + 필드 보스 '잿불왕 무덤군주'
   const MONSTERS = {
     orc_warrior: {
       id: 'orc_warrior',
@@ -984,7 +984,7 @@ const GameData = (() => {
     },
     skeleton_archer: {
       id: 'skeleton_archer',
-      name: '해골 궁수',
+      name: '해골 병사 궁수',
       level: 4,
       isBoss: false,
       attackType: 'bow',
@@ -1005,12 +1005,12 @@ const GameData = (() => {
         { itemId: 'weapon_scroll', chance: 0.11 },
         { itemId: 'armor_scroll', chance: 0.10 },
         { equipId: 'wp_elf_2', chance: 0.035 },
-        { equipId: 'ar_helm_rare', chance: 0.04 }
+        { equipId: 'helm_warden', chance: 0.04 }
       ]
     },
-    bugbear: {
-      id: 'bugbear',
-      name: '버그베어',
+    bear_kin: {
+      id: 'bear_kin',
+      name: '곰수인',
       level: 7,
       isBoss: false,
       attackType: 'melee',
@@ -1033,7 +1033,7 @@ const GameData = (() => {
         { equipId: 'wp_knight_2', chance: 0.045 },
         { equipId: 'wp_dark_2', chance: 0.045 },
         { equipId: 'wp_wiz_2', chance: 0.045 },
-        { equipId: 'ar_plate_rare', chance: 0.05 }
+        { equipId: 'armor_warden', chance: 0.05 }
       ]
     },
     stone_golem: {
@@ -1058,17 +1058,17 @@ const GameData = (() => {
         { itemId: 'weapon_scroll', chance: 0.20 },
         { itemId: 'armor_scroll', chance: 0.20 },
         { itemId: 'blessed_scroll', chance: 0.07 },
-        { equipId: 'wp_knight_3', chance: 0.025 },
+        { equipId: 'sword_oath', chance: 0.025 },
         { equipId: 'wp_elf_3', chance: 0.025 },
         { equipId: 'wp_wiz_3', chance: 0.025 },
-        { equipId: 'wp_dark_3', chance: 0.025 },
+        { equipId: 'dual_obsidian', chance: 0.025 },
         { equipId: 'ar_armor_hero', chance: 0.03 },
         { equipId: 'ar_sub_hero', chance: 0.03 }
       ]
     },
-    hell_skeleton_lord: {
-      id: 'hell_skeleton_lord',
-      name: '지옥의 해골군주',
+    ember_tomb_lord: {
+      id: 'ember_tomb_lord',
+      name: '잿불왕 무덤군주',
       level: 15,
       isBoss: true,
       attackType: 'boss_flame',
@@ -1088,20 +1088,20 @@ const GameData = (() => {
         { itemId: 'weapon_scroll', chance: 0.85 },
         { itemId: 'armor_scroll', chance: 0.85 },
         // 전설 장비 드롭 풀 (게임 엔진에서 보스 처치 시 추가 보정 드롭 지원)
-        { equipId: 'wp_leg_death', chance: 0.24 },
-        { equipId: 'wp_leg_knight', chance: 0.16 },
-        { equipId: 'wp_leg_elf', chance: 0.16 },
-        { equipId: 'wp_leg_wiz', chance: 0.16 },
-        { equipId: 'wp_leg_dark', chance: 0.16 },
-        { equipId: 'ar_armor_leg', chance: 0.20 },
-        { equipId: 'ar_helm_leg', chance: 0.20 }
+        { equipId: 'sword_hellfire', chance: 0.24 },
+        { equipId: 'sword_judgment', chance: 0.16 },
+        { equipId: 'bow_abyss', chance: 0.16 },
+        { equipId: 'staff_ember', chance: 0.16 },
+        { equipId: 'dual_thunder', chance: 0.16 },
+        { equipId: 'armor_goldplate', chance: 0.20 },
+        { equipId: 'helm_tomblord', chance: 0.20 }
       ]
     }
   };
 
-  // 8. 맵 2종 프로시저럴 생성 (말하는 마을 / 망자의 숲)
+  // 8. 맵 2종 프로시저럴 생성 (속삭임 섬 / 잿빛 숲)
   // 타일 코드: 0=짙은녹색잔디, 1=회색돌바닥, 2=어두운흙길, 3=고대제단석판
-  function buildVillageMap() {
+  function buildWhisperIsleMap() {
     const size = 26;
     const tiles = [];
     for (let y = 0; y < size; y++) {
@@ -1125,10 +1125,10 @@ const GameData = (() => {
     }
 
     const props = [
-      // 마을 건물 3채 (상점, 대장간, 창고)
-      { type: 'building_shop', x: 9.2, y: 7.2, radius: 1.45, label: '판도라의 잡화점' },
+      // 거점 건물 3채 (상점, 대장간, 창고)
+      { type: 'building_shop', x: 9.2, y: 7.2, radius: 1.45, label: '도라의 잡화점' },
       { type: 'building_forge', x: 16.8, y: 7.2, radius: 1.45, label: '강화 대장간' },
-      { type: 'building_vault', x: 7.3, y: 14.5, radius: 1.35, label: '혈맹 창고' },
+      { type: 'building_vault', x: 7.3, y: 14.5, radius: 1.35, label: '결의단 창고' },
       // 광장 중앙 석조 기념비
       { type: 'monument', x: 13.0, y: 13.0, radius: 0.9 },
       // 횃불 (따뜻한 조명 + 그림자 연출)
@@ -1140,7 +1140,7 @@ const GameData = (() => {
       { type: 'torch', x: 21.4, y: 6.2, radius: 0.35 }
     ];
 
-    // 마을 외곽 고목과 바위 배치 (Y좌표 깊이 정렬 확인용 나무 포함)
+    // 거점 외곽 고목과 바위 배치 (Y좌표 깊이 정렬 확인용 나무 포함)
     const treeCoords = [
       [4.5, 5.2], [6.2, 4.3], [21.5, 10.5], [22.2, 14.5], [20.5, 19.5],
       [17.5, 21.5], [9.5, 21.2], [5.2, 19.2], [4.2, 11.5], [11.2, 17.6],
@@ -1159,10 +1159,10 @@ const GameData = (() => {
 
     const npcs = [
       {
-        id: 'npc_merchant',
-        name: '잡화 상인 판도라',
-        roleTitle: '<물약·주문서·장비>',
-        spriteId: 'npc_merchant',
+        id: 'npc_dora',
+        name: '잡화 상인 도라',
+        roleTitle: '<물약·두루마리·장비>',
+        spriteId: 'npc_dora',
         modal: 'shop',
         x: 10.3,
         y: 9.0
@@ -1179,7 +1179,7 @@ const GameData = (() => {
       {
         id: 'npc_warehouse',
         name: '창고지기 도린',
-        roleTitle: '<아이템·아데나 보관>',
+        roleTitle: '<아이템·크로니아 보관>',
         spriteId: 'npc_warehouse',
         modal: 'warehouse',
         x: 9.0,
@@ -1189,20 +1189,20 @@ const GameData = (() => {
 
     const portals = [
       {
-        id: 'portal_to_forest',
-        name: '망자의 숲 입구',
+        id: 'portal_to_ash_forest',
+        name: '잿빛 숲 입구',
         subLabel: '[사냥터 이동]',
         x: 20.6,
         y: 5.8,
-        targetMap: 'forest',
+        targetMap: 'ash_forest',
         targetX: 6.8,
         targetY: 6.8
       }
     ];
 
     return {
-      id: 'village',
-      name: '말하는 마을',
+      id: 'whisper_isle',
+      name: '속삭임 섬',
       isSafeZone: true,
       size,
       spawnX: 13.0,
@@ -1214,7 +1214,7 @@ const GameData = (() => {
     };
   }
 
-  function buildForestMap() {
+  function buildAshForestMap() {
     const size = 44;
     const tiles = [];
     for (let y = 0; y < size; y++) {
@@ -1234,7 +1234,7 @@ const GameData = (() => {
         ) {
           row.push(2); // 어두운 흙길
         } else {
-          row.push(0); // 짙은 다크판타지 숲 잔디
+          row.push(0); // 짙은 다크 판타지 숲 잔디
         }
       }
       tiles.push(row);
@@ -1303,12 +1303,12 @@ const GameData = (() => {
 
     const portals = [
       {
-        id: 'portal_to_village',
-        name: '말하는 마을 귀환진',
+        id: 'portal_to_whisper_isle',
+        name: '속삭임 섬 귀환진',
         subLabel: '[안전지대 이동]',
         x: 5.5,
         y: 5.5,
-        targetMap: 'village',
+        targetMap: 'whisper_isle',
         targetX: 19.2,
         targetY: 7.4
       }
@@ -1320,13 +1320,13 @@ const GameData = (() => {
       { monsterId: 'orc_warrior', count: 5, cx: 12, cy: 23, spread: 5.0 },
       { monsterId: 'skeleton_archer', count: 7, cx: 23, cy: 14, spread: 5.8 },
       { monsterId: 'skeleton_archer', count: 5, cx: 19, cy: 25, spread: 5.5 },
-      { monsterId: 'bugbear', count: 7, cx: 26, cy: 24, spread: 6.2 },
+      { monsterId: 'bear_kin', count: 7, cx: 26, cy: 24, spread: 6.2 },
       { monsterId: 'stone_golem', count: 6, cx: 31, cy: 29, spread: 6.5 }
     ];
 
     return {
-      id: 'forest',
-      name: '망자의 숲',
+      id: 'ash_forest',
+      name: '잿빛 숲',
       isSafeZone: false,
       size,
       spawnX: 6.8,
@@ -1343,9 +1343,42 @@ const GameData = (() => {
   }
 
   const MAPS = {
-    village: buildVillageMap(),
-    forest: buildForestMap()
+    whisper_isle: buildWhisperIsleMap(),
+    ash_forest: buildAshForestMap()
   };
+
+  // P0-4 전환 전 미수정 game.js / ui.js 호환용 비열거형(non-enumerable) 별칭 등록
+  function defineHiddenAlias(target, oldKey, newKey) {
+    Object.defineProperty(target, oldKey, {
+      enumerable: false,
+      configurable: true,
+      get() {
+        return target[newKey];
+      }
+    });
+  }
+
+  defineHiddenAlias(MAPS, 'village', 'whisper_isle');
+  defineHiddenAlias(MAPS, 'forest', 'ash_forest');
+  defineHiddenAlias(MONSTERS, 'hell_skeleton_lord', 'ember_tomb_lord');
+
+  const legacyEquipAliases = [
+    ['wp_knight_3', 'sword_oath'],
+    ['wp_dark_3', 'dual_obsidian'],
+    ['wp_leg_knight', 'sword_judgment'],
+    ['wp_leg_death', 'sword_hellfire'],
+    ['wp_leg_elf', 'bow_abyss'],
+    ['wp_leg_wiz', 'staff_ember'],
+    ['wp_leg_dark', 'dual_thunder'],
+    ['ar_helm_rare', 'helm_warden'],
+    ['ar_plate_rare', 'armor_warden'],
+    ['ar_helm_leg', 'helm_tomblord'],
+    ['ar_armor_leg', 'armor_goldplate'],
+    ['ar_sub_rare', 'cloak_ward']
+  ];
+  legacyEquipAliases.forEach(([oldKey, newKey]) => {
+    defineHiddenAlias(EQUIP_TEMPLATES, oldKey, newKey);
+  });
 
   // 레벨별 필요 경험치 테이블
   function getExpNeeded(level) {
@@ -1397,7 +1430,7 @@ const GameData = (() => {
       poly_scroll: 5
     };
 
-    // 예비 무기 1자루 인벤토리 지급 (고강화 증발 시 대비!)
+    // 예비 무기 1자루 인벤토리 지급 (고강화 증발 시 대비)
     const bagEquips = [makeEquipInstance(cls.starterEquip[0], 0)];
 
     return {
@@ -1409,21 +1442,23 @@ const GameData = (() => {
       expPct: 0,
       hp: cls.baseHp + 40,
       mp: cls.baseMp + 20,
+      cur: 5000,
       gold: 5000,
-      alignment: 500, // 양수: 라우풀, 0근처: 뉴트럴, 음수: 카오틱
-      mapId: 'village',
-      x: MAPS.village.spawnX,
-      y: MAPS.village.spawnY,
+      alignment: 500, // 로우풀 / 뉴트럴 / 카오틱 기준 성향치 (0~1000, 기본 500)
+      mapId: 'whisper_isle',
+      x: MAPS.whisper_isle.spawnX,
+      y: MAPS.whisper_isle.spawnY,
       equipment,
       consumables,
       bagEquips,
       warehouse: {
+        cur: 0,
         gold: 0,
         equips: []
       },
       autoSettings: {
         autoPotionPct: 70, // 기본 70% 이하 시 붉은 회복약 자동 복용
-        autoReturnPct: 25, // 기본 25% 이하 시 마을귀환서 자동 사용
+        autoReturnPct: 25, // 기본 25% 이하 시 귀환 두루마리 자동 사용
         autoUseSkill: true,
         autoLoot: true
       },
