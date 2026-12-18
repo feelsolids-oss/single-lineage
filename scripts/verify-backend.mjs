@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* ==========================================================================
-   verify-backend.mjs - 발트라 연대기 v2 백엔드 보안·잠금·전설상한·Lv.40·파티·1:1거래 실측 스크립트
-   - 외부 의존성 없이 Node.js 내장 fetch 만으로 V1~V10 검증 수행
+   verify-backend.mjs - 발트라 연대기 v2 백엔드 보안·잠금·전설상한·파티·거래·우편 실측 스크립트
+   - 외부 의존성 없이 Node.js 내장 fetch 만으로 V1~V11 검증 수행
    ========================================================================== */
 
 import { existsSync, readFileSync } from 'node:fs';
@@ -125,7 +125,15 @@ async function main() {
     if ((legTable.status !== 401 && legTable.status !== 403) || legRows !== 0) {
       throw new Error(`legendary_drop_claims 직접 조회 미차단: HTTP=${legTable.status}`);
     }
-    for (const socialTbl of ['parties', 'party_members', 'guild_warehouse_items', 'trades', 'trade_items']) {
+    for (const socialTbl of [
+      'parties',
+      'party_members',
+      'guild_warehouse_items',
+      'trades',
+      'trade_items',
+      'mails',
+      'mail_items'
+    ]) {
       const socRes = await requestJson('GET', `/rest/v1/${socialTbl}?select=*`);
       const socRows = Array.isArray(socRes.json) ? socRes.json.length : 0;
       if ((socRes.status !== 401 && socRes.status !== 403) || socRows !== 0) {
@@ -937,6 +945,309 @@ async function main() {
         }).catch(() => {});
       }
     }
+  });
+
+  // 11) V11_MAIL_ESCROW_GUARD_RACE_AND_CONSERVATION (Stage 4 / P4-3)
+  await runCheck('V11_MAIL_ESCROW_GUARD_RACE_AND_CONSERVATION', async () => {
+    const mailRoomCode = `vfy_m_${String(Date.now()).slice(-5)}_${randSuffix}`;
+
+    // 1. 발신자 A, 수신자 B, 제3자 C 생성 및 초기 자산 부여
+    const [crA, crB, crC] = await Promise.all([
+      requestJson('POST', '/rest/v1/rpc/api_create_character', {
+        p_room: mailRoomCode,
+        p_name: '우편발신A',
+        p_class: 'knight',
+        p_pin: '4343'
+      }),
+      requestJson('POST', '/rest/v1/rpc/api_create_character', {
+        p_room: mailRoomCode,
+        p_name: '우편수신B',
+        p_class: 'elf',
+        p_pin: '4343'
+      }),
+      requestJson('POST', '/rest/v1/rpc/api_create_character', {
+        p_room: mailRoomCode,
+        p_name: '우편제3자C',
+        p_class: 'wizard',
+        p_pin: '4343'
+      })
+    ]);
+
+    if (!crA.json?.ok || !crB.json?.ok || !crC.json?.ok) {
+      throw new Error(`우편 검증 캐릭터 생성 실패: A=${crA.text}, B=${crB.text}, C=${crC.text}`);
+    }
+
+    const tokenA = crA.json.session_token;
+    const tokenB = crB.json.session_token;
+    const tokenC = crC.json.session_token;
+
+    const initCurA = 15000;
+    const initCurB = 4000;
+    const totalCurBefore = initCurA + initCurB; // 19,000
+    const attachedCur = 3500;
+
+    const [saveInitA, saveInitB] = await Promise.all([
+      requestJson('POST', '/rest/v1/rpc/api_save_progress', {
+        p_token: tokenA,
+        p_patch: {
+          cur: initCurA,
+          items: [
+            { item_id: 'wp_knight_1', enhance: 0, qty: 1,  bag_slot: null, equip_slot: 'weapon', equipped: true },
+            { item_id: 'ar_helm_1',   enhance: 0, qty: 1,  bag_slot: null, equip_slot: 'helm',   equipped: true },
+            { item_id: 'ar_chain_1',  enhance: 0, qty: 1,  bag_slot: null, equip_slot: 'armor',  equipped: true },
+            { item_id: 'ar_shield_1', enhance: 0, qty: 1,  bag_slot: null, equip_slot: 'sub',    equipped: true },
+            { item_id: 'wp_knight_2', enhance: 5, qty: 1,  bag_slot: 50,   equip_slot: 'weapon', equipped: false },
+            { item_id: 'star_iron',   enhance: 0, qty: 10, bag_slot: 0,    equip_slot: null,     equipped: false },
+            { item_id: 'conc_potion', enhance: 0, qty: 25, bag_slot: 1,    equip_slot: null,     equipped: false }
+          ]
+        }
+      }),
+      requestJson('POST', '/rest/v1/rpc/api_save_progress', {
+        p_token: tokenB,
+        p_patch: {
+          cur: initCurB,
+          items: [
+            { item_id: 'wp_elf_1',    enhance: 0, qty: 1, bag_slot: null, equip_slot: 'weapon', equipped: true },
+            { item_id: 'ar_elfcap_1', enhance: 0, qty: 1, bag_slot: null, equip_slot: 'helm',   equipped: true },
+            { item_id: 'ar_tunic_1',  enhance: 0, qty: 1, bag_slot: null, equip_slot: 'armor',  equipped: true },
+            { item_id: 'ar_cloak_1',  enhance: 0, qty: 1, bag_slot: null, equip_slot: 'sub',    equipped: true },
+            { item_id: 'star_iron',   enhance: 0, qty: 3, bag_slot: 0,    equip_slot: null,     equipped: false }
+          ]
+        }
+      })
+    ]);
+
+    if (!saveInitA.json?.ok || !saveInitB.json?.ok) {
+      throw new Error(`우편 초기 자산 세팅 실패: A=${saveInitA.text}, B=${saveInitB.text}`);
+    }
+
+    const preA = await requestJson('POST', '/rest/v1/rpc/api_get_character', { p_token: tokenA });
+    const equippedWeaponA = (preA.json?.items || []).find(
+      (it) => it.equipped === true && it.equip_slot === 'weapon'
+    );
+    const plus5BagWeaponA = (preA.json?.items || []).find(
+      (it) => it.equipped === false && it.item_id === 'wp_knight_2' && it.enhance === 5
+    );
+    if (!equippedWeaponA || !plus5BagWeaponA) {
+      throw new Error(`A 인벤토리 사전 조회 실패: ${preA.text}`);
+    }
+
+    // 2. 가드 검증: 자기 자신 발송, 장착 아이템 첨부, 보유량 초과 크로니아 첨부 차단
+    const selfSend = await requestJson('POST', '/rest/v1/rpc/api_mail_send', {
+      p_session_token: tokenA,
+      p_recipient_name: '우편발신A',
+      p_title: '자가 발송 시도',
+      p_cur: 100
+    });
+    if (selfSend.json?.ok !== false || selfSend.json?.code !== 'SELF_MAIL_NOT_ALLOWED') {
+      throw new Error(`자기 자신 우편 발송 미차단: ${selfSend.text}`);
+    }
+
+    const equipSend = await requestJson('POST', '/rest/v1/rpc/api_mail_send', {
+      p_session_token: tokenA,
+      p_recipient_name: '우편수신B',
+      p_title: '장착 장비 첨부 시도',
+      p_cur: 0,
+      p_items: [{ character_item_id: equippedWeaponA.id, qty: 1 }]
+    });
+    if (equipSend.json?.ok !== false || equipSend.json?.code !== 'ITEM_EQUIPPED') {
+      throw new Error(`장착 장비 우편 첨부 미차단: ${equipSend.text}`);
+    }
+
+    const overCurSend = await requestJson('POST', '/rest/v1/rpc/api_mail_send', {
+      p_session_token: tokenA,
+      p_recipient_name: '우편수신B',
+      p_title: '초과 화폐 첨부 시도',
+      p_cur: 99999
+    });
+    if (overCurSend.json?.ok !== false || overCurSend.json?.code !== 'INSUFFICIENT_CURRENCY') {
+      throw new Error(`보유량 초과 크로니아 첨부 미차단: ${overCurSend.text}`);
+    }
+
+    // 3. 발송 에스크로 실측: 닉네임 지정으로 B에게 3,500 크로니아 + +5 무기 + 별철 4개 + 농축약 10개 발송
+    const sendRes = await requestJson('POST', '/rest/v1/rpc/api_mail_send', {
+      p_session_token: tokenA,
+      p_recipient_name: '  우편수신B  ',
+      p_title: '전선 지원 보급품',
+      p_body: '+5 강화 무기와 별철·농축 회복약을 보냅니다.',
+      p_cur: attachedCur,
+      p_items: [
+        { character_item_id: plus5BagWeaponA.id, qty: 1 },
+        { item_id: 'star_iron', qty: 4 },
+        { item_id: 'conc_potion', qty: 10 }
+      ]
+    });
+    if (sendRes.status !== 200 || sendRes.json?.ok !== true || !sendRes.json?.mail_id) {
+      throw new Error(`우편 발송 실패: ${sendRes.text}`);
+    }
+    const mailId = sendRes.json.mail_id;
+
+    // B 수령 전 DB 재조회 -> A 자산 즉시 차감 & B 자산 아직 미지급(에스크로 보관) 확인
+    const [escrowA, escrowB] = await Promise.all([
+      requestJson('POST', '/rest/v1/rpc/api_get_character', { p_token: tokenA }),
+      requestJson('POST', '/rest/v1/rpc/api_get_character', { p_token: tokenB })
+    ]);
+    const escrowCurA = Number(escrowA.json?.character?.cur ?? -1);
+    const escrowCurB = Number(escrowB.json?.character?.cur ?? -1);
+    const escrowItemsA = escrowA.json?.items || [];
+    const escrowItemsB = escrowB.json?.items || [];
+    const escrowWpA = escrowItemsA.filter((it) => it.item_id === 'wp_knight_2').length;
+    const escrowWpB = escrowItemsB.filter((it) => it.item_id === 'wp_knight_2').length;
+    const escrowStarA = escrowItemsA
+      .filter((it) => it.item_id === 'star_iron')
+      .reduce((acc, it) => acc + Number(it.qty || 0), 0);
+    const escrowStarB = escrowItemsB
+      .filter((it) => it.item_id === 'star_iron')
+      .reduce((acc, it) => acc + Number(it.qty || 0), 0);
+
+    if (
+      escrowCurA !== 11500 ||
+      escrowCurB !== 4000 ||
+      escrowWpA !== 0 ||
+      escrowWpB !== 0 ||
+      escrowStarA !== 6 ||
+      escrowStarB !== 3
+    ) {
+      throw new Error(
+        `발송 직후 에스크로 상태 불일치: A_cur=${escrowCurA}(예상11500), B_cur=${escrowCurB}(예상4000), wp=(${escrowWpA},${escrowWpB}), star=(${escrowStarA},${escrowStarB})`
+      );
+    }
+
+    // 4. 권한 및 미수령 첨부 삭제 보호 검증
+    const thirdRead = await requestJson('POST', '/rest/v1/rpc/api_mail_read', {
+      p_session_token: tokenC,
+      p_mail_id: mailId
+    });
+    if (thirdRead.json?.ok !== false || thirdRead.json?.code !== 'FORBIDDEN') {
+      throw new Error(`제3자 우편 열람 미차단: ${thirdRead.text}`);
+    }
+
+    const thirdClaim = await requestJson('POST', '/rest/v1/rpc/api_mail_claim', {
+      p_session_token: tokenC,
+      p_mail_id: mailId
+    });
+    if (thirdClaim.json?.ok !== false || thirdClaim.json?.code !== 'FORBIDDEN_NOT_RECIPIENT') {
+      throw new Error(`제3자 우편 수령 FORBIDDEN_NOT_RECIPIENT 미차단: ${thirdClaim.text}`);
+    }
+
+    const prematureDelete = await requestJson('POST', '/rest/v1/rpc/api_mail_delete', {
+      p_session_token: tokenB,
+      p_mail_id: mailId
+    });
+    if (prematureDelete.json?.ok !== false || prematureDelete.json?.code !== 'UNCLAIMED_ATTACHMENTS') {
+      throw new Error(`미수령 첨부 우편 삭제 UNCLAIMED_ATTACHMENTS 미차단: ${prematureDelete.text}`);
+    }
+
+    // 수신자 B 열람 시 is_read=true 전환 확인
+    const readByB = await requestJson('POST', '/rest/v1/rpc/api_mail_read', {
+      p_session_token: tokenB,
+      p_mail_id: mailId
+    });
+    if (!readByB.json?.ok || readByB.json?.mail?.is_read !== true || readByB.json?.mail?.can_claim !== true) {
+      throw new Error(`수신자 우편 열람 상태 불일치: ${readByB.text}`);
+    }
+
+    // 5. Promise.all 5중 병렬 수령 경쟁 -> claimed === true 정확히 1건(1/5), 나머지 4건 MAIL_ALREADY_CLAIMED 검증
+    const claimRace = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        requestJson('POST', '/rest/v1/rpc/api_mail_claim', {
+          p_session_token: tokenB,
+          p_mail_id: mailId
+        })
+      )
+    );
+
+    for (const cr of claimRace) {
+      if (cr.status !== 200) {
+        throw new Error(`동시 수령 경쟁 중 HTTP 오류 발생: HTTP=${cr.status}, body=${cr.text}`);
+      }
+    }
+
+    const claimedOnce = claimRace.filter((r) => r.json?.ok === true && r.json?.claimed === true);
+    const blockedFour = claimRace.filter(
+      (r) =>
+        r.json?.ok === false &&
+        r.json?.claimed === false &&
+        r.json?.already_claimed === true &&
+        r.json?.error === 'MAIL_ALREADY_CLAIMED'
+    );
+
+    if (claimedOnce.length !== 1 || blockedFour.length !== 4) {
+      throw new Error(
+        `5중 동시 수령 단일성 위반: claimed=${claimedOnce.length}/5, already=${blockedFour.length}/5, raw=${JSON.stringify(claimRace.map((r) => r.json))}`
+      );
+    }
+
+    // 6. 수령 후 DB 재조회로 자산 총량 보존, +5 강화 수치 보존 및 삭제 후 inbox 미노출 검증
+    const [postA, postB] = await Promise.all([
+      requestJson('POST', '/rest/v1/rpc/api_get_character', { p_token: tokenA }),
+      requestJson('POST', '/rest/v1/rpc/api_get_character', { p_token: tokenB })
+    ]);
+
+    const postCurA = Number(postA.json?.character?.cur ?? -1);
+    const postCurB = Number(postB.json?.character?.cur ?? -1);
+    const totalCurAfter = postCurA + postCurB;
+
+    if (postCurA !== 11500 || postCurB !== 7500 || totalCurAfter !== totalCurBefore) {
+      throw new Error(
+        `수령 후 크로니아 보존 불일치: 전=${totalCurBefore}(15000+4000), 후=${totalCurAfter}(A=${postCurA}, B=${postCurB})`
+      );
+    }
+
+    const itemsA = postA.json?.items || [];
+    const itemsB = postB.json?.items || [];
+
+    const postWpA = itemsA.filter((it) => it.item_id === 'wp_knight_2').length;
+    const postWpB = itemsB.filter(
+      (it) => it.item_id === 'wp_knight_2' && it.equipped === false && it.enhance === 5 && it.qty === 1
+    );
+    const postStarA = itemsA
+      .filter((it) => it.item_id === 'star_iron')
+      .reduce((acc, it) => acc + Number(it.qty || 0), 0);
+    const postStarB = itemsB
+      .filter((it) => it.item_id === 'star_iron')
+      .reduce((acc, it) => acc + Number(it.qty || 0), 0);
+    const postPotA = itemsA
+      .filter((it) => it.item_id === 'conc_potion')
+      .reduce((acc, it) => acc + Number(it.qty || 0), 0);
+    const postPotB = itemsB
+      .filter((it) => it.item_id === 'conc_potion')
+      .reduce((acc, it) => acc + Number(it.qty || 0), 0);
+
+    if (
+      postWpA !== 0 ||
+      postWpB.length !== 1 ||
+      postStarA !== 6 ||
+      postStarB !== 7 ||
+      postStarA + postStarB !== 13 ||
+      postPotA !== 15 ||
+      postPotB !== 10 ||
+      postPotA + postPotB !== 25
+    ) {
+      throw new Error(
+        `수령 후 아이템 보존 불일치: A_wp=${postWpA}, B_wp(+5)=${postWpB.length}, star=(${postStarA}+${postStarB}/13), pot=(${postPotA}+${postPotB}/25)`
+      );
+    }
+
+    const delAfterClaim = await requestJson('POST', '/rest/v1/rpc/api_mail_delete', {
+      p_session_token: tokenB,
+      p_mail_id: mailId
+    });
+    if (!delAfterClaim.json?.ok || delAfterClaim.json?.deleted !== true) {
+      throw new Error(`수령 완료 우편 삭제 실패: ${delAfterClaim.text}`);
+    }
+
+    const inboxAfterDel = await requestJson('POST', '/rest/v1/rpc/api_mail_list', {
+      p_session_token: tokenB,
+      p_box: 'inbox',
+      p_limit: 50
+    });
+    const stillInInbox = (inboxAfterDel.json?.mails || []).some((m) => m.id === mailId);
+    if (!inboxAfterDel.json?.ok || stillInInbox) {
+      throw new Error(`삭제된 우편이 수신함에 잔존함: ${inboxAfterDel.text}`);
+    }
+
+    return `escrow=(A:15000->${escrowCurA},B:${escrowCurB}), 3rd_block=${thirdClaim.json.code}, pre_del=${prematureDelete.json.code}, race_claimed=${claimedOnce.length}/5, cur_conserved=${totalCurBefore}->${totalCurAfter}(A=${postCurA},B=${postCurB}), wp_knight_2+5->B(${postWpB.length}개), inbox_after_del=0`;
   });
 
   console.log(`=== 검증 요약: ${passed} passed / ${failed} failed ===`);

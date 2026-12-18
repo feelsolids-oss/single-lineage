@@ -1,11 +1,12 @@
 /* ==========================================================================
-   social.js - 발트라 연대기 Stage 4 소셜(파티 4인 · 1:1 거래) 서버 권위 RPC 클라이언트 래퍼
+   social.js - 발트라 연대기 Stage 4 소셜(파티 4인 · 1:1 거래 · 에스크로 우편) RPC 클라이언트 래퍼
    - SessionManager / StorageService 세션 토큰을 재사용하여 p_session_token 주입
    - 파티 RPC 6종: createParty, inviteToParty, acceptPartyInvite,
                    leaveParty, getPartyState, distributePartyExp
    - 거래 RPC 6종: requestTrade, respondTrade, setTradeOffer,
                    confirmTrade, cancelTrade, getTradeState
-   - 오프라인/로컬 폴백 모드에서도 동일한 반환 스키마 및 확정 리셋·자산 보존 규칙 보장
+   - 우편 RPC 5종: sendMail, listMails, readMail, claimMail, deleteMail
+   - 오프라인/로컬 폴백 모드에서도 동일한 반환 스키마 및 에스크로·단일 수령 규칙 보장
    ========================================================================== */
 
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './netConfig.js';
@@ -17,9 +18,10 @@ const MAX_PARTY_MEMBERS = 4;
 const SINGLE_KILL_EXP_CAP = 100000;
 const MAX_TRADE_CUR_AMOUNT = 999999999;
 const MAX_TRADE_OFFER_ITEMS = 12;
+const MAX_MAIL_ATTACHMENTS = 5;
 const DEFAULT_RPC_TIMEOUT_MS = 8000;
 
-// ---- 오프라인/로컬 폴백 상태 저장소 (파티 4인 + 1:1 거래 동일 규칙) ----
+// ---- 오프라인/로컬 폴백 상태 저장소 (파티 4인 + 1:1 거래 + 에스크로 우편 동일 규칙) ----
 const localState = {
   seq: 1,
   itemSeq: 1000,
@@ -27,6 +29,8 @@ const localState = {
   members: new Map(),    // `${partyId}:${charId}` -> { party_id, character_id, status, invited_by, joined_at, updated_at }
   trades: new Map(),     // tradeId -> { id, room_code, status, offer_version, initiator_character_id, partner_character_id, initiator_cur, partner_cur, initiator_confirmed, partner_confirmed, created_at, updated_at, completed_at }
   tradeItems: new Map(), // tradeId -> Array<{ id, character_item_id, owner_character_id, item_id, enchant, enhance, qty, equip_slot, bag_slot, durability }>
+  mails: new Map(),      // mailId -> { id, room_code, sender_character_id, sender_name, recipient_character_id, recipient_name, title, body, attached_cur, is_read, read_at, claimed_at, deleted_at, status, created_at, updated_at }
+  mailItems: new Map(),  // mailId -> Array<{ id, item_id, qty, enhance, enchant, equip_slot, durability, is_equipment }>
   actors: new Map()      // characterId -> { id, room_code, name, class_id, level, exp, cur, enhance_sum, items: Array<item> }
 };
 
@@ -1296,6 +1300,527 @@ export async function getTradeState(tradeId = null, options = {}) {
   return res;
 }
 
+// ---- 오프라인/로컬 에스크로 우편 폴백 구현 (서버 권위 0009 RPC와 동일 규칙·스키마) ----
+function formatLocalMailSummary(mail, callerId) {
+  const items = (localState.mailItems.get(mail.id) || []).map((mi) => ({
+    id: mi.id,
+    item_id: mi.item_id,
+    qty: mi.qty,
+    enhance: mi.enhance,
+    enchant: mi.enhance,
+    equip_slot: mi.equip_slot,
+    durability: mi.durability
+  }));
+  const hasAttachments = mail.attached_cur > 0 || items.length > 0;
+  const canClaim =
+    hasAttachments &&
+    mail.claimed_at === null &&
+    mail.deleted_at === null &&
+    mail.recipient_character_id === callerId;
+
+  return {
+    id: mail.id,
+    mail_id: mail.id,
+    sender_character_id: mail.sender_character_id,
+    sender_name: mail.sender_name,
+    recipient_character_id: mail.recipient_character_id,
+    recipient_name: mail.recipient_name,
+    title: mail.title,
+    body: mail.body,
+    attached_cur: mail.attached_cur,
+    cur: mail.attached_cur,
+    items,
+    is_read: mail.is_read,
+    read_at: mail.read_at,
+    claimed_at: mail.claimed_at,
+    status: mail.status,
+    has_attachments: hasAttachments,
+    can_claim: canClaim,
+    created_at: mail.created_at
+  };
+}
+
+function localSendMail(payload, options) {
+  const sender = resolveLocalActor(options);
+  const cleanTitle = String(payload?.title ?? payload?.subject ?? '').trim();
+  const cleanBody = String(payload?.body ?? '');
+  const attachCur = Math.floor(Number(payload?.cur ?? payload?.cronia ?? 0));
+  const rawItems = payload?.items ?? [];
+
+  if (cleanTitle.length < 1 || cleanTitle.length > 80) {
+    return { ok: false, offline: true, code: 'INVALID_TITLE', error: 'INVALID_TITLE' };
+  }
+  if (cleanBody.length > 500) {
+    return { ok: false, offline: true, code: 'INVALID_BODY', error: 'INVALID_BODY' };
+  }
+  if (!Number.isFinite(attachCur) || attachCur < 0 || attachCur > MAX_TRADE_CUR_AMOUNT) {
+    return { ok: false, offline: true, code: 'INVALID_AMOUNT', error: 'INVALID_AMOUNT' };
+  }
+  if (!Array.isArray(rawItems)) {
+    return { ok: false, offline: true, code: 'INVALID_ITEMS', error: 'INVALID_ITEMS' };
+  }
+  if (rawItems.length > MAX_MAIL_ATTACHMENTS) {
+    return { ok: false, offline: true, code: 'TOO_MANY_ATTACHMENTS', error: 'TOO_MANY_ATTACHMENTS' };
+  }
+
+  const recipIdArg = payload?.recipientCharacterId ?? payload?.recipientId ?? null;
+  const recipNameArg = String(payload?.recipientName ?? payload?.toName ?? '').trim();
+
+  let recipient = null;
+  if (recipIdArg) {
+    if (String(recipIdArg) === sender.id) {
+      return { ok: false, offline: true, code: 'SELF_MAIL_NOT_ALLOWED', error: 'SELF_MAIL_NOT_ALLOWED' };
+    }
+    const cand = localState.actors.get(String(recipIdArg));
+    if (cand && cand.room_code === sender.room_code) {
+      recipient = cand;
+    }
+  } else if (recipNameArg) {
+    if (recipNameArg === sender.name) {
+      return { ok: false, offline: true, code: 'SELF_MAIL_NOT_ALLOWED', error: 'SELF_MAIL_NOT_ALLOWED' };
+    }
+    for (const cand of localState.actors.values()) {
+      if (cand.room_code === sender.room_code && cand.name === recipNameArg) {
+        recipient = cand;
+        break;
+      }
+    }
+  }
+
+  if (!recipient) {
+    return { ok: false, offline: true, code: 'RECIPIENT_NOT_FOUND', error: 'RECIPIENT_NOT_FOUND' };
+  }
+  if (recipient.id === sender.id) {
+    return { ok: false, offline: true, code: 'SELF_MAIL_NOT_ALLOWED', error: 'SELF_MAIL_NOT_ALLOWED' };
+  }
+
+  if (sender.cur < attachCur) {
+    return {
+      ok: false,
+      offline: true,
+      code: 'INSUFFICIENT_CURRENCY',
+      error: 'INSUFFICIENT_CURRENCY',
+      available_cur: sender.cur,
+      requested_cur: attachCur
+    };
+  }
+
+  const usedIds = new Set();
+  const usedSlots = new Set();
+  const escrowPlan = [];
+
+  for (const elem of rawItems) {
+    if (!elem || typeof elem !== 'object') {
+      return { ok: false, offline: true, code: 'INVALID_ITEMS', error: 'INVALID_ITEMS' };
+    }
+    const reqRowId = elem.character_item_id ?? elem.item_row_id ?? elem.id ?? null;
+    const reqSlot = elem.bag_slot !== undefined && elem.bag_slot !== null ? Number(elem.bag_slot) : null;
+    const reqItemId = elem.item_id ? String(elem.item_id).trim() : '';
+    const reqEnhance =
+      typeof elem.enhance === 'number'
+        ? Math.floor(elem.enhance)
+        : typeof elem.enchant === 'number'
+          ? Math.floor(elem.enchant)
+          : null;
+    const reqQty = Math.floor(Number(elem.qty ?? 1));
+    if (!Number.isFinite(reqQty) || reqQty <= 0 || reqQty > 9999) {
+      return { ok: false, offline: true, code: 'INVALID_ITEM_QTY', error: 'INVALID_ITEM_QTY' };
+    }
+
+    let found = null;
+    if (reqRowId !== null) {
+      found = sender.items.find((it) => Number(it.id) === Number(reqRowId)) || null;
+      if (!found) {
+        return { ok: false, offline: true, code: 'ITEM_NOT_OWNED', error: 'ITEM_NOT_OWNED' };
+      }
+      if (found.equipped) {
+        return { ok: false, offline: true, code: 'ITEM_EQUIPPED', error: 'ITEM_EQUIPPED', item_id: found.item_id };
+      }
+    } else if (reqSlot !== null) {
+      found = sender.items.find((it) => !it.equipped && Number(it.bag_slot) === reqSlot) || null;
+      if (!found) {
+        return { ok: false, offline: true, code: 'ITEM_NOT_OWNED', error: 'ITEM_NOT_OWNED' };
+      }
+    } else if (reqItemId) {
+      found =
+        sender.items.find(
+          (it) =>
+            !it.equipped &&
+            Number(it.bag_slot ?? 0) < 100 &&
+            it.item_id === reqItemId &&
+            (reqEnhance === null || it.enhance === reqEnhance) &&
+            !usedIds.has(it.id)
+        ) || null;
+      if (!found) {
+        const eqMatch = sender.items.find(
+          (it) =>
+            it.equipped &&
+            it.item_id === reqItemId &&
+            (reqEnhance === null || it.enhance === reqEnhance)
+        );
+        if (eqMatch) {
+          return { ok: false, offline: true, code: 'ITEM_EQUIPPED', error: 'ITEM_EQUIPPED', item_id: reqItemId };
+        }
+        return { ok: false, offline: true, code: 'ITEM_NOT_OWNED', error: 'ITEM_NOT_OWNED', item_id: reqItemId };
+      }
+    } else {
+      return { ok: false, offline: true, code: 'INVALID_ITEMS', error: 'INVALID_ITEMS' };
+    }
+
+    if (Number(found.bag_slot ?? 0) >= 100) {
+      return { ok: false, offline: true, code: 'ITEM_IN_WAREHOUSE', error: 'ITEM_IN_WAREHOUSE' };
+    }
+    if (found.bound) {
+      return { ok: false, offline: true, code: 'ITEM_BOUND', error: 'ITEM_BOUND' };
+    }
+    if (reqItemId && found.item_id !== reqItemId) {
+      return { ok: false, offline: true, code: 'ITEM_MISMATCH', error: 'ITEM_MISMATCH' };
+    }
+    if (reqEnhance !== null && found.enhance !== reqEnhance) {
+      return { ok: false, offline: true, code: 'ITEM_MISMATCH', error: 'ITEM_MISMATCH' };
+    }
+    if (found.qty < reqQty) {
+      return { ok: false, offline: true, code: 'INSUFFICIENT_ITEM_QTY', error: 'INSUFFICIENT_ITEM_QTY' };
+    }
+    if (usedIds.has(found.id) || (found.bag_slot !== null && usedSlots.has(found.bag_slot))) {
+      return { ok: false, offline: true, code: 'DUPLICATE_ATTACHMENT', error: 'DUPLICATE_ATTACHMENT' };
+    }
+
+    usedIds.add(found.id);
+    if (found.bag_slot !== null) usedSlots.add(found.bag_slot);
+    escrowPlan.push({
+      src: found,
+      qty: reqQty,
+      is_equipment: Boolean(found.equip_slot || found.enhance > 0 || Number(found.bag_slot ?? 0) >= 50)
+    });
+  }
+
+  // 즉시 에스크로 차감
+  sender.cur -= attachCur;
+  const savedMailItems = [];
+  for (const entry of escrowPlan) {
+    if (entry.src.qty === entry.qty) {
+      const idx = sender.items.findIndex((it) => it.id === entry.src.id);
+      if (idx !== -1) sender.items.splice(idx, 1);
+    } else {
+      entry.src.qty -= entry.qty;
+    }
+    savedMailItems.push({
+      id: localState.itemSeq++,
+      item_id: entry.src.item_id,
+      qty: entry.qty,
+      enhance: entry.src.enhance,
+      enchant: entry.src.enhance,
+      equip_slot: entry.src.equip_slot || null,
+      durability: entry.src.durability ?? 100,
+      is_equipment: entry.is_equipment
+    });
+  }
+
+  const mailId = `local_mail_${localState.seq++}`;
+  const ts = nowIso();
+  const mailRec = {
+    id: mailId,
+    room_code: sender.room_code,
+    sender_character_id: sender.id,
+    sender_name: sender.name,
+    recipient_character_id: recipient.id,
+    recipient_name: recipient.name,
+    title: cleanTitle,
+    body: cleanBody,
+    attached_cur: attachCur,
+    is_read: false,
+    read_at: null,
+    claimed_at: null,
+    deleted_at: null,
+    status: 'unread',
+    created_at: ts,
+    updated_at: ts
+  };
+  localState.mails.set(mailId, mailRec);
+  localState.mailItems.set(mailId, savedMailItems);
+
+  return {
+    ok: true,
+    offline: true,
+    mail_id: mailId,
+    sender_cur_after: sender.cur,
+    mail: formatLocalMailSummary(mailRec, recipient.id)
+  };
+}
+
+function localListMails(box, limit, options) {
+  const caller = resolveLocalActor(options);
+  const cleanBox = String(box || 'inbox').trim().toLowerCase();
+  if (cleanBox !== 'inbox' && cleanBox !== 'sent') {
+    return { ok: false, offline: true, code: 'INVALID_BOX', error: 'INVALID_BOX' };
+  }
+  const lim = Math.min(100, Math.max(1, Math.floor(Number(limit) || 50)));
+  const all = Array.from(localState.mails.values()).filter((m) => {
+    if (cleanBox === 'inbox') {
+      return m.recipient_character_id === caller.id && m.deleted_at === null && m.status !== 'deleted';
+    }
+    return m.sender_character_id === caller.id;
+  });
+  all.sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0));
+
+  return {
+    ok: true,
+    offline: true,
+    box: cleanBox,
+    mails: all.slice(0, lim).map((m) => formatLocalMailSummary(m, caller.id))
+  };
+}
+
+function localReadMail(mailId, options) {
+  const caller = resolveLocalActor(options);
+  const mail = localState.mails.get(String(mailId || '').trim());
+  if (!mail) {
+    return { ok: false, offline: true, code: 'MAIL_NOT_FOUND', error: 'MAIL_NOT_FOUND' };
+  }
+  if (caller.id !== mail.sender_character_id && caller.id !== mail.recipient_character_id) {
+    return { ok: false, offline: true, code: 'FORBIDDEN', error: 'FORBIDDEN' };
+  }
+  if (caller.id === mail.recipient_character_id && (mail.deleted_at !== null || mail.status === 'deleted')) {
+    return { ok: false, offline: true, code: 'MAIL_DELETED', error: 'MAIL_DELETED' };
+  }
+  if (caller.id === mail.recipient_character_id && !mail.is_read) {
+    const ts = nowIso();
+    mail.is_read = true;
+    mail.read_at = mail.read_at || ts;
+    if (mail.status === 'unread') mail.status = 'read';
+    mail.updated_at = ts;
+  }
+  return {
+    ok: true,
+    offline: true,
+    mail: formatLocalMailSummary(mail, caller.id)
+  };
+}
+
+function localClaimMail(mailId, options) {
+  const caller = resolveLocalActor(options);
+  const cleanId = String(mailId || '').trim();
+  const mail = localState.mails.get(cleanId);
+  if (!mail) {
+    return { ok: false, offline: true, claimed: false, code: 'MAIL_NOT_FOUND', error: 'MAIL_NOT_FOUND' };
+  }
+  if (caller.id !== mail.recipient_character_id) {
+    return {
+      ok: false,
+      offline: true,
+      claimed: false,
+      code: 'FORBIDDEN_NOT_RECIPIENT',
+      error: 'FORBIDDEN_NOT_RECIPIENT'
+    };
+  }
+  if (mail.deleted_at !== null || mail.status === 'deleted') {
+    return { ok: false, offline: true, claimed: false, code: 'MAIL_DELETED', error: 'MAIL_DELETED' };
+  }
+  if (mail.claimed_at !== null) {
+    return {
+      ok: false,
+      offline: true,
+      claimed: false,
+      already_claimed: true,
+      code: 'MAIL_ALREADY_CLAIMED',
+      error: 'MAIL_ALREADY_CLAIMED'
+    };
+  }
+
+  const attachedItems = localState.mailItems.get(cleanId) || [];
+  if (mail.attached_cur === 0 && attachedItems.length === 0) {
+    return { ok: false, offline: true, claimed: false, code: 'NO_ATTACHMENTS', error: 'NO_ATTACHMENTS' };
+  }
+
+  caller.cur += mail.attached_cur;
+  const claimedItems = [];
+
+  for (const mi of attachedItems) {
+    if (mi.is_equipment || mi.equip_slot || mi.enhance > 0) {
+      let nextSlot = 50;
+      const used = new Set(caller.items.filter((i) => !i.equipped).map((i) => i.bag_slot));
+      while (used.has(nextSlot) && nextSlot <= 99) nextSlot += 1;
+      caller.items.push({
+        id: localState.itemSeq++,
+        item_id: mi.item_id,
+        enhance: mi.enhance,
+        qty: mi.qty,
+        bag_slot: nextSlot,
+        equip_slot: mi.equip_slot || null,
+        equipped: false,
+        durability: mi.durability ?? 100,
+        bound: false
+      });
+    } else {
+      const stack = caller.items.find(
+        (i) => !i.equipped && !i.equip_slot && i.enhance === 0 && !i.bound && i.item_id === mi.item_id
+      );
+      if (stack) {
+        stack.qty += mi.qty;
+      } else {
+        let nextSlot = 0;
+        const used = new Set(caller.items.filter((i) => !i.equipped).map((i) => i.bag_slot));
+        while (used.has(nextSlot) && nextSlot <= 49) nextSlot += 1;
+        caller.items.push({
+          id: localState.itemSeq++,
+          item_id: mi.item_id,
+          enhance: 0,
+          qty: mi.qty,
+          bag_slot: nextSlot,
+          equip_slot: null,
+          equipped: false,
+          durability: mi.durability ?? 100,
+          bound: false
+        });
+      }
+    }
+
+    claimedItems.push({
+      item_id: mi.item_id,
+      qty: mi.qty,
+      enhance: mi.enhance,
+      enchant: mi.enhance,
+      equip_slot: mi.equip_slot || null
+    });
+  }
+
+  const ts = nowIso();
+  mail.claimed_at = ts;
+  mail.is_read = true;
+  mail.read_at = mail.read_at || ts;
+  mail.status = 'claimed';
+  mail.updated_at = ts;
+
+  return {
+    ok: true,
+    offline: true,
+    mail_id: cleanId,
+    claimed: true,
+    already_claimed: false,
+    claimed_cur: mail.attached_cur,
+    recipient_cur_after: caller.cur,
+    claimed_items: claimedItems
+  };
+}
+
+function localDeleteMail(mailId, options) {
+  const caller = resolveLocalActor(options);
+  const cleanId = String(mailId || '').trim();
+  const mail = localState.mails.get(cleanId);
+  if (!mail) {
+    return { ok: false, offline: true, code: 'MAIL_NOT_FOUND', error: 'MAIL_NOT_FOUND' };
+  }
+  if (caller.id !== mail.recipient_character_id) {
+    return {
+      ok: false,
+      offline: true,
+      code: 'FORBIDDEN_NOT_RECIPIENT',
+      error: 'FORBIDDEN_NOT_RECIPIENT'
+    };
+  }
+  if (mail.deleted_at !== null || mail.status === 'deleted') {
+    return { ok: true, offline: true, mail_id: cleanId, deleted: true, already_deleted: true, status: 'deleted' };
+  }
+
+  const hasAtt = mail.attached_cur > 0 || (localState.mailItems.get(cleanId) || []).length > 0;
+  if (hasAtt && mail.claimed_at === null) {
+    return {
+      ok: false,
+      offline: true,
+      code: 'UNCLAIMED_ATTACHMENTS',
+      error: 'UNCLAIMED_ATTACHMENTS'
+    };
+  }
+
+  const ts = nowIso();
+  mail.deleted_at = ts;
+  mail.status = 'deleted';
+  mail.updated_at = ts;
+  return { ok: true, offline: true, mail_id: cleanId, deleted: true, status: 'deleted' };
+}
+
+// ---- 공개 에스크로 우편 메서드 5종 ----
+export async function sendMail(payload = {}, options = {}) {
+  const recipientId = payload?.recipientCharacterId ?? payload?.recipientId ?? null;
+  const recipientName = payload?.recipientName ?? payload?.toName ?? null;
+  const title = String(payload?.title ?? payload?.subject ?? '');
+  const body = String(payload?.body ?? '');
+  const cur = Math.floor(Number(payload?.cur ?? payload?.cronia ?? 0) || 0);
+  const items = Array.isArray(payload?.items) ? payload.items : [];
+
+  const res = await callSocialRpc(
+    'api_mail_send',
+    {
+      p_recipient_character_id: recipientId || null,
+      p_recipient_name: recipientName ? String(recipientName) : null,
+      p_title: title,
+      p_body: body,
+      p_cur: cur,
+      p_items: items
+    },
+    options
+  );
+  if (shouldFallbackOffline(res, options)) {
+    return localSendMail(payload, options);
+  }
+  return res;
+}
+
+export async function listMails(boxOrOpts = 'inbox', limitOrOpts = 50, maybeOpts = {}) {
+  let box = 'inbox';
+  let limit = 50;
+  let options = {};
+
+  if (boxOrOpts && typeof boxOrOpts === 'object') {
+    box = String(boxOrOpts.box || 'inbox');
+    limit = Math.floor(Number(boxOrOpts.limit ?? 50) || 50);
+    options = limitOrOpts && typeof limitOrOpts === 'object' ? limitOrOpts : {};
+  } else {
+    box = String(boxOrOpts || 'inbox');
+    if (limitOrOpts && typeof limitOrOpts === 'object') {
+      options = limitOrOpts;
+    } else {
+      limit = Math.floor(Number(limitOrOpts ?? 50) || 50);
+      options = maybeOpts && typeof maybeOpts === 'object' ? maybeOpts : {};
+    }
+  }
+
+  const res = await callSocialRpc(
+    'api_mail_list',
+    { p_box: box, p_limit: limit },
+    options
+  );
+  if (shouldFallbackOffline(res, options)) {
+    return localListMails(box, limit, options);
+  }
+  return res;
+}
+
+export async function readMail(mailId, options = {}) {
+  const res = await callSocialRpc('api_mail_read', { p_mail_id: mailId }, options);
+  if (shouldFallbackOffline(res, options)) {
+    return localReadMail(mailId, options);
+  }
+  return res;
+}
+
+export async function claimMail(mailId, options = {}) {
+  const res = await callSocialRpc('api_mail_claim', { p_mail_id: mailId }, options);
+  if (shouldFallbackOffline(res, options)) {
+    return localClaimMail(mailId, options);
+  }
+  return res;
+}
+
+export async function deleteMail(mailId, options = {}) {
+  const res = await callSocialRpc('api_mail_delete', { p_mail_id: mailId }, options);
+  if (shouldFallbackOffline(res, options)) {
+    return localDeleteMail(mailId, options);
+  }
+  return res;
+}
+
 export function resetLocalSocialFallback() {
   localState.seq = 1;
   localState.itemSeq = 1000;
@@ -1303,6 +1828,8 @@ export function resetLocalSocialFallback() {
   localState.members.clear();
   localState.trades.clear();
   localState.tradeItems.clear();
+  localState.mails.clear();
+  localState.mailItems.clear();
   localState.actors.clear();
 }
 
@@ -1311,6 +1838,7 @@ export const SocialService = Object.freeze({
   SINGLE_KILL_EXP_CAP,
   MAX_TRADE_CUR_AMOUNT,
   MAX_TRADE_OFFER_ITEMS,
+  MAX_MAIL_ATTACHMENTS,
   callSocialRpc,
   createParty,
   inviteToParty,
@@ -1324,6 +1852,11 @@ export const SocialService = Object.freeze({
   confirmTrade,
   cancelTrade,
   getTradeState,
+  sendMail,
+  listMails,
+  readMail,
+  claimMail,
+  deleteMail,
   registerLocalCharacter,
   resetLocalSocialFallback
 });
