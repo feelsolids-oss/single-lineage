@@ -2,90 +2,430 @@
   "schemaVersion": 1,
   "tables": {
     "drops_orc_warrior": [
-      { "itemId": "cur", "min": 45, "max": 95, "chance": 1.0 },
-      { "itemId": "red_potion", "min": 1, "max": 1, "chance": 0.36 },
-      { "itemId": "return_scroll", "min": 1, "max": 1, "chance": 0.12 },
-      { "itemId": "armor_scroll", "min": 1, "max": 1, "chance": 0.08 },
-      { "itemId": "weapon_scroll", "min": 1, "max": 1, "chance": 0.06 },
-      { "itemId": "ar_cloak_1", "min": 1, "max": 1, "chance": 0.05 }
+      {
+        "itemId": "cur",
+        "min": 24,
+        "max": 40,
+        "chance": 1
+      },
+      {
+        "itemId": "red_potion",
+        "min": 1,
+        "max": 1,
+        "chance": 0.24
+      },
+      {
+        "itemId": "return_scroll",
+        "min": 1,
+        "max": 1,
+        "chance": 0.06
+      },
+      {
+        "itemId": "armor_scroll",
+        "min": 1,
+        "max": 1,
+        "chance": 0.008
+      },
+      {
+        "itemId": "weapon_scroll",
+        "min": 1,
+        "max": 1,
+        "chance": 0.005
+      },
+      {
+        "itemId": "ar_cloak_1",
+        "min": 1,
+        "max": 1,
+        "chance": 0.02
+      }
     ],
     "drops_skeleton_archer": [
-      { "itemId": "cur", "min": 75, "max": 150, "chance": 1.0 },
-      { "itemId": "haste_potion", "min": 1, "max": 1, "chance": 0.22 },
-      { "itemId": "teleport_scroll", "min": 1, "max": 1, "chance": 0.20 },
-      { "itemId": "weapon_scroll", "min": 1, "max": 1, "chance": 0.11 },
-      { "itemId": "armor_scroll", "min": 1, "max": 1, "chance": 0.10 },
-      { "itemId": "wp_elf_2", "min": 1, "max": 1, "chance": 0.035 },
-      { "itemId": "helm_warden", "min": 1, "max": 1, "chance": 0.04 }
-    ],
-    "drops_bear_kin": [
-      { "itemId": "cur", "min": 140, "max": 280, "chance": 1.0 },
-      { "itemId": "conc_potion", "min": 1, "max": 1, "chance": 0.34 },
-      { "itemId": "weapon_scroll", "min": 1, "max": 1, "chance": 0.15 },
-      { "itemId": "armor_scroll", "min": 1, "max": 1, "chance": 0.15 },
-      { "itemId": "poly_scroll", "min": 1, "max": 1, "chance": 0.14 },
-      { "itemId": "wp_knight_2", "min": 1, "max": 1, "chance": 0.045 },
-      { "itemId": "wp_dark_2", "min": 1, "max": 1, "chance": 0.045 },
-      { "itemId": "wp_wiz_2", "min": 1, "max": 1, "chance": 0.045 },
-      { "itemId": "armor_warden", "min": 1, "max": 1, "chance": 0.05 }
-    ],
-    "drops_stone_golem": [
-      { "itemId": "cur", "min": 220, "max": 430, "chance": 1.0 },
-      { "itemId": "conc_potion", "min": 1, "max": 1, "chance": 0.42 },
-      { "itemId": "weapon_scroll", "min": 1, "max": 1, "chance": 0.20 },
-      { "itemId": "armor_scroll", "min": 1, "max": 1, "chance": 0.20 },
-      { "itemId": "blessed_scroll", "min": 1, "max": 1, "chance": 0.07 },
-      { "itemId": "sword_oath", "min": 1, "max": 1, "chance": 0.025 },
-      { "itemId": "wp_elf_3", "min": 1, "max": 1, "chance": 0.025 },
-      { "itemId": "wp_wiz_3", "min": 1, "max": 1, "chance": 0.025 },
-      { "itemId": "dual_obsidian", "min": 1, "max": 1, "chance": 0.025 },
-      { "itemId": "ar_armor_hero", "min": 1, "max": 1, "chance": 0.03 },
-      { "itemId": "ar_sub_hero", "min": 1, "max": 1, "chance": 0.03 }
-    ],
-    "drops_ember_tomb_lord": [
-      { "itemId": "cur", "min": 1800, "max": 3200, "chance": 1.0 },
-      { "itemId": "blessed_scroll", "min": 1, "max": 1, "chance": 0.75 },
-      { "itemId": "weapon_scroll", "min": 1, "max": 1, "chance": 0.85 },
-      { "itemId": "armor_scroll", "min": 1, "max": 1, "chance": 0.85 },
-      { "itemId": "sword_hellfire", "min": 1, "max": 1, "chance": 0.24 },
-      { "itemId": "sword_judgment", "min": 1, "max": 1, "chance": 0.16 },
-      { "itemId": "bow_abyss", "min": 1, "max": 1, "chance": 0.16 },
-      { "itemId": "staff_ember", "min": 1, "max": 1, "chance": 0.16 },
-      { "itemId": "dual_thunder", "min": 1, "max": 1, "chance": 0.16 },
-      { "itemId": "armor_goldplate", "min": 1, "max": 1, "chance": 0.20 },
-      { "itemId": "helm_tomblord", "min": 1, "max": 1, "chance": 0.20 }
+      {
+        "itemId": "cur",
+        "min": 34,
+        "max": 60,
+        "chance": 1
+      },
+      {
+        "itemId": "haste_potion",
+        "min": 1,
+        "max": 1,
+        "chance": 0.1
+      },
+      {
+        "itemId": "teleport_scroll",
+        "min": 1,
+        "max": 1,
+        "chance": 0.1
+      },
+      {
+        "itemId": "weapon_scroll",
+        "min": 1,
+        "max": 1,
+        "chance": 0.01
+      },
+      {
+        "itemId": "armor_scroll",
+        "min": 1,
+        "max": 1,
+        "chance": 0.012
+      },
+      {
+        "itemId": "wp_elf_2",
+        "min": 1,
+        "max": 1,
+        "chance": 0.008
+      },
+      {
+        "itemId": "helm_warden",
+        "min": 1,
+        "max": 1,
+        "chance": 0.01
+      }
     ],
     "drops_wolf_kin": [
-      { "itemId": "cur", "min": 110, "max": 210, "chance": 1.0 },
-      { "itemId": "red_potion", "min": 1, "max": 2, "chance": 0.30 },
-      { "itemId": "haste_potion", "min": 1, "max": 1, "chance": 0.18 },
-      { "itemId": "star_iron", "min": 1, "max": 1, "chance": 0.09 },
-      { "itemId": "ar_boots_1", "min": 1, "max": 1, "chance": 0.04 }
+      {
+        "itemId": "cur",
+        "min": 50,
+        "max": 86,
+        "chance": 1
+      },
+      {
+        "itemId": "red_potion",
+        "min": 1,
+        "max": 1,
+        "chance": 0.2
+      },
+      {
+        "itemId": "haste_potion",
+        "min": 1,
+        "max": 1,
+        "chance": 0.09
+      },
+      {
+        "itemId": "star_iron",
+        "min": 1,
+        "max": 1,
+        "chance": 0.04
+      },
+      {
+        "itemId": "ar_boots_1",
+        "min": 1,
+        "max": 1,
+        "chance": 0.018
+      }
+    ],
+    "drops_bear_kin": [
+      {
+        "itemId": "cur",
+        "min": 70,
+        "max": 120,
+        "chance": 1
+      },
+      {
+        "itemId": "conc_potion",
+        "min": 1,
+        "max": 1,
+        "chance": 0.16
+      },
+      {
+        "itemId": "weapon_scroll",
+        "min": 1,
+        "max": 1,
+        "chance": 0.014
+      },
+      {
+        "itemId": "armor_scroll",
+        "min": 1,
+        "max": 1,
+        "chance": 0.016
+      },
+      {
+        "itemId": "poly_scroll",
+        "min": 1,
+        "max": 1,
+        "chance": 0.05
+      },
+      {
+        "itemId": "wp_knight_2",
+        "min": 1,
+        "max": 1,
+        "chance": 0.01
+      },
+      {
+        "itemId": "wp_dark_2",
+        "min": 1,
+        "max": 1,
+        "chance": 0.01
+      },
+      {
+        "itemId": "wp_wiz_2",
+        "min": 1,
+        "max": 1,
+        "chance": 0.01
+      },
+      {
+        "itemId": "armor_warden",
+        "min": 1,
+        "max": 1,
+        "chance": 0.012
+      }
     ],
     "drops_hoof_archer": [
-      { "itemId": "cur", "min": 180, "max": 350, "chance": 1.0 },
-      { "itemId": "conc_potion", "min": 1, "max": 1, "chance": 0.32 },
-      { "itemId": "teleport_scroll", "min": 1, "max": 1, "chance": 0.18 },
-      { "itemId": "weapon_scroll", "min": 1, "max": 1, "chance": 0.14 },
-      { "itemId": "ancient_dragon_relic", "min": 1, "max": 1, "chance": 0.08 },
-      { "itemId": "wp_elf_3", "min": 1, "max": 1, "chance": 0.025 }
+      {
+        "itemId": "cur",
+        "min": 98,
+        "max": 166,
+        "chance": 1
+      },
+      {
+        "itemId": "conc_potion",
+        "min": 1,
+        "max": 1,
+        "chance": 0.18
+      },
+      {
+        "itemId": "teleport_scroll",
+        "min": 1,
+        "max": 1,
+        "chance": 0.1
+      },
+      {
+        "itemId": "weapon_scroll",
+        "min": 1,
+        "max": 1,
+        "chance": 0.016
+      },
+      {
+        "itemId": "ancient_dragon_relic",
+        "min": 1,
+        "max": 1,
+        "chance": 0.035
+      },
+      {
+        "itemId": "wp_elf_3",
+        "min": 1,
+        "max": 1,
+        "chance": 0.008
+      }
+    ],
+    "drops_stone_golem": [
+      {
+        "itemId": "cur",
+        "min": 145,
+        "max": 240,
+        "chance": 1
+      },
+      {
+        "itemId": "conc_potion",
+        "min": 1,
+        "max": 1,
+        "chance": 0.22
+      },
+      {
+        "itemId": "weapon_scroll",
+        "min": 1,
+        "max": 1,
+        "chance": 0.022
+      },
+      {
+        "itemId": "armor_scroll",
+        "min": 1,
+        "max": 1,
+        "chance": 0.025
+      },
+      {
+        "itemId": "blessed_scroll",
+        "min": 1,
+        "max": 1,
+        "chance": 0.008
+      },
+      {
+        "itemId": "sword_oath",
+        "min": 1,
+        "max": 1,
+        "chance": 0.008
+      },
+      {
+        "itemId": "wp_elf_3",
+        "min": 1,
+        "max": 1,
+        "chance": 0.008
+      },
+      {
+        "itemId": "wp_wiz_3",
+        "min": 1,
+        "max": 1,
+        "chance": 0.008
+      },
+      {
+        "itemId": "dual_obsidian",
+        "min": 1,
+        "max": 1,
+        "chance": 0.008
+      },
+      {
+        "itemId": "ar_armor_hero",
+        "min": 1,
+        "max": 1,
+        "chance": 0.01
+      },
+      {
+        "itemId": "ar_sub_hero",
+        "min": 1,
+        "max": 1,
+        "chance": 0.01
+      }
     ],
     "drops_flame_imp": [
-      { "itemId": "cur", "min": 230, "max": 450, "chance": 1.0 },
-      { "itemId": "conc_potion", "min": 1, "max": 2, "chance": 0.36 },
-      { "itemId": "haste_potion", "min": 1, "max": 1, "chance": 0.24 },
-      { "itemId": "star_iron", "min": 1, "max": 2, "chance": 0.14 },
-      { "itemId": "armor_scroll", "min": 1, "max": 1, "chance": 0.16 },
-      { "itemId": "cloak_ward", "min": 1, "max": 1, "chance": 0.04 }
+      {
+        "itemId": "cur",
+        "min": 192,
+        "max": 320,
+        "chance": 1
+      },
+      {
+        "itemId": "conc_potion",
+        "min": 1,
+        "max": 1,
+        "chance": 0.24
+      },
+      {
+        "itemId": "haste_potion",
+        "min": 1,
+        "max": 1,
+        "chance": 0.14
+      },
+      {
+        "itemId": "star_iron",
+        "min": 1,
+        "max": 1,
+        "chance": 0.06
+      },
+      {
+        "itemId": "armor_scroll",
+        "min": 1,
+        "max": 1,
+        "chance": 0.026
+      },
+      {
+        "itemId": "cloak_ward",
+        "min": 1,
+        "max": 1,
+        "chance": 0.012
+      }
     ],
     "drops_ash_necromancer": [
-      { "itemId": "cur", "min": 300, "max": 580, "chance": 1.0 },
-      { "itemId": "conc_potion", "min": 1, "max": 2, "chance": 0.45 },
-      { "itemId": "poly_scroll", "min": 1, "max": 1, "chance": 0.18 },
-      { "itemId": "weapon_scroll", "min": 1, "max": 1, "chance": 0.20 },
-      { "itemId": "blessed_scroll", "min": 1, "max": 1, "chance": 0.08 },
-      { "itemId": "ancient_dragon_relic", "min": 1, "max": 1, "chance": 0.12 },
-      { "itemId": "wp_wiz_3", "min": 1, "max": 1, "chance": 0.03 }
+      {
+        "itemId": "cur",
+        "min": 260,
+        "max": 430,
+        "chance": 1
+      },
+      {
+        "itemId": "conc_potion",
+        "min": 1,
+        "max": 2,
+        "chance": 0.28
+      },
+      {
+        "itemId": "poly_scroll",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
+      },
+      {
+        "itemId": "weapon_scroll",
+        "min": 1,
+        "max": 1,
+        "chance": 0.032
+      },
+      {
+        "itemId": "blessed_scroll",
+        "min": 1,
+        "max": 1,
+        "chance": 0.015
+      },
+      {
+        "itemId": "ancient_dragon_relic",
+        "min": 1,
+        "max": 1,
+        "chance": 0.06
+      },
+      {
+        "itemId": "wp_wiz_3",
+        "min": 1,
+        "max": 1,
+        "chance": 0.012
+      }
+    ],
+    "drops_ember_tomb_lord": [
+      {
+        "itemId": "cur",
+        "min": 9000,
+        "max": 15000,
+        "chance": 1
+      },
+      {
+        "itemId": "blessed_scroll",
+        "min": 1,
+        "max": 1,
+        "chance": 0.65
+      },
+      {
+        "itemId": "weapon_scroll",
+        "min": 1,
+        "max": 2,
+        "chance": 0.8
+      },
+      {
+        "itemId": "armor_scroll",
+        "min": 1,
+        "max": 2,
+        "chance": 0.8
+      },
+      {
+        "itemId": "sword_hellfire",
+        "min": 1,
+        "max": 1,
+        "chance": 0.18
+      },
+      {
+        "itemId": "sword_judgment",
+        "min": 1,
+        "max": 1,
+        "chance": 0.12
+      },
+      {
+        "itemId": "bow_abyss",
+        "min": 1,
+        "max": 1,
+        "chance": 0.12
+      },
+      {
+        "itemId": "staff_ember",
+        "min": 1,
+        "max": 1,
+        "chance": 0.12
+      },
+      {
+        "itemId": "dual_thunder",
+        "min": 1,
+        "max": 1,
+        "chance": 0.12
+      },
+      {
+        "itemId": "armor_goldplate",
+        "min": 1,
+        "max": 1,
+        "chance": 0.15
+      },
+      {
+        "itemId": "helm_tomblord",
+        "min": 1,
+        "max": 1,
+        "chance": 0.15
+      }
     ]
   }
 }
