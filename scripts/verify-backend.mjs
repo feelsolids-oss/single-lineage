@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* ==========================================================================
-   verify-backend.mjs - 발트라 연대기 v2 백엔드 보안·잠금·전설상한·Lv.40·4인파티 실측 스크립트
-   - 외부 의존성 없이 Node.js 내장 fetch 만으로 V1~V9 검증 수행
+   verify-backend.mjs - 발트라 연대기 v2 백엔드 보안·잠금·전설상한·Lv.40·파티·1:1거래 실측 스크립트
+   - 외부 의존성 없이 Node.js 내장 fetch 만으로 V1~V10 검증 수행
    ========================================================================== */
 
 import { existsSync, readFileSync } from 'node:fs';
@@ -125,7 +125,7 @@ async function main() {
     if ((legTable.status !== 401 && legTable.status !== 403) || legRows !== 0) {
       throw new Error(`legendary_drop_claims 직접 조회 미차단: HTTP=${legTable.status}`);
     }
-    for (const socialTbl of ['parties', 'party_members', 'guild_warehouse_items']) {
+    for (const socialTbl of ['parties', 'party_members', 'guild_warehouse_items', 'trades', 'trade_items']) {
       const socRes = await requestJson('GET', `/rest/v1/${socialTbl}?select=*`);
       const socRows = Array.isArray(socRes.json) ? socRes.json.length : 0;
       if ((socRes.status !== 401 && socRes.status !== 403) || socRows !== 0) {
@@ -631,6 +631,310 @@ async function main() {
             p_session_token: m.token
           }).catch(() => {});
         }
+      }
+    }
+  });
+
+  // 10) V10_TRADE_ROW_LOCK_RESET_RACE_AND_CONSERVATION (Stage 4 / P4-2)
+  await runCheck('V10_TRADE_ROW_LOCK_RESET_RACE_AND_CONSERVATION', async () => {
+    let tradeId = null;
+    let tokenA = '';
+    let tokenB = '';
+
+    try {
+      // 1. 테스트 캐릭터 A, B 생성 및 초기 자산(A: +7 무기 & 12,000 크로니아 / B: 별철 6개·농축약 20개 & 8,000 크로니아) 세팅
+      const crA = await requestJson('POST', '/rest/v1/rpc/api_create_character', {
+        p_room: roomCode,
+        p_name: '거래기사A',
+        p_class: 'knight',
+        p_pin: '4242'
+      });
+      const crB = await requestJson('POST', '/rest/v1/rpc/api_create_character', {
+        p_room: roomCode,
+        p_name: '거래상인B',
+        p_class: 'elf',
+        p_pin: '4242'
+      });
+      if (!crA.json?.ok || !crB.json?.ok) {
+        throw new Error(`거래 검증 캐릭터 생성 실패: A=${crA.text}, B=${crB.text}`);
+      }
+
+      const idA = crA.json.character_id;
+      const idB = crB.json.character_id;
+      tokenA = crA.json.session_token;
+      tokenB = crB.json.session_token;
+
+      const initCurA = 12000;
+      const initCurB = 8000;
+      const totalCurBefore = initCurA + initCurB; // 20,000
+
+      const setupA = await requestJson('POST', '/rest/v1/rpc/api_save_progress', {
+        p_token: tokenA,
+        p_patch: {
+          cur: initCurA,
+          items: [
+            { item_id: 'wp_knight_1', enhance: 0, qty: 1,  bag_slot: null, equip_slot: 'weapon', equipped: true },
+            { item_id: 'ar_helm_1',   enhance: 0, qty: 1,  bag_slot: null, equip_slot: 'helm',   equipped: true },
+            { item_id: 'ar_chain_1',  enhance: 0, qty: 1,  bag_slot: null, equip_slot: 'armor',  equipped: true },
+            { item_id: 'ar_shield_1', enhance: 0, qty: 1,  bag_slot: null, equip_slot: 'sub',    equipped: true },
+            { item_id: 'wp_knight_2', enhance: 7, qty: 1,  bag_slot: 50,   equip_slot: 'weapon', equipped: false },
+            { item_id: 'red_potion',  enhance: 0, qty: 10, bag_slot: 0,    equip_slot: null,     equipped: false }
+          ]
+        }
+      });
+      const setupB = await requestJson('POST', '/rest/v1/rpc/api_save_progress', {
+        p_token: tokenB,
+        p_patch: {
+          cur: initCurB,
+          items: [
+            { item_id: 'wp_elf_1',    enhance: 0, qty: 1,  bag_slot: null, equip_slot: 'weapon', equipped: true },
+            { item_id: 'ar_elfcap_1', enhance: 0, qty: 1,  bag_slot: null, equip_slot: 'helm',   equipped: true },
+            { item_id: 'ar_tunic_1',  enhance: 0, qty: 1,  bag_slot: null, equip_slot: 'armor',  equipped: true },
+            { item_id: 'ar_cloak_1',  enhance: 0, qty: 1,  bag_slot: null, equip_slot: 'sub',    equipped: true },
+            { item_id: 'star_iron',   enhance: 0, qty: 6,  bag_slot: 0,    equip_slot: null,     equipped: false },
+            { item_id: 'conc_potion', enhance: 0, qty: 20, bag_slot: 1,    equip_slot: null,     equipped: false }
+          ]
+        }
+      });
+      if (!setupA.json?.ok || !setupB.json?.ok) {
+        throw new Error(`초기 자산 저장 실패: A=${setupA.text}, B=${setupB.text}`);
+      }
+
+      const preA = await requestJson('POST', '/rest/v1/rpc/api_get_character', { p_token: tokenA });
+      const equippedWeaponA = (preA.json?.items || []).find(
+        (it) => it.equipped === true && it.equip_slot === 'weapon'
+      );
+      const plus7BagWeaponA = (preA.json?.items || []).find(
+        (it) => it.equipped === false && it.item_id === 'wp_knight_2' && it.enhance === 7
+      );
+      if (!equippedWeaponA || !plus7BagWeaponA) {
+        throw new Error(`A 인벤토리 사전 조회 실패: ${preA.text}`);
+      }
+
+      // 자기 자신 거래 요청 차단 확인
+      const selfReq = await requestJson('POST', '/rest/v1/rpc/api_trade_request', {
+        p_session_token: tokenA,
+        p_target_character_id: idA
+      });
+      if (selfReq.json?.ok !== false || selfReq.json?.code !== 'SELF_TRADE_NOT_ALLOWED') {
+        throw new Error(`자기 자신 거래 미차단: ${selfReq.text}`);
+      }
+
+      // 거래 요청 (A -> B) 및 다중 거래 차단 확인
+      const reqTrade = await requestJson('POST', '/rest/v1/rpc/api_trade_request', {
+        p_session_token: tokenA,
+        p_target_character_id: idB
+      });
+      if (reqTrade.status !== 200 || reqTrade.json?.ok !== true || reqTrade.json?.status !== 'requested') {
+        throw new Error(`거래 요청 생성 실패: ${reqTrade.text}`);
+      }
+      tradeId = reqTrade.json.trade_id;
+
+      const dupTrade = await requestJson('POST', '/rest/v1/rpc/api_trade_request', {
+        p_session_token: tokenB,
+        p_target_character_id: idA
+      });
+      if (dupTrade.json?.ok !== false || dupTrade.json?.code !== 'CHARACTER_IN_ACTIVE_TRADE') {
+        throw new Error(`다중 활성 거래 미차단: ${dupTrade.text}`);
+      }
+
+      // B 수락 -> active 전환
+      const acceptTrade = await requestJson('POST', '/rest/v1/rpc/api_trade_respond', {
+        p_session_token: tokenB,
+        p_trade_id: tradeId,
+        p_accept: true
+      });
+      if (acceptTrade.status !== 200 || acceptTrade.json?.ok !== true || acceptTrade.json?.status !== 'active') {
+        throw new Error(`거래 수락 실패: ${acceptTrade.text}`);
+      }
+
+      // 장착 중인 무기 등록 시도 -> ITEM_EQUIPPED 차단 확인
+      const eqBlocked = await requestJson('POST', '/rest/v1/rpc/api_trade_set_offer', {
+        p_session_token: tokenA,
+        p_trade_id: tradeId,
+        p_cur: 0,
+        p_items: [{ character_item_id: equippedWeaponA.id, qty: 1 }]
+      });
+      if (eqBlocked.json?.ok !== false || eqBlocked.json?.code !== 'ITEM_EQUIPPED') {
+        throw new Error(`장착 아이템 등록 ITEM_EQUIPPED 미차단: ${eqBlocked.text}`);
+      }
+
+      // 2. 양측 오퍼 등록 후 A 선확정 -> B 오퍼 수정 시 A 확정 자동 리셋 및 offer_version 증가 검증
+      const offerA = await requestJson('POST', '/rest/v1/rpc/api_trade_set_offer', {
+        p_session_token: tokenA,
+        p_trade_id: tradeId,
+        p_cur: 2500,
+        p_items: [{ character_item_id: plus7BagWeaponA.id, qty: 1 }]
+      });
+      if (!offerA.json?.ok || offerA.json?.offer_version !== 1) {
+        throw new Error(`A 오퍼 등록 실패: ${offerA.text}`);
+      }
+
+      const offerB1 = await requestJson('POST', '/rest/v1/rpc/api_trade_set_offer', {
+        p_session_token: tokenB,
+        p_trade_id: tradeId,
+        p_cur: 500,
+        p_items: [{ item_id: 'star_iron', qty: 2 }]
+      });
+      if (!offerB1.json?.ok || offerB1.json?.offer_version !== 2) {
+        throw new Error(`B 1차 오퍼 등록 실패: ${offerB1.text}`);
+      }
+
+      // A가 version=2 기준으로 먼저 확정
+      const preConfirmA = await requestJson('POST', '/rest/v1/rpc/api_trade_confirm', {
+        p_session_token: tokenA,
+        p_trade_id: tradeId,
+        p_expected_version: 2
+      });
+      if (
+        !preConfirmA.json?.ok ||
+        preConfirmA.json?.status !== 'waiting_partner' ||
+        preConfirmA.json?.initiator_confirmed !== true
+      ) {
+        throw new Error(`A 선확정 상태 불일치: ${preConfirmA.text}`);
+      }
+
+      // B가 오퍼를 변경(900 크로니아 + 별철 4개 + 농축 회복약 10개) -> A 확정 즉시 false 리셋 & version=3
+      const offerB2 = await requestJson('POST', '/rest/v1/rpc/api_trade_set_offer', {
+        p_session_token: tokenB,
+        p_trade_id: tradeId,
+        p_cur: 900,
+        p_items: [
+          { item_id: 'star_iron', qty: 4 },
+          { item_id: 'conc_potion', qty: 10 }
+        ]
+      });
+      if (
+        !offerB2.json?.ok ||
+        offerB2.json?.offer_version !== 3 ||
+        offerB2.json?.trade?.initiator_confirmed !== false ||
+        offerB2.json?.trade?.partner_confirmed !== false
+      ) {
+        throw new Error(`오퍼 수정 후 확정 리셋/버전 증가 실패: ${offerB2.text}`);
+      }
+
+      // 구버전(expected_version=2)으로 확정 시도 -> OFFER_VERSION_MISMATCH 거부 확인
+      const staleConfirm = await requestJson('POST', '/rest/v1/rpc/api_trade_confirm', {
+        p_session_token: tokenB,
+        p_trade_id: tradeId,
+        p_expected_version: 2
+      });
+      if (staleConfirm.json?.ok !== false || staleConfirm.json?.code !== 'OFFER_VERSION_MISMATCH') {
+        throw new Error(`구버전 오퍼 확정 미차단: ${staleConfirm.text}`);
+      }
+
+      // 3. 동시성 경쟁(Promise.all): A·B 동시 확정 및 더블클릭 병렬 4건 전송 -> settled === true 정확히 1건 검증
+      const raceCalls = await Promise.all([
+        requestJson('POST', '/rest/v1/rpc/api_trade_confirm', {
+          p_session_token: tokenA,
+          p_trade_id: tradeId,
+          p_expected_version: 3
+        }),
+        requestJson('POST', '/rest/v1/rpc/api_trade_confirm', {
+          p_session_token: tokenB,
+          p_trade_id: tradeId,
+          p_expected_version: 3
+        }),
+        requestJson('POST', '/rest/v1/rpc/api_trade_confirm', {
+          p_session_token: tokenA,
+          p_trade_id: tradeId,
+          p_expected_version: 3
+        }),
+        requestJson('POST', '/rest/v1/rpc/api_trade_confirm', {
+          p_session_token: tokenB,
+          p_trade_id: tradeId,
+          p_expected_version: 3
+        })
+      ]);
+
+      for (const rc of raceCalls) {
+        if (rc.status !== 200 || rc.json?.ok !== true) {
+          throw new Error(`동시 확정 경쟁 중 오류 응답 발생: HTTP=${rc.status}, body=${rc.text}`);
+        }
+      }
+
+      const settledHits = raceCalls.filter((r) => r.json?.settled === true);
+      const nonSettledHits = raceCalls.filter(
+        (r) =>
+          r.json?.settled === false &&
+          (r.json?.status === 'waiting_partner' || r.json?.already_completed === true)
+      );
+      if (settledHits.length !== 1 || nonSettledHits.length !== 3) {
+        throw new Error(
+          `동시 확정 정산 횟수 불일치: settled=${settledHits.length}건, raw=${JSON.stringify(raceCalls.map((r) => r.json))}`
+        );
+      }
+
+      // 정산 완료된 거래 취소 시도 차단 확인
+      const cancelCompleted = await requestJson('POST', '/rest/v1/rpc/api_trade_cancel', {
+        p_session_token: tokenA,
+        p_trade_id: tradeId
+      });
+      if (cancelCompleted.json?.ok !== false || cancelCompleted.json?.code !== 'TRADE_ALREADY_COMPLETED') {
+        throw new Error(`완료된 거래 취소 차단 실패: ${cancelCompleted.text}`);
+      }
+
+      // 4. DB 재조회로 크로니아 총량 보존 및 +7 무기·재료·소모품 무손실/무복사 이전 검증
+      const [postA, postB] = await Promise.all([
+        requestJson('POST', '/rest/v1/rpc/api_get_character', { p_token: tokenA }),
+        requestJson('POST', '/rest/v1/rpc/api_get_character', { p_token: tokenB })
+      ]);
+
+      const curAfterA = Number(postA.json?.character?.cur ?? -1);
+      const curAfterB = Number(postB.json?.character?.cur ?? -1);
+      const expectedCurA = initCurA - 2500 + 900; // 10,400
+      const expectedCurB = initCurB - 900 + 2500; // 9,600
+      const totalCurAfter = curAfterA + curAfterB;
+
+      if (curAfterA !== expectedCurA || curAfterB !== expectedCurB || totalCurAfter !== totalCurBefore) {
+        throw new Error(
+          `크로니아 보존 불일치: 전=${totalCurBefore}(12000+8000), 후=${totalCurAfter}(A=${curAfterA}, B=${curAfterB})`
+        );
+      }
+
+      const itemsA = postA.json?.items || [];
+      const itemsB = postB.json?.items || [];
+
+      const aPlus7Count = itemsA.filter((it) => it.item_id === 'wp_knight_2').length;
+      const bPlus7Weapons = itemsB.filter(
+        (it) => it.item_id === 'wp_knight_2' && it.equipped === false && it.enhance === 7 && it.qty === 1
+      );
+      const aStarIron = itemsA
+        .filter((it) => it.item_id === 'star_iron')
+        .reduce((acc, it) => acc + Number(it.qty || 0), 0);
+      const bStarIron = itemsB
+        .filter((it) => it.item_id === 'star_iron')
+        .reduce((acc, it) => acc + Number(it.qty || 0), 0);
+      const aConcPot = itemsA
+        .filter((it) => it.item_id === 'conc_potion')
+        .reduce((acc, it) => acc + Number(it.qty || 0), 0);
+      const bConcPot = itemsB
+        .filter((it) => it.item_id === 'conc_potion')
+        .reduce((acc, it) => acc + Number(it.qty || 0), 0);
+
+      if (
+        aPlus7Count !== 0 ||
+        bPlus7Weapons.length !== 1 ||
+        aStarIron !== 4 ||
+        bStarIron !== 2 ||
+        aStarIron + bStarIron !== 6 ||
+        aConcPot !== 10 ||
+        bConcPot !== 10 ||
+        aConcPot + bConcPot !== 20
+      ) {
+        throw new Error(
+          `아이템 이전/보존 불일치: A_wp2=${aPlus7Count}, B_wp2(+7)=${bPlus7Weapons.length}, star_iron=(${aStarIron}+${bStarIron}), conc_potion=(${aConcPot}+${bConcPot})`
+        );
+      }
+
+      tradeId = null;
+      return `equipped_block=${eqBlocked.json.code}, reset_ver=2->${offerB2.json.offer_version}(A_conf=false), race_settled=${settledHits.length}/4, cur_conserved=${totalCurBefore}->${totalCurAfter}(A=${curAfterA},B=${curAfterB}), wp_knight_2+7->B(${bPlus7Weapons.length}개), star_iron=4+2/6`;
+    } finally {
+      if (tradeId && tokenA) {
+        await requestJson('POST', '/rest/v1/rpc/api_trade_cancel', {
+          p_session_token: tokenA,
+          p_trade_id: tradeId
+        }).catch(() => {});
       }
     }
   });

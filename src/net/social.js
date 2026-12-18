@@ -1,9 +1,11 @@
 /* ==========================================================================
-   social.js - 발트라 연대기 Stage 4 소셜(파티 4인) 서버 권위 RPC 클라이언트 래퍼
+   social.js - 발트라 연대기 Stage 4 소셜(파티 4인 · 1:1 거래) 서버 권위 RPC 클라이언트 래퍼
    - SessionManager / StorageService 세션 토큰을 재사용하여 p_session_token 주입
    - 파티 RPC 6종: createParty, inviteToParty, acceptPartyInvite,
                    leaveParty, getPartyState, distributePartyExp
-   - 오프라인/로컬 폴백 모드에서도 동일한 반환 스키마({ ok, party, members, invites, ... }) 보장
+   - 거래 RPC 6종: requestTrade, respondTrade, setTradeOffer,
+                   confirmTrade, cancelTrade, getTradeState
+   - 오프라인/로컬 폴백 모드에서도 동일한 반환 스키마 및 확정 리셋·자산 보존 규칙 보장
    ========================================================================== */
 
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './netConfig.js';
@@ -13,14 +15,19 @@ import { MAX_LEVEL, calcExpNeeded } from '../core/rules.js';
 
 const MAX_PARTY_MEMBERS = 4;
 const SINGLE_KILL_EXP_CAP = 100000;
+const MAX_TRADE_CUR_AMOUNT = 999999999;
+const MAX_TRADE_OFFER_ITEMS = 12;
 const DEFAULT_RPC_TIMEOUT_MS = 8000;
 
-// ---- 오프라인/로컬 폴백 상태 저장소 (4인 정원·중복 가입 방지·리더 위임·EXP 분배 동일 규칙) ----
+// ---- 오프라인/로컬 폴백 상태 저장소 (파티 4인 + 1:1 거래 동일 규칙) ----
 const localState = {
   seq: 1,
-  parties: new Map(), // partyId -> { id, room_id, room_code, status, leader_character_id, max_members, created_at, updated_at }
-  members: new Map(), // `${partyId}:${charId}` -> { party_id, character_id, status, invited_by, joined_at, updated_at }
-  actors: new Map()   // characterId -> { id, room_code, name, class_id, level, exp, enhance_sum }
+  itemSeq: 1000,
+  parties: new Map(),    // partyId -> { id, room_id, room_code, status, leader_character_id, max_members, created_at, updated_at }
+  members: new Map(),    // `${partyId}:${charId}` -> { party_id, character_id, status, invited_by, joined_at, updated_at }
+  trades: new Map(),     // tradeId -> { id, room_code, status, offer_version, initiator_character_id, partner_character_id, initiator_cur, partner_cur, initiator_confirmed, partner_confirmed, created_at, updated_at, completed_at }
+  tradeItems: new Map(), // tradeId -> Array<{ id, character_item_id, owner_character_id, item_id, enchant, enhance, qty, equip_slot, bag_slot, durability }>
+  actors: new Map()      // characterId -> { id, room_code, name, class_id, level, exp, cur, enhance_sum, items: Array<item> }
 };
 
 function nowIso() {
@@ -51,12 +58,34 @@ function resolveLocalActor(options = {}) {
       (sess?.nickname ? `local_${sess.roomCode || 'main'}_${sess.nickname}` : 'local_solo_hero')
   );
   const existing = localState.actors.get(id);
+  if (existing && options?.overwriteActor !== true) {
+    return existing;
+  }
   const roomCode = String(actorInput.roomCode || sess?.roomCode || existing?.room_code || 'main').trim() || 'main';
   const name = String(actorInput.name || actorInput.nickname || sess?.nickname || existing?.name || '모험가').trim() || '모험가';
   const classId = String(actorInput.classId || actorInput.class_id || existing?.class_id || 'knight');
   const level = Math.max(1, Math.min(MAX_LEVEL, Math.floor(Number(actorInput.level ?? existing?.level ?? 1) || 1)));
   const exp = Math.max(0, Math.floor(Number(actorInput.exp ?? existing?.exp ?? 0) || 0));
+  const cur = Math.max(0, Math.floor(Number(actorInput.cur ?? actorInput.gold ?? existing?.cur ?? 5000) || 0));
   const enhanceSum = Math.max(0, Math.floor(Number(actorInput.enhanceSum ?? existing?.enhance_sum ?? 0) || 0));
+  const items = Array.isArray(actorInput.items)
+    ? actorInput.items.map((it, idx) => ({
+        id: Number(it.id ?? it.character_item_id ?? localState.itemSeq++),
+        item_id: String(it.item_id || it.itemId || ''),
+        enhance: Math.max(0, Math.floor(Number(it.enchant ?? it.enhance ?? 0) || 0)),
+        qty: Math.max(1, Math.floor(Number(it.qty ?? 1) || 1)),
+        bag_slot:
+          it.bag_slot === null || it.bag_slot === undefined
+            ? it.equipped
+              ? null
+              : idx
+            : Number(it.bag_slot),
+        equip_slot: it.equip_slot || null,
+        equipped: Boolean(it.equipped),
+        durability: Math.max(0, Math.floor(Number(it.durability ?? 100) || 100)),
+        bound: Boolean(it.bound)
+      }))
+    : existing?.items || [];
 
   const record = {
     id,
@@ -65,14 +94,16 @@ function resolveLocalActor(options = {}) {
     class_id: classId,
     level,
     exp,
-    enhance_sum: enhanceSum
+    cur,
+    enhance_sum: enhanceSum,
+    items
   };
   localState.actors.set(id, record);
   return record;
 }
 
 function registerLocalCharacter(actor) {
-  return resolveLocalActor({ actor });
+  return resolveLocalActor({ actor, overwriteActor: true });
 }
 
 function emitInvalidSessionIfCurrent(usedExplicitToken) {
@@ -654,16 +685,632 @@ export async function distributePartyExp(baseExp, monsterId = null, options = {}
   return res;
 }
 
+// ---- 오프라인/로컬 1:1 거래 폴백 구현 (서버 권위 0008 RPC와 동일 규칙·스키마) ----
+function getLocalOpenTradeFor(characterId, excludeTradeId = null) {
+  for (const t of localState.trades.values()) {
+    if (excludeTradeId && t.id === excludeTradeId) continue;
+    if (
+      (t.status === 'requested' || t.status === 'active') &&
+      (t.initiator_character_id === characterId || t.partner_character_id === characterId)
+    ) {
+      return t;
+    }
+  }
+  return null;
+}
+
+function buildLocalTradeState(callerId, tradeId = null) {
+  let trade = null;
+  if (tradeId) {
+    trade = localState.trades.get(String(tradeId)) || null;
+    if (!trade) {
+      return { ok: false, offline: true, code: 'TRADE_NOT_FOUND', error: '거래를 찾을 수 없습니다.' };
+    }
+    if (callerId !== trade.initiator_character_id && callerId !== trade.partner_character_id) {
+      return { ok: false, offline: true, code: 'NOT_TRADE_PARTICIPANT', error: '거래 참여자만 조회할 수 있습니다.' };
+    }
+  } else {
+    trade = getLocalOpenTradeFor(callerId);
+    if (!trade) {
+      return {
+        ok: true,
+        offline: true,
+        character_id: callerId,
+        trade: null,
+        initiator_items: [],
+        partner_items: []
+      };
+    }
+  }
+
+  const initActor = localState.actors.get(trade.initiator_character_id);
+  const partActor = localState.actors.get(trade.partner_character_id);
+  const allItems = localState.tradeItems.get(trade.id) || [];
+
+  return {
+    ok: true,
+    offline: true,
+    character_id: callerId,
+    trade: {
+      id: trade.id,
+      room_code: trade.room_code,
+      status: trade.status,
+      offer_version: trade.offer_version,
+      initiator_character_id: trade.initiator_character_id,
+      initiator_name: initActor?.name || '',
+      partner_character_id: trade.partner_character_id,
+      partner_name: partActor?.name || '',
+      initiator_cur: trade.initiator_cur,
+      partner_cur: trade.partner_cur,
+      initiator_confirmed: trade.initiator_confirmed,
+      partner_confirmed: trade.partner_confirmed,
+      created_at: trade.created_at,
+      updated_at: trade.updated_at,
+      completed_at: trade.completed_at
+    },
+    initiator_items: allItems
+      .filter((it) => it.owner_character_id === trade.initiator_character_id)
+      .map((it) => ({ ...it })),
+    partner_items: allItems
+      .filter((it) => it.owner_character_id === trade.partner_character_id)
+      .map((it) => ({ ...it }))
+  };
+}
+
+function localRequestTrade(targetCharacterId, options) {
+  const caller = resolveLocalActor(options);
+  const targetId = String(targetCharacterId || '').trim();
+  if (!targetId) {
+    return { ok: false, offline: true, code: 'INVALID_TARGET', error: '거래 대상 식별자가 필요합니다.' };
+  }
+  if (targetId === caller.id) {
+    return { ok: false, offline: true, code: 'SELF_TRADE_NOT_ALLOWED', error: '자기 자신과는 거래할 수 없습니다.' };
+  }
+
+  let target = localState.actors.get(targetId);
+  if (!target) {
+    target = registerLocalCharacter({
+      id: targetId,
+      roomCode: caller.room_code,
+      name: options?.targetName || `거래상대_${targetId.slice(0, 4)}`
+    });
+  }
+  if (target.room_code !== caller.room_code) {
+    return { ok: false, offline: true, code: 'TARGET_NOT_FOUND', error: '같은 방의 캐릭터만 거래할 수 있습니다.' };
+  }
+
+  if (getLocalOpenTradeFor(caller.id) || getLocalOpenTradeFor(target.id)) {
+    return {
+      ok: false,
+      offline: true,
+      code: 'CHARACTER_IN_ACTIVE_TRADE',
+      error: '이미 진행 중인 거래가 있습니다.'
+    };
+  }
+
+  const tradeId = `local_trade_${localState.seq++}`;
+  const ts = nowIso();
+  localState.trades.set(tradeId, {
+    id: tradeId,
+    room_code: caller.room_code,
+    status: 'requested',
+    offer_version: 0,
+    initiator_character_id: caller.id,
+    partner_character_id: target.id,
+    initiator_cur: 0,
+    partner_cur: 0,
+    initiator_confirmed: false,
+    partner_confirmed: false,
+    created_at: ts,
+    updated_at: ts,
+    completed_at: null
+  });
+  localState.tradeItems.set(tradeId, []);
+
+  return {
+    ...buildLocalTradeState(caller.id, tradeId),
+    trade_id: tradeId,
+    status: 'requested'
+  };
+}
+
+function localRespondTrade(tradeId, accept, options) {
+  const caller = resolveLocalActor(options);
+  const cleanId = String(tradeId || '').trim();
+  const trade = localState.trades.get(cleanId);
+  if (!trade) {
+    return { ok: false, offline: true, code: 'TRADE_NOT_FOUND', error: '거래를 찾을 수 없습니다.' };
+  }
+  if (caller.id !== trade.partner_character_id) {
+    return { ok: false, offline: true, code: 'NOT_TRADE_PARTNER', error: '거래 수신자만 응답할 수 있습니다.' };
+  }
+  if (trade.status !== 'requested') {
+    return { ok: false, offline: true, code: 'INVALID_TRADE_STATE', status: trade.status, error: '요청 대기 상태의 거래가 아닙니다.' };
+  }
+
+  const ts = nowIso();
+  if (!accept) {
+    trade.status = 'cancelled';
+    trade.updated_at = ts;
+    return { ok: true, offline: true, trade_id: cleanId, accepted: false, status: 'cancelled' };
+  }
+
+  if (
+    getLocalOpenTradeFor(trade.initiator_character_id, cleanId) ||
+    getLocalOpenTradeFor(trade.partner_character_id, cleanId)
+  ) {
+    return { ok: false, offline: true, code: 'CHARACTER_IN_ACTIVE_TRADE', error: '참여자가 다른 거래를 진행 중입니다.' };
+  }
+
+  trade.status = 'active';
+  trade.updated_at = ts;
+
+  return {
+    ...buildLocalTradeState(caller.id, cleanId),
+    trade_id: cleanId,
+    accepted: true,
+    status: 'active'
+  };
+}
+
+function localSetTradeOffer(tradeId, curAmount, rawItems, options) {
+  const caller = resolveLocalActor(options);
+  const cleanId = String(tradeId || '').trim();
+  const trade = localState.trades.get(cleanId);
+  if (!trade) {
+    return { ok: false, offline: true, code: 'TRADE_NOT_FOUND', error: '거래를 찾을 수 없습니다.' };
+  }
+  const isInitiator = caller.id === trade.initiator_character_id;
+  if (!isInitiator && caller.id !== trade.partner_character_id) {
+    return { ok: false, offline: true, code: 'NOT_TRADE_PARTICIPANT', error: '거래 참여자만 오퍼를 등록할 수 있습니다.' };
+  }
+  if (trade.status !== 'active') {
+    return { ok: false, offline: true, code: 'TRADE_NOT_ACTIVE', status: trade.status, error: '활성 거래 상태에서만 오퍼를 수정할 수 있습니다.' };
+  }
+
+  const offerCur = Math.floor(Number(curAmount ?? 0));
+  if (!Number.isFinite(offerCur) || offerCur < 0 || offerCur > MAX_TRADE_CUR_AMOUNT) {
+    return { ok: false, offline: true, code: 'INVALID_AMOUNT', error: '유효하지 않은 크로니아 금액입니다.' };
+  }
+  if (offerCur > caller.cur) {
+    return {
+      ok: false,
+      offline: true,
+      code: 'INSUFFICIENT_CURRENCY',
+      available_cur: caller.cur,
+      requested_cur: offerCur,
+      error: '보유 크로니아가 부족합니다.'
+    };
+  }
+
+  if (!Array.isArray(rawItems) || rawItems.length > MAX_TRADE_OFFER_ITEMS) {
+    return { ok: false, offline: true, code: 'INVALID_ITEMS', error: '등록 가능한 아이템 개수를 초과했습니다.' };
+  }
+
+  const usedIds = new Set();
+  const usedSlots = new Set();
+  const validated = [];
+
+  for (const elem of rawItems) {
+    if (!elem || typeof elem !== 'object') {
+      return { ok: false, offline: true, code: 'INVALID_ITEMS', error: '아이템 형식이 올바르지 않습니다.' };
+    }
+    const reqRowId = elem.character_item_id ?? elem.item_row_id ?? elem.id ?? null;
+    const reqSlot = elem.bag_slot !== undefined && elem.bag_slot !== null ? Number(elem.bag_slot) : null;
+    const reqItemId = elem.item_id ? String(elem.item_id).trim() : '';
+    const reqEnchant =
+      typeof elem.enchant === 'number'
+        ? Math.floor(elem.enchant)
+        : typeof elem.enhance === 'number'
+          ? Math.floor(elem.enhance)
+          : null;
+    const reqQty = Math.floor(Number(elem.qty ?? 1));
+    if (!Number.isFinite(reqQty) || reqQty <= 0 || reqQty > 9999) {
+      return { ok: false, offline: true, code: 'INVALID_ITEM_QTY', error: '아이템 수량이 올바르지 않습니다.' };
+    }
+
+    let found = null;
+    if (reqRowId !== null) {
+      found = caller.items.find((it) => Number(it.id) === Number(reqRowId)) || null;
+      if (!found) {
+        return { ok: false, offline: true, code: 'ITEM_NOT_OWNED', error: '보유하지 않은 아이템입니다.' };
+      }
+      if (found.equipped) {
+        return { ok: false, offline: true, code: 'ITEM_EQUIPPED', item_id: found.item_id, error: '장착 중인 장비는 거래할 수 없습니다.' };
+      }
+    } else if (reqSlot !== null) {
+      found = caller.items.find((it) => !it.equipped && Number(it.bag_slot) === reqSlot) || null;
+      if (!found) {
+        return { ok: false, offline: true, code: 'ITEM_NOT_OWNED', error: '해당 슬롯에 아이템이 없습니다.' };
+      }
+    } else if (reqItemId) {
+      found =
+        caller.items.find(
+          (it) =>
+            !it.equipped &&
+            Number(it.bag_slot ?? 0) < 100 &&
+            it.item_id === reqItemId &&
+            (reqEnchant === null || it.enhance === reqEnchant) &&
+            !usedIds.has(it.id)
+        ) || null;
+      if (!found) {
+        const equippedMatch = caller.items.find(
+          (it) =>
+            it.equipped &&
+            it.item_id === reqItemId &&
+            (reqEnchant === null || it.enhance === reqEnchant)
+        );
+        if (equippedMatch) {
+          return { ok: false, offline: true, code: 'ITEM_EQUIPPED', item_id: reqItemId, error: '장착 중인 장비는 거래할 수 없습니다.' };
+        }
+        return { ok: false, offline: true, code: 'ITEM_NOT_OWNED', item_id: reqItemId, error: '보유하지 않은 아이템입니다.' };
+      }
+    } else {
+      return { ok: false, offline: true, code: 'INVALID_ITEMS', error: '아이템 식별 정보가 필요합니다.' };
+    }
+
+    if (Number(found.bag_slot ?? 0) >= 100) {
+      return { ok: false, offline: true, code: 'ITEM_IN_WAREHOUSE', error: '창고 보관 아이템은 먼저 인벤토리로 꺼내야 합니다.' };
+    }
+    if (found.bound) {
+      return { ok: false, offline: true, code: 'ITEM_BOUND', error: '귀속 아이템은 거래할 수 없습니다.' };
+    }
+    if (reqItemId && found.item_id !== reqItemId) {
+      return { ok: false, offline: true, code: 'ITEM_MISMATCH', error: '아이템 정보가 일치하지 않습니다.' };
+    }
+    if (reqEnchant !== null && found.enhance !== reqEnchant) {
+      return { ok: false, offline: true, code: 'ITEM_MISMATCH', error: '강화 수치가 일치하지 않습니다.' };
+    }
+    if (found.qty < reqQty) {
+      return { ok: false, offline: true, code: 'INSUFFICIENT_ITEM_QTY', error: '아이템 수량이 부족합니다.' };
+    }
+    if (usedIds.has(found.id) || (found.bag_slot !== null && usedSlots.has(found.bag_slot))) {
+      return { ok: false, offline: true, code: 'DUPLICATE_TRADE_ITEM', error: '동일 인벤토리 슬롯을 중복 등록할 수 없습니다.' };
+    }
+
+    usedIds.add(found.id);
+    if (found.bag_slot !== null) usedSlots.add(found.bag_slot);
+
+    validated.push({
+      id: localState.itemSeq++,
+      character_item_id: found.id,
+      owner_character_id: caller.id,
+      item_id: found.item_id,
+      enchant: found.enhance,
+      enhance: found.enhance,
+      qty: reqQty,
+      equip_slot: found.equip_slot,
+      bag_slot: found.bag_slot,
+      durability: found.durability
+    });
+  }
+
+  const prevOtherSide = (localState.tradeItems.get(cleanId) || []).filter(
+    (it) => it.owner_character_id !== caller.id
+  );
+  localState.tradeItems.set(cleanId, [...prevOtherSide, ...validated]);
+
+  if (isInitiator) {
+    trade.initiator_cur = offerCur;
+  } else {
+    trade.partner_cur = offerCur;
+  }
+  trade.initiator_confirmed = false;
+  trade.partner_confirmed = false;
+  trade.offer_version += 1;
+  trade.updated_at = nowIso();
+
+  return {
+    ...buildLocalTradeState(caller.id, cleanId),
+    trade_id: cleanId,
+    offer_version: trade.offer_version,
+    confirmations_reset: true
+  };
+}
+
+function localConfirmTrade(tradeId, expectedVersion, options) {
+  const caller = resolveLocalActor(options);
+  const cleanId = String(tradeId || '').trim();
+  const trade = localState.trades.get(cleanId);
+  if (!trade) {
+    return { ok: false, offline: true, code: 'TRADE_NOT_FOUND', error: '거래를 찾을 수 없습니다.' };
+  }
+  const isInitiator = caller.id === trade.initiator_character_id;
+  if (!isInitiator && caller.id !== trade.partner_character_id) {
+    return { ok: false, offline: true, code: 'NOT_TRADE_PARTICIPANT', error: '거래 참여자만 확정할 수 있습니다.' };
+  }
+
+  if (trade.status === 'completed') {
+    return {
+      ok: true,
+      offline: true,
+      trade_id: cleanId,
+      status: 'completed',
+      settled: false,
+      already_completed: true,
+      offer_version: trade.offer_version
+    };
+  }
+  if (trade.status === 'cancelled') {
+    return { ok: false, offline: true, code: 'TRADE_CANCELLED', status: 'cancelled', error: '취소된 거래입니다.' };
+  }
+  if (trade.status !== 'active') {
+    return { ok: false, offline: true, code: 'TRADE_NOT_ACTIVE', status: trade.status, error: '활성 거래가 아닙니다.' };
+  }
+  if (
+    expectedVersion !== null &&
+    expectedVersion !== undefined &&
+    Math.floor(Number(expectedVersion)) !== trade.offer_version
+  ) {
+    return {
+      ok: false,
+      offline: true,
+      code: 'OFFER_VERSION_MISMATCH',
+      expected_version: Math.floor(Number(expectedVersion)),
+      current_version: trade.offer_version,
+      error: '오퍼가 변경되어 확정이 취소되었습니다.'
+    };
+  }
+
+  if (isInitiator) {
+    trade.initiator_confirmed = true;
+  } else {
+    trade.partner_confirmed = true;
+  }
+  trade.updated_at = nowIso();
+
+  if (!(trade.initiator_confirmed && trade.partner_confirmed)) {
+    return {
+      ok: true,
+      offline: true,
+      trade_id: cleanId,
+      status: 'waiting_partner',
+      settled: false,
+      initiator_confirmed: trade.initiator_confirmed,
+      partner_confirmed: trade.partner_confirmed,
+      offer_version: trade.offer_version
+    };
+  }
+
+  const initActor = localState.actors.get(trade.initiator_character_id);
+  const partActor = localState.actors.get(trade.partner_character_id);
+  if (!initActor || !partActor) {
+    return { ok: false, offline: true, code: 'PARTICIPANT_UNAVAILABLE', error: '거래 상대를 찾을 수 없습니다.' };
+  }
+
+  if (initActor.cur < trade.initiator_cur || partActor.cur < trade.partner_cur) {
+    trade.initiator_confirmed = false;
+    trade.partner_confirmed = false;
+    trade.offer_version += 1;
+    return { ok: false, offline: true, code: 'INSUFFICIENT_CURRENCY', error: '정산 시점 크로니아가 부족합니다.' };
+  }
+
+  const offered = localState.tradeItems.get(cleanId) || [];
+  for (const ti of offered) {
+    const owner = ti.owner_character_id === initActor.id ? initActor : partActor;
+    const src = owner.items.find((it) => Number(it.id) === Number(ti.character_item_id));
+    if (!src || src.equipped || src.bound || src.item_id !== ti.item_id || src.enhance !== ti.enchant || src.qty < ti.qty) {
+      trade.initiator_confirmed = false;
+      trade.partner_confirmed = false;
+      trade.offer_version += 1;
+      return {
+        ok: false,
+        offline: true,
+        code: src?.equipped ? 'ITEM_EQUIPPED' : 'ITEM_STATE_CHANGED',
+        error: '등록 아이템 상태가 변경되어 정산이 중단되었습니다.'
+      };
+    }
+  }
+
+  // 원자적 정산
+  initActor.cur = initActor.cur - trade.initiator_cur + trade.partner_cur;
+  partActor.cur = partActor.cur - trade.partner_cur + trade.initiator_cur;
+
+  const transferredItems = [];
+  for (const ti of offered) {
+    const sender = ti.owner_character_id === initActor.id ? initActor : partActor;
+    const receiver = sender === initActor ? partActor : initActor;
+    const srcIdx = sender.items.findIndex((it) => Number(it.id) === Number(ti.character_item_id));
+    const src = sender.items[srcIdx];
+    const isEquip = Boolean(src.equip_slot || src.enhance > 0 || Number(src.bag_slot ?? 0) >= 50);
+
+    if (src.qty === ti.qty) {
+      sender.items.splice(srcIdx, 1);
+    } else {
+      src.qty -= ti.qty;
+    }
+
+    if (isEquip) {
+      let nextSlot = 50;
+      const used = new Set(receiver.items.filter((i) => !i.equipped).map((i) => i.bag_slot));
+      while (used.has(nextSlot) && nextSlot <= 99) nextSlot += 1;
+      receiver.items.push({
+        ...src,
+        id: src.qty === ti.qty ? src.id : localState.itemSeq++,
+        qty: ti.qty,
+        equipped: false,
+        bag_slot: nextSlot
+      });
+    } else {
+      const stack = receiver.items.find(
+        (i) => !i.equipped && !i.equip_slot && i.enhance === 0 && !i.bound && i.item_id === src.item_id
+      );
+      if (stack) {
+        stack.qty += ti.qty;
+      } else {
+        let nextSlot = 0;
+        const used = new Set(receiver.items.filter((i) => !i.equipped).map((i) => i.bag_slot));
+        while (used.has(nextSlot) && nextSlot <= 49) nextSlot += 1;
+        receiver.items.push({
+          ...src,
+          id: localState.itemSeq++,
+          qty: ti.qty,
+          enhance: 0,
+          equip_slot: null,
+          equipped: false,
+          bag_slot: nextSlot
+        });
+      }
+    }
+
+    transferredItems.push({
+      from_character_id: sender.id,
+      to_character_id: receiver.id,
+      item_id: ti.item_id,
+      enchant: ti.enchant,
+      qty: ti.qty
+    });
+  }
+
+  const ts = nowIso();
+  trade.status = 'completed';
+  trade.completed_at = ts;
+  trade.updated_at = ts;
+
+  return {
+    ok: true,
+    offline: true,
+    trade_id: cleanId,
+    status: 'completed',
+    settled: true,
+    offer_version: trade.offer_version,
+    initiator_cur_after: initActor.cur,
+    partner_cur_after: partActor.cur,
+    transferred_items: transferredItems
+  };
+}
+
+function localCancelTrade(tradeId, options) {
+  const caller = resolveLocalActor(options);
+  const cleanId = String(tradeId || '').trim();
+  const trade = localState.trades.get(cleanId);
+  if (!trade) {
+    return { ok: false, offline: true, code: 'TRADE_NOT_FOUND', error: '거래를 찾을 수 없습니다.' };
+  }
+  if (caller.id !== trade.initiator_character_id && caller.id !== trade.partner_character_id) {
+    return { ok: false, offline: true, code: 'NOT_TRADE_PARTICIPANT', error: '거래 참여자만 취소할 수 있습니다.' };
+  }
+  if (trade.status === 'completed') {
+    return { ok: false, offline: true, code: 'TRADE_ALREADY_COMPLETED', status: 'completed', error: '이미 완료된 거래는 취소할 수 없습니다.' };
+  }
+  trade.status = 'cancelled';
+  trade.initiator_confirmed = false;
+  trade.partner_confirmed = false;
+  trade.updated_at = nowIso();
+  return { ok: true, offline: true, trade_id: cleanId, status: 'cancelled' };
+}
+
+// ---- 공개 1:1 거래 메서드 6종 ----
+export async function requestTrade(targetCharacterId, options = {}) {
+  const res = await callSocialRpc(
+    'api_trade_request',
+    { p_target_character_id: targetCharacterId },
+    options
+  );
+  if (shouldFallbackOffline(res, options)) {
+    return localRequestTrade(targetCharacterId, options);
+  }
+  return res;
+}
+
+export async function respondTrade(tradeId, accept = true, options = {}) {
+  const res = await callSocialRpc(
+    'api_trade_respond',
+    { p_trade_id: tradeId, p_accept: Boolean(accept) },
+    options
+  );
+  if (shouldFallbackOffline(res, options)) {
+    return localRespondTrade(tradeId, Boolean(accept), options);
+  }
+  return res;
+}
+
+export async function setTradeOffer(tradeId, offerOrCur = {}, maybeItemsOrOpts = {}, maybeOpts = {}) {
+  let cur = 0;
+  let items = [];
+  let options = {};
+
+  if (typeof offerOrCur === 'number') {
+    cur = Math.floor(offerOrCur);
+    items = Array.isArray(maybeItemsOrOpts) ? maybeItemsOrOpts : [];
+    options = maybeOpts && typeof maybeOpts === 'object' ? maybeOpts : {};
+  } else {
+    const offerObj = offerOrCur && typeof offerOrCur === 'object' ? offerOrCur : {};
+    cur = Math.floor(Number(offerObj.cur ?? offerObj.cronia ?? 0) || 0);
+    items = Array.isArray(offerObj.items) ? offerObj.items : [];
+    options = maybeItemsOrOpts && typeof maybeItemsOrOpts === 'object' ? maybeItemsOrOpts : {};
+  }
+
+  const res = await callSocialRpc(
+    'api_trade_set_offer',
+    {
+      p_trade_id: tradeId,
+      p_cur: cur,
+      p_items: items
+    },
+    options
+  );
+  if (shouldFallbackOffline(res, options)) {
+    return localSetTradeOffer(tradeId, cur, items, options);
+  }
+  return res;
+}
+
+export async function confirmTrade(tradeId, expectedVersion = null, options = {}) {
+  const cleanExpected =
+    expectedVersion === null || expectedVersion === undefined
+      ? null
+      : Math.floor(Number(expectedVersion));
+  const res = await callSocialRpc(
+    'api_trade_confirm',
+    {
+      p_trade_id: tradeId,
+      p_expected_version: Number.isFinite(cleanExpected) ? cleanExpected : null
+    },
+    options
+  );
+  if (shouldFallbackOffline(res, options)) {
+    return localConfirmTrade(tradeId, cleanExpected, options);
+  }
+  return res;
+}
+
+export async function cancelTrade(tradeId, options = {}) {
+  const res = await callSocialRpc('api_trade_cancel', { p_trade_id: tradeId }, options);
+  if (shouldFallbackOffline(res, options)) {
+    return localCancelTrade(tradeId, options);
+  }
+  return res;
+}
+
+export async function getTradeState(tradeId = null, options = {}) {
+  const res = await callSocialRpc(
+    'api_trade_get_state',
+    { p_trade_id: tradeId || null },
+    options
+  );
+  if (shouldFallbackOffline(res, options)) {
+    const actor = resolveLocalActor(options);
+    return buildLocalTradeState(actor.id, tradeId || null);
+  }
+  return res;
+}
+
 export function resetLocalSocialFallback() {
   localState.seq = 1;
+  localState.itemSeq = 1000;
   localState.parties.clear();
   localState.members.clear();
+  localState.trades.clear();
+  localState.tradeItems.clear();
   localState.actors.clear();
 }
 
 export const SocialService = Object.freeze({
   MAX_PARTY_MEMBERS,
   SINGLE_KILL_EXP_CAP,
+  MAX_TRADE_CUR_AMOUNT,
+  MAX_TRADE_OFFER_ITEMS,
   callSocialRpc,
   createParty,
   inviteToParty,
@@ -671,6 +1318,12 @@ export const SocialService = Object.freeze({
   leaveParty,
   getPartyState,
   distributePartyExp,
+  requestTrade,
+  respondTrade,
+  setTradeOffer,
+  confirmTrade,
+  cancelTrade,
+  getTradeState,
   registerLocalCharacter,
   resetLocalSocialFallback
 });
