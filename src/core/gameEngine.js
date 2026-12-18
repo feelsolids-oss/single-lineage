@@ -106,8 +106,21 @@ export const GameEngine = (() => {
     flashAlpha: 0
   };
 
-  // 키보드 WASD / 방향키 상태
+  // 키보드 WASD / 방향키 상태 및 끼임 감시 워치독 상태
   const keysHeld = {};
+  const PLAYER_COLLISION_RADIUS = 0.34;
+  const COLLISION_SKIN_EPS = 0.025;
+  const STUCK_WATCHDOG_SEC = 0.6;
+  const STUCK_MIN_DISP = 0.05;
+  const stuckWatchdog = {
+    timer: 0,
+    anchorX: 0,
+    anchorY: 0,
+    collisionTicks: 0,
+    hadCollisionThisTick: false,
+    cooldown: 0,
+    initialized: false
+  };
 
   // 현재 맵 내 동적 객체들 및 맵별 바닥 드롭 영속 보관소(B5 해소)
   const groundDropsByMap = new Map();
@@ -795,13 +808,18 @@ export const GameEngine = (() => {
     const normId = normalizeMapId(mapId);
     const map = GameData.MAPS[normId] || GameData.MAPS.whisper_isle;
     player.mapId = map.id;
-    player.x = spawnX ?? map.spawnX;
-    player.y = spawnY ?? map.spawnY;
+    player.x = Number.isFinite(Number(spawnX)) ? Number(spawnX) : map.spawnX;
+    player.y = Number.isFinite(Number(spawnY)) ? Number(spawnY) : map.spawnY;
 
     actorState.moveTarget = null;
     actorState.targetMonster = null;
     actorState.interactTarget = null;
     actorState.portalCd = 1.2;
+    resetMovementInputs({ clearTargets: true });
+    ensurePlayerUnstuck(map);
+    stuckWatchdog.anchorX = player.x;
+    stuckWatchdog.anchorY = player.y;
+    stuckWatchdog.initialized = true;
     projectiles = [];
     groundDrops = getMapDrops(map.id);
     monsters = [];
@@ -938,18 +956,201 @@ export const GameEngine = (() => {
     StorageService.pushGlobalNotice(session.secretCode, msg, 'red');
   }
 
-  function isBlockedByProp(map, wx, wy, actorRadius = 0.4) {
+  function findPropOverlap(map, wx, wy, actorRadius = PLAYER_COLLISION_RADIUS) {
     const maxW = map.width || map.size;
     const maxH = map.height || map.size;
-    if (wx < 1.5 || wy < 1.5 || wx > maxW - 1.5 || wy > maxH - 1.5) return true;
-    for (let i = 0; i < map.props.length; i++) {
-      const p = map.props[i];
+    const minB = 1.5;
+    const maxBX = maxW - 1.5;
+    const maxBY = maxH - 1.5;
+    let deepest = null;
+
+    if (wx < minB) {
+      deepest = { type: 'bound', pushX: minB - wx, pushY: 0, depth: minB - wx, nx: 1, ny: 0 };
+    } else if (wx > maxBX) {
+      deepest = { type: 'bound', pushX: maxBX - wx, pushY: 0, depth: wx - maxBX, nx: -1, ny: 0 };
+    }
+    if (wy < minB) {
+      const d = minB - wy;
+      if (!deepest || d > deepest.depth) deepest = { type: 'bound', pushX: 0, pushY: d, depth: d, nx: 0, ny: 1 };
+    } else if (wy > maxBY) {
+      const d = wy - maxBY;
+      if (!deepest || d > deepest.depth) deepest = { type: 'bound', pushX: 0, pushY: -d, depth: d, nx: 0, ny: -1 };
+    }
+
+    const props = map.props || [];
+    for (let i = 0; i < props.length; i++) {
+      const p = props[i];
       const r = (p.radius || 0.45) + actorRadius * 0.65;
-      if (Math.hypot(wx - p.x, wy - p.y) < r) {
-        return true;
+      const dx = wx - p.x;
+      const dy = wy - p.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < r) {
+        const depth = r - dist;
+        const nx = dist > 1e-4 ? dx / dist : 1;
+        const ny = dist > 1e-4 ? dy / dist : 0;
+        if (!deepest || depth > deepest.depth) {
+          deepest = { type: 'prop', prop: p, pushX: nx * depth, pushY: ny * depth, depth, nx, ny };
+        }
       }
     }
+    return deepest;
+  }
+
+  function isBlockedByProp(map, wx, wy, actorRadius = 0.4) {
+    return findPropOverlap(map, wx, wy, actorRadius) !== null;
+  }
+
+  function ensurePlayerUnstuck(targetMap = null) {
+    if (!player) return { unstuck: false, moved: false };
+    const map = targetMap || GameData.MAPS[player.mapId];
+    if (!map) return { unstuck: false, moved: false };
+    const maxW = map.width || map.size;
+    const maxH = map.height || map.size;
+    const clampX = (v) => Math.max(1.55, Math.min(maxW - 1.55, v));
+    const clampY = (v) => Math.max(1.55, Math.min(maxH - 1.55, v));
+
+    if (!Number.isFinite(player.x) || !Number.isFinite(player.y)) {
+      player.x = map.spawnX;
+      player.y = map.spawnY;
+    }
+
+    const triggerRadius = Math.max(0.24, PLAYER_COLLISION_RADIUS - COLLISION_SKIN_EPS);
+    const initialOverlap = findPropOverlap(map, player.x, player.y, triggerRadius);
+    if (!initialOverlap) {
+      return { unstuck: false, moved: false, x: player.x, y: player.y };
+    }
+
+    // 1단계: 최소 침투 벡터(MTV) 반복 밀어내기 (최대 6회)
+    let cx = clampX(player.x);
+    let cy = clampY(player.y);
+    for (let iter = 0; iter < 6; iter++) {
+      let sumX = 0;
+      let sumY = 0;
+      let hit = false;
+      const props = map.props || [];
+      for (let i = 0; i < props.length; i++) {
+        const p = props[i];
+        const r = (p.radius || 0.45) + PLAYER_COLLISION_RADIUS * 0.65 + COLLISION_SKIN_EPS;
+        const dx = cx - p.x;
+        const dy = cy - p.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < r) {
+          hit = true;
+          const nx = dist > 1e-4 ? dx / dist : Math.cos(iter * 1.1);
+          const ny = dist > 1e-4 ? dy / dist : Math.sin(iter * 1.1);
+          const push = r - dist + 0.015;
+          sumX += nx * push;
+          sumY += ny * push;
+        }
+      }
+      if (!hit) break;
+      cx = clampX(cx + sumX);
+      cy = clampY(cy + sumY);
+      if (!isBlockedByProp(map, cx, cy, PLAYER_COLLISION_RADIUS)) {
+        player.x = cx;
+        player.y = cy;
+        return { unstuck: true, moved: true, method: 'mtv', x: cx, y: cy };
+      }
+    }
+
+    // 2단계: 나선형/동심원 반경 탐색으로 가장 가까운 유효 이동 가능 좌표에 스냅
+    const origX = clampX(player.x);
+    const origY = clampY(player.y);
+    for (let radius = 0.25; radius <= 8.0; radius += 0.25) {
+      const samples = radius < 2.0 ? 16 : 24;
+      let best = null;
+      let bestDist = Infinity;
+      for (let s = 0; s < samples; s++) {
+        const ang = (s / samples) * Math.PI * 2;
+        const tx = clampX(origX + Math.cos(ang) * radius);
+        const ty = clampY(origY + Math.sin(ang) * radius);
+        if (!isBlockedByProp(map, tx, ty, PLAYER_COLLISION_RADIUS + COLLISION_SKIN_EPS)) {
+          const d = Math.hypot(tx - origX, ty - origY);
+          if (d < bestDist) {
+            bestDist = d;
+            best = { x: tx, y: ty };
+          }
+        }
+      }
+      if (best) {
+        player.x = best.x;
+        player.y = best.y;
+        return { unstuck: true, moved: true, method: 'spiral', x: best.x, y: best.y };
+      }
+    }
+
+    // 3단계: 최후 안전 스폰 좌표 복구
+    const safePt = findWalkablePointNear(map, map.spawnX, map.spawnY, 3.0);
+    player.x = safePt.x;
+    player.y = safePt.y;
+    return { unstuck: true, moved: true, method: 'spawn_fallback', x: player.x, y: player.y };
+  }
+
+  function nudgePlayerFromStuck(map, dirX = 0, dirY = 0) {
+    if (!player || !map) return false;
+    const escaped = ensurePlayerUnstuck(map);
+    if (escaped.moved) return true;
+
+    // 클릭 이동 타겟 자체가 구조물 내부이고 이미 벽면에 인접해 있으면 타겟 해제
+    if (
+      actorState.moveTarget &&
+      isBlockedByProp(map, actorState.moveTarget.x, actorState.moveTarget.y, PLAYER_COLLISION_RADIUS) &&
+      Math.hypot(actorState.moveTarget.x - player.x, actorState.moveTarget.y - player.y) <= 2.4
+    ) {
+      actorState.moveTarget = null;
+      return false;
+    }
+
+    const maxW = map.width || map.size;
+    const maxH = map.height || map.size;
+    const clampX = (v) => Math.max(1.55, Math.min(maxW - 1.55, v));
+    const clampY = (v) => Math.max(1.55, Math.min(maxH - 1.55, v));
+    const dLen = Math.hypot(dirX, dirY);
+    const ux = dLen > 1e-4 ? dirX / dLen : 0;
+    const uy = dLen > 1e-4 ? dirY / dLen : 0;
+
+    let best = null;
+    let bestScore = -Infinity;
+    for (let radius = 0.42; radius <= 2.2; radius += 0.32) {
+      for (let s = 0; s < 16; s++) {
+        const ang = (s / 16) * Math.PI * 2;
+        const tx = clampX(player.x + Math.cos(ang) * radius);
+        const ty = clampY(player.y + Math.sin(ang) * radius);
+        if (Math.hypot(tx - player.x, ty - player.y) < 0.25) continue;
+        if (!isBlockedByProp(map, tx, ty, PLAYER_COLLISION_RADIUS + COLLISION_SKIN_EPS)) {
+          const align = dLen > 1e-4 ? Math.cos(ang) * ux + Math.sin(ang) * uy : 0;
+          const score = align * 1.4 - radius * 0.45;
+          if (score > bestScore) {
+            bestScore = score;
+            best = { x: tx, y: ty };
+          }
+        }
+      }
+      if (best) break;
+    }
+
+    if (best) {
+      player.x = best.x;
+      player.y = best.y;
+      return true;
+    }
     return false;
+  }
+
+  function resetMovementInputs({ clearTargets = true } = {}) {
+    Object.keys(keysHeld).forEach((k) => {
+      keysHeld[k] = false;
+    });
+    stuckWatchdog.timer = 0;
+    stuckWatchdog.collisionTicks = 0;
+    stuckWatchdog.hadCollisionThisTick = false;
+    if (clearTargets) {
+      actorState.moveTarget = null;
+      actorState.interactTarget = null;
+    }
+    if (actorState.attackAnimTimer <= 0) {
+      actorState.pose = 'idle';
+    }
   }
 
   // ==========================================================================
@@ -971,8 +1172,10 @@ export const GameEngine = (() => {
 
     window.addEventListener('keydown', (e) => {
       if (!player) return;
-      // 입력창·선택창 포커스 중이면 무시
+      // 입력창·선택창 포커스 중이거나 모달이 열려 있으면 이동/단축키 입력 무시
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+      const modalOpen = !document.getElementById('modalBackdrop')?.classList.contains('hidden');
+      if (modalOpen) return;
 
       const k = e.key.toLowerCase();
       keysHeld[k] = true;
@@ -1011,11 +1214,31 @@ export const GameEngine = (() => {
 
     window.addEventListener('focusin', (e) => {
       const tag = e.target?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA') {
-        Object.keys(keysHeld).forEach((k) => {
-          keysHeld[k] = false;
-        });
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+        resetMovementInputs({ clearTargets: false });
       }
+    });
+
+    window.addEventListener('blur', () => {
+      resetMovementInputs({ clearTargets: true });
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        resetMovementInputs({ clearTargets: true });
+      }
+    });
+
+    window.addEventListener('pointercancel', () => {
+      resetMovementInputs({ clearTargets: false });
+    });
+
+    window.addEventListener('touchend', () => {
+      resetMovementInputs({ clearTargets: false });
+    });
+
+    window.addEventListener('touchcancel', () => {
+      resetMovementInputs({ clearTargets: false });
     });
   }
 
@@ -1073,8 +1296,10 @@ export const GameEngine = (() => {
 
     // 5. 일반 바닥 클릭 이동 (초록색 이동 마커 표시!)
     const { wx, wy } = screenToWorld(sx, sy);
-    const clampedX = Math.max(1.8, Math.min(map.size - 1.8, wx));
-    const clampedY = Math.max(1.8, Math.min(map.size - 1.8, wy));
+    const maxW = map.width || map.size;
+    const maxH = map.height || map.size;
+    const clampedX = Math.max(1.8, Math.min(maxW - 1.8, wx));
+    const clampedY = Math.max(1.8, Math.min(maxH - 1.8, wy));
 
     // 수동 조작 시 자동사냥 중이어도 클릭 지점으로 자연스럽게 이동 우선
     actorState.targetMonster = null;
@@ -1228,6 +1453,21 @@ export const GameEngine = (() => {
   function updatePlayerControlAndAI(dt) {
     const map = GameData.MAPS[player.mapId];
     let moved = false;
+    let hasMoveIntent = false;
+    let intentDx = 0;
+    let intentDy = 0;
+    stuckWatchdog.hadCollisionThisTick = false;
+    if (stuckWatchdog.cooldown > 0) {
+      stuckWatchdog.cooldown = Math.max(0, stuckWatchdog.cooldown - dt);
+    }
+
+    // 이동 처리 전 구조물 겹침 선제 점검 및 강제 탈출
+    ensurePlayerUnstuck(map);
+    if (!stuckWatchdog.initialized) {
+      stuckWatchdog.anchorX = player.x;
+      stuckWatchdog.anchorY = player.y;
+      stuckWatchdog.initialized = true;
+    }
 
     // 주변 드롭 아이템 근접 자동 획득
     for (let i = groundDrops.length - 1; i >= 0; i--) {
@@ -1261,10 +1501,13 @@ export const GameEngine = (() => {
       const wxDir = screenDy + screenDx;
       const wyDir = screenDy - screenDx;
       const len = Math.hypot(wxDir, wyDir) || 1;
+      hasMoveIntent = true;
+      intentDx = wxDir / len;
+      intentDy = wyDir / len;
       actorState.moveTarget = null;
       actorState.interactTarget = null;
       if (screenDx !== 0) actorState.facing = screenDx > 0 ? 1 : -1;
-      moved = stepMove(map, (wxDir / len) * derivedStats.moveSpeed * dt, (wyDir / len) * derivedStats.moveSpeed * dt);
+      moved = stepMove(map, intentDx * derivedStats.moveSpeed * dt, intentDy * derivedStats.moveSpeed * dt);
     } else {
       // 2. 상호작용 타겟 (NPC / 포탈 / 드롭 아이템) 추적
       if (actorState.interactTarget) {
@@ -1285,6 +1528,9 @@ export const GameEngine = (() => {
             actorState.interactTarget = null;
           }
         } else {
+          hasMoveIntent = true;
+          intentDx = ref.x - player.x;
+          intentDy = ref.y - player.y;
           moved = moveToward(map, ref.x, ref.y, dt);
         }
       }
@@ -1306,6 +1552,9 @@ export const GameEngine = (() => {
               performNormalAttack(mob);
             }
           } else {
+            hasMoveIntent = true;
+            intentDx = mob.x - player.x;
+            intentDy = mob.y - player.y;
             moved = moveToward(map, mob.x, mob.y, dt);
           }
         }
@@ -1316,6 +1565,9 @@ export const GameEngine = (() => {
         if (dist <= 0.22) {
           actorState.moveTarget = null;
         } else {
+          hasMoveIntent = true;
+          intentDx = actorState.moveTarget.x - player.x;
+          intentDy = actorState.moveTarget.y - player.y;
           moved = moveToward(map, actorState.moveTarget.x, actorState.moveTarget.y, dt);
         }
       }
@@ -1323,6 +1575,38 @@ export const GameEngine = (() => {
       else if (actorState.autoHunt) {
         runAutoHuntBrain(map, dt);
       }
+    }
+
+    // 끼임 감시 워치독 (0.6초 이상 이동 입력 활성 + 실질 변위 미달 + 연속 충돌 시 인접 안전 좌표 탈출)
+    if (hasMoveIntent) {
+      const disp = Math.hypot(player.x - stuckWatchdog.anchorX, player.y - stuckWatchdog.anchorY);
+      if (disp >= STUCK_MIN_DISP * 2.4) {
+        stuckWatchdog.timer = 0;
+        stuckWatchdog.collisionTicks = 0;
+        stuckWatchdog.anchorX = player.x;
+        stuckWatchdog.anchorY = player.y;
+      } else if (!moved || stuckWatchdog.hadCollisionThisTick) {
+        stuckWatchdog.timer += dt;
+        stuckWatchdog.collisionTicks += 1;
+        if (
+          stuckWatchdog.timer >= STUCK_WATCHDOG_SEC &&
+          stuckWatchdog.collisionTicks >= 3 &&
+          stuckWatchdog.cooldown <= 0
+        ) {
+          const nudged = nudgePlayerFromStuck(map, intentDx, intentDy);
+          if (nudged) moved = true;
+          stuckWatchdog.timer = 0;
+          stuckWatchdog.collisionTicks = 0;
+          stuckWatchdog.cooldown = 0.45;
+          stuckWatchdog.anchorX = player.x;
+          stuckWatchdog.anchorY = player.y;
+        }
+      }
+    } else {
+      stuckWatchdog.timer = 0;
+      stuckWatchdog.collisionTicks = 0;
+      stuckWatchdog.anchorX = player.x;
+      stuckWatchdog.anchorY = player.y;
     }
 
     // 애니메이션 상태 결정
@@ -1429,30 +1713,67 @@ export const GameEngine = (() => {
   }
 
   function stepMove(map, vx, vy) {
+    const speedLen = Math.hypot(vx, vy);
+    if (speedLen <= 1e-6) return false;
+
+    const slideRadius = Math.max(0.24, PLAYER_COLLISION_RADIUS - COLLISION_SKIN_EPS);
+    if (isBlockedByProp(map, player.x, player.y, slideRadius)) {
+      ensurePlayerUnstuck(map);
+    }
+
     const nx = player.x + vx;
     const ny = player.y + vy;
+    if (!isBlockedByProp(map, nx, ny, slideRadius)) {
+      player.x = nx;
+      player.y = ny;
+      return true;
+    }
 
-    if (!isBlockedByProp(map, nx, ny, 0.36)) {
-      player.x = nx;
-      player.y = ny;
+    stuckWatchdog.hadCollisionThisTick = true;
+
+    // 1) X/Y 축 분리 벽면 슬라이딩 (통과 가능한 축 방향으로 감속 없이 부드럽게 이동)
+    const canSlideX = Math.abs(vx) > 1e-5 && !isBlockedByProp(map, player.x + vx, player.y, slideRadius);
+    const canSlideY = Math.abs(vy) > 1e-5 && !isBlockedByProp(map, player.x, player.y + vy, slideRadius);
+
+    if (canSlideX && (!canSlideY || Math.abs(vx) >= Math.abs(vy))) {
+      const fullX = player.x + Math.sign(vx) * speedLen;
+      player.x = !isBlockedByProp(map, fullX, player.y, slideRadius) ? fullX : player.x + vx;
       return true;
     }
-    // 슬라이딩 우회 처리 (나무나 바위에 걸렸을 때 부드럽게 미끄러지듯 이동)
-    if (!isBlockedByProp(map, nx, player.y, 0.36)) {
-      player.x = nx;
+    if (canSlideY) {
+      const fullY = player.y + Math.sign(vy) * speedLen;
+      player.y = !isBlockedByProp(map, player.x, fullY, slideRadius) ? fullY : player.y + vy;
       return true;
     }
-    if (!isBlockedByProp(map, player.x, ny, 0.36)) {
-      player.y = ny;
+    if (canSlideX) {
+      const fullX = player.x + Math.sign(vx) * speedLen;
+      player.x = !isBlockedByProp(map, fullX, player.y, slideRadius) ? fullX : player.x + vx;
       return true;
     }
-    // 대각선 회피 보정
-    const perpX = player.x - vy * 0.7;
-    const perpY = player.y + vx * 0.7;
-    if (!isBlockedByProp(map, perpX, perpY, 0.36)) {
-      player.x = perpX;
-      player.y = perpY;
-      return true;
+
+    // 2) 원형 구조물 정면 충돌 시 접선(tangent) 방향 슬라이딩 우회
+    const hit = findPropOverlap(map, nx, ny, slideRadius);
+    const tangents = hit
+      ? [
+          { tx: -hit.ny, ty: hit.nx },
+          { tx: hit.ny, ty: -hit.nx }
+        ]
+      : [
+          { tx: -vy / speedLen, ty: vx / speedLen },
+          { tx: vy / speedLen, ty: -vx / speedLen }
+        ];
+    tangents.sort((a, b) => (b.tx * vx + b.ty * vy) - (a.tx * vx + a.ty * vy));
+
+    for (const scale of [1.0, 0.65]) {
+      for (const t of tangents) {
+        const cx = player.x + t.tx * speedLen * scale;
+        const cy = player.y + t.ty * speedLen * scale;
+        if (!isBlockedByProp(map, cx, cy, slideRadius)) {
+          player.x = cx;
+          player.y = cy;
+          return true;
+        }
+      }
     }
     return false;
   }
@@ -1703,9 +2024,10 @@ export const GameEngine = (() => {
       const landX = target.x + Math.cos(ang) * 0.85;
       const landY = target.y + Math.sin(ang) * 0.85;
       const map = GameData.MAPS[player.mapId];
-      if (!isBlockedByProp(map, landX, landY, 0.3)) {
+      if (!isBlockedByProp(map, landX, landY, PLAYER_COLLISION_RADIUS)) {
         player.x = landX;
         player.y = landY;
+        ensurePlayerUnstuck(map);
       }
       SoundEngine.playStunSlam();
       groundEffects.push({
@@ -2440,6 +2762,7 @@ export const GameEngine = (() => {
       spawnBurstParticles(player.x, player.y, '#93c5fd', 14);
       player.x = pos.x;
       player.y = pos.y;
+      ensurePlayerUnstuck(map);
       actorState.moveTarget = null;
       actorState.targetMonster = null;
       triggerScreenFlash('rgba(147, 197, 253, 1)', 0.22);
@@ -2899,6 +3222,8 @@ export const GameEngine = (() => {
     const serverMap = normalizeMapId(c.zone_id || c.last_map || player.mapId);
     if (!preserveLocalPosition && serverMap !== player.mapId) {
       enterMap(serverMap, Number(c.last_x ?? 13), Number(c.last_y ?? 15), true);
+    } else {
+      ensurePlayerUnstuck(GameData.MAPS[player.mapId]);
     }
     if (typeof c.hp === 'number' && Number.isFinite(c.hp)) {
       if (!preserveLocalPosition || newLevel > prevLevel) {
@@ -4014,6 +4339,8 @@ export const GameEngine = (() => {
     toggleAutoHunt,
     saveCurrentCharacter,
     enterMap,
+    ensurePlayerUnstuck,
+    resetMovementInputs,
     log
   };
 

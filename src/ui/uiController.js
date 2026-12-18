@@ -873,6 +873,7 @@ export function initUI() {
     }
 
     els.modalBackdrop.classList.remove('hidden');
+    GameEngine.resetMovementInputs?.({ clearTargets: true });
     if (socialModalPollTimer) {
       clearInterval(socialModalPollTimer);
       socialModalPollTimer = null;
@@ -905,6 +906,7 @@ export function initUI() {
     setEnchantPendingMode(null);
     lastEnchantFeedback = null;
     els.modalBackdrop.classList.add('hidden');
+    GameEngine.resetMovementInputs?.({ clearTargets: true });
   }
 
   function renderActiveModal() {
