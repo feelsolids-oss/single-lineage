@@ -20,15 +20,15 @@ function injectChatPanelStyles() {
   styleEl.textContent = `
     #chatPanel {
       position: fixed;
-      left: 8px;
-      bottom: 246px;
-      width: min(335px, calc(100vw - 170px));
+      left: 6px;
+      bottom: calc(var(--hud-bottom-h, 82px) + var(--syslog-h, 108px) + 12px);
+      width: min(296px, calc(100vw - 126px));
       z-index: 23;
       background: rgba(15, 13, 10, 0.78);
-      border: 1px solid rgba(143, 111, 59, 0.65);
+      border: 1px solid rgba(143, 111, 59, 0.62);
       border-radius: 4px;
       backdrop-filter: blur(2px);
-      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.68);
+      box-shadow: 0 3px 12px rgba(0, 0, 0, 0.65);
       display: flex;
       flex-direction: column;
       overflow: hidden;
@@ -92,14 +92,14 @@ function injectChatPanelStyles() {
     }
 
     #chatMessageList {
-      height: 112px;
+      height: clamp(56px, 11vh, 92px);
       overflow-y: auto;
-      padding: 5px 8px;
+      padding: 4px 7px;
       display: flex;
       flex-direction: column;
       gap: 2px;
-      font-size: 11.5px;
-      line-height: 1.42;
+      font-size: clamp(10px, 2.5vw, 11px);
+      line-height: 1.38;
     }
 
     #chatMessageList::-webkit-scrollbar {
@@ -216,13 +216,24 @@ function injectChatPanelStyles() {
 
     @media (max-width: 768px) {
       #chatPanel {
-        bottom: 214px;
-        width: 225px;
+        width: min(220px, calc(100vw - 116px));
       }
 
       #chatMessageList {
-        height: 82px;
+        height: 58px;
+        font-size: 10px;
+      }
+
+      #chatInput,
+      #btnChatSend {
+        height: 23px;
         font-size: 10.5px;
+      }
+    }
+
+    @media (max-width: 420px) {
+      #chatPanel {
+        width: min(204px, calc(100vw - 108px));
       }
     }
   `;

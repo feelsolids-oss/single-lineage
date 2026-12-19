@@ -139,12 +139,12 @@
       </div>
     </div>
 
-    <!-- 우상단: 미니맵 + 메뉴 아이콘 -->
+    <!-- 우상단: 미니맵 + 컴팩트 메뉴 + 보조 팝오버 + 접이식 소셜 바 -->
     <div class="top-right-cluster">
-      <div class="minimap-panel stone-panel">
+      <div class="minimap-panel stone-panel" id="minimapPanel">
         <div class="minimap-header">
           <span id="minimapZoneName" class="zone-title safe">속삭임 섬 [안전지대]</span>
-          <button type="button" id="btnSoundToggle" class="btn-tiny-icon" title="효과음 켜기/끄기">🔊</button>
+          <button type="button" id="btnMinimapToggle" class="btn-tiny-icon" title="미니맵 접기/펼치기" aria-expanded="true">▾</button>
         </div>
         <div class="minimap-canvas-wrap">
           <canvas id="minimapCanvas" width="156" height="114"></canvas>
@@ -159,27 +159,67 @@
       </div>
 
       <div class="top-menu-grid">
-        <button type="button" class="menu-icon-btn" data-modal="inventory" title="인벤토리 (I)">
-          <span class="m-ico">🎒</span><span class="m-lbl">인벤토리</span>
-        </button>
-        <button type="button" class="menu-icon-btn" data-modal="equipment" title="장비 (E)">
-          <span class="m-ico">🛡</span><span class="m-lbl">장비</span>
-        </button>
-        <button type="button" class="menu-icon-btn" data-modal="polymorph" title="변신 (P)">
-          <span class="m-ico">💀</span><span class="m-lbl">변신</span>
-        </button>
-        <button type="button" class="menu-icon-btn" data-modal="shop" title="잡화 상점 (B)">
-          <span class="m-ico">⚖</span><span class="m-lbl">상점</span>
-        </button>
-        <button type="button" class="menu-icon-btn" data-modal="ranking" title="결의단 랭킹 (R)">
-          <span class="m-ico">🏆</span><span class="m-lbl">랭킹</span>
-        </button>
-        <button type="button" class="menu-icon-btn" data-modal="autosetting" title="자동사냥 설정 (O)">
-          <span class="m-ico">⚙</span><span class="m-lbl">자동설정</span>
-        </button>
-        <button type="button" class="menu-icon-btn save-btn" id="btnManualSave" title="즉시 저장">
-          <span class="m-ico">💾</span><span class="m-lbl">저장</span>
-        </button>
+        <div class="top-menu-core-row">
+          <button type="button" class="menu-icon-btn" data-modal="inventory" title="인벤토리 (I)">
+            <span class="m-ico">🎒</span><span class="m-lbl">가방</span>
+          </button>
+          <button type="button" class="menu-icon-btn" data-modal="equipment" title="장비 (E)">
+            <span class="m-ico">🛡</span><span class="m-lbl">장비</span>
+          </button>
+          <button type="button" class="menu-icon-btn" data-modal="shop" title="잡화 상점 (B)">
+            <span class="m-ico">⚖</span><span class="m-lbl">상점</span>
+          </button>
+          <button type="button" class="menu-icon-btn settings-toggle-btn" id="btnHudSettingsToggle" title="환경·시스템 메뉴" aria-expanded="false" aria-controls="hud-settings-popover">
+            <span class="m-ico">⚙</span><span class="m-lbl">메뉴</span>
+          </button>
+        </div>
+
+        <!-- 보조 환경/시스템 통합 팝오버 -->
+        <div id="hud-settings-popover" class="hud-settings-popover stone-panel hidden" role="menu" aria-label="환경 및 시스템 메뉴">
+          <button type="button" class="popover-menu-item" data-modal="polymorph" title="변신 (P)">
+            <span class="p-ico">💀</span><span>변신</span>
+          </button>
+          <button type="button" class="popover-menu-item" data-modal="ranking" title="결의단 랭킹 (R)">
+            <span class="p-ico">🏆</span><span>랭킹</span>
+          </button>
+          <button type="button" class="popover-menu-item" data-modal="autosetting" title="자동사냥 설정 (O)">
+            <span class="p-ico">⚙</span><span>자동설정</span>
+          </button>
+          <button type="button" class="popover-menu-item save-btn" id="btnManualSave" title="즉시 저장">
+            <span class="p-ico">💾</span><span>즉시 저장</span>
+          </button>
+          <button type="button" class="popover-menu-item" id="btnSoundToggle" title="효과음 켜기/끄기">
+            <span class="p-ico" id="soundToggleIcon">🔊</span><span id="soundToggleLabel">효과음 ON</span>
+          </button>
+        </div>
+
+        <!-- 접이식 소셜 4종(파티·거래·우편·결의단) 컴팩트 바 -->
+        <div id="hudSocialBar" class="hud-social-bar">
+          <button type="button" id="btnSocialBarToggle" class="social-bar-toggle" title="소셜 메뉴 접기/펼치기" aria-expanded="false" aria-controls="hudSocialChips">
+            <span class="sb-ico">👥</span>
+            <span class="sb-lbl">소셜</span>
+            <span id="hudBadgeSocialTotal" class="social-notif-dot hidden">0</span>
+            <span class="sb-arrow" id="socialBarArrow">▾</span>
+          </button>
+          <div id="hudSocialChips" class="social-chips-list">
+            <button type="button" class="menu-icon-btn social-chip-btn" data-modal="party" title="4인 파티 및 협동 사냥">
+              <span class="m-ico">👥</span><span class="m-lbl">파티</span>
+              <span id="hudBadgeParty" class="social-notif-dot hidden">0</span>
+            </button>
+            <button type="button" class="menu-icon-btn social-chip-btn" data-modal="trade" title="1:1 안전 거래">
+              <span class="m-ico">🤝</span><span class="m-lbl">거래</span>
+              <span id="hudBadgeTrade" class="social-notif-dot hidden">0</span>
+            </button>
+            <button type="button" class="menu-icon-btn social-chip-btn" data-modal="mail" title="에스크로 우편함">
+              <span class="m-ico">✉</span><span class="m-lbl">우편</span>
+              <span id="hudBadgeMail" class="social-notif-dot hidden">0</span>
+            </button>
+            <button type="button" class="menu-icon-btn social-chip-btn" data-modal="guild" title="결의단 및 공용 창고">
+              <span class="m-ico">🚩</span><span class="m-lbl">결의단</span>
+              <span id="hudBadgeGuild" class="social-notif-dot hidden">0</span>
+            </button>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -255,13 +295,14 @@
     </div>
   </div>
 
-  <!-- 공통 모달 창 컨테이너 (인벤토리 / 장비 / 강화 대장간 / 변신 / 상점 / 창고 / 랭킹 / 자동사냥 설정) -->
+  <!-- 공통 모달 창 컨테이너 (인벤토리 / 장비 / 강화 대장간 / 변신 / 상점 / 창고 / 랭킹 / 자동사냥 설정 / 소셜 4종) -->
   <div id="modalBackdrop" class="modal-backdrop hidden">
     <div class="classic-modal stone-panel" id="classicModalBox">
       <div class="modal-titlebar">
         <h2 id="modalTitleText">인벤토리</h2>
-        <button type="button" id="btnCloseModal" class="modal-close-btn">✕</button>
+        <button type="button" id="btnCloseModal" class="modal-close-btn" aria-label="닫기">✕</button>
       </div>
+      <div id="modalTabsSlot" class="modal-tabs-slot hidden"></div>
       <div id="modalBodyContent" class="modal-body-content"></div>
     </div>
   </div>

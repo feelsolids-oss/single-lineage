@@ -97,10 +97,19 @@ export function initUI() {
     hudLegendaryBadge: document.getElementById('hudLegendaryBadge'),
     deathPenaltyToast: document.getElementById('deathPenaltyToast'),
 
+    minimapPanel: document.getElementById('minimapPanel'),
     minimapZoneName: document.getElementById('minimapZoneName'),
+    btnMinimapToggle: document.getElementById('btnMinimapToggle'),
     hudOnlineBadge: document.getElementById('hudOnlineBadge'),
+    btnHudSettingsToggle: document.getElementById('btnHudSettingsToggle'),
+    hudSettingsPopover: document.getElementById('hud-settings-popover'),
     btnSoundToggle: document.getElementById('btnSoundToggle'),
+    soundToggleIcon: document.getElementById('soundToggleIcon'),
+    soundToggleLabel: document.getElementById('soundToggleLabel'),
     btnManualSave: document.getElementById('btnManualSave'),
+    hudSocialBar: document.getElementById('hudSocialBar'),
+    btnSocialBarToggle: document.getElementById('btnSocialBarToggle'),
+    hudBadgeSocialTotal: document.getElementById('hudBadgeSocialTotal'),
 
     systemLogBox: document.getElementById('systemLogBox'),
     systemLogList: document.getElementById('systemLogList'),
@@ -124,6 +133,7 @@ export function initUI() {
 
     modalBackdrop: document.getElementById('modalBackdrop'),
     modalTitleText: document.getElementById('modalTitleText'),
+    modalTabsSlot: document.getElementById('modalTabsSlot'),
     modalBodyContent: document.getElementById('modalBodyContent'),
     btnCloseModal: document.getElementById('btnCloseModal'),
 
@@ -235,41 +245,42 @@ export function initUI() {
     const styleEl = document.createElement('style');
     styleEl.id = 'valtraStage3HudStyles';
     styleEl.textContent = [
-      '.legendary-cd-badge{margin-top:5px;padding:3px 8px;border-radius:3px;font-size:11px;font-weight:800;letter-spacing:.2px;display:flex;align-items:center;justify-content:center;white-space:nowrap}',
+      '.legendary-cd-badge{margin-top:3px;padding:2px 6px;border-radius:3px;font-size:clamp(9px,2.3vw,10.5px);font-weight:800;letter-spacing:.15px;display:flex;align-items:center;justify-content:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
       '.legendary-cd-badge.ready{background:rgba(24,48,30,.88);border:1px solid rgba(74,222,128,.55);color:#86efac}',
       '.legendary-cd-badge.cooldown{background:rgba(54,28,16,.9);border:1px solid rgba(251,191,36,.55);color:#fde047}',
-      '.death-penalty-toast{margin-top:6px;padding:6px 14px;border-radius:4px;background:rgba(34,14,14,.92);border:1px solid #ef4444;color:#fecaca;font-size:12px;font-weight:800;text-align:center;box-shadow:0 4px 14px rgba(0,0,0,.65);pointer-events:none}',
+      '.death-penalty-toast{margin-top:4px;padding:4px 10px;border-radius:4px;background:rgba(34,14,14,.92);border:1px solid #ef4444;color:#fecaca;font-size:clamp(10px,2.6vw,11.5px);font-weight:800;text-align:center;box-shadow:0 4px 12px rgba(0,0,0,.65);pointer-events:none}',
       '.death-penalty-toast.protected{background:rgba(16,38,28,.92);border-color:#4ade80;color:#bbf7d0}',
       '.forge-fee-line{margin:6px 0 4px;font-size:12px;font-weight:700;color:#fde68a}.forge-fee-line.insufficient{color:#f87171}',
       '.forge-disable-reason{margin-bottom:6px;font-size:11.5px;font-weight:700;color:#fca5a5}',
-      '.alignment-tag{padding:1px 6px;border-radius:3px;font-size:10.5px;font-weight:800;letter-spacing:.2px}',
+      '.alignment-tag{padding:1px 5px;border-radius:3px;font-size:clamp(9px,2.3vw,10px);font-weight:800;letter-spacing:.15px;white-space:nowrap}',
       '.alignment-tag.lawful{background:rgba(30,58,138,.45);border:1px solid rgba(96,165,250,.65);color:#93c5fd}',
       '.alignment-tag.neutral{background:rgba(41,37,36,.65);border:1px solid rgba(168,162,158,.45);color:#e7e5e4}',
       '.alignment-tag.chaotic{background:rgba(127,29,29,.55);border:1px solid rgba(248,113,113,.72);color:#fca5a5}',
       '.menu-icon-btn{position:relative}',
-      '.social-notif-dot{position:absolute;top:-4px;right:-4px;min-width:15px;height:15px;padding:0 3px;border-radius:999px;background:#dc2626;border:1px solid #fef08a;color:#fff;font-size:9px;font-weight:900;line-height:13px;text-align:center;box-shadow:0 2px 6px rgba(0,0,0,.8)}',
-      '.social-hub-tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid #3f3322}',
-      '.social-tab-btn{flex:1 1 auto;padding:6px 10px;background:#17130e;border:1px solid #59472e;border-radius:4px;color:#d6c5a5;font-size:12px;font-weight:800;cursor:pointer}',
+      '.social-notif-dot{position:absolute;top:-4px;right:-4px;min-width:14px;height:14px;padding:0 3px;border-radius:999px;background:#dc2626;border:1px solid #fef08a;color:#fff;font-size:8.5px;font-weight:900;line-height:12px;text-align:center;box-shadow:0 2px 5px rgba(0,0,0,.8)}',
+      '.social-bar-toggle .social-notif-dot{position:static;min-width:14px;height:14px;line-height:12px;margin-left:1px}',
+      '.social-hub-tabs{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:8px;padding-bottom:6px;border-bottom:1px solid #3f3322}',
+      '.social-tab-btn{flex:1 1 auto;padding:5px 7px;background:#17130e;border:1px solid #59472e;border-radius:4px;color:#d6c5a5;font-size:clamp(10.5px,2.7vw,12px);font-weight:800;cursor:pointer;white-space:nowrap}',
       '.social-tab-btn.active{background:linear-gradient(180deg,#6e4f20,#3e2b10);border-color:#ffd86b;color:#fff7dc}',
-      '.social-banner{margin-bottom:10px;padding:7px 10px;border-radius:4px;font-size:12px;font-weight:700}',
+      '.social-banner{margin-bottom:8px;padding:6px 9px;border-radius:4px;font-size:clamp(10.5px,2.7vw,12px);font-weight:700}',
       '.social-banner.ok{background:rgba(20,52,34,.85);border:1px solid #4ade80;color:#bbf7d0}',
       '.social-banner.warn{background:rgba(66,42,14,.88);border:1px solid #fbbf24;color:#fde68a}',
       '.social-banner.err{background:rgba(64,18,18,.9);border:1px solid #f87171;color:#fecaca}',
-      '.social-box{margin-bottom:10px;padding:10px;background:rgba(16,13,10,.9);border:1px solid #473926;border-radius:4px}',
-      '.social-box-title{font-size:12.5px;font-weight:800;color:#ffd86b;margin-bottom:7px;display:flex;align-items:center;justify-content:space-between;gap:6px}',
-      '.social-two-col{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:10px}',
-      '.social-input,.social-select,.social-textarea{background:#0d0b08;border:1px solid #5a4830;border-radius:3px;color:#f5ebd6;padding:5px 8px;font-size:12px}',
-      '.social-textarea{width:100%;min-height:58px;resize:vertical}',
-      '.social-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border-bottom:1px solid rgba(90,72,48,.35);font-size:12px}',
+      '.social-box{margin-bottom:8px;padding:8px;background:rgba(16,13,10,.9);border:1px solid #473926;border-radius:4px}',
+      '.social-box-title{font-size:clamp(11px,2.8vw,12.5px);font-weight:800;color:#ffd86b;margin-bottom:6px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px}',
+      '.social-two-col{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:8px;margin-bottom:8px}',
+      '.social-input,.social-select,.social-textarea{background:#0d0b08;border:1px solid #5a4830;border-radius:3px;color:#f5ebd6;padding:5px 7px;font-size:clamp(11px,2.8vw,12px);max-width:100%}',
+      '.social-textarea{width:100%;min-height:52px;resize:vertical}',
+      '.social-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;padding:5px 7px;border-bottom:1px solid rgba(90,72,48,.35);font-size:clamp(10.5px,2.7vw,12px)}',
       '.social-row:last-child{border-bottom:none}',
-      '.social-pill{display:inline-block;padding:1px 6px;border-radius:3px;font-size:10.5px;font-weight:800;border:1px solid #6b5537;background:#1f1912;color:#f3dfb8}',
+      '.social-pill{display:inline-block;padding:1px 5px;border-radius:3px;font-size:10px;font-weight:800;border:1px solid #6b5537;background:#1f1912;color:#f3dfb8;white-space:nowrap}',
       '.social-pill.ok{border-color:#4ade80;color:#86efac;background:rgba(20,56,34,.7)}',
       '.social-pill.warn{border-color:#fbbf24;color:#fde047;background:rgba(62,40,12,.7)}',
       '.social-pill.danger{border-color:#f87171;color:#fca5a5;background:rgba(68,18,18,.7)}',
-      '.social-muted{font-size:11.5px;color:#9c8f7a}.social-sub{font-size:11px;color:#b8a78c}',
-      '.social-scroll{max-height:145px;overflow-y:auto;border:1px solid #3c3020;border-radius:3px;margin-bottom:8px}',
-      '.social-card{padding:8px;background:#14100c;border:1px solid #57462e;border-radius:4px}.social-card.ok{border-color:#4ade80}',
-      '.social-flex{display:flex;flex-wrap:wrap;gap:6px;align-items:center}',
+      '.social-muted{font-size:11px;color:#9c8f7a}.social-sub{font-size:10.5px;color:#b8a78c}',
+      '.social-scroll{max-height:132px;overflow-y:auto;border:1px solid #3c3020;border-radius:3px;margin-bottom:7px}',
+      '.social-card{padding:7px;background:#14100c;border:1px solid #57462e;border-radius:4px}.social-card.ok{border-color:#4ade80}',
+      '.social-flex{display:flex;flex-wrap:wrap;gap:5px;align-items:center}',
       '.btn-classic.danger{border-color:#ef4444;color:#fecaca;background:linear-gradient(180deg,#5c1c1c,#341010)}',
       '.btn-classic:disabled{opacity:.46;cursor:not-allowed}'
     ].join('');
@@ -393,9 +404,112 @@ export function initUI() {
     }
   }
 
+  const SOCIAL_BAR_STORAGE_KEY = 'valtra_ui_social_bar_collapsed';
+  const MINIMAP_STORAGE_KEY = 'valtra_ui_minimap_collapsed';
+  let hudLayoutRaf = 0;
+
+  function setSettingsPopoverOpen(open) {
+    if (!els.hudSettingsPopover || !els.btnHudSettingsToggle) return;
+    const next = Boolean(open);
+    els.hudSettingsPopover.classList.toggle('hidden', !next);
+    els.btnHudSettingsToggle.classList.toggle('active', next);
+    els.btnHudSettingsToggle.setAttribute('aria-expanded', next ? 'true' : 'false');
+  }
+
+  function applySocialBarCollapsed(collapsed, persist = false) {
+    if (!els.hudSocialBar || !els.btnSocialBarToggle) return;
+    const isCollapsed = Boolean(collapsed);
+    els.hudSocialBar.classList.toggle('collapsed', isCollapsed);
+    els.btnSocialBarToggle.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
+    if (persist) {
+      try {
+        localStorage.setItem(SOCIAL_BAR_STORAGE_KEY, isCollapsed ? '1' : '0');
+      } catch (_) {}
+    }
+    scheduleHudLayoutSync();
+  }
+
+  function applyMinimapCollapsed(collapsed, persist = false) {
+    if (!els.minimapPanel || !els.btnMinimapToggle) return;
+    const isCollapsed = Boolean(collapsed);
+    els.minimapPanel.classList.toggle('collapsed', isCollapsed);
+    els.btnMinimapToggle.textContent = isCollapsed ? '▸' : '▾';
+    els.btnMinimapToggle.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
+    if (persist) {
+      try {
+        localStorage.setItem(MINIMAP_STORAGE_KEY, isCollapsed ? '1' : '0');
+      } catch (_) {}
+    }
+    scheduleHudLayoutSync();
+  }
+
+  function syncHudLayoutVars() {
+    hudLayoutRaf = 0;
+    if (typeof document === 'undefined' || !els.hudLayer || els.hudLayer.classList.contains('hidden')) return;
+    const root = document.documentElement;
+    const leftEl = document.querySelector('.top-left-profile');
+    const rightEl = document.querySelector('.top-right-cluster');
+    const bottomHudEl = document.querySelector('.bottom-classic-hud');
+    const sysLogEl = els.systemLogBox;
+
+    const leftBottom = leftEl ? leftEl.getBoundingClientRect().bottom : 0;
+    const rightBottom = rightEl ? rightEl.getBoundingClientRect().bottom : 0;
+    const topSafe = Math.max(70, Math.min(260, Math.ceil(Math.max(leftBottom, rightBottom))));
+    if (topSafe > 0) {
+      root.style.setProperty('--hud-top-safe', `${topSafe}px`);
+    }
+
+    const bottomH = bottomHudEl ? Math.ceil(bottomHudEl.getBoundingClientRect().height) : 82;
+    if (bottomH > 20) {
+      root.style.setProperty('--hud-bottom-h', `${bottomH}px`);
+    }
+
+    const sysLogH = sysLogEl ? Math.ceil(sysLogEl.getBoundingClientRect().height) : 80;
+    if (sysLogH > 16) {
+      root.style.setProperty('--syslog-h', `${sysLogH}px`);
+    }
+  }
+
+  function scheduleHudLayoutSync() {
+    if (typeof requestAnimationFrame !== 'function') {
+      syncHudLayoutVars();
+      return;
+    }
+    if (hudLayoutRaf) return;
+    hudLayoutRaf = requestAnimationFrame(syncHudLayoutVars);
+  }
+
+  function initCompactHudStateAndObserver() {
+    let savedSocial = null;
+    let savedMinimap = null;
+    try {
+      savedSocial = localStorage.getItem(SOCIAL_BAR_STORAGE_KEY);
+      savedMinimap = localStorage.getItem(MINIMAP_STORAGE_KEY);
+    } catch (_) {}
+
+    const defaultSocialCollapsed = savedSocial !== null ? savedSocial === '1' : window.innerWidth <= 768;
+    applySocialBarCollapsed(defaultSocialCollapsed, false);
+    applyMinimapCollapsed(savedMinimap === '1', false);
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(() => scheduleHudLayoutSync());
+      [
+        document.querySelector('.top-left-profile'),
+        document.querySelector('.top-right-cluster'),
+        document.querySelector('.bottom-classic-hud'),
+        els.systemLogBox
+      ].forEach((node) => {
+        if (node) ro.observe(node);
+      });
+    }
+    window.addEventListener('resize', scheduleHudLayoutSync, { passive: true });
+    window.addEventListener('orientationchange', scheduleHudLayoutSync, { passive: true });
+  }
+
   function bootIntoWorld(code, nickname, pin, charData) {
     els.loginOverlay.classList.add('hidden');
     els.hudLayer.classList.remove('hidden');
+    scheduleHudLayoutSync();
 
     buildQuickslotsUI(charData.classId);
     setupSecondarySkillButton(charData.classId);
@@ -780,13 +894,14 @@ export function initUI() {
           : `🟢 접속 ${onlineCnt} / 10명`;
     }
 
-    // 필드 보스 강림 게이지 (모든 비안전 사냥터 지원)
-    if (!map.isSafeZone) {
+    // 필드 보스 강림 게이지 (보스를 직접 타겟팅하여 상단 보스 체력바가 표시 중이면 중복 숨김)
+    const isBossTargeted = Boolean(a.targetMonster && a.targetMonster.hp > 0 && a.targetMonster.tpl?.isBoss);
+    if (!map.isSafeZone && !isBossTargeted) {
       els.bossGaugeBar.classList.remove('hidden');
       if (st.bossAlive) {
-        els.bossGaugeText.textContent = `🔥 필드 보스 [잿불왕 무덤군주] 출현 중! (미니맵 노란 점)`;
+        els.bossGaugeText.textContent = `🔥 필드 보스 [잿불왕 무덤군주] 출현 중!`;
       } else {
-        els.bossGaugeText.textContent = `☠ 잿불왕 무덤군주 강림까지: ${st.forestBossKillGauge} / ${map.killsForBoss} 처치`;
+        els.bossGaugeText.textContent = `☠ 잿불왕 강림까지: ${st.forestBossKillGauge} / ${map.killsForBoss}`;
       }
     } else {
       els.bossGaugeBar.classList.add('hidden');
@@ -872,6 +987,7 @@ export function initUI() {
       }
     }
 
+    setSettingsPopoverOpen(false);
     els.modalBackdrop.classList.remove('hidden');
     GameEngine.resetMovementInputs?.({ clearTargets: true });
     if (socialModalPollTimer) {
@@ -905,6 +1021,10 @@ export function initUI() {
     }
     setEnchantPendingMode(null);
     lastEnchantFeedback = null;
+    if (els.modalTabsSlot) {
+      els.modalTabsSlot.innerHTML = '';
+      els.modalTabsSlot.classList.add('hidden');
+    }
     els.modalBackdrop.classList.add('hidden');
     GameEngine.resetMovementInputs?.({ clearTargets: true });
   }
@@ -913,6 +1033,11 @@ export function initUI() {
     if (!activeModalType) return;
     const st = GameEngine.getState();
     if (!st.player) return;
+
+    if (els.modalTabsSlot && !SOCIAL_MODAL_TYPES.has(activeModalType)) {
+      els.modalTabsSlot.innerHTML = '';
+      els.modalTabsSlot.classList.add('hidden');
+    }
 
     switch (activeModalType) {
       case 'inventory':
@@ -2082,10 +2207,15 @@ export function initUI() {
   function updateSocialNotificationBadges(socInput = null) {
     const soc = socInput || GameEngine.getSocialState?.() || null;
     if (!soc) return;
-    setBadgeCount('hudBadgeParty', Array.isArray(soc.partyInvites) ? soc.partyInvites.length : 0);
-    setBadgeCount('hudBadgeTrade', soc.trade && (soc.trade.status === 'requested' || soc.trade.status === 'active') ? 1 : 0);
-    setBadgeCount('hudBadgeMail', Math.max(Number(soc.unclaimedMailCount || 0), Number(soc.unreadMailCount || 0)));
-    setBadgeCount('hudBadgeGuild', 0);
+    const partyCnt = Array.isArray(soc.partyInvites) ? soc.partyInvites.length : 0;
+    const tradeCnt = soc.trade && (soc.trade.status === 'requested' || soc.trade.status === 'active') ? 1 : 0;
+    const mailCnt = Math.max(Number(soc.unclaimedMailCount || 0), Number(soc.unreadMailCount || 0));
+    const guildCnt = 0;
+    setBadgeCount('hudBadgeParty', partyCnt);
+    setBadgeCount('hudBadgeTrade', tradeCnt);
+    setBadgeCount('hudBadgeMail', mailCnt);
+    setBadgeCount('hudBadgeGuild', guildCnt);
+    setBadgeCount('hudBadgeSocialTotal', partyCnt + tradeCnt + mailCnt + guildCnt);
   }
 
   const getMyCharacterId = (st) =>
@@ -2220,12 +2350,17 @@ export function initUI() {
       : '<div class="social-muted">현재 감지된 다른 온라인 동료가 없습니다. 아래 입력란으로 닉네임·ID를 지정할 수 있습니다.</div>';
 
     const tab = (k, lbl) => `<button type="button" class="social-tab-btn${activeTab === k ? ' active' : ''}" data-social-tab="${k}">${lbl}</button>`;
+    const tabsHtml = `<div class="social-hub-tabs">${tab('party', `👥 파티${pInv ? ` (${pInv})` : ''}`)}${tab('trade', `🤝 1:1 거래${hasTr ? ' (진행)' : ''}`)}${tab('mail', `✉ 우편${mCnt ? ` (${mCnt})` : ''}`)}${tab('guild', '🚩 결의단')}${btnHtml('', 'id="btnRefreshSocialModal"', '🔄 동기화')}</div>`;
+    if (els.modalTabsSlot) {
+      els.modalTabsSlot.innerHTML = tabsHtml;
+      els.modalTabsSlot.classList.remove('hidden');
+    }
     const banner = socialFeedback
       ? `<div id="socialActionBanner" class="social-banner ${escapeHtml(socialFeedback.tone || 'warn')}">${escapeHtml(socialFeedback.text)}</div>`
       : '<div id="socialActionBanner" class="social-banner warn hidden"></div>';
 
     return `<div class="inv-gold-bar social-flex" style="margin-bottom:8px"><span>보유: <strong>${curVal.toLocaleString()} 크로니아</strong></span><span>성향: ${pillHtml(tier === 'lawful' ? 'ok' : tier === 'chaotic' ? 'danger' : '', escapeHtml(alignLbl))}</span>${zPill}</div>` +
-      `<div class="social-hub-tabs">${tab('party', `👥 파티${pInv ? ` (${pInv})` : ''}`)}${tab('trade', `🤝 1:1 거래${hasTr ? ' (진행)' : ''}`)}${tab('mail', `✉ 우편${mCnt ? ` (${mCnt})` : ''}`)}${tab('guild', '🚩 결의단')}${btnHtml('', 'id="btnRefreshSocialModal"', '🔄 동기화')}</div>` +
+      (els.modalTabsSlot ? '' : tabsHtml) +
       banner +
       boxHtml(
         '🌐 접속 영웅 상호작용 & 필드 PvP',
@@ -2235,7 +2370,8 @@ export function initUI() {
   }
 
   function bindSocialHubCommonEvents(body, st) {
-    body.querySelectorAll('[data-social-tab]').forEach((b) => {
+    const tabRoot = els.modalTabsSlot || body;
+    tabRoot.querySelectorAll('[data-social-tab]').forEach((b) => {
       b.onclick = () => {
         if (b.dataset.socialTab && b.dataset.socialTab !== activeModalType) {
           activeModalType = b.dataset.socialTab;
@@ -2244,7 +2380,7 @@ export function initUI() {
         }
       };
     });
-    bindGuardedClick(body, '#btnRefreshSocialModal', async () => {
+    bindGuardedClick(tabRoot, '#btnRefreshSocialModal', async () => {
       await GameEngine.refreshSocialState?.({ silent: false });
       if (activeModalType === 'mail') await reloadMailBoxData();
       else if (activeModalType === 'guild') await reloadGuildWarehouseData();
@@ -2662,27 +2798,68 @@ export function initUI() {
       }
     }
 
-    document.querySelectorAll('.menu-icon-btn[data-modal]').forEach((btn) => {
+    document.querySelectorAll('.menu-icon-btn[data-modal], .popover-menu-item[data-modal]').forEach((btn) => {
       btn.addEventListener('click', () => {
         SoundEngine.unlock();
+        setSettingsPopoverOpen(false);
         openModal(btn.dataset.modal);
       });
     });
 
+    if (els.btnHudSettingsToggle && els.hudSettingsPopover) {
+      els.btnHudSettingsToggle.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const isHidden = els.hudSettingsPopover.classList.contains('hidden');
+        setSettingsPopoverOpen(isHidden);
+      });
+      document.addEventListener('pointerdown', (e) => {
+        if (els.hudSettingsPopover.classList.contains('hidden')) return;
+        if (
+          !els.hudSettingsPopover.contains(e.target) &&
+          !els.btnHudSettingsToggle.contains(e.target)
+        ) {
+          setSettingsPopoverOpen(false);
+        }
+      });
+    }
+
+    if (els.btnSocialBarToggle && els.hudSocialBar) {
+      els.btnSocialBarToggle.addEventListener('click', () => {
+        const nextCollapsed = !els.hudSocialBar.classList.contains('collapsed');
+        applySocialBarCollapsed(nextCollapsed, true);
+      });
+    }
+
+    if (els.btnMinimapToggle && els.minimapPanel) {
+      els.btnMinimapToggle.addEventListener('click', () => {
+        const nextCollapsed = !els.minimapPanel.classList.contains('collapsed');
+        applyMinimapCollapsed(nextCollapsed, true);
+      });
+    }
+
     els.btnManualSave.addEventListener('click', () => {
       SoundEngine.unlock();
+      setSettingsPopoverOpen(false);
       GameEngine.saveCurrentCharacter(false);
     });
 
     els.btnSoundToggle.addEventListener('click', () => {
       const muted = SoundEngine.toggleMute();
-      els.btnSoundToggle.textContent = muted ? '🔇' : '🔊';
+      if (els.soundToggleIcon) {
+        els.soundToggleIcon.textContent = muted ? '🔇' : '🔊';
+      } else {
+        els.btnSoundToggle.textContent = muted ? '🔇' : '🔊';
+      }
+      if (els.soundToggleLabel) {
+        els.soundToggleLabel.textContent = muted ? '효과음 OFF' : '효과음 ON';
+      }
       GameEngine.log(muted ? '효과음이 음소거되었습니다.' : '효과음이 활성화되었습니다.', 'info');
     });
 
     els.btnToggleLog.addEventListener('click', () => {
       const collapsed = els.systemLogBox.classList.toggle('collapsed');
       els.btnToggleLog.textContent = collapsed ? '펼치기' : '접기';
+      scheduleHudLayoutSync();
     });
 
     els.btnAutoToggle.addEventListener('click', () => {
@@ -2701,6 +2878,18 @@ export function initUI() {
     });
 
     els.btnCloseModal.addEventListener('click', closeModal);
+    let backdropTouchStarted = false;
+    els.modalBackdrop.addEventListener('touchstart', (e) => {
+      backdropTouchStarted = e.target === els.modalBackdrop;
+    }, { passive: true });
+    els.modalBackdrop.addEventListener('touchend', (e) => {
+      if (backdropTouchStarted && e.target === els.modalBackdrop) {
+        backdropTouchStarted = false;
+        closeModal();
+      } else {
+        backdropTouchStarted = false;
+      }
+    }, { passive: true });
     els.modalBackdrop.addEventListener('click', (e) => {
       if (e.target === els.modalBackdrop) closeModal();
     });
@@ -2712,7 +2901,9 @@ export function initUI() {
 
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
-        if (enchantPendingScrollId) {
+        if (els.hudSettingsPopover && !els.hudSettingsPopover.classList.contains('hidden')) {
+          setSettingsPopoverOpen(false);
+        } else if (enchantPendingScrollId) {
           setEnchantPendingMode(null);
           if (activeModalType === 'inventory') renderInventoryModal(GameEngine.getState());
         } else if (activeModalType) {
@@ -2744,6 +2935,7 @@ export function initUI() {
   });
 
   mountHudEnhancements();
+  initCompactHudStateAndObserver();
   bindHudButtons();
   initLoginScreen();
 
