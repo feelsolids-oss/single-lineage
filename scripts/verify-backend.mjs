@@ -8,6 +8,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import {
+  LEGENDARY_COOLDOWN_SECONDS,
   clampAlignment,
   getAlignmentTier,
   canEngagePvp,
@@ -340,23 +341,43 @@ async function main() {
       throw new Error(`초기 전설 쿨다운 상태 불일치: ${initCd.text}`);
     }
 
-    // 1차 전설 획득 요청 -> allowed === true 승인
-    const claim1 = await requestJson('POST', '/rest/v1/rpc/api_claim_legendary_drop', {
-      p_item_id: 'sword_judgment',
-      p_monster_id: 'ember_tomb_lord',
-      p_token: sessionToken
-    });
+    // 1차 동시(3중 병렬) 전설 획득 요청 -> 원자적으로 정확히 1건만 allowed === true 승인, 나머지 차단
+    const raceClaims = await Promise.all([
+      requestJson('POST', '/rest/v1/rpc/api_claim_legendary_drop', {
+        p_item_id: 'sword_judgment',
+        p_monster_id: 'ember_tomb_lord',
+        p_token: sessionToken
+      }),
+      requestJson('POST', '/rest/v1/rpc/api_claim_legendary_drop', {
+        p_item_id: 'bow_abyss',
+        p_monster_id: 'ember_tomb_lord',
+        p_token: sessionToken
+      }),
+      requestJson('POST', '/rest/v1/rpc/api_claim_legendary_drop', {
+        p_item_id: 'staff_eclipse',
+        p_monster_id: 'ember_tomb_lord',
+        p_token: sessionToken
+      })
+    ]);
+    const allowedClaims = raceClaims.filter((r) => r.status === 200 && r.json?.allowed === true);
+    const blockedClaims = raceClaims.filter(
+      (r) => r.status === 200 && r.json?.allowed === false && r.json?.reason === 'DAILY_CAP_REACHED'
+    );
+    if (allowedClaims.length !== 1 || blockedClaims.length !== 2) {
+      throw new Error(
+        `동시 전설 클레임 원자성 위반: allowed=${allowedClaims.length}, blocked=${blockedClaims.length}, raw=${JSON.stringify(raceClaims.map((r) => r.json))}`
+      );
+    }
+    const claim1 = allowedClaims[0];
+    const claim1Rem = Number(claim1.json?.remaining_seconds || 0);
     if (
-      claim1.status !== 200 ||
-      claim1.json?.allowed !== true ||
       claim1.json?.can_claim !== false ||
-      claim1.json?.item_id !== 'sword_judgment' ||
-      !(Number(claim1.json?.remaining_seconds) > 0)
+      !(claim1Rem > 0 && claim1Rem <= LEGENDARY_COOLDOWN_SECONDS)
     ) {
-      throw new Error(`1차 전설 드롭 승인 실패: ${claim1.text}`);
+      throw new Error(`1차 전설 드롭 승인 또는 10초 쿨다운 범위 불일치: ${claim1.text}`);
     }
 
-    // 직후 2차 연속 요청 -> allowed === false & DAILY_CAP_REACHED 차단
+    // 직후 추가 연속 요청 -> allowed === false & DAILY_CAP_REACHED 및 0 < remaining <= 10 검증
     const claim2 = await requestJson('POST', '/rest/v1/rpc/api_claim_legendary_drop', {
       p_item_id: 'bow_abyss',
       p_monster_id: 'ember_tomb_lord',
@@ -368,26 +389,27 @@ async function main() {
       claim2.json?.allowed !== false ||
       claim2.json?.can_claim !== false ||
       claim2.json?.reason !== 'DAILY_CAP_REACHED' ||
-      claim2.json?.last_item_id !== 'sword_judgment' ||
-      !(remSec > 0)
+      claim2.json?.last_item_id !== claim1.json.item_id ||
+      !(remSec > 0 && remSec <= LEGENDARY_COOLDOWN_SECONDS)
     ) {
-      throw new Error(`2차 전설 드롭 일일 상한 차단 실패: ${claim2.text}`);
+      throw new Error(`2차 전설 드롭 10초 쿨다운 차단 실패: ${claim2.text}`);
     }
 
-    // 쿨다운 재조회 일관성 확인
+    // 쿨다운 재조회 일관성 확인 (0 < remaining <= 10)
     const afterCd = await requestJson('POST', '/rest/v1/rpc/api_get_legendary_cooldown', {
       p_token: sessionToken
     });
+    const afterRem = Number(afterCd.json?.remaining_seconds || 0);
     if (
       afterCd.json?.can_claim !== false ||
       afterCd.json?.claimed_today !== true ||
-      afterCd.json?.last_item_id !== 'sword_judgment' ||
-      !(Number(afterCd.json?.remaining_seconds) > 0)
+      afterCd.json?.last_item_id !== claim1.json.item_id ||
+      !(afterRem > 0 && afterRem <= LEGENDARY_COOLDOWN_SECONDS)
     ) {
-      throw new Error(`획득 후 쿨다운 재조회 불일치: ${afterCd.text}`);
+      throw new Error(`획득 후 10초 쿨다운 재조회 불일치: ${afterCd.text}`);
     }
 
-    return `init_can_claim=${initCd.json.can_claim}, 1st_allowed=${claim1.json.allowed}(${claim1.json.item_id}), 2nd_allowed=${claim2.json.allowed}(${claim2.json.reason}), remaining_sec=${remSec}`;
+    return `init_can_claim=${initCd.json.can_claim}, race_allowed=${allowedClaims.length}/3(${claim1.json.item_id}), 2nd_allowed=${claim2.json.allowed}(${claim2.json.reason}), remaining_sec=${remSec}/${LEGENDARY_COOLDOWN_SECONDS}`;
   });
 
   // 8) V8_LV40_SAVE_ROUNDTRIP

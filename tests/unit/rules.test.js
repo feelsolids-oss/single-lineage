@@ -2,10 +2,18 @@ import { describe, it, expect } from 'vitest';
 import {
   MAX_LEVEL,
   DEFENSE_CONSTANT,
+  LEGENDARY_COOLDOWN_SECONDS,
+  LEGENDARY_COOLDOWN_MS,
+  WIZARD_BASIC_SPLASH_HALF_TILES,
+  WIZARD_BASIC_PRIMARY_MULT,
+  WIZARD_BASIC_SPLASH_MULT,
+  WIZARD_BASIC_MAX_TARGETS,
   isMaxLevel,
   calcExpNeeded,
   calcArmorMitigation,
   calcMeleeDamage,
+  selectWizardSplashTargets,
+  calcWizardSplashDamage,
   getEnchantChance,
   getEnchantBonus,
   rollEnchantStep,
@@ -277,5 +285,61 @@ describe('rollDrops & rollCurrencyDrop (결정론적 RNG 드롭 판정)', () => 
     expect(rollCurrencyDrop(45, 95, () => 0)).toBe(45);
     expect(rollCurrencyDrop(45, 95, () => 0.999999)).toBe(95);
     expect(rollCurrencyDrop(120, 80, () => 0)).toBe(120);
+  });
+});
+
+describe('Hotfix 3: 전설 드랍 10초 쿨다운 & 마법사 3x3 미니 파이어볼 기본공격', () => {
+  it('전설 드랍 쿨다운 상수가 일시 10초(10000ms)로 설정되어야 한다', () => {
+    expect(LEGENDARY_COOLDOWN_SECONDS).toBe(10);
+    expect(LEGENDARY_COOLDOWN_MS).toBe(10000);
+  });
+
+  it('마법사(wizard) 기본공격 주기가 약 12~14% 늘어난 1.06초이며 가속 배율이 정상 반영되어야 한다', () => {
+    expect(GameData.CLASSES.wizard.attackInterval).toBeCloseTo(1.06, 4);
+    // 타 클래스 기본 주기는 무변경 유지
+    expect(GameData.CLASSES.knight.attackInterval).toBeCloseTo(0.86, 4);
+    expect(GameData.CLASSES.elf.attackInterval).toBeCloseTo(0.78, 4);
+    expect(GameData.CLASSES.dark.attackInterval).toBeCloseTo(0.68, 4);
+
+    const wizBase = GameData.createNewCharacter('마도검증', 'wizard');
+    const stNormal = GameData.calcPlayerStats(wizBase);
+    wizBase.buffs.hasteRemainSec = 60;
+    const stHaste = GameData.calcPlayerStats(wizBase);
+    expect(stNormal.attackInterval).toBeCloseTo(1.06, 4);
+    expect(stHaste.attackInterval).toBeCloseTo(1.06 / 1.2, 4);
+  });
+
+  it('selectWizardSplashTargets는 주 타겟 중심 3x3 범위 내 생존 적 중 가장 가까운 최대 4체(주1+주변3)만 선택해야 한다', () => {
+    expect(WIZARD_BASIC_SPLASH_HALF_TILES).toBe(1.5);
+    expect(WIZARD_BASIC_MAX_TARGETS).toBe(4);
+
+    const primary = { id: 'p', x: 10, y: 10, hp: 100 };
+    const candidates = [
+      primary,
+      { id: 'near1', x: 10.6, y: 10.2, hp: 50 }, // dist ~0.63 (IN)
+      { id: 'near2', x: 11.0, y: 10.0, hp: 50 }, // dist 1.00 (IN)
+      { id: 'near3', x: 11.0, y: 11.0, hp: 50 }, // dist 1.41 (IN)
+      { id: 'near4', x: 11.4, y: 11.3, hp: 50 }, // dist 1.91 (IN 3x3, but 4th splash -> capped!)
+      { id: 'dead', x: 10.1, y: 10.0, hp: 0 },   // dead -> excluded
+      { id: 'outX', x: 12.0, y: 10.0, hp: 50 },  // |dx|=2.0 > 1.5 -> OUT
+      { id: 'outY', x: 10.0, y: 8.4, hp: 50 }    // |dy|=1.6 > 1.5 -> OUT
+    ];
+
+    const picked = selectWizardSplashTargets(primary, candidates);
+    expect(picked.map((m) => m.id)).toEqual(['p', 'near1', 'near2', 'near3']);
+  });
+
+  it('calcWizardSplashDamage는 주 타겟 100%, 주변 스플래시 45%(반올림 후 최소 1)를 정확히 계산해야 한다', () => {
+    expect(WIZARD_BASIC_PRIMARY_MULT).toBe(1.0);
+    expect(WIZARD_BASIC_SPLASH_MULT).toBe(0.45);
+
+    // atk=100, def=0 -> 주 100, 스플래시 45
+    expect(calcWizardSplashDamage({ atk: 100, targetDef: 0, isPrimary: true })).toBe(100);
+    expect(calcWizardSplashDamage({ atk: 100, targetDef: 0, isPrimary: false })).toBe(45);
+    // atk=100, def=65 (mitigation=0.5) -> 주 50, 스플래시 round(22.5)=23
+    expect(calcWizardSplashDamage({ atk: 100, targetDef: 65, isPrimary: true })).toBe(50);
+    expect(calcWizardSplashDamage({ atk: 100, targetDef: 65, isPrimary: false })).toBe(23);
+    // 초고방어에서도 최소 피해 1 보장
+    expect(calcWizardSplashDamage({ atk: 5, targetDef: 9999, isPrimary: false })).toBe(1);
   });
 });

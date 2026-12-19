@@ -7,6 +7,17 @@
 export const MAX_LEVEL = 40;
 export const DEFENSE_CONSTANT = 65;
 
+// 전설 아이템 드랍 쿨다운 (일시 완화 10초 | 기존 운영값: 86400초 / UTC 1일 1회)
+export const LEGENDARY_COOLDOWN_SECONDS = 10; // previous: 86400 (1 day UTC daily cap)
+export const LEGENDARY_COOLDOWN_MS = LEGENDARY_COOLDOWN_SECONDS * 1000;
+
+// 마법사(wizard) 기본공격 3x3 광역 미니 파이어볼 상수
+export const WIZARD_BASIC_SPLASH_HALF_TILES = 1.5; // 주 타겟 중심 3x3 타일 영역 (|dx| <= 1.5, |dy| <= 1.5)
+export const WIZARD_BASIC_PRIMARY_MULT = 1.0; // 주 타겟 100%
+export const WIZARD_BASIC_SPLASH_MULT = 0.45; // 주변 스플래시 45% (반올림 후 최소 1)
+export const WIZARD_BASIC_MAX_TARGETS = 4; // 주 타겟 1체 + 가장 가까운 주변 적 최대 3체
+export const WIZARD_BASIC_INTERVAL_TEMPO_MULT = 1.13; // 기존 대비 +13% 주기 (약 0.885x 공속 템포)
+
 export const ALIGNMENT_MIN = 0;
 export const ALIGNMENT_MAX = 1000;
 export const ALIGNMENT_DEFAULT = 500;
@@ -66,6 +77,65 @@ export function calcMeleeDamage({
   if (isCrit) raw *= 1.60;
   if (isDouble) raw *= 1.75;
   return Math.max(1, Math.round(raw));
+}
+
+export function selectWizardSplashTargets(primaryTarget, candidates = [], opts = {}) {
+  const halfExtent = Math.max(
+    0.5,
+    Number(opts.halfExtent ?? WIZARD_BASIC_SPLASH_HALF_TILES)
+  );
+  const maxTargets = Math.max(
+    1,
+    Math.floor(Number(opts.maxTargets ?? WIZARD_BASIC_MAX_TARGETS))
+  );
+  const hasAlivePrimary =
+    Boolean(primaryTarget) && Number(primaryTarget.hp ?? 1) > 0;
+  const cx = Number(
+    opts.centerX !== undefined ? opts.centerX : primaryTarget?.x
+  );
+  const cy = Number(
+    opts.centerY !== undefined ? opts.centerY : primaryTarget?.y
+  );
+
+  if (!Number.isFinite(cx) || !Number.isFinite(cy)) {
+    return hasAlivePrimary ? [primaryTarget] : [];
+  }
+
+  const splashPool = [];
+  for (const m of candidates || []) {
+    if (!m || m === primaryTarget) continue;
+    if (Number(m.hp ?? 0) <= 0) continue;
+    const mx = Number(m.x);
+    const my = Number(m.y);
+    if (!Number.isFinite(mx) || !Number.isFinite(my)) continue;
+    const dx = Math.abs(mx - cx);
+    const dy = Math.abs(my - cy);
+    if (dx <= halfExtent && dy <= halfExtent) {
+      splashPool.push({ mob: m, distSq: dx * dx + dy * dy });
+    }
+  }
+
+  splashPool.sort((a, b) => a.distSq - b.distSq);
+  const maxSplash = hasAlivePrimary ? Math.max(0, maxTargets - 1) : Math.max(0, maxTargets - 1);
+  const pickedSplash = splashPool.slice(0, maxSplash).map((e) => e.mob);
+  return hasAlivePrimary ? [primaryTarget, ...pickedSplash] : pickedSplash;
+}
+
+export function calcWizardSplashDamage({
+  atk,
+  targetDef = 0,
+  isPrimary = false,
+  variance = 1.0,
+  isCrit = false
+} = {}) {
+  return calcMeleeDamage({
+    atk,
+    targetDef,
+    damageMult: isPrimary ? WIZARD_BASIC_PRIMARY_MULT : WIZARD_BASIC_SPLASH_MULT,
+    variance,
+    isCrit,
+    isDouble: false
+  });
 }
 
 export function getEnchantChance(

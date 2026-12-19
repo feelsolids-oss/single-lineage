@@ -116,7 +116,7 @@
         "defPerLevel": 0.65
       },
       "attackRange": 5.3,
-      "attackInterval": 0.94,
+      "attackInterval": 1.06,
       "moveSpeed": 3.38,
       "critChance": 0.15,
       "hitRate": 0.94,

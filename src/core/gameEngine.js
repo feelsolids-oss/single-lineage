@@ -20,7 +20,12 @@ import {
   clampAlignment,
   getAlignmentTier,
   canEngagePvp,
-  calcMonsterAlignmentRecovery
+  calcMonsterAlignmentRecovery,
+  WIZARD_BASIC_SPLASH_HALF_TILES,
+  WIZARD_BASIC_PRIMARY_MULT,
+  WIZARD_BASIC_SPLASH_MULT,
+  WIZARD_BASIC_MAX_TARGETS,
+  selectWizardSplashTargets
 } from './rules.js';
 
 let RealtimeClient = {
@@ -371,7 +376,7 @@ export const GameEngine = (() => {
         const liveCd = getLiveLegendaryCooldown();
         const remainHms = formatCooldownHms(liveCd.remaining_seconds);
         log(
-          `⛔ [전설 일일 상한] 계정당 1일 1회 전설 획득 한도에 도달하여 [${eTpl.name}] 획득이 제한되었습니다. (초기화까지 ${remainHms})`,
+          `⛔ [전설 드롭 쿨다운] 계정 전설 획득 쿨다운 적용 중으로 [${eTpl.name}] 획득이 제한되었습니다. (초기화까지 ${remainHms})`,
           'warn'
         );
       } else {
@@ -1800,16 +1805,22 @@ export const GameEngine = (() => {
         color: '#fde047'
       });
     } else if (cls.attackType === 'magic') {
+      // 마법사(wizard) 기본공격(MP 0): 주 타겟 중심 3x3 광역 미니 파이어볼 (주 100%, 주변 45%, 최대 4체)
       SoundEngine.playMagicBolt();
       spawnProjectile({
         fromPlayer: true,
-        kind: 'magic_bolt',
+        kind: 'mini_fireball',
         x: player.x,
         y: player.y,
         target: mob,
-        speed: 11.5,
-        damageMult: 1.0,
-        color: '#c084fc'
+        targetX: mob.x,
+        targetY: mob.y,
+        speed: 11.8,
+        damageMult: WIZARD_BASIC_PRIMARY_MULT,
+        splashMult: WIZARD_BASIC_SPLASH_MULT,
+        splashHalfTiles: WIZARD_BASIC_SPLASH_HALF_TILES,
+        maxTargets: WIZARD_BASIC_MAX_TARGETS,
+        color: '#f97316'
       });
     } else {
       // 근접(철갑기사 / 그림자 암살자) 즉시 타격
@@ -1849,17 +1860,21 @@ export const GameEngine = (() => {
     }
 
     if (isCrit || isDouble || opts.heavyShake) {
-      triggerShake(opts.heavyShake ? 9 : 4.5, opts.heavyShake ? 0.24 : 0.13);
-    } else {
+      if (!opts.isSplash) {
+        triggerShake(opts.heavyShake ? 9 : 4.5, opts.heavyShake ? 0.24 : 0.13);
+      }
+    } else if (!opts.isSplash) {
       triggerShake(1.8, 0.07);
     }
 
-    spawnBurstParticles(
-      mob.x,
-      mob.y,
-      isDouble ? '#ef4444' : isCrit ? '#fde047' : '#ffffff',
-      isCrit || isDouble ? 13 : 6
-    );
+    if (!opts.suppressBurst) {
+      spawnBurstParticles(
+        mob.x,
+        mob.y,
+        isDouble ? '#ef4444' : isCrit ? '#fde047' : '#ffffff',
+        isCrit || isDouble ? 13 : 6
+      );
+    }
 
     const label = isDouble ? `이중타격! ${finalDmg}` : isCrit ? `${finalDmg}!` : `${finalDmg}`;
     addFloatingText(mob.x, mob.y, label, isCrit || isDouble ? 'crit' : 'normal');
@@ -2572,6 +2587,54 @@ export const GameEngine = (() => {
     projectiles.push({ ...p, life: 2.2 });
   }
 
+  function isPowerSaveActive() {
+    if (typeof document !== 'undefined' && document.hidden) return true;
+    if (
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  function resolveMiniFireballImpact(p, impactX, impactY) {
+    const victims = selectWizardSplashTargets(p.target, monsters, {
+      centerX: impactX,
+      centerY: impactY,
+      halfExtent: p.splashHalfTiles ?? WIZARD_BASIC_SPLASH_HALF_TILES,
+      maxTargets: p.maxTargets ?? WIZARD_BASIC_MAX_TARGETS
+    });
+
+    const primaryMult = Number(p.damageMult ?? WIZARD_BASIC_PRIMARY_MULT);
+    const splashMult = Number(p.splashMult ?? WIZARD_BASIC_SPLASH_MULT);
+    for (let i = 0; i < victims.length; i++) {
+      const m = victims[i];
+      if (!m || m.hp <= 0) continue;
+      const isPrimary = m === p.target;
+      resolvePlayerHitOnMonster(m, isPrimary ? primaryMult : splashMult, {
+        guaranteedHit: p.guaranteedHit,
+        silentSlash: true,
+        isSplash: !isPrimary,
+        suppressBurst: true
+      });
+    }
+
+    // 상급 유성 낙하보다 작고 간결한 3x3 미니 파이어볼 폭발 연출 (절전 모드 시 파티클 생략)
+    groundEffects.push({
+      type: 'mini_fireball_burst',
+      x: impactX,
+      y: impactY,
+      radius: p.splashHalfTiles ?? WIZARD_BASIC_SPLASH_HALF_TILES,
+      life: 0.24,
+      maxLife: 0.24
+    });
+    if (!isPowerSaveActive()) {
+      spawnBurstParticles(impactX, impactY, '#fb923c', 6);
+    }
+  }
+
   function updateProjectiles(dt) {
     for (let i = projectiles.length - 1; i >= 0; i--) {
       const p = projectiles[i];
@@ -2581,13 +2644,23 @@ export const GameEngine = (() => {
         continue;
       }
 
-      const tx = p.fromPlayer ? (p.target ? p.target.x : p.x) : player.x;
-      const ty = p.fromPlayer ? (p.target ? p.target.y : p.y) : player.y;
+      const isMiniFireball = p.kind === 'mini_fireball';
+      if (p.fromPlayer && p.target && p.target.hp > 0) {
+        p.targetX = p.target.x;
+        p.targetY = p.target.y;
+      }
 
-      if (p.fromPlayer && (!p.target || p.target.hp <= 0)) {
+      if (p.fromPlayer && !isMiniFireball && (!p.target || p.target.hp <= 0)) {
         projectiles.splice(i, 1);
         continue;
       }
+
+      const tx = p.fromPlayer
+        ? (p.target && p.target.hp > 0 ? p.target.x : (p.targetX ?? p.x))
+        : player.x;
+      const ty = p.fromPlayer
+        ? (p.target && p.target.hp > 0 ? p.target.y : (p.targetY ?? p.y))
+        : player.y;
 
       const dx = tx - p.x;
       const dy = ty - p.y;
@@ -2595,10 +2668,14 @@ export const GameEngine = (() => {
 
       if (dist <= 0.42) {
         if (p.fromPlayer) {
-          resolvePlayerHitOnMonster(p.target, p.damageMult, {
-            guaranteedHit: p.guaranteedHit,
-            silentSlash: p.kind === 'magic_bolt'
-          });
+          if (isMiniFireball) {
+            resolveMiniFireballImpact(p, tx, ty);
+          } else {
+            resolvePlayerHitOnMonster(p.target, p.damageMult, {
+              guaranteedHit: p.guaranteedHit,
+              silentSlash: p.kind === 'magic_bolt'
+            });
+          }
         } else {
           applyDamageToPlayer(p.atk, false);
         }
@@ -2624,6 +2701,7 @@ export const GameEngine = (() => {
   }
 
   function spawnBurstParticles(wx, wy, color, count = 12) {
+    if (isPowerSaveActive()) return;
     for (let i = 0; i < count; i++) {
       const ang = Math.random() * Math.PI * 2;
       const spd = 25 + Math.random() * 75;
@@ -3735,6 +3813,36 @@ export const GameEngine = (() => {
         ctx.lineTo(sx + 5, sy - 9 + t * 4);
         ctx.closePath();
         ctx.fill();
+      } else if (ef.type === 'mini_fireball_burst') {
+        // 마법사 평타 3x3 미니 파이어볼 컴팩트 폭발 연출 (유성 낙하보다 작고 간결)
+        const half = Number(ef.radius || WIZARD_BASIC_SPLASH_HALF_TILES) * (0.55 + t * 0.45);
+        const cTop = worldToScreen(ef.x - half, ef.y - half);
+        const cRight = worldToScreen(ef.x + half, ef.y - half);
+        const cBottom = worldToScreen(ef.x + half, ef.y + half);
+        const cLeft = worldToScreen(ef.x - half, ef.y + half);
+        const fade = Math.max(0, 1 - t);
+
+        ctx.fillStyle = `rgba(249, 115, 22, ${0.22 * fade})`;
+        ctx.strokeStyle = `rgba(253, 224, 71, ${0.78 * fade})`;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(cTop.sx, cTop.sy);
+        ctx.lineTo(cRight.sx, cRight.sy);
+        ctx.lineTo(cBottom.sx, cBottom.sy);
+        ctx.lineTo(cLeft.sx, cLeft.sy);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        const coreR = Math.max(4, 15 * (0.45 + t * 0.55));
+        const glow = ctx.createRadialGradient(sx, sy - 8, 1, sx, sy - 8, coreR);
+        glow.addColorStop(0, `rgba(254, 240, 138, ${0.75 * fade})`);
+        glow.addColorStop(0.55, `rgba(234, 88, 12, ${0.42 * fade})`);
+        glow.addColorStop(1, 'rgba(234, 88, 12, 0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(sx, sy - 8, coreR, 0, Math.PI * 2);
+        ctx.fill();
       } else if (ef.type === 'meteor_ring' || ef.type === 'stun_wave') {
         const pxR = ef.radius * (TILE_W * 0.5) * (0.4 + t * 0.65);
         ctx.strokeStyle = ef.type === 'stun_wave' ? '#fde047' : (ef.color || '#f97316');
@@ -4080,6 +4188,29 @@ export const GameEngine = (() => {
         ctx.fillRect(-10, -1.5, 20, 3);
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(8, -2.5, 4, 5);
+      } else if (p.kind === 'mini_fireball') {
+        // 마법사 기본공격 미니 파이어볼 (작은 화염구 + 짧은 잔광 꼬리)
+        const targetPos = worldToScreen(
+          p.target && p.target.hp > 0 ? p.target.x : (p.targetX ?? p.x),
+          p.target && p.target.hp > 0 ? p.target.y : (p.targetY ?? p.y)
+        );
+        const ang = Math.atan2((targetPos.sy - 24) - py, targetPos.sx - sx);
+        ctx.translate(sx, py);
+        ctx.rotate(ang);
+        ctx.strokeStyle = 'rgba(249, 115, 22, 0.55)';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(-10, 0);
+        ctx.lineTo(0, 0);
+        ctx.stroke();
+        const fGrad = ctx.createRadialGradient(0, 0, 1, 0, 0, 7.5);
+        fGrad.addColorStop(0, '#fef9c3');
+        fGrad.addColorStop(0.45, '#f97316');
+        fGrad.addColorStop(1, 'rgba(234, 88, 12, 0)');
+        ctx.fillStyle = fGrad;
+        ctx.beginPath();
+        ctx.arc(0, 0, 7.5, 0, Math.PI * 2);
+        ctx.fill();
       } else {
         // 흑마법 탄환
         const grad = ctx.createRadialGradient(sx, py, 2, sx, py, 11);

@@ -7,6 +7,8 @@
 
 import { GameData } from '../data/gameData.js';
 
+import { LEGENDARY_COOLDOWN_SECONDS } from '../core/rules.js';
+
 export const StorageService = (() => {
   const SUPABASE_URL = 'https://jlxsngavjjsflsmuzryk.supabase.co';
   const SUPABASE_KEY = 'sb_publishable_ngK_Vk-kiXooV5eCx5HPwQ_0Ftj6UcK';
@@ -803,24 +805,23 @@ export const StorageService = (() => {
     return [];
   }
 
-  // ---- 공개 API 5: 전설 드롭 계정당 1일 1회(UTC) 서버 권위 쿨다운 조회·획득 ----
-  function computeUtcDailyWindow(nowMs = Date.now()) {
+  // ---- 공개 API 5: 전설 드롭 쿨다운 조회·획득 (서버 권위, 일시 10초 / 기존 UTC 1일 1회) ----
+  function computeLegendaryWindow(nowMs = Date.now(), claimedAtMs = null) {
     const now = new Date(nowMs);
     const dayKey = now.toISOString().slice(0, 10);
-    const nextResetMs = Date.UTC(
-      now.getUTCFullYear(),
-      now.getUTCMonth(),
-      now.getUTCDate() + 1,
+    const cdMs = LEGENDARY_COOLDOWN_SECONDS * 1000;
+    const baseMs = Number.isFinite(claimedAtMs) ? claimedAtMs : nowMs;
+    const nextResetMs = baseMs + cdMs;
+    const remainingSeconds = Math.max(
       0,
-      0,
-      0,
-      0
+      Math.min(LEGENDARY_COOLDOWN_SECONDS, Math.ceil((nextResetMs - nowMs) / 1000))
     );
     return {
       dayKey,
+      nowMs,
       nowIso: now.toISOString(),
       nextResetAt: new Date(nextResetMs).toISOString(),
-      remainingSeconds: Math.max(1, Math.ceil((nextResetMs - nowMs) / 1000))
+      remainingSeconds
     };
   }
 
@@ -876,7 +877,7 @@ export const StorageService = (() => {
   async function getLegendaryCooldown() {
     readSessionStorage();
     const activeToken = currentSession?.token || readSessionStorage()?.token || null;
-    const win = computeUtcDailyWindow();
+    const win = computeLegendaryWindow();
 
     if (activeToken) {
       try {
@@ -908,20 +909,22 @@ export const StorageService = (() => {
       }
     }
 
-    // 오프라인/로컬 폴백 모드: localStorage UTC 일자 버킷 기준
+    // 오프라인/로컬 폴백 모드: LEGENDARY_COOLDOWN_SECONDS(10초) 슬라이딩 쿨다운 기준
     const localRec = readLocalLegendaryClaim();
-    const claimedToday = Boolean(localRec && localRec.dayKey === win.dayKey);
+    const lastMs = localRec?.claimedAt ? new Date(localRec.claimedAt).getTime() : NaN;
+    const localWin = Number.isFinite(lastMs) ? computeLegendaryWindow(win.nowMs, lastMs) : null;
+    const onCooldown = Boolean(localWin && localWin.remainingSeconds > 0);
     return normalizeCooldownPayload(
       {
         ok: true,
-        can_claim: !claimedToday,
-        claimed_today: claimedToday,
-        last_item_id: claimedToday ? localRec.itemId || null : null,
-        last_claimed_at: claimedToday ? localRec.claimedAt || null : null,
-        next_reset_at: win.nextResetAt,
-        remaining_seconds: claimedToday ? win.remainingSeconds : 0
+        can_claim: !onCooldown,
+        claimed_today: onCooldown,
+        last_item_id: onCooldown ? localRec.itemId || null : null,
+        last_claimed_at: onCooldown ? localRec.claimedAt || null : null,
+        next_reset_at: onCooldown ? localWin.nextResetAt : null,
+        remaining_seconds: onCooldown ? localWin.remainingSeconds : 0
       },
-      win,
+      localWin || win,
       'local'
     );
   }
@@ -939,7 +942,7 @@ export const StorageService = (() => {
         ? String(rawMonsterId).trim()
         : null;
 
-    const win = computeUtcDailyWindow();
+    const win = computeLegendaryWindow();
     if (!cleanItemId || !/^[a-z0-9_]+$/.test(cleanItemId)) {
       return {
         ok: false,
@@ -1013,9 +1016,11 @@ export const StorageService = (() => {
       }
     }
 
-    // 오프라인/로컬 폴백 모드에서만 로컬 UTC 일일 1회 제한 수행
+    // 오프라인/로컬 폴백 모드에서만 로컬 LEGENDARY_COOLDOWN_SECONDS(10초) 제한 수행
     const localRec = readLocalLegendaryClaim();
-    if (localRec && localRec.dayKey === win.dayKey) {
+    const lastMs = localRec?.claimedAt ? new Date(localRec.claimedAt).getTime() : NaN;
+    const localWin = Number.isFinite(lastMs) ? computeLegendaryWindow(win.nowMs, lastMs) : null;
+    if (localWin && localWin.remainingSeconds > 0) {
       return {
         ok: true,
         source: 'local',
@@ -1029,10 +1034,10 @@ export const StorageService = (() => {
         lastItemId: localRec.itemId || null,
         last_claimed_at: localRec.claimedAt || null,
         lastClaimedAt: localRec.claimedAt || null,
-        next_reset_at: win.nextResetAt,
-        nextResetAt: win.nextResetAt,
-        remaining_seconds: win.remainingSeconds,
-        remainingSeconds: win.remainingSeconds
+        next_reset_at: localWin.nextResetAt,
+        nextResetAt: localWin.nextResetAt,
+        remaining_seconds: localWin.remainingSeconds,
+        remainingSeconds: localWin.remainingSeconds
       };
     }
 
