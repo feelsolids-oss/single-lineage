@@ -19,7 +19,9 @@ import {
   rollEnchantStep,
   calcEnchantFee,
   rollDrops,
-  rollCurrencyDrop
+  rollCurrencyDrop,
+  resolveAttackSpeedProfile,
+  calcExpectedCombatDps
 } from '../src/core/rules.js';
 
 const SELF_PATH = path.resolve(fileURLToPath(import.meta.url));
@@ -154,7 +156,15 @@ function computeCharacterCombatStats(cls, level, loadout) {
     crit += Number(entry.tpl.critBonus) || 0;
   }
 
-  const effAtkInterval = Math.max(0.24, (Number(cls.attackInterval) || 0.85) / HASTE_ATK_SPEED_MULT);
+  const speedProfile = resolveAttackSpeedProfile({
+    classId: cls.id,
+    classBaseInterval: cls.attackInterval,
+    classAttackRange: cls.attackRange,
+    classAttackType: cls.attackType,
+    weapon: loadout.weapon?.tpl || null,
+    hasteActive: true,
+    hasteMult: HASTE_ATK_SPEED_MULT
+  });
 
   return {
     maxHp,
@@ -164,49 +174,22 @@ function computeCharacterCombatStats(cls, level, loadout) {
     crit: Math.min(0.78, crit),
     hitRate: Number(cls.hitRate) || 0.9,
     doubleHitChance: Number(cls.doubleHitChance) || 0,
-    attackRange: Number(cls.attackRange) || 1.5,
-    effAtkInterval
+    attackRange: speedProfile.attackRange,
+    effAtkInterval: speedProfile.attackInterval,
+    attackFrames: speedProfile.attackFrames,
+    swingPowerMult: speedProfile.swingPowerMult,
+    weaponFamily: speedProfile.weaponFamily
   };
 }
 
-function estimateSkillDpsMultiplier(cls, stats) {
-  const sk = cls.primarySkill;
-  if (!sk) return 1.12;
-  const shots = Number(sk.shots) || 1;
-  const aoeFactor = sk.aoeRadius ? 1.15 : 1.0;
-  const critFactor = sk.guaranteedCrit ? 1.6 / (1 + stats.crit * 0.6) : 1.0;
-  const skillPower = (Number(sk.damageMult) || 1) * shots * aoeFactor * critFactor;
-  const cd = Math.max(2.5, Number(sk.cooldown) || 6.0);
-  const bonus = ((skillPower - 1) * stats.effAtkInterval) / (cd * 1.45);
-  return 1 + Math.min(0.26, Math.max(0.10, bonus));
-}
-
 function estimateExpectedPlayerDps(cls, stats, targetDef, includeAoe = true) {
-  const d00 = calcMeleeDamage({ atk: stats.atk, targetDef });
-  const d10 = calcMeleeDamage({ atk: stats.atk, targetDef, isCrit: true });
-  const d01 = calcMeleeDamage({ atk: stats.atk, targetDef, isDouble: true });
-  const d11 = calcMeleeDamage({ atk: stats.atk, targetDef, isCrit: true, isDouble: true });
-
-  const pC = stats.crit;
-  const pD = stats.doubleHitChance;
-  const avgSwing =
-    (1 - pC) * (1 - pD) * d00 +
-    pC * (1 - pD) * d10 +
-    (1 - pC) * pD * d01 +
-    pC * pD * d11;
-
-  const swingsPerSec = (1 / stats.effAtkInterval) * stats.hitRate;
-  let skillMult = estimateSkillDpsMultiplier(cls, stats);
-  if (!includeAoe && cls.primarySkill?.aoeRadius) {
-    // 단일 보스전에서는 광역 확산 이득 제외
-    const sk = cls.primarySkill;
-    const skillPower = Number(sk.damageMult) || 1;
-    const cd = Math.max(2.5, Number(sk.cooldown) || 6.0);
-    const bonus = ((skillPower - 1) * stats.effAtkInterval) / (cd * 1.45);
-    skillMult = 1 + Math.min(0.26, Math.max(0.10, bonus));
-  }
-
-  return avgSwing * swingsPerSec * skillMult;
+  return calcExpectedCombatDps({
+    cls,
+    stats,
+    targetDef,
+    includeAoe,
+    calcDamageFn: calcMeleeDamage
+  });
 }
 
 function chooseBestFieldMonster(cls, level, stats, fieldMonsters) {
@@ -348,7 +331,7 @@ function simulateSampleKills(cls, level, stats, mob, dropEntries, itemsById, rng
         hpRem -= calcMeleeDamage({
           atk: stats.atk,
           targetDef: mob.def,
-          damageMult: 1.0,
+          damageMult: stats.swingPowerMult ?? 1.0,
           variance,
           isCrit,
           isDouble

@@ -839,3 +839,35 @@ export {
   resetTalents,
   getTalentTreeState
 } from './talents.js';
+
+export {
+  COMBAT_FRAME_HZ,
+  MIN_ATTACK_INTERVAL_SEC,
+  MIN_ATTACK_FRAMES,
+  MAX_ATTACK_INTERVAL_SEC,
+  HASTE_BUFF_ATK_SPEED_MULT,
+  DEFAULT_SKILL_GCD_SEC,
+  DEFAULT_ATTACK_ANIM_CAP_SEC,
+  DEFAULT_SKILL_ATTACK_ANIM_SEC,
+  DEFAULT_SPELL_CAST_ANIM_SEC,
+  WEAPON_FAMILIES,
+  CLASS_COMBAT_BASELINES,
+  POLYMORPH_SPEED_BASELINES,
+  CAST_REJECT_CODES,
+  SKILL_CAST_PROFILES,
+  MOTION_STATES,
+  resolveWeaponFamily,
+  resolveAttackSpeedProfile,
+  calcExpectedSwingDamage,
+  calcExpectedBasicDps,
+  estimateSkillCycleMultiplier,
+  calcExpectedCombatDps,
+  resolveSkillCastSpec,
+  evaluateSkillCast,
+  normalizeMotionPose,
+  createMotionState,
+  stepMotionTimers,
+  triggerMotionAction,
+  resolveEntityMotionPose,
+  buildClassWeaponDpsMatrix
+} from './combatContract.js';

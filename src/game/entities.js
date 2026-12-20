@@ -19,6 +19,7 @@ import {
   computeTelegraphEscapePlan
 } from '../ai/bossPattern.js';
 import { PowerSaveManager } from '../core/powerSave.js';
+import { triggerMotionAction, resolveEntityMotionPose } from '../core/rules.js';
 
 export const PLAYER_COLLISION_RADIUS = 0.34;
 const COLLISION_SKIN_EPS = 0.025;
@@ -37,6 +38,9 @@ export function createEntitiesDomain(ctx = {}) {
       pose: 'idle',
       animTimer: 0,
       attackAnimTimer: 0,
+      castAnimTimer: 0,
+      castLockTimer: 0,
+      skillGcdTimer: 0,
       attackCooldown: 0,
       primarySkillCd: 0,
       secondarySkillCd: 0,
@@ -164,6 +168,7 @@ export function createEntitiesDomain(ctx = {}) {
     state.actorState.targetMonster = null;
     state.actorState.interactTarget = null;
     state.actorState.portalCd = 1.2;
+    triggerMotionAction(state.actorState, 'reset');
     actions.resetMovementInputs?.({ clearTargets: true });
     ensurePlayerUnstuck(map);
     state.stuckWatchdog.anchorX = player.x;
@@ -1470,13 +1475,10 @@ export function createEntitiesDomain(ctx = {}) {
     }
 
     actorState.animTimer += dt;
-    if (actorState.attackAnimTimer > 0) {
-      actorState.pose = 'attack';
-    } else if (moved) {
-      actorState.pose = 'walk';
-    } else {
-      actorState.pose = 'idle';
-    }
+    resolveEntityMotionPose(actorState, {
+      moved,
+      forceMoveCancel: Boolean(state.evasionState?.active)
+    });
   }
 
   function clearBossTelegraphs(bossUid = null) {

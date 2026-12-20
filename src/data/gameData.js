@@ -24,7 +24,13 @@ import {
   allocateTalent,
   calcTalentRespecCost,
   resetTalents,
-  getTalentTreeState
+  getTalentTreeState,
+  resolveWeaponFamily,
+  resolveAttackSpeedProfile,
+  calcExpectedBasicDps,
+  calcExpectedCombatDps,
+  resolveSkillCastSpec,
+  evaluateSkillCast
 } from '../core/rules.js';
 
 export const GameData = (() => {
@@ -215,6 +221,22 @@ export const GameData = (() => {
         ? Math.min(0.6, (cls.doubleHitChance || 0) + talentModifiers.doubleHitBonus)
         : cls.doubleHitChance || 0;
 
+    const equippedWeaponInst = player?.equipment?.weapon || null;
+    const equippedWeaponTpl = equippedWeaponInst
+      ? EQUIP_TEMPLATES[equippedWeaponInst.templateId || equippedWeaponInst.itemId] || equippedWeaponInst
+      : null;
+    const speedProfile = resolveAttackSpeedProfile({
+      classId: cls.id,
+      classBaseInterval: cls.attackInterval,
+      classAttackRange: cls.attackRange,
+      classAttackType: cls.attackType,
+      weapon: equippedWeaponTpl,
+      hasteActive: Boolean(player?.buffs?.hasteRemainSec > 0),
+      polymorphId: activePoly?.id || null,
+      polymorphMult: activePoly?.atkSpeedMult || null,
+      talentAtkSpeedBonus: talentModifiers.atkSpeedBonus
+    });
+
     return {
       maxHp,
       maxMp,
@@ -223,8 +245,13 @@ export const GameData = (() => {
       crit: Math.min(0.78, crit),
       hitRate,
       doubleHitChance,
-      attackRange: cls.attackRange,
-      attackInterval: Math.max(0.24, cls.attackInterval / atkSpeedMult),
+      attackRange: speedProfile.attackRange,
+      attackInterval: speedProfile.attackInterval,
+      attackFrames: speedProfile.attackFrames,
+      attacksPerSec: speedProfile.attacksPerSec,
+      swingPowerMult: speedProfile.swingPowerMult,
+      weaponFamily: speedProfile.weaponFamily,
+      attackDelivery: speedProfile.attackDelivery,
       moveSpeed: cls.moveSpeed * moveSpeedMult,
       atkSpeedMult,
       moveSpeedMult,
@@ -329,7 +356,13 @@ export const GameData = (() => {
     allocateTalent,
     calcTalentRespecCost,
     resetTalents,
-    getTalentTreeState
+    getTalentTreeState,
+    resolveWeaponFamily,
+    resolveAttackSpeedProfile,
+    calcExpectedBasicDps,
+    calcExpectedCombatDps,
+    resolveSkillCastSpec,
+    evaluateSkillCast
   };
 
   return {

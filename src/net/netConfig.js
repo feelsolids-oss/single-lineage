@@ -43,6 +43,7 @@ export const ADAPTIVE_THROTTLE_TIERS = Object.freeze([
 export const PRIORITY_BYPASS_EVENTS = Object.freeze(
   new Set([
     'attack',
+    'cast',
     'skill',
     'hit',
     'death',

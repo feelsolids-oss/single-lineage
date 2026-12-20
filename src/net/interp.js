@@ -137,12 +137,19 @@ export function createInterpBuffer(options = {}) {
     const last = snaps[snaps.length - 1];
     const targetT = Number(nowMs) - interpDelayMs;
 
+    const isTransientPose = (anim) =>
+      anim === 'walk' || anim === 'attack' || anim === 'cast';
+
     if (snaps.length === 1 || targetT <= first.t) {
-      return cloneOut(first);
+      const singleDecay =
+        snaps.length === 1 &&
+        Number(nowMs) - first.t > idleDecayMs &&
+        isTransientPose(first.anim);
+      return cloneOut(first, singleDecay ? { anim: 'idle' } : undefined);
     }
 
     if (targetT >= last.t) {
-      const idleDecay = Number(nowMs) - last.t > idleDecayMs && last.anim === 'walk';
+      const idleDecay = Number(nowMs) - last.t > idleDecayMs && isTransientPose(last.anim);
       return cloneOut(last, {
         anim: idleDecay ? 'idle' : last.anim
       });

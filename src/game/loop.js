@@ -16,7 +16,8 @@ import {
   clampAlignment,
   getAlignmentTier,
   normalizeAutoSettings,
-  sanitizePlayerTalents
+  sanitizePlayerTalents,
+  stepMotionTimers
 } from '../core/rules.js';
 
 export const MAX_FRAME_DT = 0.05;
@@ -69,7 +70,7 @@ export function createLoopDomain(ctx = {}) {
     if (!player || !derivedStats || !actorState) return;
 
     if (actorState.attackCooldown > 0) actorState.attackCooldown -= dt;
-    if (actorState.attackAnimTimer > 0) actorState.attackAnimTimer -= dt;
+    stepMotionTimers(actorState, dt);
     if (actorState.primarySkillCd > 0) actorState.primarySkillCd -= dt;
     if (actorState.secondarySkillCd > 0) actorState.secondarySkillCd -= dt;
     if (actorState.potionCd > 0) actorState.potionCd -= dt;

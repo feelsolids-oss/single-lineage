@@ -39,7 +39,12 @@ import {
   applyTalentDamageReduction,
   allocateTalent as allocatePlayerTalentRule,
   resetTalents as resetPlayerTalentsRule,
-  getTalentTreeState
+  getTalentTreeState,
+  CAST_REJECT_CODES,
+  MOTION_STATES,
+  resolveAttackSpeedProfile,
+  evaluateSkillCast,
+  triggerMotionAction
 } from '../core/rules.js';
 
 const NEWBIE_PROTECT_LEVEL = 10;
@@ -390,6 +395,23 @@ export function createCombatDomain(ctx = {}) {
     player.hp = player.hp > 0 ? Math.max(1, Math.min(player.hp, maxHp)) : Math.min(player.hp, maxHp);
     player.mp = Math.max(0, Math.min(player.mp, maxMp));
 
+    const equippedWeaponInst = player.equipment?.weapon || null;
+    const equippedWeaponTpl = equippedWeaponInst
+      ? GameData.EQUIP_TEMPLATES[equippedWeaponInst.templateId || equippedWeaponInst.itemId] ||
+        equippedWeaponInst
+      : null;
+    const speedProfile = resolveAttackSpeedProfile({
+      classId: cls.id,
+      classBaseInterval: cls.attackInterval,
+      classAttackRange: cls.attackRange,
+      classAttackType: cls.attackType,
+      weapon: equippedWeaponTpl,
+      hasteActive: Boolean(player.buffs?.hasteRemainSec > 0),
+      polymorphId: activePoly?.id || null,
+      polymorphMult: activePoly?.atkSpeedMult || null,
+      talentAtkSpeedBonus: talentModifiers.atkSpeedBonus
+    });
+
     state.derivedStats = {
       maxHp,
       maxMp,
@@ -398,8 +420,13 @@ export function createCombatDomain(ctx = {}) {
       crit: Math.min(0.78, crit),
       hitRate,
       doubleHitChance,
-      attackRange: cls.attackRange,
-      attackInterval: Math.max(0.24, cls.attackInterval / atkSpeedMult),
+      attackRange: speedProfile.attackRange,
+      attackInterval: speedProfile.attackInterval,
+      attackFrames: speedProfile.attackFrames,
+      attacksPerSec: speedProfile.attacksPerSec,
+      swingPowerMult: speedProfile.swingPowerMult,
+      weaponFamily: speedProfile.weaponFamily,
+      attackDelivery: speedProfile.attackDelivery,
       moveSpeed: cls.moveSpeed * moveSpeedMult,
       atkSpeedMult,
       moveSpeedMult,
@@ -567,6 +594,7 @@ export function createCombatDomain(ctx = {}) {
     const player = state.player;
     const derivedStats = state.derivedStats;
     const actorState = state.actorState;
+    if ((actorState?.skillGcdTimer || 0) > 0) return;
     const cls = GameData.CLASSES[player.classId];
     if ((player.hp / derivedStats.maxHp) < 0.60 && cls.secondarySkill) {
       if (actorState.secondarySkillCd <= 0 && player.mp >= cls.secondarySkill.mpCost) {
@@ -588,12 +616,17 @@ export function createCombatDomain(ctx = {}) {
     const derivedStats = state.derivedStats;
     const actorState = state.actorState;
     const cls = GameData.CLASSES[player.classId];
-    actorState.attackCooldown = derivedStats.attackInterval;
-    actorState.attackAnimTimer = Math.min(0.32, derivedStats.attackInterval * 0.75);
-    actions.facePoint?.(mob.x, mob.y);
-    actions.flushPriorityNetState?.('attack', { anim: 'attack' });
+    const swingPowerMult = Number(derivedStats.swingPowerMult) || 1.0;
+    const delivery = derivedStats.attackDelivery || cls.attackType;
 
-    if (cls.attackType === 'bow') {
+    actorState.attackCooldown = derivedStats.attackInterval;
+    const nextPose = triggerMotionAction(actorState, MOTION_STATES.ATTACK, {
+      durationSec: Math.min(0.32, derivedStats.attackInterval * 0.75)
+    });
+    actions.facePoint?.(mob.x, mob.y);
+    actions.flushPriorityNetState?.('attack', { anim: nextPose });
+
+    if (delivery === 'bow') {
       SoundEngine.playBowShoot();
       actions.spawnProjectile?.({
         fromPlayer: true,
@@ -602,10 +635,10 @@ export function createCombatDomain(ctx = {}) {
         y: player.y,
         target: mob,
         speed: 13.5,
-        damageMult: 1.0,
+        damageMult: swingPowerMult,
         color: '#fde047'
       });
-    } else if (cls.attackType === 'magic') {
+    } else if (delivery === 'magic') {
       SoundEngine.playMagicBolt();
       actions.spawnProjectile?.({
         fromPlayer: true,
@@ -616,14 +649,14 @@ export function createCombatDomain(ctx = {}) {
         targetX: mob.x,
         targetY: mob.y,
         speed: 11.8,
-        damageMult: WIZARD_BASIC_PRIMARY_MULT,
-        splashMult: WIZARD_BASIC_SPLASH_MULT,
+        damageMult: WIZARD_BASIC_PRIMARY_MULT * swingPowerMult,
+        splashMult: WIZARD_BASIC_SPLASH_MULT * swingPowerMult,
         splashHalfTiles: WIZARD_BASIC_SPLASH_HALF_TILES,
         maxTargets: WIZARD_BASIC_MAX_TARGETS,
         color: '#f97316'
       });
     } else {
-      resolvePlayerHitOnMonster(mob, 1.0, {});
+      resolvePlayerHitOnMonster(mob, swingPowerMult, {});
     }
   }
 
@@ -725,69 +758,99 @@ export function createCombatDomain(ctx = {}) {
     const player = state.player;
     const derivedStats = state.derivedStats;
     const actorState = state.actorState;
-    if (!player || !derivedStats) return;
+    if (!player || !derivedStats) return { ok: false, code: CAST_REJECT_CODES.CASTER_DEAD };
     const cls = GameData.CLASSES[player.classId];
-    const sk = cls.primarySkill;
-    if (!sk) return;
+    const sk = cls?.primarySkill;
+    if (!sk) return { ok: false, code: CAST_REJECT_CODES.NO_SKILL };
 
-    if (GameData.MAPS[player.mapId]?.isSafeZone) {
-      actions.log?.('안전지대에서는 공격 스킬을 사용할 수 없습니다.', 'info');
-      return;
-    }
-    if (actorState.primarySkillCd > 0) {
-      actions.log?.(`[${sk.name}] 재사용 대기시간이 ${actorState.primarySkillCd.toFixed(1)}초 남았습니다.`, 'info');
-      return;
-    }
-    if (player.mp < sk.mpCost) {
-      actions.log?.(`MP가 부족하여 [${sk.name}] 스킬을 사용할 수 없습니다.`, 'warn');
-      return;
-    }
-
+    const inSafeZone = Boolean(GameData.MAPS[player.mapId]?.isSafeZone);
     const monsters = state.monsters || [];
     let target = actorState.targetMonster;
-    if (!target || !monsters.includes(target) || target.hp <= 0) {
+    if (
+      !inSafeZone &&
+      (actorState.primarySkillCd || 0) <= 0 &&
+      (actorState.skillGcdTimer || 0) <= 0 &&
+      player.mp >= sk.mpCost &&
+      (!target || !monsters.includes(target) || target.hp <= 0)
+    ) {
       let nearest = null;
-      let minD = cls.attackRange + 3.0;
+      let minD = (derivedStats.attackRange || cls.attackRange) + 3.0;
       monsters.forEach((m) => {
+        if (!m || m.hp <= 0) return;
         const d = Math.hypot(m.x - player.x, m.y - player.y);
         if (d < minD) {
           minD = d;
           nearest = m;
         }
       });
-      if (!nearest) {
-        actions.log?.('주변에 공격할 대상 몬스터가 없습니다.', 'info');
-        return;
+      if (nearest) {
+        target = nearest;
+        actorState.targetMonster = target;
       }
-      target = nearest;
-      actorState.targetMonster = target;
     }
 
-    const dist = Math.hypot(target.x - player.x, target.y - player.y);
-    const maxCastRange = sk.id === 'shadow_strike' ? 4.2 : derivedStats.attackRange + 0.9;
-    if (dist > maxCastRange) {
-      actions.log?.('대상이 사거리 밖에 있어 접근합니다.', 'info');
-      return;
+    const validTarget = target && monsters.includes(target) && target.hp > 0 ? target : null;
+    const castCheck = evaluateSkillCast({
+      skill: sk,
+      cls,
+      player,
+      derivedStats,
+      actorState,
+      cooldownRemaining: actorState.primarySkillCd,
+      target: validTarget,
+      inSafeZone
+    });
+
+    if (!castCheck.allowed) {
+      if (castCheck.code === CAST_REJECT_CODES.SAFE_ZONE_BLOCKED) {
+        actions.log?.('안전지대에서는 공격 스킬을 사용할 수 없습니다.', 'info');
+      } else if (castCheck.code === CAST_REJECT_CODES.CASTER_STUNNED) {
+        actions.log?.('행동 불능 상태에서는 스킬을 시전할 수 없습니다.', 'warn');
+      } else if (castCheck.code === CAST_REJECT_CODES.GCD_ACTIVE) {
+        actions.log?.('직전 시전 동작이 끝나지 않았습니다.', 'info');
+      } else if (castCheck.code === CAST_REJECT_CODES.COOLDOWN_ACTIVE) {
+        actions.log?.(
+          `[${sk.name}] 재사용 대기시간이 ${actorState.primarySkillCd.toFixed(1)}초 남았습니다.`,
+          'info'
+        );
+      } else if (castCheck.code === CAST_REJECT_CODES.INSUFFICIENT_MP) {
+        actions.log?.(`MP가 부족하여 [${sk.name}] 스킬을 사용할 수 없습니다.`, 'warn');
+      } else if (castCheck.code === CAST_REJECT_CODES.NO_TARGET) {
+        actions.log?.('주변에 공격할 대상 몬스터가 없습니다.', 'info');
+      } else if (castCheck.code === CAST_REJECT_CODES.OUT_OF_RANGE) {
+        actions.log?.('대상이 사거리 밖에 있어 접근합니다.', 'info');
+      }
+      return { ok: false, ...castCheck };
     }
 
-    player.mp -= sk.mpCost;
-    actorState.primarySkillCd = sk.cooldown;
-    actorState.attackAnimTimer = 0.36;
-    actions.facePoint?.(target.x, target.y);
-    actions.flushPriorityNetState?.('skill', { anim: 'attack' });
+    const spec = castCheck.spec;
+    player.mp -= spec.mpCost;
+    actorState.primarySkillCd = spec.cooldownSec;
+    const nextPose = triggerMotionAction(actorState, spec.motionFamily, {
+      durationSec: spec.animDurationSec,
+      lockSec: spec.cancelLockSec,
+      gcdSec: spec.gcdSec,
+      interruptCast: spec.motionFamily === MOTION_STATES.ATTACK
+    });
+    actions.facePoint?.(validTarget.x, validTarget.y);
+    actions.flushPriorityNetState?.(
+      spec.motionFamily === MOTION_STATES.CAST ? 'cast' : 'skill',
+      { anim: nextPose }
+    );
     if (state.activeCharacterId) {
       state.net?.RealtimeClient?.sendFx({
         id: state.activeCharacterId,
         type: 'burst',
         map: player.mapId,
-        x: Number(target.x.toFixed(2)),
-        y: Number(target.y.toFixed(2)),
-        color: '#fde047'
+        x: Number(validTarget.x.toFixed(2)),
+        y: Number(validTarget.y.toFixed(2)),
+        color: spec.motionFamily === MOTION_STATES.CAST ? '#fb923c' : '#fde047'
       });
     }
 
     const skillBonus = Number(derivedStats.talentModifiers?.skillDamageBonus) || 0;
     const skillMult = skillBonus > 0 ? sk.damageMult * (1 + skillBonus) : sk.damageMult;
+    target = validTarget;
 
     if (sk.id === 'shock_stun') {
       SoundEngine.playStunSlam();
@@ -863,7 +926,7 @@ export function createCombatDomain(ctx = {}) {
             silentSlash: true
           });
         });
-      }, 280);
+      }, Math.max(0, Math.round(spec.castLeadSec * 1000)));
       actions.log?.('[유성 낙하] 하늘에서 거대한 화염 유성을 소환합니다!', 'combat');
     } else if (sk.id === 'shadow_strike') {
       actions.spawnBurstParticles?.(player.x, player.y, '#a855f7', 14);
@@ -892,36 +955,64 @@ export function createCombatDomain(ctx = {}) {
       });
       actions.log?.(`[그림자 강타] 그림자를 갈라 ${target.tpl.name}에게 치명타 일격을 꽂았습니다!`, 'combat');
     }
+    return { ok: true, code: CAST_REJECT_CODES.OK, spec, pose: nextPose };
   }
 
   function useSecondarySkill() {
     const player = state.player;
     const derivedStats = state.derivedStats;
     const actorState = state.actorState;
-    if (!player || !derivedStats) return;
+    if (!player || !derivedStats) return { ok: false, code: CAST_REJECT_CODES.CASTER_DEAD };
     const cls = GameData.CLASSES[player.classId];
-    const sk = cls.secondarySkill;
-    if (!sk) return;
+    const sk = cls?.secondarySkill;
+    if (!sk) return { ok: false, code: CAST_REJECT_CODES.NO_SKILL };
 
-    if (actorState.secondarySkillCd > 0) {
-      actions.log?.(`[${sk.name}] 대기시간이 ${actorState.secondarySkillCd.toFixed(1)}초 남았습니다.`, 'info');
-      return;
-    }
-    if (player.mp < sk.mpCost) {
-      actions.log?.(`MP가 부족하여 [${sk.name}]을(를) 시전할 수 없습니다.`, 'warn');
-      return;
+    const castCheck = evaluateSkillCast({
+      skill: sk,
+      cls,
+      player,
+      derivedStats,
+      actorState,
+      cooldownRemaining: actorState.secondarySkillCd,
+      inSafeZone: Boolean(GameData.MAPS[player.mapId]?.isSafeZone)
+    });
+
+    if (!castCheck.allowed) {
+      if (castCheck.code === CAST_REJECT_CODES.CASTER_STUNNED) {
+        actions.log?.('행동 불능 상태에서는 주문을 시전할 수 없습니다.', 'warn');
+      } else if (castCheck.code === CAST_REJECT_CODES.GCD_ACTIVE) {
+        actions.log?.('직전 시전 동작이 끝나지 않았습니다.', 'info');
+      } else if (castCheck.code === CAST_REJECT_CODES.COOLDOWN_ACTIVE) {
+        actions.log?.(
+          `[${sk.name}] 대기시간이 ${actorState.secondarySkillCd.toFixed(1)}초 남았습니다.`,
+          'info'
+        );
+      } else if (castCheck.code === CAST_REJECT_CODES.INSUFFICIENT_MP) {
+        actions.log?.(`MP가 부족하여 [${sk.name}]을(를) 시전할 수 없습니다.`, 'warn');
+      }
+      return { ok: false, ...castCheck };
     }
 
-    player.mp -= sk.mpCost;
-    actorState.secondarySkillCd = sk.cooldown;
+    const spec = castCheck.spec;
+    player.mp -= spec.mpCost;
+    actorState.secondarySkillCd = spec.cooldownSec;
+    const nextPose = triggerMotionAction(actorState, spec.motionFamily, {
+      durationSec: spec.animDurationSec,
+      lockSec: spec.cancelLockSec,
+      gcdSec: spec.gcdSec
+    });
     const healAmt = Math.round(sk.healBase + player.level * sk.healPerLv);
     player.hp = Math.min(derivedStats.maxHp, player.hp + healAmt);
-    actions.flushPriorityNetState?.('skill');
+    actions.flushPriorityNetState?.(
+      spec.motionFamily === MOTION_STATES.CAST ? 'cast' : 'skill',
+      { anim: nextPose }
+    );
 
     SoundEngine.playHeal();
     actions.spawnBurstParticles?.(player.x, player.y, '#4ade80', 18);
     actions.addFloatingText?.(player.x, player.y, `+${healAmt}`, 'heal');
     actions.log?.(`[${sk.name}] 생명력을 ${healAmt} 회복했습니다.`, 'exp');
+    return { ok: true, code: CAST_REJECT_CODES.OK, spec, pose: nextPose, healAmt };
   }
 
   function executeMonsterAttack(mob, atkInfo = null) {

@@ -111,3 +111,38 @@
 | `V6_NOTICE_RATE_LIMIT` | 전광판 공지 연속 호출 시 30초 속도 제한(`RATE_LIMITED`) 작동 | **PASS** |
 | `V7_LEGENDARY_DAILY_CAP_ATOMIC` | 전설 쿨다운 초기 `can_claim=true` → 1차 `allowed=true` 승인 → 2차 `DAILY_CAP_REACHED` 차단 | **PASS** |
 | `V8_LV40_SAVE_ROUNDTRIP` | `Lv.40`·`EXP 1,446,578`·크로니아·`+12` 전설 무기 서버 저장 및 무손실 복원(`power_score=6510`) | **PASS** |
+
+---
+
+## 4. Stage 10 (`P10-1`) — 공속 프레임·DPS 재배분 · 마법 시전 · 3계열 모션 분리 기준선
+
+Stage 10 1단계(`P10-1`, `src/core/combatContract.js`)에서는 기존 `scripts/sim-balance.mjs` 4대 목표 밴드를 100% 보존하면서 클래스·무기·변신별 공속 프레임(60Hz) 및 단발 위력 재배분, 마법·스킬 시전 순수 판정, 그리고 3계열 모션(`walk` / `attack` / `cast` + `idle`) 무중첩 상태 머신 계약을 고정했습니다.
+
+### 4.1 클래스·무기 계열·변신별 공속 프레임(60Hz) 및 기대 DPS 기준선 (`Lv.25`, 무기 `+6`, 대상 `DEF 84`, 가속 ON)
+
+- **시그니처 무기 항등 보존**: 각 클래스가 고유 시그니처 무기 계열(`철갑기사: greatsword`, `숲의 엘프: bow`, `흑마법사: staff`, `그림자 암살자: dual_blades`)을 장착할 때는 기존 클래스 공격 주기와 단발 배율(`swingPowerMult = 1.00`)을 그대로 유지합니다.
+- **교차 무기 무게감·단발 위력 재배분**: 공용 전설 대검(`업화의 대검`, `심판의 대검`)을 타 계열 클래스가 장착할 경우 대검 주기를 `80%` 가중 반영하고 비숙련 단발 배율(`(tempoRatio^0.25) * 0.90`)을 적용하여 **영웅(Tier 3) < 공용 교차 전설 < 클래스 전용 시그니처 전설(1위)** 위계를 모든 클래스에서 일관되게 보장합니다.
+- **공속 하한(`0.24s` / `15f`) 오버캡 보존**: 극한 가속 중첩으로 `0.24s` 하한에 도달하더라도 초과 공속분의 `50%`를 단발 위력에 환산하여 공속 상승이 항상 초당 기대 피해량(DPS)의 단조 증가로 이어집니다.
+
+| 클래스 (`id`) | 무기 (`id`, 등급) | 계열 (`시그니처 여부`) | 가속 주기 (`60Hz 프레임`) | 단발 배율 | 기본 DPS → 전투 DPS (`기본 / 망각기사 1.60x`) |
+| --- | --- | :---: | :---: | :---: | :---: |
+| 철갑기사 (`knight`) | `sword_oath` (영웅) | `greatsword` (`true`) | `0.717s` (`43f`) | `1.0000` | `119.93` → **`132.28` / `223.23`** |
+| 철갑기사 (`knight`) | `sword_judgment` (전설) | `greatsword` (`true`) | `0.717s` (`43f`) | `1.0000` | `133.27` → **`146.99` / `245.25`** |
+| 숲의 엘프 (`elf`) | `wp_elf_3` (영웅) | `bow` (`true`) | `0.650s` (`39f`) | `1.0000` | `119.04` → **`141.33` / `227.54`** |
+| 숲의 엘프 (`elf`) | `sword_hellfire` (전설) | `greatsword` (`false`) | `0.703s` (`42f`) | `0.9179` | `120.05` → **`144.37` / `227.77`** |
+| 숲의 엘프 (`elf`) | `bow_abyss` (전설) | `bow` (`true`) | `0.650s` (`39f`) | `1.0000` | `140.28` → **`166.55` / `263.97`** |
+| 흑마법사 (`wizard`) | `wp_wiz_3` (영웅) | `staff` (`true`) | `0.883s` (`53f`) | `1.0000` | `107.01` → **`123.56` / `196.88`** |
+| 흑마법사 (`wizard`) | `sword_hellfire` (전설) | `greatsword` (`false`) | `0.750s` (`45f`) | `0.8639` | `114.84` → **`129.92` / `212.23`** |
+| 흑마법사 (`wizard`) | `staff_ember` (전설) | `staff` (`true`) | `0.883s` (`53f`) | `1.0000` | `117.44` → **`135.60` / `217.22`** *(+3×3 광역)* |
+| 그림자 암살자 (`dark`) | `dual_obsidian` (영웅) | `dual_blades` (`true`) | `0.567s` (`34f`) | `1.0000` | `149.70` → **`181.32` / `288.82`** |
+| 그림자 암살자 (`dark`) | `sword_judgment` (전설) | `greatsword` (`false`) | `0.687s` (`41f`) | `0.9443` | `170.30` → **`211.89` / `329.72`** |
+| 그림자 암살자 (`dark`) | `dual_thunder` (전설) | `dual_blades` (`true`) | `0.567s` (`34f`) | `1.0000` | `178.01` → **`213.88` / `340.44`** |
+
+### 4.2 마법·스킬 시전 규칙 (`resolveSkillCastSpec` / `evaluateSkillCast`)
+- **계열 구분**: 물리 무예기(`shock_stun`, `triple_arrow`, `shadow_strike` → `motionFamily: 'attack'`, `castLeadSec: 0s`, `gcdSec: 0.25s`)와 비전·회복 마법(`meteor_strike` → `castLeadSec: 0.28s`, `gcdSec: 0.30s`; `light_of_heal`, `greater_heal` → `castLeadSec: 0.12s`, `gcdSec: 0.28s`, 안전지대 자가 시전 허용)을 순수 스펙으로 분리했습니다.
+- **거부 판정 우선순위**: `NO_SKILL` → `CASTER_DEAD` → `SAFE_ZONE_BLOCKED` → `CASTER_STUNNED` → `GCD_ACTIVE` → `COOLDOWN_ACTIVE` → `INSUFFICIENT_MP` → `NO_TARGET` → `OUT_OF_RANGE` → `OK`.
+
+### 4.3 3계열 모션 상태 머신 (`idle` · `walk` · `attack` · `cast`) 및 경량 동기화
+- **상호 배타 타이머**: `cast` 진입 시 잔여 `attackAnimTimer`를 즉시 `0`으로 정리하고, 시전 선딜레이(`castLockTimer`) 동안에는 일반 평타나 일반 이동이 `cast` 모션을 덮어쓰지 못합니다. 선딜레이 종료 후 실제 타일 이동 시에는 후딜레이 잔상을 즉시 정리하고 `walk`로 전환해 스윙 자세로 미끄러지는 현상을 차단합니다(보스 장판 회피 `forceMoveCancel` 시에는 즉시 `walk` 전환 허용).
+- **Stage 9 경량 페이로드 보존**: 네트워크 브로드캐스트 프로필(`buildPresenceProfile`)은 기존 9개 필드와 단일 `anim` 문자열(`'idle' | 'walk' | 'attack' | 'cast'`)만 그대로 사용하며, 원격 수신 보간 버퍼(`createInterpBuffer`)가 `idleDecayMs` 경과 시 단발 `'attack'`·`'cast'` 상태를 추가 리셋 패킷 없이 자동으로 `'idle'`로 복귀시킵니다.
+
