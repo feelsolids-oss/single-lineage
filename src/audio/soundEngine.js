@@ -90,6 +90,7 @@ export const SoundEngine = (() => {
   let bgmTimer = null;
   let bgmStep = 0;
   const activeBgmNodes = new Set();
+  let gestureUnlocked = typeof document === 'undefined';
 
   function isEffectivelyMuted() {
     return userMuted || powerSaveMuted || backgroundMuted;
@@ -109,9 +110,10 @@ export const SoundEngine = (() => {
     }
   }
 
-  function ensureContext(allowWhenMuted = false) {
+  function ensureContext(allowWhenMuted = false, fromGesture = false) {
     if (!allowWhenMuted && isEffectivelyMuted()) return null;
     if (!ctx) {
+      if (!gestureUnlocked && !fromGesture) return null;
       const AudioCtx = getAudioContextCtor();
       if (!AudioCtx) return null;
       try {
@@ -125,7 +127,7 @@ export const SoundEngine = (() => {
       masterGain.connect(ctx.destination);
       applyMasterGain();
     }
-    if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+    if (fromGesture && ctx.state === 'suspended' && typeof ctx.resume === 'function') {
       try {
         const res = ctx.resume();
         if (res && typeof res.catch === 'function') res.catch(() => {});
@@ -184,10 +186,27 @@ export const SoundEngine = (() => {
   }
 
   function unlock() {
-    ensureContext(true);
-    if (currentBgmTheme && !bgmTimer && !isEffectivelyMuted()) {
-      startBgmLoop(currentBgmTheme);
+    gestureUnlocked = true;
+    ensureContext(true, true);
+    if (currentBgmTheme && !isEffectivelyMuted()) {
+      if (!bgmTimer) {
+        startBgmLoop(currentBgmTheme);
+      } else {
+        scheduleBgmStep(currentBgmTheme);
+      }
     }
+  }
+
+  if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+    const onFirstGesture = () => {
+      unlock();
+      window.removeEventListener('pointerdown', onFirstGesture, true);
+      window.removeEventListener('touchstart', onFirstGesture, true);
+      window.removeEventListener('keydown', onFirstGesture, true);
+    };
+    window.addEventListener('pointerdown', onFirstGesture, { capture: true, passive: true });
+    window.addEventListener('touchstart', onFirstGesture, { capture: true, passive: true });
+    window.addEventListener('keydown', onFirstGesture, { capture: true, passive: true });
   }
 
   function setMasterVolume(vol) {
@@ -718,7 +737,7 @@ export const SoundEngine = (() => {
   function scheduleBgmStep(theme) {
     if (isEffectivelyMuted()) return;
     const ac = ensureContext();
-    if (!ac || !masterGain) return;
+    if (!ac || !masterGain || ac.state === 'suspended') return;
     const pat = BGM_PATTERNS[theme];
     if (!pat) return;
 
@@ -833,6 +852,7 @@ export const SoundEngine = (() => {
     activeClassId = 'knight';
     activeSfxCount = 0;
     lastPlayedAt.clear();
+    gestureUnlocked = true;
   }
 
   return {

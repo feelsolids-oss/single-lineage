@@ -8,6 +8,9 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="발트라 연대기" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
@@ -411,6 +414,45 @@
     </div>
   </div>
 
+  <script>
+    (function () {
+      var KEY = 'valtra_boot_recover_at';
+      function recoverFromStaleBundle() {
+        if (window.__VALTRA_BOOTED__) return;
+        try {
+          var last = Number(sessionStorage.getItem(KEY) || 0);
+          if (Date.now() - last < 15000) return;
+          sessionStorage.setItem(KEY, String(Date.now()));
+          if (window.caches && caches.keys) {
+            caches.keys().then(function (ks) {
+              ks.forEach(function (k) { caches.delete(k); });
+            });
+          }
+          var u = new URL(window.location.href);
+          u.searchParams.set('v', String(Date.now()));
+          window.location.replace(u.toString());
+        } catch (_) {}
+      }
+      window.addEventListener(
+        'error',
+        function (e) {
+          var t = e && e.target;
+          if (t && (t.tagName === 'SCRIPT' || t.tagName === 'LINK')) {
+            recoverFromStaleBundle();
+          }
+        },
+        true
+      );
+      window.addEventListener('DOMContentLoaded', function () {
+        setTimeout(function () {
+          var cards = document.getElementById('classCardsContainer');
+          if (!window.__VALTRA_BOOTED__ && (!cards || cards.children.length === 0)) {
+            recoverFromStaleBundle();
+          }
+        }, 3500);
+      });
+    })();
+  </script>
   <script type="module" src="/src/main.js"></script>
 </body>
 </html>
