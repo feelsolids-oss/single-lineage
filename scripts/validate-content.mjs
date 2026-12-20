@@ -14,7 +14,8 @@ import {
   validateClassesDoc,
   validateDropsDoc,
   validateMonstersDoc,
-  validateMapsDoc
+  validateMapsDoc,
+  validateTalentsDoc
 } from '../src/data/schema.js';
 import { createContentRegistry } from '../src/data/registry.js';
 
@@ -27,7 +28,8 @@ const DOMAIN_SPECS = Object.freeze([
   { domain: 'classes', fileName: 'classes.json', validator: validateClassesDoc },
   { domain: 'drops', fileName: 'drops.json', validator: validateDropsDoc },
   { domain: 'monsters', fileName: 'monsters.json', validator: validateMonstersDoc },
-  { domain: 'maps', fileName: 'maps.json', validator: validateMapsDoc }
+  { domain: 'maps', fileName: 'maps.json', validator: validateMapsDoc },
+  { domain: 'talents', fileName: 'talents.json', validator: validateTalentsDoc }
 ]);
 
 export function validateContentDir(dataDir = DEFAULT_DATA_DIR) {
@@ -180,7 +182,8 @@ export function validateContentDir(dataDir = DEFAULT_DATA_DIR) {
     classes: registry.count('classes'),
     drops: registry.count('drops'),
     monsters: registry.count('monsters'),
-    maps: registry.count('maps')
+    maps: registry.count('maps'),
+    talents: registry.count('talents')
   };
 
   return {
@@ -201,7 +204,7 @@ function runCli() {
   const res = validateContentDir(targetDir);
   if (res.ok) {
     console.log(
-      `PASSED: Validated content JSON (items=${res.counts.items}, classes=${res.counts.classes}, drops=${res.counts.drops}, monsters=${res.counts.monsters}, maps=${res.counts.maps}, errors=0)`
+      `PASSED: Validated content JSON (items=${res.counts.items}, classes=${res.counts.classes}, drops=${res.counts.drops}, monsters=${res.counts.monsters}, maps=${res.counts.maps}, talents=${res.counts.talents}, errors=0)`
     );
     process.exit(0);
   }

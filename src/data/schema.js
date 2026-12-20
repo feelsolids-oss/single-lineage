@@ -28,6 +28,24 @@ export const VALID_BOSS_PATTERN_SHAPES = Object.freeze(['circle', 'line', 'cone'
 
 export const VALID_MAP_TYPES = Object.freeze(['town', 'field', 'dungeon']);
 
+export const VALID_TALENT_BRANCHES = Object.freeze(['offense', 'survival', 'hybrid']);
+
+export const VALID_TALENT_EFFECT_KEYS = Object.freeze([
+  'bonusAtk',
+  'bonusDef',
+  'bonusHp',
+  'bonusMp',
+  'critBonus',
+  'hitBonus',
+  'doubleHitBonus',
+  'atkSpeedBonus',
+  'moveSpeedBonus',
+  'skillDamageBonus',
+  'potionHealBonus',
+  'bossDamageReduction',
+  'telegraphDamageReduction'
+]);
+
 const ID_PATTERN = /^[a-z0-9_]+$/;
 
 const OPTIONAL_ITEM_NUMBER_FIELDS = Object.freeze([
@@ -654,6 +672,222 @@ export function validateMapsDoc(
     if (entryOk) {
       seenIds.add(mapDef.id);
       valid.push(mapDef);
+    }
+  });
+
+  return {
+    ok: strict ? errors.length === 0 : true,
+    valid,
+    errors
+  };
+}
+
+export function validateTalentsDoc(
+  doc,
+  { file = 'data/talents.json', logger = console.warn, strict = false } = {}
+) {
+  const errors = [];
+  const report = createReporter(file, logger, errors);
+
+  if (!checkRootVersion(doc, report)) {
+    return { ok: false, valid: [], errors };
+  }
+
+  const maxTalentPoints = Number(doc.maxTalentPoints);
+  if (!Number.isInteger(maxTalentPoints) || maxTalentPoints < 3 || maxTalentPoints > 40) {
+    report('$root', 'maxTalentPoints', 'Required integer maxTalentPoints in [3, 40].');
+  }
+  if (
+    doc.unlockStartLevel !== undefined &&
+    (!Number.isInteger(doc.unlockStartLevel) || doc.unlockStartLevel < 1 || doc.unlockStartLevel > 40)
+  ) {
+    report('$root', 'unlockStartLevel', 'Optional integer unlockStartLevel must be in [1, 40].');
+  }
+  if (
+    doc.levelStep !== undefined &&
+    (!Number.isInteger(doc.levelStep) || doc.levelStep < 1 || doc.levelStep > 10)
+  ) {
+    report('$root', 'levelStep', 'Optional integer levelStep must be in [1, 10].');
+  }
+
+  if (!Array.isArray(doc.trees)) {
+    report('$root', 'trees', 'Field "trees" must be an array.');
+    return { ok: false, valid: [], errors };
+  }
+
+  const valid = [];
+  const seenClassIds = new Set();
+  const seenGlobalNodeIds = new Set();
+
+  doc.trees.forEach((tree, tIdx) => {
+    const fallbackId = `#tree_${tIdx}`;
+    if (!isPlainObject(tree)) {
+      report(fallbackId, '$entry', 'Talent tree entry must be an object.');
+      return;
+    }
+
+    const classId = isNonEmptyString(tree.classId) ? tree.classId : fallbackId;
+    let treeOk = true;
+    const fail = (field, msg) => {
+      treeOk = false;
+      report(classId, field, msg);
+    };
+
+    if (!isNonEmptyString(tree.classId) || !ID_PATTERN.test(tree.classId)) {
+      fail('classId', 'Required lowercase alphanumeric/underscore classId (/^[a-z0-9_]+$/).');
+    } else if (seenClassIds.has(tree.classId)) {
+      fail('classId', `Duplicate talent tree for classId "${tree.classId}".`);
+    }
+
+    if (!isNonEmptyString(tree.name)) {
+      fail('name', 'Required non-empty talent tree name string.');
+    }
+
+    if (!Array.isArray(tree.nodes) || tree.nodes.length < 6) {
+      fail('nodes', 'Required "nodes" array with at least 6 talent nodes per class.');
+    } else {
+      const localNodesById = new Map();
+      const tiersSeen = new Set();
+      let sumMaxRank = 0;
+
+      tree.nodes.forEach((node, nIdx) => {
+        const nField = (sub) => `nodes[${nIdx}].${sub}`;
+        if (!isPlainObject(node)) {
+          fail(`nodes[${nIdx}]`, 'Talent node must be an object.');
+          return;
+        }
+
+        if (!isNonEmptyString(node.id) || !ID_PATTERN.test(node.id)) {
+          fail(nField('id'), 'Required lowercase alphanumeric/underscore id (/^[a-z0-9_]+$/).');
+        } else if (seenGlobalNodeIds.has(node.id) || localNodesById.has(node.id)) {
+          fail(nField('id'), `Duplicate talent node id "${node.id}".`);
+        }
+
+        if (!isNonEmptyString(node.name)) {
+          fail(nField('name'), 'Required non-empty talent name string.');
+        }
+
+        if (!isNonEmptyString(node.desc)) {
+          fail(nField('desc'), 'Required non-empty talent desc string.');
+        }
+
+        if (!Number.isInteger(node.tier) || node.tier < 1 || node.tier > 3) {
+          fail(nField('tier'), 'Talent tier must be an integer 1, 2, or 3.');
+        } else {
+          tiersSeen.add(node.tier);
+        }
+
+        if (!isNonEmptyString(node.branch) || !VALID_TALENT_BRANCHES.includes(node.branch)) {
+          fail(nField('branch'), `Must be one of [${VALID_TALENT_BRANCHES.join(', ')}].`);
+        }
+
+        if (!Number.isInteger(node.maxRank) || node.maxRank < 1 || node.maxRank > 10) {
+          fail(nField('maxRank'), 'Required integer maxRank in [1, 10].');
+        } else {
+          sumMaxRank += node.maxRank;
+        }
+
+        if (
+          !Number.isInteger(node.requiredTreePoints) ||
+          node.requiredTreePoints < 0 ||
+          (Number.isInteger(maxTalentPoints) && node.requiredTreePoints >= maxTalentPoints)
+        ) {
+          fail(
+            nField('requiredTreePoints'),
+            'Required integer requiredTreePoints >= 0 and < maxTalentPoints.'
+          );
+        } else if (node.tier === 1 && node.requiredTreePoints !== 0) {
+          fail(nField('requiredTreePoints'), 'Tier 1 talents must have requiredTreePoints === 0.');
+        } else if ((node.tier === 2 || node.tier === 3) && node.requiredTreePoints <= 0) {
+          fail(
+            nField('requiredTreePoints'),
+            'Tier 2 and Tier 3 talents must have requiredTreePoints > 0.'
+          );
+        }
+
+        if (node.requiresTalentId !== undefined && node.requiresTalentId !== null) {
+          if (!isNonEmptyString(node.requiresTalentId) || !ID_PATTERN.test(node.requiresTalentId)) {
+            fail(nField('requiresTalentId'), 'Optional requiresTalentId must match /^[a-z0-9_]+$/.');
+          }
+          if (node.requiresTalentRank !== undefined) {
+            if (!Number.isInteger(node.requiresTalentRank) || node.requiresTalentRank < 1) {
+              fail(nField('requiresTalentRank'), 'Optional requiresTalentRank must be integer >= 1.');
+            }
+          }
+        }
+
+        if (!isPlainObject(node.effectsPerRank)) {
+          fail(nField('effectsPerRank'), 'Required non-empty effectsPerRank object.');
+        } else {
+          const effectKeys = Object.keys(node.effectsPerRank);
+          if (effectKeys.length === 0) {
+            fail(nField('effectsPerRank'), 'effectsPerRank must define at least 1 stat modifier.');
+          }
+          for (const ek of effectKeys) {
+            if (!VALID_TALENT_EFFECT_KEYS.includes(ek)) {
+              fail(
+                nField(`effectsPerRank.${ek}`),
+                `Unknown effect key "${ek}". Valid keys: [${VALID_TALENT_EFFECT_KEYS.join(', ')}].`
+              );
+            } else if (!isFiniteNumber(node.effectsPerRank[ek]) || node.effectsPerRank[ek] <= 0) {
+              fail(
+                nField(`effectsPerRank.${ek}`),
+                `Effect value for "${ek}" must be a finite number > 0.`
+              );
+            }
+          }
+        }
+
+        if (isNonEmptyString(node.id)) {
+          localNodesById.set(node.id, node);
+        }
+      });
+
+      if (!tiersSeen.has(1) || !tiersSeen.has(2) || !tiersSeen.has(3)) {
+        fail('nodes', 'Each class talent tree must include Tier 1, Tier 2, and Tier 3 nodes.');
+      }
+
+      if (Number.isInteger(maxTalentPoints) && sumMaxRank <= maxTalentPoints) {
+        fail(
+          'nodes',
+          `Total maxRank sum (${sumMaxRank}) must exceed maxTalentPoints (${maxTalentPoints}) to enforce build choice.`
+        );
+      }
+
+      tree.nodes.forEach((node, nIdx) => {
+        if (!isPlainObject(node) || !node.requiresTalentId) return;
+        const prereq = localNodesById.get(node.requiresTalentId);
+        const nField = (sub) => `nodes[${nIdx}].${sub}`;
+        if (!prereq) {
+          fail(
+            nField('requiresTalentId'),
+            `Prerequisite talent "${node.requiresTalentId}" does not exist in "${classId}" tree.`
+          );
+        } else {
+          if (prereq.tier >= node.tier) {
+            fail(
+              nField('requiresTalentId'),
+              `Prerequisite talent "${prereq.id}" (tier ${prereq.tier}) must be in a lower tier than "${node.id}" (tier ${node.tier}).`
+            );
+          }
+          const reqRank = node.requiresTalentRank ?? 1;
+          if (Number.isInteger(prereq.maxRank) && reqRank > prereq.maxRank) {
+            fail(
+              nField('requiresTalentRank'),
+              `requiresTalentRank (${reqRank}) exceeds prerequisite "${prereq.id}" maxRank (${prereq.maxRank}).`
+            );
+          }
+        }
+      });
+    }
+
+    if (treeOk) {
+      seenClassIds.add(tree.classId);
+      tree.nodes.forEach((n) => seenGlobalNodeIds.add(n.id));
+      valid.push({
+        ...tree,
+        id: tree.classId
+      });
     }
   });
 

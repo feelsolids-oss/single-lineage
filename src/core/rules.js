@@ -687,3 +687,28 @@ export function calcPvpDeathPenalty({
     fallbackCurDropRate
   };
 }
+
+export {
+  MAX_TALENT_POINTS,
+  TALENT_UNLOCK_START_LEVEL,
+  TALENT_LEVEL_STEP,
+  TIER2_REQUIRED_POINTS,
+  TIER3_REQUIRED_POINTS,
+  TALENT_RESPEC_BASE_COST,
+  TALENT_RESPEC_PER_POINT_COST,
+  TALENT_RESPEC_PER_LEVEL_COST,
+  ZERO_TALENT_MODIFIERS,
+  getEarnedTalentPoints,
+  getClassTalentTree,
+  sanitizePlayerTalents,
+  getAllocatedTalentPoints,
+  getAvailableTalentPoints,
+  computeTalentModifiers,
+  calcPotionHealAmount,
+  applyTalentDamageReduction,
+  canAllocateTalent,
+  allocateTalent,
+  calcTalentRespecCost,
+  resetTalents,
+  getTalentTreeState
+} from './talents.js';

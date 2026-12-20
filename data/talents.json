@@ -1,0 +1,369 @@
+{
+  "schemaVersion": 1,
+  "maxTalentPoints": 15,
+  "unlockStartLevel": 4,
+  "levelStep": 2,
+  "trees": [
+    {
+      "classId": "knight",
+      "name": "철갑기사 결의 특성",
+      "nodes": [
+        {
+          "id": "knight_heavy_edge",
+          "name": "중검 단련",
+          "tier": 1,
+          "branch": "offense",
+          "maxRank": 5,
+          "requiredTreePoints": 0,
+          "effectsPerRank": {
+            "bonusAtk": 2,
+            "hitBonus": 0.006
+          },
+          "desc": "대검의 무게중심을 제어해 랭크당 공격력 +2, 명중률 +0.6%p 증가합니다."
+        },
+        {
+          "id": "knight_iron_bulwark",
+          "name": "강철 방벽",
+          "tier": 1,
+          "branch": "survival",
+          "maxRank": 5,
+          "requiredTreePoints": 0,
+          "effectsPerRank": {
+            "bonusDef": 2,
+            "bonusHp": 22
+          },
+          "desc": "중갑 결속을 강화해 랭크당 방어력 +2, 최대 HP +22 증가합니다."
+        },
+        {
+          "id": "knight_crushing_impact",
+          "name": "파쇄 강타",
+          "tier": 2,
+          "branch": "offense",
+          "maxRank": 4,
+          "requiredTreePoints": 4,
+          "effectsPerRank": {
+            "skillDamageBonus": 0.04,
+            "critBonus": 0.01
+          },
+          "desc": "충격 스턴의 파괴력을 끌어올려 랭크당 주력 스킬 피해 +4%, 치명타 확률 +1%p 증가합니다."
+        },
+        {
+          "id": "knight_field_ration",
+          "name": "전장 응급술",
+          "tier": 2,
+          "branch": "survival",
+          "maxRank": 4,
+          "requiredTreePoints": 4,
+          "effectsPerRank": {
+            "potionHealBonus": 0.05,
+            "moveSpeedBonus": 0.015
+          },
+          "desc": "전투 중 호흡을 가다듬어 랭크당 물약 회복량 +5%, 이동속도 +1.5% 증가합니다."
+        },
+        {
+          "id": "knight_oath_vanguard",
+          "name": "맹세의 선봉장",
+          "tier": 3,
+          "branch": "offense",
+          "maxRank": 3,
+          "requiredTreePoints": 8,
+          "requiresTalentId": "knight_crushing_impact",
+          "requiresTalentRank": 2,
+          "effectsPerRank": {
+            "bonusAtk": 4,
+            "atkSpeedBonus": 0.025
+          },
+          "desc": "결의단 선봉의 검기를 일깨워 랭크당 공격력 +4, 공격속도 +2.5% 증가합니다."
+        },
+        {
+          "id": "knight_aegis_resolve",
+          "name": "불굴의 수호결의",
+          "tier": 3,
+          "branch": "survival",
+          "maxRank": 3,
+          "requiredTreePoints": 8,
+          "requiresTalentId": "knight_field_ration",
+          "requiresTalentRank": 2,
+          "effectsPerRank": {
+            "bossDamageReduction": 0.04,
+            "telegraphDamageReduction": 0.05,
+            "bonusHp": 35
+          },
+          "desc": "보스의 강타와 예고 장판 충격을 버텨내어 랭크당 보스 피해 -4%, 장판 피해 -5%, 최대 HP +35 효과가 적용됩니다."
+        }
+      ]
+    },
+    {
+      "classId": "elf",
+      "name": "숲의 엘프 정령 특성",
+      "nodes": [
+        {
+          "id": "elf_wind_archery",
+          "name": "바람 시위술",
+          "tier": 1,
+          "branch": "offense",
+          "maxRank": 5,
+          "requiredTreePoints": 0,
+          "effectsPerRank": {
+            "bonusAtk": 2,
+            "critBonus": 0.008
+          },
+          "desc": "바람의 결을 읽어 랭크당 공격력 +2, 치명타 확률 +0.8%p 증가합니다."
+        },
+        {
+          "id": "elf_forest_vitality",
+          "name": "신록의 활력",
+          "tier": 1,
+          "branch": "survival",
+          "maxRank": 5,
+          "requiredTreePoints": 0,
+          "effectsPerRank": {
+            "bonusHp": 18,
+            "bonusDef": 1,
+            "bonusMp": 8
+          },
+          "desc": "숲의 정령력과 공명해 랭크당 최대 HP +18, 방어력 +1, 최대 MP +8 증가합니다."
+        },
+        {
+          "id": "elf_rapid_volley",
+          "name": "질풍 속사",
+          "tier": 2,
+          "branch": "offense",
+          "maxRank": 4,
+          "requiredTreePoints": 4,
+          "effectsPerRank": {
+            "atkSpeedBonus": 0.025,
+            "skillDamageBonus": 0.035
+          },
+          "desc": "연사 호흡을 가속해 랭크당 공격속도 +2.5%, 삼연사 피해 +3.5% 증가합니다."
+        },
+        {
+          "id": "elf_sylvan_stride",
+          "name": "정령 보법",
+          "tier": 2,
+          "branch": "survival",
+          "maxRank": 4,
+          "requiredTreePoints": 4,
+          "effectsPerRank": {
+            "moveSpeedBonus": 0.02,
+            "potionHealBonus": 0.045
+          },
+          "desc": "가벼운 발놀림과 약초 지식으로 랭크당 이동속도 +2%, 물약 회복량 +4.5% 증가합니다."
+        },
+        {
+          "id": "elf_starlight_piercer",
+          "name": "별빛 관통시",
+          "tier": 3,
+          "branch": "offense",
+          "maxRank": 3,
+          "requiredTreePoints": 8,
+          "requiresTalentId": "elf_rapid_volley",
+          "requiresTalentRank": 2,
+          "effectsPerRank": {
+            "bonusAtk": 3,
+            "critBonus": 0.02,
+            "hitBonus": 0.008
+          },
+          "desc": "별빛을 머금은 화살로 적의 급소를 꿰뚫어 랭크당 공격력 +3, 치명타 확률 +2%p, 명중률 +0.8%p 증가합니다."
+        },
+        {
+          "id": "elf_mist_ward",
+          "name": "안개 수호막",
+          "tier": 3,
+          "branch": "survival",
+          "maxRank": 3,
+          "requiredTreePoints": 8,
+          "requiresTalentId": "elf_sylvan_stride",
+          "requiresTalentRank": 2,
+          "effectsPerRank": {
+            "bossDamageReduction": 0.035,
+            "telegraphDamageReduction": 0.055,
+            "moveSpeedBonus": 0.015
+          },
+          "desc": "정령의 안개로 치명적 충격을 흘려내어 랭크당 보스 피해 -3.5%, 장판 피해 -5.5%, 이동속도 +1.5% 효과가 적용됩니다."
+        }
+      ]
+    },
+    {
+      "classId": "wizard",
+      "name": "흑마법사 비전 특성",
+      "nodes": [
+        {
+          "id": "wizard_ember_focus",
+          "name": "비전 응축",
+          "tier": 1,
+          "branch": "offense",
+          "maxRank": 5,
+          "requiredTreePoints": 0,
+          "effectsPerRank": {
+            "bonusAtk": 2,
+            "hitBonus": 0.006
+          },
+          "desc": "마력 파장을 정밀하게 응축해 랭크당 공격력 +2, 명중률 +0.6%p 증가합니다."
+        },
+        {
+          "id": "wizard_mana_ward",
+          "name": "마력 외투",
+          "tier": 1,
+          "branch": "survival",
+          "maxRank": 5,
+          "requiredTreePoints": 0,
+          "effectsPerRank": {
+            "bonusHp": 16,
+            "bonusMp": 14,
+            "bonusDef": 1
+          },
+          "desc": "잔류 마력으로 신체를 감싸 랭크당 최대 HP +16, 최대 MP +14, 방어력 +1 증가합니다."
+        },
+        {
+          "id": "wizard_astral_surge",
+          "name": "성운 증폭",
+          "tier": 2,
+          "branch": "offense",
+          "maxRank": 4,
+          "requiredTreePoints": 4,
+          "effectsPerRank": {
+            "skillDamageBonus": 0.045,
+            "critBonus": 0.012
+          },
+          "desc": "유성 낙하의 폭발 반향력을 키워 랭크당 주력 스킬 피해 +4.5%, 치명타 확률 +1.2%p 증가합니다."
+        },
+        {
+          "id": "wizard_alchemical_distill",
+          "name": "연금 정제술",
+          "tier": 2,
+          "branch": "survival",
+          "maxRank": 4,
+          "requiredTreePoints": 4,
+          "effectsPerRank": {
+            "potionHealBonus": 0.055,
+            "moveSpeedBonus": 0.015
+          },
+          "desc": "연금 촉매로 물약 흡수율을 높여 랭크당 물약 회복량 +5.5%, 이동속도 +1.5% 증가합니다."
+        },
+        {
+          "id": "wizard_cataclysm_core",
+          "name": "대재앙의 마력핵",
+          "tier": 3,
+          "branch": "offense",
+          "maxRank": 3,
+          "requiredTreePoints": 8,
+          "requiresTalentId": "wizard_astral_surge",
+          "requiresTalentRank": 2,
+          "effectsPerRank": {
+            "bonusAtk": 4,
+            "atkSpeedBonus": 0.02,
+            "skillDamageBonus": 0.03
+          },
+          "desc": "고위 비전 마력핵을 개방해 랭크당 공격력 +4, 공격속도 +2%, 주력 스킬 피해 +3% 증가합니다."
+        },
+        {
+          "id": "wizard_void_sanctuary",
+          "name": "심연 결계진",
+          "tier": 3,
+          "branch": "survival",
+          "maxRank": 3,
+          "requiredTreePoints": 8,
+          "requiresTalentId": "wizard_alchemical_distill",
+          "requiresTalentRank": 2,
+          "effectsPerRank": {
+            "bossDamageReduction": 0.04,
+            "telegraphDamageReduction": 0.06,
+            "bonusHp": 25
+          },
+          "desc": "다중 위상 결계로 거대 보스의 파동을 감쇠시켜 랭크당 보스 피해 -4%, 장판 피해 -6%, 최대 HP +25 효과가 적용됩니다."
+        }
+      ]
+    },
+    {
+      "classId": "dark",
+      "name": "그림자 암살자 암영 특성",
+      "nodes": [
+        {
+          "id": "dark_twin_fang",
+          "name": "쌍검 연마",
+          "tier": 1,
+          "branch": "offense",
+          "maxRank": 5,
+          "requiredTreePoints": 0,
+          "effectsPerRank": {
+            "bonusAtk": 2,
+            "critBonus": 0.008
+          },
+          "desc": "쌍수 칼날을 예리하게 다듬어 랭크당 공격력 +2, 치명타 확률 +0.8%p 증가합니다."
+        },
+        {
+          "id": "dark_shadow_skin",
+          "name": "암영 외피",
+          "tier": 1,
+          "branch": "survival",
+          "maxRank": 5,
+          "requiredTreePoints": 0,
+          "effectsPerRank": {
+            "bonusHp": 20,
+            "bonusDef": 1
+          },
+          "desc": "그림자 기운으로 타격을 흘려 랭크당 최대 HP +20, 방어력 +1 증가합니다."
+        },
+        {
+          "id": "dark_phantom_flurry",
+          "name": "환영 난무",
+          "tier": 2,
+          "branch": "offense",
+          "maxRank": 4,
+          "requiredTreePoints": 4,
+          "effectsPerRank": {
+            "doubleHitBonus": 0.015,
+            "atkSpeedBonus": 0.02
+          },
+          "desc": "잔상을 남기는 연격으로 랭크당 이중타격 확률 +1.5%p, 공격속도 +2% 증가합니다."
+        },
+        {
+          "id": "dark_night_reflex",
+          "name": "야행 신경",
+          "tier": 2,
+          "branch": "survival",
+          "maxRank": 4,
+          "requiredTreePoints": 4,
+          "effectsPerRank": {
+            "moveSpeedBonus": 0.02,
+            "potionHealBonus": 0.045
+          },
+          "desc": "어둠 속 반사신경을 극대화해 랭크당 이동속도 +2%, 물약 회복량 +4.5% 증가합니다."
+        },
+        {
+          "id": "dark_eclipse_execution",
+          "name": "월식의 처형자",
+          "tier": 3,
+          "branch": "offense",
+          "maxRank": 3,
+          "requiredTreePoints": 8,
+          "requiresTalentId": "dark_phantom_flurry",
+          "requiresTalentRank": 2,
+          "effectsPerRank": {
+            "bonusAtk": 3,
+            "skillDamageBonus": 0.045,
+            "doubleHitBonus": 0.015
+          },
+          "desc": "그림자 강타와 치명적 연격을 완성해 랭크당 공격력 +3, 주력 스킬 피해 +4.5%, 이중타격 확률 +1.5%p 증가합니다."
+        },
+        {
+          "id": "dark_dusk_shroud",
+          "name": "황혼 은신막",
+          "tier": 3,
+          "branch": "survival",
+          "maxRank": 3,
+          "requiredTreePoints": 8,
+          "requiresTalentId": "dark_night_reflex",
+          "requiresTalentRank": 2,
+          "effectsPerRank": {
+            "bossDamageReduction": 0.04,
+            "telegraphDamageReduction": 0.055,
+            "bonusDef": 2
+          },
+          "desc": "황혼의 장막으로 보스의 일격을 비껴내어 랭크당 보스 피해 -4%, 장판 피해 -5.5%, 방어력 +2 효과가 적용됩니다."
+        }
+      ]
+    }
+  ]
+}

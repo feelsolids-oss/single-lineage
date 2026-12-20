@@ -6,7 +6,7 @@
 
 import { StorageService } from './storage.js';
 import { GameData } from '../data/gameData.js';
-import { normalizeAutoSettings } from '../core/rules.js';
+import { normalizeAutoSettings, sanitizePlayerTalents } from '../core/rules.js';
 import { SUPABASE_URL, SUPABASE_ANON_KEY, NET_CONFIG } from './netConfig.js';
 
 const SESSION_STORAGE_KEY = 'valtra_session_v2';
@@ -168,6 +168,10 @@ function hydrateRestoredCharacter(rpcPayload) {
       bossKills: 0,
       maxEnchantReached: 0
     },
+    talents: sanitizePlayerTalents(
+      { classId, level, talents: prefs.talents },
+      GameData?.TALENT_TREES
+    ),
     guild: rpcPayload?.guild || null
   };
 }
@@ -352,7 +356,8 @@ function flushPositionKeepalive(player, roomCode) {
       autoSettings: normalizeAutoSettings(player.autoSettings),
       polymorph: player.polymorph || { activeId: null, remainSec: 0 },
       buffs: player.buffs || { hasteRemainSec: 0 },
-      stats: player.stats || { kills: 0, bossKills: 0, maxEnchantReached: 0 }
+      stats: player.stats || { kills: 0, bossKills: 0, maxEnchantReached: 0 },
+      talents: sanitizePlayerTalents(player, GameData?.TALENT_TREES)
     }
   };
 

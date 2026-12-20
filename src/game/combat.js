@@ -31,7 +31,14 @@ import {
   WIZARD_BASIC_PRIMARY_MULT,
   WIZARD_BASIC_SPLASH_MULT,
   WIZARD_BASIC_MAX_TARGETS,
-  selectWizardSplashTargets
+  selectWizardSplashTargets,
+  sanitizePlayerTalents,
+  computeTalentModifiers,
+  calcPotionHealAmount,
+  applyTalentDamageReduction,
+  allocateTalent as allocatePlayerTalentRule,
+  resetTalents as resetPlayerTalentsRule,
+  getTalentTreeState
 } from '../core/rules.js';
 
 const NEWBIE_PROTECT_LEVEL = 10;
@@ -351,8 +358,36 @@ export function createCombatDomain(ctx = {}) {
       }
     }
 
-    player.hp = Math.min(player.hp, maxHp);
-    player.mp = Math.min(player.mp, maxMp);
+    if (player.talents && typeof player.talents === 'object' && !Array.isArray(player.talents)) {
+      player.talents = sanitizePlayerTalents(player, GameData.TALENT_TREES);
+    } else {
+      player.talents = {};
+    }
+    const talentModifiers = computeTalentModifiers(player, GameData.TALENT_TREES);
+    atk += talentModifiers.bonusAtk;
+    def += talentModifiers.bonusDef;
+    maxHp += talentModifiers.bonusHp;
+    maxMp += talentModifiers.bonusMp;
+    if (talentModifiers.critBonus > 0) {
+      crit += talentModifiers.critBonus;
+    }
+    if (talentModifiers.atkSpeedBonus > 0) {
+      atkSpeedMult *= 1 + talentModifiers.atkSpeedBonus;
+    }
+    if (talentModifiers.moveSpeedBonus > 0) {
+      moveSpeedMult *= 1 + talentModifiers.moveSpeedBonus;
+    }
+    const hitRate =
+      talentModifiers.hitBonus > 0
+        ? Math.min(0.99, cls.hitRate + talentModifiers.hitBonus)
+        : cls.hitRate;
+    const doubleHitChance =
+      talentModifiers.doubleHitBonus > 0
+        ? Math.min(0.6, (cls.doubleHitChance || 0) + talentModifiers.doubleHitBonus)
+        : cls.doubleHitChance || 0;
+
+    player.hp = player.hp > 0 ? Math.max(1, Math.min(player.hp, maxHp)) : Math.min(player.hp, maxHp);
+    player.mp = Math.max(0, Math.min(player.mp, maxMp));
 
     state.derivedStats = {
       maxHp,
@@ -360,15 +395,16 @@ export function createCombatDomain(ctx = {}) {
       atk,
       def,
       crit: Math.min(0.78, crit),
-      hitRate: cls.hitRate,
-      doubleHitChance: cls.doubleHitChance || 0,
+      hitRate,
+      doubleHitChance,
       attackRange: cls.attackRange,
       attackInterval: Math.max(0.24, cls.attackInterval / atkSpeedMult),
       moveSpeed: cls.moveSpeed * moveSpeedMult,
       atkSpeedMult,
       moveSpeedMult,
       weaponEnchant,
-      activePoly
+      activePoly,
+      talentModifiers
     };
 
     return state.derivedStats;
@@ -747,6 +783,9 @@ export function createCombatDomain(ctx = {}) {
       });
     }
 
+    const skillBonus = Number(derivedStats.talentModifiers?.skillDamageBonus) || 0;
+    const skillMult = skillBonus > 0 ? sk.damageMult * (1 + skillBonus) : sk.damageMult;
+
     if (sk.id === 'shock_stun') {
       SoundEngine.playStunSlam();
       state.groundEffects?.push({
@@ -757,7 +796,7 @@ export function createCombatDomain(ctx = {}) {
         life: 0.45,
         maxLife: 0.45
       });
-      resolvePlayerHitOnMonster(target, sk.damageMult, {
+      resolvePlayerHitOnMonster(target, skillMult, {
         isSkill: true,
         guaranteedHit: true,
         stunDuration: sk.stunDuration,
@@ -777,7 +816,7 @@ export function createCombatDomain(ctx = {}) {
             y: state.player.y,
             target,
             speed: 16.5,
-            damageMult: sk.damageMult,
+            damageMult: skillMult,
             color: '#4ade80',
             guaranteedHit: true
           });
@@ -815,7 +854,7 @@ export function createCombatDomain(ctx = {}) {
           (m) => m.hp > 0 && Math.hypot(m.x - tx, m.y - ty) <= sk.aoeRadius
         );
         victims.forEach((m) => {
-          resolvePlayerHitOnMonster(m, sk.damageMult, {
+          resolvePlayerHitOnMonster(m, skillMult, {
             isSkill: true,
             guaranteedHit: true,
             silentSlash: true
@@ -842,7 +881,7 @@ export function createCombatDomain(ctx = {}) {
         life: 0.35,
         maxLife: 0.35
       });
-      resolvePlayerHitOnMonster(target, sk.damageMult, {
+      resolvePlayerHitOnMonster(target, skillMult, {
         isSkill: true,
         guaranteedHit: true,
         guaranteedCrit: true,
@@ -939,7 +978,7 @@ export function createCombatDomain(ctx = {}) {
     }
 
     const variance = 0.90 + Math.random() * 0.20;
-    const dmg = calcMeleeDamage({
+    let dmg = calcMeleeDamage({
       atk: rawAtk,
       targetDef: derivedStats.def,
       damageMult: 1.0,
@@ -947,6 +986,12 @@ export function createCombatDomain(ctx = {}) {
       isCrit: false,
       isDouble: false
     });
+    if (isBossHit) {
+      dmg = applyTalentDamageReduction(dmg, derivedStats.talentModifiers, {
+        isBoss: true,
+        isTelegraph: false
+      });
+    }
 
     player.hp = Math.max(0, player.hp - dmg);
     state.actorState.hitFlashTimer = 0.09;
@@ -1009,11 +1054,15 @@ export function createCombatDomain(ctx = {}) {
       return { hit: false, dodged: true, damage: 0 };
     }
 
-    const dmg = calcBossPatternDamage({
+    const rawDmg = calcBossPatternDamage({
       bossAtk: boss?.tpl?.atk ?? 10,
       targetDef: derivedStats.def,
       damageMultiplier: pattern?.damageMultiplier,
       fixedDamage: pattern?.fixedDamage
+    });
+    const dmg = applyTalentDamageReduction(rawDmg, derivedStats.talentModifiers, {
+      isBoss: Boolean(boss?.tpl?.isBoss ?? true),
+      isTelegraph: true
     });
 
     player.hp = Math.max(0, player.hp - dmg);
@@ -1382,7 +1431,7 @@ export function createCombatDomain(ctx = {}) {
       if (actorState.potionCd > 0) return false;
       player.consumables[itemId] -= 1;
       actorState.potionCd = 0.55;
-      const heal = tpl.healHp;
+      const heal = calcPotionHealAmount(tpl.healHp, derivedStats?.talentModifiers);
       player.hp = Math.min(derivedStats.maxHp, player.hp + heal);
       SoundEngine.playPotionDrink();
       actions.spawnBurstParticles?.(player.x, player.y, '#f87171', 8);
@@ -1810,6 +1859,14 @@ export function createCombatDomain(ctx = {}) {
     player.consumables = nextConsumables;
     player.bagEquips = nextBagEquips;
     player.warehouse.equips = nextWhEquips;
+    if (c.client_prefs && typeof c.client_prefs === 'object' && c.client_prefs.talents !== undefined) {
+      player.talents = sanitizePlayerTalents(
+        { classId: player.classId, level: player.level, talents: c.client_prefs.talents },
+        GameData.TALENT_TREES
+      );
+    } else {
+      player.talents = sanitizePlayerTalents(player, GameData.TALENT_TREES);
+    }
 
     recalcStats();
 
@@ -2209,6 +2266,41 @@ export function createCombatDomain(ctx = {}) {
     };
   }
 
+  function getTalentState() {
+    if (!state.player) return null;
+    return getTalentTreeState(state.player, GameData.TALENT_TREES);
+  }
+
+  function allocateTalent(talentId) {
+    const player = state.player;
+    if (!player) return { ok: false, code: 'INVALID_PLAYER' };
+    const res = allocatePlayerTalentRule(player, talentId, GameData.TALENT_TREES);
+    if (!res.ok) return res;
+    recalcStats();
+    actions.log?.(
+      `✦ [특성 습득] [${res.node.name}] (${res.newRank}/${res.maxRank}랭크) 효과를 활성화했습니다. (잔여 ${res.availablePoints}pt)`,
+      'enchant-ok'
+    );
+    state.callbacks?.onHudUpdate?.();
+    actions.saveCurrentCharacter?.(true);
+    return res;
+  }
+
+  function resetTalents() {
+    const player = state.player;
+    if (!player) return { ok: false, code: 'INVALID_PLAYER' };
+    const res = resetPlayerTalentsRule(player, GameData.TALENT_TREES);
+    if (!res.ok) return res;
+    recalcStats();
+    actions.log?.(
+      `♻ [특성 초기화] ${res.cost.toLocaleString()} 크로니아를 소모하여 특성 ${res.refundedPoints}포인트를 초기화했습니다.`,
+      'info'
+    );
+    state.callbacks?.onHudUpdate?.();
+    actions.saveCurrentCharacter?.(true);
+    return res;
+  }
+
   return {
     getLiveLegendaryCooldown,
     emitLegendaryCooldownEvent,
@@ -2244,6 +2336,9 @@ export function createCombatDomain(ctx = {}) {
     runSocialAssetMutation,
     distributePartyKillExp,
     getOnlinePeers,
-    attackPlayerTarget
+    attackPlayerTarget,
+    getTalentState,
+    allocateTalent,
+    resetTalents
   };
 }

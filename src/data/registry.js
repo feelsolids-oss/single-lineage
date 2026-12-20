@@ -9,7 +9,8 @@ export const CONTENT_DOMAINS = Object.freeze([
   'classes',
   'drops',
   'monsters',
-  'maps'
+  'maps',
+  'talents'
 ]);
 
 function isNonEmptyString(value) {
@@ -115,6 +116,8 @@ export function createContentRegistry({ logger = console.warn } = {}) {
     const errors = [];
     const itemsLoaded = count('items') > 0;
     const mapsLoaded = count('maps') > 0;
+    const classesLoaded = count('classes') > 0;
+    const talentsLoaded = count('talents') > 0;
 
     const pushRefError = (domain, id, field, refDomain, refId, message) => {
       errors.push({ domain, id, field, refDomain, refId, message });
@@ -239,6 +242,34 @@ export function createContentRegistry({ logger = console.warn } = {}) {
               );
             }
           });
+        }
+      }
+    }
+
+    // 5. talents <-> classes 교차 참조 (양쪽 도메인이 모두 로드된 경우에만 수행)
+    if (talentsLoaded && classesLoaded) {
+      for (const [treeClassId] of buckets.get('talents').entries()) {
+        if (!has('classes', treeClassId)) {
+          pushRefError(
+            'talents',
+            treeClassId,
+            'classId',
+            'classes',
+            treeClassId,
+            `Talent tree references unknown classId "${treeClassId}".`
+          );
+        }
+      }
+      for (const [classId] of buckets.get('classes').entries()) {
+        if (!has('talents', classId)) {
+          pushRefError(
+            'classes',
+            classId,
+            'talentTree',
+            'talents',
+            classId,
+            `Playable class "${classId}" is missing a talent tree in talents.json.`
+          );
         }
       }
     }

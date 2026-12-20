@@ -7,7 +7,11 @@
 
 import { GameData } from '../data/gameData.js';
 
-import { LEGENDARY_COOLDOWN_SECONDS, normalizeAutoSettings } from '../core/rules.js';
+import {
+  LEGENDARY_COOLDOWN_SECONDS,
+  normalizeAutoSettings,
+  sanitizePlayerTalents
+} from '../core/rules.js';
 
 export const StorageService = (() => {
   const SUPABASE_URL = 'https://jlxsngavjjsflsmuzryk.supabase.co';
@@ -308,7 +312,8 @@ export const StorageService = (() => {
         autoSettings: normalizeAutoSettings(d.autoSettings),
         polymorph: d.polymorph || { activeId: null, remainSec: 0 },
         buffs: d.buffs || { hasteRemainSec: 0 },
-        stats: d.stats || { kills: 0, bossKills: 0, maxEnchantReached: 0 }
+        stats: d.stats || { kills: 0, bossKills: 0, maxEnchantReached: 0 },
+        talents: sanitizePlayerTalents(d, getGameDataRef()?.TALENT_TREES)
       },
       items: serializeCharacterItems(d)
     };
@@ -432,6 +437,10 @@ export const StorageService = (() => {
         bossKills: 0,
         maxEnchantReached: 0
       },
+      talents: sanitizePlayerTalents(
+        { classId, level, talents: prefs.talents },
+        gd?.TALENT_TREES
+      ),
       guild: rpcPayload?.guild || null
     };
   }

@@ -28,8 +28,29 @@ import {
   rollEnchantStep,
   calcEnchantFee,
   rollDrops,
-  rollCurrencyDrop
+  rollCurrencyDrop,
+  MAX_TALENT_POINTS,
+  TALENT_UNLOCK_START_LEVEL,
+  TALENT_LEVEL_STEP,
+  TIER2_REQUIRED_POINTS,
+  TIER3_REQUIRED_POINTS,
+  ZERO_TALENT_MODIFIERS,
+  getEarnedTalentPoints,
+  getAllocatedTalentPoints,
+  getAvailableTalentPoints,
+  sanitizePlayerTalents,
+  computeTalentModifiers,
+  calcPotionHealAmount,
+  applyTalentDamageReduction,
+  canAllocateTalent,
+  allocateTalent,
+  calcTalentRespecCost,
+  resetTalents,
+  getTalentTreeState
 } from '../../src/core/rules.js';
+import { validateTalentsDoc } from '../../src/data/schema.js';
+import { DEFAULT_CONTENT_DOCS } from '../../src/data/loader.js';
+import { createMonsterState } from '../../src/ai/monsterAI.js';
 import { GameData } from '../../src/data/gameData.js';
 import { SoundEngine } from '../../src/audio/soundEngine.js';
 import { PowerSaveManager } from '../../src/core/powerSave.js';
@@ -816,5 +837,581 @@ describe('[FEAT-1] 초록물약·변신주문서 자동사용(Auto-Buff) 결정�
     expect(css).toMatch(/\.auto-buff-strip\s*\{[^}]*pointer-events:\s*none/s);
     expect(css).toMatch(/\.action-circle-row\s*\{[^}]*pointer-events:\s*none/s);
     expect(css).toMatch(/\.qs-auto-badge\s*\{[^}]*pointer-events:\s*none/s);
+  });
+});
+
+describe('[P5-3] 포인트 상한제 기반 직업별 3티어 특성 트리(Talent Tree) 코어 규칙·전투·초기화·세이브 호환성 검증', () => {
+  function createTalentCombatHarness(classId = 'knight', level = 32) {
+    if (!SoundEngine.isMuted?.()) {
+      SoundEngine.toggleMute?.();
+    }
+    const state = {
+      canvas: null,
+      ctx: null,
+      keysHeld: {},
+      net: {
+        RealtimeClient: {
+          on: () => () => {},
+          connectRoom: async () => ({ ok: false }),
+          disconnectRoom: async () => {},
+          sendMove: () => false,
+          sendFx: () => false,
+          sendState: () => false,
+          getMetrics: () => ({ status: 'IDLE', txPerSec: 0, rxPerSec: 0, p50Ms: 0, p95Ms: 0 })
+        },
+        PresenceManager: {
+          attach: () => {},
+          detach: () => {},
+          updateState: () => {},
+          onChange: () => () => {},
+          getOnlineList: () => [],
+          getOnlineCount: () => 1
+        },
+        ready: Promise.resolve()
+      },
+      callbacks: {
+        onLog: () => {},
+        onHudUpdate: () => {},
+        onOpenModal: () => {},
+        onInventoryChanged: () => {}
+      }
+    };
+    const actions = {
+      setCallbacks: (cb) => {
+        state.callbacks = { ...state.callbacks, ...cb };
+      },
+      log: (msg, cat = 'info') => state.callbacks.onLog(msg, cat)
+    };
+    const ctx = { state, actions };
+    const renderer = Object.assign(actions, createRendererDomain(ctx));
+    const entities = Object.assign(actions, createEntitiesDomain(ctx));
+    const combat = Object.assign(actions, createCombatDomain(ctx));
+    const input = Object.assign(actions, createInputDomain(ctx));
+    const loop = Object.assign(actions, createLoopDomain(ctx));
+
+    const player = GameData.createNewCharacter('특성시험자', classId);
+    player.level = level;
+    player.cur = 25000;
+    player.gold = 25000;
+    state.player = player;
+    combat.recalcStats();
+    player.hp = state.derivedStats.maxHp;
+    player.mp = state.derivedStats.maxMp;
+    entities.enterMap('ash_forest', 20.0, 20.0, true);
+    state.monsters = [];
+    state.respawnQueue = [];
+
+    return { state, actions, renderer, entities, combat, input, loop, player };
+  }
+
+  it('1) 레벨별 획득 포인트 곡선·MAX_TALENT_POINTS(15) 상한 강제 및 4직업 전수 3티어 대칭 트리 스키마 검증', () => {
+    expect(MAX_TALENT_POINTS).toBe(15);
+    expect(TALENT_UNLOCK_START_LEVEL).toBe(4);
+    expect(TALENT_LEVEL_STEP).toBe(2);
+    expect(TIER2_REQUIRED_POINTS).toBe(4);
+    expect(TIER3_REQUIRED_POINTS).toBe(8);
+
+    // Lv.1~3: 0pt, Lv.4: 1pt, Lv.10: 4pt(Tier2), Lv.18: 8pt(Tier3), Lv.32~40+: 15pt 상한 고정
+    expect(getEarnedTalentPoints(1)).toBe(0);
+    expect(getEarnedTalentPoints(3)).toBe(0);
+    expect(getEarnedTalentPoints(4)).toBe(1);
+    expect(getEarnedTalentPoints(5)).toBe(1);
+    expect(getEarnedTalentPoints(10)).toBe(4);
+    expect(getEarnedTalentPoints(18)).toBe(8);
+    expect(getEarnedTalentPoints(30)).toBe(14);
+    expect(getEarnedTalentPoints(32)).toBe(15);
+    expect(getEarnedTalentPoints(40)).toBe(15);
+    expect(getEarnedTalentPoints(99)).toBe(15);
+    expect(getEarnedTalentPoints(0)).toBe(0);
+    expect(getEarnedTalentPoints(NaN)).toBe(0);
+
+    // data/talents.json 엄격 스키마 통과 및 모든 플레이어 직업(4종) 대칭 3티어 트리 구성 확인
+    const schemaRes = validateTalentsDoc(DEFAULT_CONTENT_DOCS.talents, {
+      file: 'data/talents.json',
+      logger: null,
+      strict: true
+    });
+    expect(schemaRes.ok).toBe(true);
+    expect(schemaRes.errors).toEqual([]);
+
+    const classIds = Object.keys(GameData.CLASSES);
+    expect(classIds).toEqual(['knight', 'elf', 'wizard', 'dark']);
+    for (const cid of classIds) {
+      const tree = GameData.TALENT_TREES[cid];
+      expect(tree).toBeDefined();
+      expect(tree.nodes.length).toBeGreaterThanOrEqual(6);
+      const sumMaxRank = tree.nodes.reduce((acc, n) => acc + n.maxRank, 0);
+      expect(sumMaxRank).toBe(24);
+      expect(sumMaxRank).toBeGreaterThan(MAX_TALENT_POINTS);
+      expect(tree.nodes.filter((n) => n.tier === 1).every((n) => n.requiredTreePoints === 0)).toBe(true);
+      expect(tree.nodes.filter((n) => n.tier === 2).every((n) => n.requiredTreePoints === 4)).toBe(true);
+      expect(
+        tree.nodes
+          .filter((n) => n.tier === 3)
+          .every((n) => n.requiredTreePoints === 8 && Boolean(n.requiresTalentId))
+      ).toBe(true);
+    }
+  });
+
+  it('2) 특성 투자 규칙 검증: 타 직업 차단, 포인트 부족 차단, maxRank 초과 차단, Tier 2·Tier 3 선행 해금 및 15포인트 하드 캡 차단', () => {
+    const knight = GameData.createNewCharacter('규칙기사', 'knight');
+
+    // Lv.1 (획득 0pt) -> Tier 1 특성도 포인트 부족으로 차단
+    expect(allocateTalent(knight, 'knight_heavy_edge')).toMatchObject({
+      ok: false,
+      code: 'NO_TALENT_POINTS'
+    });
+
+    // 미존재 특성 및 타 직업(wizard, elf, dark) 특성 투자 차단
+    knight.level = 36; // 획득 15pt (상한)
+    expect(allocateTalent(knight, 'non_existent_talent')).toMatchObject({
+      ok: false,
+      code: 'UNKNOWN_TALENT'
+    });
+    expect(allocateTalent(knight, 'wizard_ember_focus')).toMatchObject({
+      ok: false,
+      code: 'CLASS_MISMATCH'
+    });
+    expect(allocateTalent(knight, 'elf_wind_archery')).toMatchObject({
+      ok: false,
+      code: 'CLASS_MISMATCH'
+    });
+
+    // 0pt 상태에서 Tier 2(4pt 필요) 및 Tier 3(8pt 필요) 해금 차단
+    expect(allocateTalent(knight, 'knight_crushing_impact')).toMatchObject({
+      ok: false,
+      code: 'TIER_LOCKED_POINTS',
+      requiredTreePoints: 4
+    });
+    expect(allocateTalent(knight, 'knight_oath_vanguard')).toMatchObject({
+      ok: false,
+      code: 'TIER_LOCKED_POINTS',
+      requiredTreePoints: 8
+    });
+
+    // Tier 1(중검 단련, maxRank=5)에 5회 정상 투자 후 6번째 maxRank 초과 차단 확인
+    for (let r = 1; r <= 5; r += 1) {
+      const res = allocateTalent(knight, 'knight_heavy_edge');
+      expect(res).toMatchObject({ ok: true, newRank: r, allocatedPoints: r });
+    }
+    expect(allocateTalent(knight, 'knight_heavy_edge')).toMatchObject({
+      ok: false,
+      code: 'MAX_RANK_REACHED',
+      currentRank: 5,
+      maxRank: 5
+    });
+
+    // 총 5pt(>= 4pt) 달성으로 Tier 2 해금 -> 강철 방벽(Tier 1) 3pt 추가해 총 8pt를 맞춰도, 선행 노드(파쇄 강타 >= 2랭크) 미충족 시 Tier 3 차단
+    for (let i = 0; i < 3; i += 1) {
+      expect(allocateTalent(knight, 'knight_iron_bulwark').ok).toBe(true);
+    }
+    expect(getAllocatedTalentPoints(knight)).toBe(8);
+    expect(allocateTalent(knight, 'knight_oath_vanguard')).toMatchObject({
+      ok: false,
+      code: 'PREREQ_TALENT_LOCKED',
+      requiresTalentId: 'knight_crushing_impact',
+      requiresTalentRank: 2
+    });
+
+    // 선행 노드(파쇄 강타) 2랭크 투자 시 Tier 3 핵심 특성(맹세의 선봉장) 해금 및 3랭크 투자 성공 (총 13pt)
+    expect(allocateTalent(knight, 'knight_crushing_impact').ok).toBe(true);
+    expect(allocateTalent(knight, 'knight_crushing_impact').ok).toBe(true);
+    for (let r = 1; r <= 3; r += 1) {
+      expect(allocateTalent(knight, 'knight_oath_vanguard')).toMatchObject({
+        ok: true,
+        newRank: r
+      });
+    }
+    expect(getAllocatedTalentPoints(knight)).toBe(13);
+    expect(getAvailableTalentPoints(knight)).toBe(2);
+
+    // 남은 2pt 투자로 MAX_TALENT_POINTS(15) 도달 후 Lv.40이어도 16번째 포인트 투자 차단
+    knight.level = 40;
+    expect(allocateTalent(knight, 'knight_field_ration').ok).toBe(true);
+    expect(allocateTalent(knight, 'knight_field_ration').ok).toBe(true);
+    expect(getAllocatedTalentPoints(knight)).toBe(15);
+    expect(getAvailableTalentPoints(knight)).toBe(0);
+    expect(allocateTalent(knight, 'knight_field_ration')).toMatchObject({
+      ok: false,
+      code: 'NO_TALENT_POINTS',
+      allocatedPoints: 15,
+      availablePoints: 0
+    });
+  });
+
+  it('3) 미투자(0pt) 스탯 항등원 보장 및 투자 후 파생 스탯·스킬 데미지·보스/장판 피해 감소·물약 회복량 결정론적 반영 검증', () => {
+    // A. 미투자(0pt) 상태에서 4직업 모두 ZERO_TALENT_MODIFIERS 항등원 유지 확인
+    for (const cid of ['knight', 'elf', 'wizard', 'dark']) {
+      const ch = GameData.createNewCharacter(`무특성_${cid}`, cid);
+      ch.level = 25;
+      expect(computeTalentModifiers(ch)).toEqual(ZERO_TALENT_MODIFIERS);
+      const stEmpty = GameData.calcPlayerStats(ch);
+      delete ch.talents;
+      const stUndefined = GameData.calcPlayerStats(ch);
+      expect(stEmpty).toEqual(stUndefined);
+    }
+
+    // B. 특성 투자 전·후 실제 전투 엔진(평타·주력 스킬·물약 회복·보스 평타 및 보스 예고 장판 피해 감소) 비교
+    const hBase = createTalentCombatHarness('knight', 34);
+    const baseStats = { ...hBase.state.derivedStats };
+
+    const hTal = createTalentCombatHarness('knight', 34);
+    // 생존·보스 대응 트리 + 공격 트리 복합 투자 (총 15pt):
+    // 강철 방벽 4pt(DEF +8, HP +88) -> 전장 응급술 4pt(물약 +20%, 이속 +6%) -> 불굴의 수호결의 3pt(보스피해 -12%, 장판 -15%, HP +105)
+    // + 중검 단련 2pt(ATK +4, 명중 +1.2%p) + 파쇄 강타 2pt(스킬 +8%, 치명 +2%p)
+    for (let i = 0; i < 4; i += 1) expect(hTal.combat.allocateTalent('knight_iron_bulwark').ok).toBe(true);
+    for (let i = 0; i < 4; i += 1) expect(hTal.combat.allocateTalent('knight_field_ration').ok).toBe(true);
+    for (let i = 0; i < 3; i += 1) expect(hTal.combat.allocateTalent('knight_aegis_resolve').ok).toBe(true);
+    for (let i = 0; i < 2; i += 1) expect(hTal.combat.allocateTalent('knight_heavy_edge').ok).toBe(true);
+    for (let i = 0; i < 2; i += 1) expect(hTal.combat.allocateTalent('knight_crushing_impact').ok).toBe(true);
+
+    const talStats = hTal.state.derivedStats;
+    expect(talStats.atk).toBe(baseStats.atk + 4);
+    expect(talStats.def).toBe(baseStats.def + 8);
+    expect(talStats.maxHp).toBe(baseStats.maxHp + 88 + 105);
+    expect(talStats.crit).toBeCloseTo(baseStats.crit + 0.02, 5);
+    expect(talStats.hitRate).toBeCloseTo(baseStats.hitRate + 0.012, 5);
+    expect(talStats.moveSpeed).toBeCloseTo(baseStats.moveSpeed * 1.06, 5);
+
+    // 1) 물약 회복량 증가 (+20%: 농축 물약 기본 healHp 180 -> 216 회복) 검증
+    const baseConcHeal = GameData.CONSUMABLES.conc_potion.healHp;
+    hBase.player.hp = 100;
+    hTal.player.hp = 100;
+    expect(hBase.combat.useConsumableItem('conc_potion', false)).toBe(true);
+    expect(hTal.combat.useConsumableItem('conc_potion', false)).toBe(true);
+    expect(hBase.player.hp - 100).toBe(baseConcHeal);
+    expect(hTal.player.hp - 100).toBe(Math.round(baseConcHeal * 1.2));
+    expect(calcPotionHealAmount(60, talStats.talentModifiers)).toBe(72);
+
+    // 2) 주력 스킬(충격 스턴) 데미지 증가 검증 (고정 난수로 분산 통제)
+    const randSpy = vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    try {
+      const dummyBase = createMonsterState(GameData.MONSTERS.stone_golem, { x: 20.8, y: 20.0 }, 'golem_base');
+      const dummyTal = createMonsterState(GameData.MONSTERS.stone_golem, { x: 20.8, y: 20.0 }, 'golem_tal');
+      dummyBase.hp = 5000;
+      dummyTal.hp = 5000;
+      hBase.state.monsters.push(dummyBase);
+      hTal.state.monsters.push(dummyTal);
+      hBase.state.actorState.targetMonster = dummyBase;
+      hTal.state.actorState.targetMonster = dummyTal;
+
+      hBase.combat.usePrimarySkill();
+      hTal.combat.usePrimarySkill();
+      const skillDmgBase = 5000 - dummyBase.hp;
+      const skillDmgTal = 5000 - dummyTal.hp;
+      expect(skillDmgTal).toBeGreaterThan(skillDmgBase);
+
+      // 3) 보스 평타 피격 감소(bossDamageReduction 12% + DEF +8) 및 보스 예고 장판 고정 피해 감소(12% + 15% = 27% 감소) 검증
+      hBase.player.hp = hBase.state.derivedStats.maxHp;
+      hTal.player.hp = hTal.state.derivedStats.maxHp;
+      hBase.combat.applyDamageToPlayer(138, true);
+      hTal.combat.applyDamageToPlayer(138, true);
+      const bossMeleeLossBase = hBase.state.derivedStats.maxHp - hBase.player.hp;
+      const bossMeleeLossTal = hTal.state.derivedStats.maxHp - hTal.player.hp;
+      expect(bossMeleeLossTal).toBeLessThan(bossMeleeLossBase);
+
+      const bossEntity = createMonsterState(GameData.MONSTERS.ember_tomb_lord, { x: 20.0, y: 20.0 }, 'boss_pat_dmg');
+      const tgCircle = { shape: 'circle', x: 20.0, y: 20.0, radius: 3.0 };
+      const patFixed = { id: 'fixed_slam', fixedDamage: 200 };
+      const outBase = hBase.combat.executeBossPattern(bossEntity, patFixed, tgCircle);
+      const outTal = hTal.combat.executeBossPattern(bossEntity, patFixed, tgCircle);
+      expect(outBase).toMatchObject({ hit: true, damage: 200 });
+      // 200 * (1 - (0.12 + 0.15)) = 200 * 0.73 = 146
+      expect(outTal).toMatchObject({ hit: true, damage: 146 });
+      expect(
+        applyTalentDamageReduction(200, talStats.talentModifiers, { isBoss: true, isTelegraph: true })
+      ).toBe(146);
+    } finally {
+      randSpy.mockRestore();
+    }
+  });
+
+  it('4) resetTalents 실행 시 크로니아 차감·포인트 전액 환급·미투자/재화 부족 거절 및 최대 HP 감소 시 현재 HP 안전 클램핑 검증', () => {
+    const h = createTalentCombatHarness('knight', 20); // Lv.20 -> earnedPoints = 9
+    const { player, combat } = h;
+
+    // 1) 미투자 상태에서 초기화 호출 시 재화 차감 없이 NO_TALENTS_ALLOCATED 거절
+    const beforeCur = player.cur;
+    expect(combat.resetTalents()).toMatchObject({
+      ok: false,
+      code: 'NO_TALENTS_ALLOCATED',
+      cost: 0
+    });
+    expect(player.cur).toBe(beforeCur);
+
+    // 2) 강철 방벽 5랭크(최대 HP +110, DEF +10) 투자 후 풀피 채움
+    for (let i = 0; i < 5; i += 1) {
+      expect(combat.allocateTalent('knight_iron_bulwark').ok).toBe(true);
+    }
+    const boostedMaxHp = h.state.derivedStats.maxHp;
+    player.hp = boostedMaxHp;
+    const expectedCost = calcTalentRespecCost(player);
+    // 300 + 5 * 250 + 20 * 40 = 300 + 1250 + 800 = 2350
+    expect(expectedCost).toBe(2350);
+
+    // 3) 보유 크로니아가 비용보다 부족할 때 상태 변경 없이 INSUFFICIENT_CURRENCY 반환
+    player.cur = expectedCost - 10;
+    player.gold = player.cur;
+    expect(combat.resetTalents()).toMatchObject({
+      ok: false,
+      code: 'INSUFFICIENT_CURRENCY',
+      cost: expectedCost,
+      balance: expectedCost - 10
+    });
+    expect(getAllocatedTalentPoints(player)).toBe(5);
+    expect(player.hp).toBe(boostedMaxHp);
+
+    // 4) 충분한 재화 보유 시 정상 차감, 특성 비움, 포인트 전액(9pt) 환급 및 현재 HP가 줄어든 newMaxHp로 안전 클램핑
+    player.cur = 10000;
+    player.gold = 10000;
+    const resetRes = combat.resetTalents();
+    expect(resetRes).toMatchObject({
+      ok: true,
+      code: 'OK',
+      cost: 2350,
+      remainingCurrency: 7650,
+      refundedPoints: 5,
+      allocatedPoints: 0,
+      availablePoints: 9
+    });
+    expect(player.cur).toBe(7650);
+    expect(player.gold).toBe(7650);
+    expect(player.talents).toEqual({});
+    expect(h.state.derivedStats.maxHp).toBe(boostedMaxHp - 110);
+    expect(player.hp).toBe(boostedMaxHp - 110);
+    expect(player.hp).toBeGreaterThanOrEqual(1);
+
+    // 단독 순수 함수 resetTalents(mockPlayer) 호출 시에도 생존 캐릭터 최소 HP 1 및 사망(hp=0) 유지 확인
+    const lowHpMock = {
+      classId: 'knight',
+      level: 10,
+      hp: 5,
+      maxHp: 350,
+      cur: 5000,
+      talents: { knight_iron_bulwark: 4 }
+    };
+    const lowRes = resetTalents(lowHpMock);
+    expect(lowRes.ok).toBe(true);
+    expect(lowHpMock.hp).toBe(5);
+    expect(lowHpMock.hp).toBeGreaterThanOrEqual(1);
+
+    const deadMock = {
+      classId: 'knight',
+      level: 10,
+      hp: 0,
+      maxHp: 350,
+      cur: 5000,
+      talents: { knight_iron_bulwark: 4 }
+    };
+    expect(resetTalents(deadMock).ok).toBe(true);
+    expect(deadMock.hp).toBe(0);
+  });
+
+  it('5) 세이브/로드 직렬화 호환성(client_prefs.talents 왕복·구버전 세이브 폴백) 및 비정상/변조 특성 데이터 결정론적 정화 검증', () => {
+    // 1) 정상 특성 투자 캐릭터의 StorageService 직렬화 -> 역직렬화 왕복 보존 확인
+    const wiz = GameData.createNewCharacter('비전도사', 'wizard');
+    wiz.level = 22; // earned = 10pt
+    expect(allocateTalent(wiz, 'wizard_ember_focus').ok).toBe(true);
+    expect(allocateTalent(wiz, 'wizard_ember_focus').ok).toBe(true);
+    expect(allocateTalent(wiz, 'wizard_mana_ward').ok).toBe(true);
+    expect(allocateTalent(wiz, 'wizard_mana_ward').ok).toBe(true);
+    expect(allocateTalent(wiz, 'wizard_astral_surge').ok).toBe(true);
+    expect(allocateTalent(wiz, 'wizard_astral_surge').ok).toBe(true);
+    expect(allocateTalent(wiz, 'wizard_alchemical_distill').ok).toBe(true);
+    expect(allocateTalent(wiz, 'wizard_alchemical_distill').ok).toBe(true);
+    expect(allocateTalent(wiz, 'wizard_cataclysm_core').ok).toBe(true);
+
+    const patch = StorageService.buildProgressPatch(wiz);
+    // 서버 화이트리스트 최상위 키에 비인가 키(talents 등)가 노출되지 않고 client_prefs 내부에만 직렬화되어야 함
+    expect(patch.talents).toBeUndefined();
+    expect(patch.client_prefs.talents).toEqual({
+      wizard_ember_focus: 2,
+      wizard_mana_ward: 2,
+      wizard_astral_surge: 2,
+      wizard_alchemical_distill: 2,
+      wizard_cataclysm_core: 1
+    });
+
+    const hydrated = StorageService.hydrateCharacter({
+      character: {
+        id: 'char_wiz_1',
+        name: '비전도사',
+        class_id: 'wizard',
+        level: 22,
+        exp: 800,
+        cur: 12000,
+        last_map: 'whisper_isle',
+        client_prefs: patch.client_prefs
+      },
+      items: []
+    });
+    expect(hydrated.talents).toEqual(patch.client_prefs.talents);
+
+    // 2) 구버전 세이브(client_prefs에 talents 필드가 아예 없는 세이브) 로드 시 빈 객체 {}로 안전 폴백
+    const legacyHydrated = StorageService.hydrateCharacter({
+      character: {
+        id: 'char_old_1',
+        name: '구버전전사',
+        class_id: 'knight',
+        level: 15,
+        exp: 300,
+        cur: 4000,
+        client_prefs: {}
+      },
+      items: []
+    });
+    expect(legacyHydrated.talents).toEqual({});
+
+    // 3) 비정상/변조 세이브 데이터(타 직업 ID, 미존재 ID, 음수/NaN, maxRank 초과, 레벨 획득 상한 초과, 선행 조건 미충족 Tier 3) 정화 확인
+    const corrupted = {
+      classId: 'dark',
+      level: 10, // earned = 4pt
+      talents: {
+        ghost_unknown_node: 5, // 미존재 ID -> 제거
+        knight_heavy_edge: 3, // 타 직업 ID -> 제거
+        dark_eclipse_execution: 3, // 선행 미충족 Tier 3 -> 제거
+        dark_twin_fang: 99, // maxRank=5 이지만 Lv.10 획득 상한이 4pt이므로 4로 클램프
+        dark_shadow_skin: 3, // 남은 포인트 0pt -> 제거
+        dark_night_reflex: -2 // 음수 -> 제거
+      }
+    };
+    const sanitizedA = sanitizePlayerTalents(corrupted);
+    const sanitizedB = sanitizePlayerTalents(corrupted);
+    expect(sanitizedA).toEqual(sanitizedB);
+    expect(sanitizedA).toEqual({ dark_twin_fang: 4 });
+
+    // startSession 진입 시에도 오염된 특성 데이터가 즉시 정화되어 크래시 없이 스탯이 계산되어야 함
+    const h = createTalentCombatHarness('dark', 10);
+    vi.spyOn(StorageService, 'getLegendaryCooldown').mockResolvedValue({
+      ok: true,
+      can_claim: true,
+      claimed_today: false,
+      remaining_seconds: 0
+    });
+    const dirtyChar = {
+      ...GameData.createNewCharacter('정화암살자', 'dark'),
+      level: 10,
+      talents: corrupted.talents
+    };
+    h.loop.startSession('1234', dirtyChar.nickname, '1111', dirtyChar);
+    h.loop.stopLoop();
+    expect(h.state.player.talents).toEqual({ dark_twin_fang: 4 });
+    expect(h.loop.getState().talents).toMatchObject({
+      classId: 'dark',
+      earnedPoints: 4,
+      allocatedPoints: 4,
+      availablePoints: 0
+    });
+    vi.restoreAllMocks();
+  });
+
+  it('6) 결정론(runA === runB) 및 validateTalentsDoc 불량 스키마(상한 미달·알 수 없는 효과 키·선행 티어 역전) 검출 검증', () => {
+    const runBuildSequence = () => {
+      const elf = GameData.createNewCharacter('결정론엘프', 'elf');
+      elf.level = 36;
+      elf.cur = 20000;
+      elf.gold = 20000;
+      const steps = [
+        'elf_wind_archery',
+        'elf_wind_archery',
+        'elf_forest_vitality',
+        'elf_forest_vitality',
+        'elf_rapid_volley',
+        'elf_rapid_volley',
+        'elf_sylvan_stride',
+        'elf_sylvan_stride',
+        'elf_starlight_piercer',
+        'elf_mist_ward'
+      ];
+      const trace = steps.map((id) => {
+        const r = allocateTalent(elf, id);
+        return { ok: r.ok, id, rank: r.newRank, avail: r.availablePoints };
+      });
+      const statsSnap = GameData.calcPlayerStats(elf);
+      const treeView = getTalentTreeState(elf);
+      const resetSnap = resetTalents(elf);
+      return { trace, statsSnap, treeView, resetSnap, finalCur: elf.cur };
+    };
+
+    expect(runBuildSequence()).toEqual(runBuildSequence());
+
+    // 불량 특성 JSON 문서 검증 시 크래시 없이 정확한 에러 리포트 반환 확인
+    const badDoc = {
+      schemaVersion: 1,
+      maxTalentPoints: 15,
+      trees: [
+        {
+          classId: 'knight',
+          name: '불량 트리',
+          nodes: [
+            {
+              id: 'bad_t1',
+              name: '부족한노드1',
+              tier: 1,
+              branch: 'offense',
+              maxRank: 2,
+              requiredTreePoints: 0,
+              effectsPerRank: { invalidStatKey: 5 },
+              desc: '잘못된 키'
+            },
+            {
+              id: 'bad_t2',
+              name: '역전선행',
+              tier: 2,
+              branch: 'survival',
+              maxRank: 2,
+              requiredTreePoints: 2,
+              requiresTalentId: 'bad_t3',
+              effectsPerRank: { bonusHp: 10 },
+              desc: '상위 티어를 선행으로 참조'
+            },
+            {
+              id: 'bad_t3',
+              name: '부족한노드3',
+              tier: 3,
+              branch: 'offense',
+              maxRank: 2,
+              requiredTreePoints: 4,
+              effectsPerRank: { bonusAtk: 3 },
+              desc: '총 maxRank 합계 부족'
+            },
+            {
+              id: 'bad_t4',
+              name: '노드4',
+              tier: 1,
+              branch: 'survival',
+              maxRank: 2,
+              requiredTreePoints: 0,
+              effectsPerRank: { bonusDef: 1 },
+              desc: '보조 노드 4'
+            },
+            {
+              id: 'bad_t5',
+              name: '노드5',
+              tier: 2,
+              branch: 'offense',
+              maxRank: 2,
+              requiredTreePoints: 2,
+              effectsPerRank: { bonusAtk: 1 },
+              desc: '보조 노드 5'
+            },
+            {
+              id: 'bad_t6',
+              name: '노드6',
+              tier: 3,
+              branch: 'survival',
+              maxRank: 2,
+              requiredTreePoints: 4,
+              effectsPerRank: { bonusHp: 10 },
+              desc: '보조 노드 6 (총합 12 <= 15)'
+            }
+          ]
+        }
+      ]
+    };
+    const badRes = validateTalentsDoc(badDoc, { logger: null, strict: true });
+    expect(badRes.ok).toBe(false);
+    expect(badRes.valid).toEqual([]);
+    expect(badRes.errors.length).toBeGreaterThanOrEqual(3);
   });
 });

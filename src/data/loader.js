@@ -9,13 +9,15 @@ import classesDocDefault from '../../data/classes.json' with { type: 'json' };
 import dropsDocDefault from '../../data/drops.json' with { type: 'json' };
 import monstersDocDefault from '../../data/monsters.json' with { type: 'json' };
 import mapsDocDefault from '../../data/maps.json' with { type: 'json' };
+import talentsDocDefault from '../../data/talents.json' with { type: 'json' };
 
 import {
   validateItemsDoc,
   validateClassesDoc,
   validateDropsDoc,
   validateMonstersDoc,
-  validateMapsDoc
+  validateMapsDoc,
+  validateTalentsDoc
 } from './schema.js';
 import { createContentRegistry } from './registry.js';
 import { buildMapFromDefinition } from '../world/mapGen.js';
@@ -25,7 +27,8 @@ export const DEFAULT_CONTENT_DOCS = Object.freeze({
   classes: classesDocDefault,
   drops: dropsDocDefault,
   monsters: monstersDocDefault,
-  maps: mapsDocDefault
+  maps: mapsDocDefault,
+  talents: talentsDocDefault
 });
 
 export const GRADE_TO_RARITY = Object.freeze({
@@ -67,6 +70,13 @@ export function loadAllContent(
     file: 'data/maps.json',
     logger
   });
+  const rTalents =
+    sourceDocs.talents !== undefined
+      ? validateTalentsDoc(sourceDocs.talents, {
+          file: 'data/talents.json',
+          logger
+        })
+      : { ok: true, valid: [], errors: [] };
 
   const registry = createContentRegistry({ logger });
   registry.registerAll('items', rItems.valid);
@@ -74,6 +84,9 @@ export function loadAllContent(
   registry.registerAll('drops', rDrops.valid);
   registry.registerAll('monsters', rMonsters.valid);
   registry.registerAll('maps', rMaps.valid);
+  if (rTalents.valid.length > 0) {
+    registry.registerAll('talents', rTalents.valid);
+  }
 
   const crossRef = registry.validateCrossReferences();
   if (!crossRef.ok && emit) {
@@ -88,6 +101,7 @@ export function loadAllContent(
     ...rDrops.errors,
     ...rMonsters.errors,
     ...rMaps.errors,
+    ...rTalents.errors,
     ...registry.getDuplicateErrors(),
     ...crossRef.errors
   ];
@@ -223,6 +237,32 @@ export function loadAllContent(
     });
   }
 
+  const TALENT_CONFIG = Object.freeze({
+    maxTalentPoints: Number(sourceDocs.talents?.maxTalentPoints) || 15,
+    unlockStartLevel: Number(sourceDocs.talents?.unlockStartLevel) || 4,
+    levelStep: Number(sourceDocs.talents?.levelStep) || 2
+  });
+  const TALENT_TREES = {};
+  const TALENTS = {};
+  for (const tree of registry.getAll('talents')) {
+    const normalizedNodes = (tree.nodes || []).map((n) => ({
+      ...n,
+      classId: tree.classId,
+      requiresTalentId: n.requiresTalentId || null,
+      requiresTalentRank: n.requiresTalentId ? Number(n.requiresTalentRank || 1) : 0,
+      effectsPerRank: { ...(n.effectsPerRank || {}) }
+    }));
+    TALENT_TREES[tree.classId] = {
+      id: tree.classId,
+      classId: tree.classId,
+      name: tree.name,
+      nodes: normalizedNodes
+    };
+    for (const node of normalizedNodes) {
+      TALENTS[node.id] = node;
+    }
+  }
+
   return {
     registry,
     errors,
@@ -234,6 +274,9 @@ export function loadAllContent(
     CLASSES,
     DROP_TABLES,
     MONSTERS,
-    MAPS
+    MAPS,
+    TALENT_CONFIG,
+    TALENT_TREES,
+    TALENTS
   };
 }

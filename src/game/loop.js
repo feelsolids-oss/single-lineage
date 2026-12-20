@@ -14,7 +14,8 @@ import {
   calcExpNeeded,
   clampAlignment,
   getAlignmentTier,
-  normalizeAutoSettings
+  normalizeAutoSettings,
+  sanitizePlayerTalents
 } from '../core/rules.js';
 
 export const MAX_FRAME_DT = 0.05;
@@ -392,6 +393,7 @@ export function createLoopDomain(ctx = {}) {
     player.mapId = actions.normalizeMapId ? actions.normalizeMapId(player.mapId) : (player.mapId || 'whisper_isle');
 
     player.autoSettings = normalizeAutoSettings(player.autoSettings);
+    player.talents = sanitizePlayerTalents(player, GameData.TALENT_TREES);
     if (!player.polymorph || typeof player.polymorph !== 'object') {
       player.polymorph = { activeId: null, remainSec: 0 };
     } else if (!player.polymorph.activeId) {
@@ -503,7 +505,8 @@ export function createLoopDomain(ctx = {}) {
       onlineCount,
       remoteOnMapCount: RemotePlayers.getVisibleCount(mapId),
       legendaryCooldown: actions.getLiveLegendaryCooldown ? actions.getLiveLegendaryCooldown() : null,
-      social: actions.getSocialState ? actions.getSocialState() : null
+      social: actions.getSocialState ? actions.getSocialState() : null,
+      talents: actions.getTalentState ? actions.getTalentState() : null
     };
   }
 

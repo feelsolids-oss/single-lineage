@@ -5,13 +5,26 @@
 
 import { loadAllContent } from './loader.js';
 import {
+  MAX_TALENT_POINTS,
   calcExpNeeded,
   getEnchantChance,
   getEnchantBonus,
   calcMeleeDamage,
   rollDrops,
   rollCurrencyDrop,
-  normalizeAutoSettings
+  normalizeAutoSettings,
+  getEarnedTalentPoints,
+  getAllocatedTalentPoints,
+  getAvailableTalentPoints,
+  sanitizePlayerTalents,
+  computeTalentModifiers,
+  calcPotionHealAmount,
+  applyTalentDamageReduction,
+  canAllocateTalent,
+  allocateTalent,
+  calcTalentRespecCost,
+  resetTalents,
+  getTalentTreeState
 } from '../core/rules.js';
 
 export const GameData = (() => {
@@ -25,7 +38,10 @@ export const GameData = (() => {
     CLASSES,
     DROP_TABLES,
     MONSTERS,
-    MAPS
+    MAPS,
+    TALENT_CONFIG,
+    TALENT_TREES,
+    TALENTS
   } = content;
 
   // 인챈트(강화) 안전 구간 및 확률 규칙
@@ -176,21 +192,45 @@ export const GameData = (() => {
       }
     }
 
+    const talentModifiers = computeTalentModifiers(player, TALENT_TREES);
+    atk += talentModifiers.bonusAtk;
+    def += talentModifiers.bonusDef;
+    maxHp += talentModifiers.bonusHp;
+    maxMp += talentModifiers.bonusMp;
+    if (talentModifiers.critBonus > 0) {
+      crit += talentModifiers.critBonus;
+    }
+    if (talentModifiers.atkSpeedBonus > 0) {
+      atkSpeedMult *= 1 + talentModifiers.atkSpeedBonus;
+    }
+    if (talentModifiers.moveSpeedBonus > 0) {
+      moveSpeedMult *= 1 + talentModifiers.moveSpeedBonus;
+    }
+    const hitRate =
+      talentModifiers.hitBonus > 0
+        ? Math.min(0.99, cls.hitRate + talentModifiers.hitBonus)
+        : cls.hitRate;
+    const doubleHitChance =
+      talentModifiers.doubleHitBonus > 0
+        ? Math.min(0.6, (cls.doubleHitChance || 0) + talentModifiers.doubleHitBonus)
+        : cls.doubleHitChance || 0;
+
     return {
       maxHp,
       maxMp,
       atk,
       def,
       crit: Math.min(0.78, crit),
-      hitRate: cls.hitRate,
-      doubleHitChance: cls.doubleHitChance || 0,
+      hitRate,
+      doubleHitChance,
       attackRange: cls.attackRange,
       attackInterval: Math.max(0.24, cls.attackInterval / atkSpeedMult),
       moveSpeed: cls.moveSpeed * moveSpeedMult,
       atkSpeedMult,
       moveSpeedMult,
       weaponEnchant,
-      activePoly
+      activePoly,
+      talentModifiers
     };
   }
 
@@ -266,7 +306,8 @@ export const GameData = (() => {
         kills: 0,
         bossKills: 0,
         maxEnchantReached: 0
-      }
+      },
+      talents: {}
     };
   }
 
@@ -276,7 +317,19 @@ export const GameData = (() => {
     getEnchantBonus,
     calcMeleeDamage,
     rollDrops,
-    rollCurrencyDrop
+    rollCurrencyDrop,
+    getEarnedTalentPoints,
+    getAllocatedTalentPoints,
+    getAvailableTalentPoints,
+    sanitizePlayerTalents,
+    computeTalentModifiers,
+    calcPotionHealAmount,
+    applyTalentDamageReduction,
+    canAllocateTalent,
+    allocateTalent,
+    calcTalentRespecCost,
+    resetTalents,
+    getTalentTreeState
   };
 
   return {
@@ -291,6 +344,10 @@ export const GameData = (() => {
     SHOP_CATALOG,
     MONSTERS,
     MAPS,
+    TALENT_CONFIG,
+    TALENT_TREES,
+    TALENTS,
+    MAX_TALENT_POINTS,
     RULES,
     REGISTRY: content.registry,
     LOAD_ERRORS: content.errors,
@@ -298,6 +355,16 @@ export const GameData = (() => {
     getExpNeeded,
     instantiateEquip,
     createNewCharacter,
-    calcPlayerStats
+    calcPlayerStats,
+    getEarnedTalentPoints,
+    getAllocatedTalentPoints,
+    getAvailableTalentPoints,
+    sanitizePlayerTalents: (p) => sanitizePlayerTalents(p, TALENT_TREES),
+    computeTalentModifiers: (p) => computeTalentModifiers(p, TALENT_TREES),
+    canAllocateTalent: (p, id) => canAllocateTalent(p, id, TALENT_TREES),
+    allocateTalent: (p, id) => allocateTalent(p, id, TALENT_TREES),
+    calcTalentRespecCost: (p) => calcTalentRespecCost(p, TALENT_TREES),
+    resetTalents: (p) => resetTalents(p, TALENT_TREES),
+    getTalentTreeState: (p) => getTalentTreeState(p, TALENT_TREES)
   };
 })();
