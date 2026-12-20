@@ -9,6 +9,10 @@ import { RemotePlayers } from './remotePlayers.js';
 import { AOI_RADIUS_TILES, isWithinAoiRadius } from '../net/netConfig.js';
 import { WIZARD_BASIC_SPLASH_HALF_TILES } from '../core/rules.js';
 import { PowerSaveManager } from '../core/powerSave.js';
+import {
+  resolveMotionRenderDescriptor,
+  drawMotionCueOverlay
+} from '../gfx/motionRenderer.js';
 import { VALTRA_PALETTE_BY_KEY } from '../ui/palette.js';
 import { SpriteAtlas, resolveDropAtlasSpriteId } from '../ui/spriteAtlas.js';
 import { resolveCharacterSpriteState } from '../ui/classSprites.js';
@@ -1273,8 +1277,17 @@ export function createRendererDomain(ctx = {}) {
       duration: 0.11,
       isPlayer: true
     });
-    const drawX = snapX + hitVisual.offsetX;
-    const drawY = snapY + hitVisual.offsetY;
+    const motionDesc = resolveMotionRenderDescriptor({
+      pose: actorState.pose,
+      animTimer: actorState.animTimer,
+      attackAnimTimer: actorState.attackAnimTimer,
+      castAnimTimer: actorState.castAnimTimer,
+      facing: visual.facing,
+      classId: visual.classId,
+      isPolymorphed: visual.isPolymorphed
+    });
+    const drawX = snapX + hitVisual.offsetX + motionDesc.offsetX;
+    const drawY = snapY + hitVisual.offsetY + motionDesc.offsetY;
     const meta = visual.meta;
 
     // 1) 발밑 그림자 타원 및 가속·변신 발판 링 (논리 좌표 고정)
@@ -1282,10 +1295,15 @@ export function createRendererDomain(ctx = {}) {
       drawPlayerShadowAndFootRings(snapX, snapY);
     }
 
+    // 1-b) 3계열 모션(이동·공격·시전) 에셋 비의존 기본 연출 분기 (cast 발밑 룬링은 스프라이트 하단)
+    if (motionDesc.actionKey === 'cast' || motionDesc.actionKey === 'move') {
+      drawMotionCueOverlay(gCtx, motionDesc, snapX, snapY, meta);
+    }
+
     // 2) 캐릭터 16비트 픽셀 스프라이트 (imageSmoothingEnabled = false, 피격 시 시각 드로우 오프셋만 적용)
     applyCrispPixelContext(gCtx);
     const drawnByAtlas = visual.sheetId
-      ? drawAtlasSprite(visual.sheetId, visual.state, visual.frameIndex, drawX, drawY, {
+      ? drawAtlasSprite(visual.sheetId, motionDesc.spriteState || visual.state, visual.frameIndex, drawX, drawY, {
           direction: visual.direction
         })
       : false;
@@ -1298,7 +1316,7 @@ export function createRendererDomain(ctx = {}) {
           ? `poly_${player.polymorph?.activeId || 'oblivion_knight'}`
           : visual.classId;
         legacySpr = SpriteBank.getActorSprite(legacyKey);
-        const frames = legacySpr.frames[visual.state] || legacySpr.frames.idle;
+        const frames = legacySpr.frames[motionDesc.spriteState || visual.state] || legacySpr.frames.idle;
         legacyFrameIdx = visual.frameIndex % frames.length;
         const img = frames[legacyFrameIdx];
         const w = Math.round(legacySpr.w * legacySpr.scale);
@@ -1312,6 +1330,11 @@ export function createRendererDomain(ctx = {}) {
       } else {
         drawHeadlessCharacterFallback(gCtx, visual, drawX, drawY);
       }
+    }
+
+    // 2-b) 물리공격 전방 호(arc) 연출은 스프라이트 전면 배치 (시전 룬링과 상호 배타)
+    if (motionDesc.actionKey === 'attack') {
+      drawMotionCueOverlay(gCtx, motionDesc, drawX, drawY, meta);
     }
 
     // 3) 고강화 무기/변신 오라 및 피격 히트 플래시 연출

@@ -174,11 +174,15 @@ export function createLoopDomain(ctx = {}) {
           state.lastSnapshotY = player.y;
           state.lastSnapshotMap = player.mapId;
         }
-        RemotePlayers.update(dt, wallNow, { origin: player, radius: AOI_RADIUS_TILES });
-        actions.updateCamera?.(dt);
         const skipCanvasRender = Boolean(
           state.powerSaveActive || PowerSaveManager.isPowerSaveActive()
         );
+        RemotePlayers.update(dt, wallNow, {
+          origin: player,
+          radius: AOI_RADIUS_TILES,
+          powerSave: skipCanvasRender
+        });
+        actions.updateCamera?.(dt);
         if (!skipCanvasRender) {
           actions.renderWorld?.();
           actions.renderMinimap?.();
@@ -382,6 +386,7 @@ export function createLoopDomain(ctx = {}) {
         RemotePlayers.onMovePacket(pkt, characterId);
       }),
       rt.on('fx', (pkt) => {
+        if (state.powerSaveActive || PowerSaveManager.isPowerSaveActive()) return;
         if (
           state.player &&
           pkt &&

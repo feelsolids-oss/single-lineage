@@ -13,6 +13,11 @@ import { SpriteBank } from '../render/spriteBank.js';
 import { VALTRA_PALETTE_BY_KEY } from '../ui/palette.js';
 import { SpriteAtlas } from '../ui/spriteAtlas.js';
 import { resolveCharacterSpriteState } from '../ui/classSprites.js';
+import {
+  toActionRenderKey,
+  resolveMotionRenderDescriptor,
+  drawMotionCueOverlay
+} from '../gfx/motionRenderer.js';
 
 export const CLASS_NAME_COLORS = Object.freeze({
   knight: '#fbbf24', // 철갑기사 - 호박금
@@ -219,6 +224,10 @@ export function createRemotePlayersTracker(interpOptions = {}) {
           y: hasCoords ? Number(entry.y) : NaN,
           dir: entry.dir ?? 1,
           anim: String(entry.anim || 'idle'),
+          actionKey: toActionRenderKey(entry.anim || 'idle'),
+          actionElapsedSec: 0,
+          motionUpdatesApplied: 0,
+          motionUpdatesSkipped: 0,
           hp: entry.hp !== undefined ? Number(entry.hp) : undefined,
           maxHp: entry.maxHp !== undefined ? Number(entry.maxHp) : undefined,
           animTimer: 0,
@@ -237,7 +246,14 @@ export function createRemotePlayersTracker(interpOptions = {}) {
         peer.level = Number(entry.level || peer.level || 1);
         peer.map = entryMap || peer.map;
         if (entry.dir !== undefined) peer.dir = entry.dir;
-        if (entry.anim) peer.anim = String(entry.anim);
+        if (entry.anim) {
+          const nextKey = toActionRenderKey(entry.anim);
+          if (nextKey !== peer.actionKey) {
+            peer.actionKey = nextKey;
+            peer.actionElapsedSec = 0;
+          }
+          peer.anim = String(entry.anim);
+        }
         if (entry.hp !== undefined) peer.hp = Number(entry.hp);
         if (entry.maxHp !== undefined) peer.maxHp = Number(entry.maxHp);
         if (hasCoords) {
@@ -289,6 +305,10 @@ export function createRemotePlayersTracker(interpOptions = {}) {
         y: hasCoords ? Number(pkt.y) : NaN,
         dir: pkt.dir ?? 1,
         anim: String(pkt.anim || 'idle'),
+        actionKey: toActionRenderKey(pkt.anim || 'idle'),
+        actionElapsedSec: 0,
+        motionUpdatesApplied: 0,
+        motionUpdatesSkipped: 0,
         hp: pkt.hp !== undefined ? Number(pkt.hp) : undefined,
         maxHp: pkt.maxHp !== undefined ? Number(pkt.maxHp) : undefined,
         animTimer: 0,
@@ -305,7 +325,13 @@ export function createRemotePlayersTracker(interpOptions = {}) {
       if (pkt.maxHp !== undefined) peer.maxHp = Number(pkt.maxHp);
       peer.map = mapId;
       peer.dir = pkt.dir ?? peer.dir;
-      peer.anim = String(pkt.anim || 'idle');
+      const incomingAnim = String(pkt.anim || 'idle');
+      const incomingActionKey = toActionRenderKey(incomingAnim);
+      if (incomingActionKey !== peer.actionKey) {
+        peer.actionKey = incomingActionKey;
+        peer.actionElapsedSec = 0;
+      }
+      peer.anim = incomingAnim;
       if (hasCoords) {
         peer.x = Number(pkt.x);
         peer.y = Number(pkt.y);
@@ -344,6 +370,7 @@ export function createRemotePlayersTracker(interpOptions = {}) {
     const radius = Number.isFinite(Number(aoiOpts?.radius))
       ? Number(aoiOpts.radius)
       : aoiRadiusTiles;
+    const isPowerSave = Boolean(aoiOpts?.powerSave);
 
     if (nextOrigin) {
       aoiOrigin = nextOrigin;
@@ -353,9 +380,28 @@ export function createRemotePlayersTracker(interpOptions = {}) {
     for (const peer of peers.values()) {
       if (aoiOrigin) {
         syncPeerAoiState(peer, aoiOrigin, aoiRadiusTiles, nowMs);
-        if (!peer.inAoi) continue;
+        if (!peer.inAoi) {
+          peer.motionUpdatesSkipped = (peer.motionUpdatesSkipped || 0) + 1;
+          continue;
+        }
+      }
+      if (isPowerSave) {
+        peer.motionUpdatesSkipped = (peer.motionUpdatesSkipped || 0) + 1;
+        continue;
       }
       peer.animTimer += dt;
+      peer.motionUpdatesApplied = (peer.motionUpdatesApplied || 0) + 1;
+
+      const sample = interp.sample(peer.id, nowMs);
+      const effectiveAnim = sample?.anim || peer.anim || 'idle';
+      const nextActionKey = toActionRenderKey(effectiveAnim);
+      if (nextActionKey !== peer.actionKey) {
+        peer.actionKey = nextActionKey;
+        peer.anim = effectiveAnim;
+        peer.actionElapsedSec = 0;
+      } else {
+        peer.actionElapsedSec = (peer.actionElapsedSec || 0) + dt;
+      }
     }
   }
 
@@ -408,6 +454,16 @@ export function createRemotePlayersTracker(interpOptions = {}) {
     const snapX = Math.round(Number(sx) || 0);
     const snapY = Math.round(Number(sy) || 0);
     const meta = visual.meta;
+    const motionDesc = resolveMotionRenderDescriptor({
+      pose: sample.anim || peer.anim || 'idle',
+      animTimer: peer.animTimer || 0,
+      actionElapsedSec: peer.actionElapsedSec || 0,
+      facing: visual.facing,
+      classId: visual.classId,
+      isPolymorphed: visual.isPolymorphed
+    });
+    const drawX = snapX + motionDesc.offsetX;
+    const drawY = snapY + motionDesc.offsetY;
 
     // 발밑 타원 그림자 및 은은한 청록 동맹 발판 링
     ctx.save();
@@ -425,15 +481,19 @@ export function createRemotePlayersTracker(interpOptions = {}) {
     ctx.stroke();
     ctx.restore();
 
+    if (motionDesc.actionKey === 'cast' || motionDesc.actionKey === 'move') {
+      drawMotionCueOverlay(ctx, motionDesc, snapX, snapY, meta);
+    }
+
     // 16비트 픽셀 아틀라스 캐릭터 스프라이트 (폴백 포함)
     const drawnByAtlas = visual.sheetId
       ? SpriteAtlas.drawSpriteFrame(
           ctx,
           visual.sheetId,
-          visual.state,
+          motionDesc.spriteState || visual.state,
           visual.frameIndex,
-          snapX,
-          snapY,
+          drawX,
+          drawY,
           { direction: visual.direction }
         )
       : false;
@@ -442,13 +502,13 @@ export function createRemotePlayersTracker(interpOptions = {}) {
       if (canUseDomOffscreenCanvas()) {
         const spriteKey = polyId ? `poly_${polyId}` : visual.classId;
         const spr = SpriteBank.getActorSprite(spriteKey);
-        const frames = spr.frames[visual.state] || spr.frames.idle;
+        const frames = spr.frames[motionDesc.spriteState || visual.state] || spr.frames.idle;
         const img = frames[visual.frameIndex % frames.length];
         const w = Math.round(spr.w * spr.scale);
         const h = Math.round(spr.h * spr.scale);
         ctx.save();
         ctx.imageSmoothingEnabled = false;
-        ctx.translate(snapX, snapY + 10);
+        ctx.translate(drawX, drawY + 10);
         if (visual.facing < 0) ctx.scale(-1, 1);
         ctx.drawImage(img, Math.round(-w * 0.5), -h, w, h);
         ctx.restore();
@@ -456,10 +516,14 @@ export function createRemotePlayersTracker(interpOptions = {}) {
         const boxW = visual.isPolymorphed ? 26 : 20;
         const boxH = visual.isPolymorphed ? 60 : 50;
         ctx.fillStyle = VALTRA_PALETTE_BY_KEY.abyss_void;
-        ctx.fillRect(snapX - Math.floor(boxW * 0.5) - 1, snapY - boxH - 1, boxW + 2, boxH + 1);
+        ctx.fillRect(drawX - Math.floor(boxW * 0.5) - 1, drawY - boxH - 1, boxW + 2, boxH + 1);
         ctx.fillStyle = VALTRA_PALETTE_BY_KEY.cloth_indigo;
-        ctx.fillRect(snapX - Math.floor(boxW * 0.5), snapY - boxH, boxW, boxH - 1);
+        ctx.fillRect(drawX - Math.floor(boxW * 0.5), drawY - boxH, boxW, boxH - 1);
       }
+    }
+
+    if (motionDesc.actionKey === 'attack') {
+      drawMotionCueOverlay(ctx, motionDesc, drawX, drawY, meta);
     }
 
     // 머리 위 체력바(선택적) 및 직업별 색상 이름표 (스프라이트 높이에 맞춰 오프셋 정렬)
@@ -495,6 +559,7 @@ export function createRemotePlayersTracker(interpOptions = {}) {
   }
 
   function collectRenderables(currentMapId, worldToScreenFn, ctx, nowMs = Date.now(), aoiOpts = null) {
+    if (aoiOpts?.powerSave) return [];
     const normCurrent = normalizeMapId(currentMapId);
     const renderables = [];
     const W = ctx?.canvas?.width || 1920;
@@ -536,6 +601,7 @@ export function createRemotePlayersTracker(interpOptions = {}) {
         depthY: pos.iy,
         x: sample.x,
         y: sample.y,
+        actionKey: toActionRenderKey(sample.anim),
         snapped: Boolean(sample.snapped),
         draw: () => drawRemoteActor(ctx, peer, sample, pos.sx, pos.sy)
       });
@@ -640,7 +706,11 @@ export function createRemotePlayersTracker(interpOptions = {}) {
       y: peer.y,
       dir: peer.dir,
       anim: peer.anim,
+      actionKey: peer.actionKey || toActionRenderKey(peer.anim),
+      actionElapsedSec: Number(peer.actionElapsedSec || 0),
       animTimer: peer.animTimer,
+      motionUpdatesApplied: Number(peer.motionUpdatesApplied || 0),
+      motionUpdatesSkipped: Number(peer.motionUpdatesSkipped || 0),
       inAoi: Boolean(peer.inAoi),
       distanceTiles: dist
     };

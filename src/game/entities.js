@@ -1474,7 +1474,9 @@ export function createEntitiesDomain(ctx = {}) {
       stuckWatchdog.anchorY = player.y;
     }
 
-    actorState.animTimer += dt;
+    if (!(state.powerSaveActive || PowerSaveManager.isPowerSaveActive())) {
+      actorState.animTimer += dt;
+    }
     resolveEntityMotionPose(actorState, {
       moved,
       forceMoveCancel: Boolean(state.evasionState?.active)
