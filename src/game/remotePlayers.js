@@ -22,9 +22,46 @@ function normalizeMapId(mapId) {
   return String(mapId || 'whisper_isle');
 }
 
-export const RemotePlayers = (() => {
-  const interp = createInterpBuffer();
+export function createRemotePlayersTracker(interpOptions = {}) {
+  const interp = createInterpBuffer(interpOptions);
   const peers = new Map();
+  let activeMapId = '';
+
+  function setActiveMap(mapId, { clearOnChange = true, forceClear = false } = {}) {
+    if (mapId === null || mapId === undefined || mapId === '') {
+      if (forceClear) {
+        peers.clear();
+        interp.clear();
+      }
+      activeMapId = '';
+      return activeMapId;
+    }
+    const nextNorm = normalizeMapId(mapId);
+    if (forceClear || (clearOnChange && activeMapId && activeMapId !== nextNorm)) {
+      peers.clear();
+      interp.clear();
+    } else if (clearOnChange) {
+      for (const [id, peer] of Array.from(peers.entries())) {
+        if (normalizeMapId(peer.map) !== nextNorm) {
+          peers.delete(id);
+          interp.remove(id);
+        }
+      }
+    }
+    activeMapId = nextNorm;
+    return activeMapId;
+  }
+
+  function handoffToMap(nextMapId) {
+    peers.clear();
+    interp.clear();
+    activeMapId = nextMapId ? normalizeMapId(nextMapId) : '';
+    return activeMapId;
+  }
+
+  function getActiveMap() {
+    return activeMapId;
+  }
 
   function syncFromPresence(onlineList = [], selfId = '') {
     const selfKey = String(selfId || '').trim();
@@ -34,9 +71,13 @@ export const RemotePlayers = (() => {
     for (const entry of onlineList) {
       const id = String(entry?.character_id ?? entry?.id ?? '').trim();
       if (!id || id === selfKey) continue;
-      activeIds.add(id);
 
       const entryMap = normalizeMapId(entry.map ?? entry.mapId);
+      if (activeMapId && entryMap !== activeMapId) {
+        continue;
+      }
+      activeIds.add(id);
+
       const hasCoords = Number.isFinite(Number(entry.x)) && Number.isFinite(Number(entry.y));
       let peer = peers.get(id);
 
@@ -108,17 +149,21 @@ export const RemotePlayers = (() => {
   }
 
   function onMovePacket(pkt, selfId = '') {
-    if (!pkt || !pkt.id) return;
-    const id = String(pkt.id).trim();
-    if (!id || id === String(selfId || '').trim()) return;
+    if (!pkt || !(pkt.id || pkt.character_id)) return false;
+    const id = String(pkt.id ?? pkt.character_id).trim();
+    if (!id || id === String(selfId || '').trim()) return false;
 
     const mapId = normalizeMapId(pkt.map ?? pkt.mapId);
+    if (activeMapId && mapId !== activeMapId) {
+      return false;
+    }
+
     let peer = peers.get(id);
     if (!peer) {
       peer = {
         id,
         name: String(pkt.name || '영웅'),
-        classId: String(pkt.classId || 'knight'),
+        classId: String(pkt.classId || pkt.class_id || 'knight'),
         polyId: pkt.polyId ?? null,
         level: Number(pkt.level || 1),
         map: mapId,
@@ -129,7 +174,7 @@ export const RemotePlayers = (() => {
       peers.set(id, peer);
     } else {
       if (pkt.name) peer.name = String(pkt.name);
-      if (pkt.classId) peer.classId = String(pkt.classId);
+      if (pkt.classId || pkt.class_id) peer.classId = String(pkt.classId || pkt.class_id);
       if (pkt.polyId !== undefined) peer.polyId = pkt.polyId;
       if (pkt.level) peer.level = Number(pkt.level);
       peer.map = mapId;
@@ -145,6 +190,15 @@ export const RemotePlayers = (() => {
       },
       Date.now()
     );
+    return true;
+  }
+
+  function removePeer(characterId) {
+    const id = String(characterId || '').trim();
+    if (!id) return false;
+    const existed = peers.delete(id);
+    interp.remove(id);
+    return existed;
   }
 
   function update(dt) {
@@ -359,9 +413,14 @@ export const RemotePlayers = (() => {
   function clear() {
     peers.clear();
     interp.clear();
+    activeMapId = '';
   }
 
   return {
+    setActiveMap,
+    handoffToMap,
+    getActiveMap,
+    removePeer,
     syncFromPresence,
     onMovePacket,
     update,
@@ -371,4 +430,6 @@ export const RemotePlayers = (() => {
     getVisibleCount,
     clear
   };
-})();
+}
+
+export const RemotePlayers = createRemotePlayersTracker();

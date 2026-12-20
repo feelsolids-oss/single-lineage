@@ -1,8 +1,10 @@
 /* ==========================================================================
-   realtime.js - 발트라 연대기 Supabase Realtime 멀티플렉싱 클라이언트
-   - 5채널 구성(presence / move / fx / chat / state), 6Hz·2px 이동 쓰로틀 송신
-   - 지수 백오프 재연결(1s -> 2s -> 4s -> 8s -> 16s 상한), 오프라인 패킷 큐 없음
-   - 최근 1초 tx/rx 패킷율 및 이동 지연(p50 / p95) 실시간 계측
+   realtime.js - 발트라 연대기 Supabase Realtime 맵 단위 채널 분할 및 핸드오프 클라이언트
+   - 룸 전역 채널(chat / state) + 현재 mapId 격리 채널(presence / move / fx / combat)
+   - 맵 전환 핸드오프 상태 기계:
+     ① 기존 맵 구독 해제(player_leave -> untrack -> removeChannel/unsubscribe)
+     ② 세대(mapGeneration) 가드 대조 후 신규 맵 채널 구독 및 초기 Presence·스냅샷 동기화
+   - 6Hz·2px 이동 쓰로틀, 지수 백오프 재연결, 최근 1초 tx/rx 패킷율 및 이동 지연 계측
    ========================================================================== */
 
 import { createClient } from '@supabase/supabase-js';
@@ -10,21 +12,35 @@ import {
   SUPABASE_URL,
   SUPABASE_ANON_KEY,
   NET_CONFIG,
+  DEFAULT_MAP_ID,
   sanitizeRoomCode,
-  getRoomChannelNames,
+  normalizeMapChannelId,
+  getGlobalRoomChannelNames,
+  getMapChannelNames,
   createMoveThrottle
 } from './netConfig.js';
 
 const SUPPORTED_EVENTS = new Set([
   'move',
   'fx',
+  'combat',
   'chat',
   'state',
   'presence_sync',
   'presence_join',
   'presence_leave',
+  'map_leaving',
+  'map_joined',
   'status',
   'reconnect'
+]);
+
+const MAP_LOCAL_STATE_TYPES = new Set([
+  'pvp_sync',
+  'combat',
+  'combat_sync',
+  'player_leave',
+  'map_enter_snapshot'
 ]);
 
 export function calcReconnectDelayMs(attempt, config = NET_CONFIG, jitterRng = Math.random) {
@@ -56,6 +72,9 @@ export function createRealtimeClient(customConfig = {}) {
   const cfg = { ...NET_CONFIG, ...customConfig };
   const supabaseUrl = customConfig.supabaseUrl || SUPABASE_URL;
   const supabaseKey = customConfig.supabaseKey || SUPABASE_ANON_KEY;
+  const clientFactory =
+    typeof customConfig.createClientFn === 'function' ? customConfig.createClientFn : createClient;
+  const subscribeTimeoutMs = Math.max(500, Number(customConfig.subscribeTimeoutMs ?? 8000));
 
   const listeners = new Map();
   for (const ev of SUPPORTED_EVENTS) {
@@ -65,20 +84,34 @@ export function createRealtimeClient(customConfig = {}) {
   const moveThrottle = createMoveThrottle(cfg);
 
   let supabase = null;
-  let channels = {};
+  let roomChannels = {};
+  let mapChannels = {};
+  const liveMapChannelSet = new Set();
+
+  let roomConnected = false;
+  let mapConnected = false;
   let connected = false;
+  let handoffState = 'IDLE';
   let intentionalDisconnect = false;
   let hasConnectedOnce = false;
   let isReconnectCycle = false;
   let reconnectAttempts = 0;
   let reconnectTimer = null;
+
   let connGeneration = 0;
+  let mapGeneration = 0;
+  let pendingMapSubscribeAbort = null;
+  let mapTeardownChain = Promise.resolve();
+  let activeMapHandoffPromise = Promise.resolve({ ok: false, code: 'IDLE' });
 
   let currentRoomCode = '';
+  let currentMapId = '';
   let currentCharacterId = '';
   let currentProfile = null;
-  let currentChannelNames = null;
+  let currentRoomChannelNames = null;
+  let currentMapChannelNames = null;
 
+  const lastSnapshotReplyByPeer = new Map();
   const txTimestamps = [];
   const rxTimestamps = [];
   const latencySamples = [];
@@ -141,9 +174,123 @@ export function createRealtimeClient(customConfig = {}) {
     }
   }
 
-  async function teardownChannelsOnly() {
+  function getCombinedChannelNames() {
+    if (!currentRoomCode) return null;
+    const rNames = currentRoomChannelNames || getGlobalRoomChannelNames(currentRoomCode);
+    const mNames =
+      currentMapChannelNames || getMapChannelNames(currentRoomCode, currentMapId || DEFAULT_MAP_ID);
+    return {
+      roomCode: currentRoomCode,
+      mapId: mNames.mapId,
+      presence: mNames.presence,
+      move: mNames.move,
+      fx: mNames.fx,
+      combat: mNames.combat,
+      chat: rNames.chat,
+      state: rNames.state
+    };
+  }
+
+  function getActiveChannelTopics() {
+    const topics = [];
+    for (const ch of Object.values(roomChannels)) {
+      if (ch) topics.push(String(ch.topic || ch.subTopic || ''));
+    }
+    for (const ch of Object.values(mapChannels)) {
+      if (ch) topics.push(String(ch.topic || ch.subTopic || ''));
+    }
+    return topics.filter(Boolean);
+  }
+
+  function isPayloadForMap(data, expectedMapId) {
+    if (!data || typeof data !== 'object') return false;
+    const rawMap = data.map ?? data.mapId ?? data.zone ?? null;
+    if (rawMap === null || rawMap === undefined || rawMap === '') return true;
+    return normalizeMapChannelId(rawMap) === expectedMapId;
+  }
+
+  function abortPendingMapSubscribe(reasonCode = 'SUPERSEDED') {
+    if (typeof pendingMapSubscribeAbort === 'function') {
+      const abortFn = pendingMapSubscribeAbort;
+      pendingMapSubscribeAbort = null;
+      abortFn(reasonCode);
+    }
+  }
+
+  async function removeSingleChannel(clientRef, ch) {
+    if (!ch) return;
+    liveMapChannelSet.delete(ch);
+    try {
+      if (clientRef && typeof clientRef.removeChannel === 'function') {
+        await clientRef.removeChannel(ch);
+        return;
+      }
+    } catch (_) {}
+    try {
+      if (typeof ch.unsubscribe === 'function') {
+        await ch.unsubscribe();
+      }
+    } catch (_) {}
+  }
+
+  function detachCurrentMapChannelBatch() {
+    const batch = { ...mapChannels };
+    mapChannels = {};
+    for (const ch of liveMapChannelSet) {
+      if (!Object.values(batch).includes(ch)) {
+        batch[`orphan_${Math.random().toString(36).slice(2, 7)}`] = ch;
+      }
+    }
+    liveMapChannelSet.clear();
+    return batch;
+  }
+
+  async function teardownMapChannelBatch(
+    clientRef,
+    batch,
+    { sendLeave = false, leavingId = '', leavingMapId = '' } = {}
+  ) {
+    if (!batch || Object.keys(batch).length === 0) return;
+
+    if (sendLeave && leavingId) {
+      const leaveChannel = batch.combat || batch.fx;
+      if (leaveChannel && typeof leaveChannel.send === 'function') {
+        try {
+          await leaveChannel.send({
+            type: 'broadcast',
+            event: 'combat',
+            payload: {
+              type: 'player_leave',
+              character_id: leavingId,
+              map: leavingMapId || undefined,
+              reason: 'map_handoff',
+              ts: Date.now()
+            }
+          });
+        } catch (_) {}
+      }
+      if (batch.presence && typeof batch.presence.untrack === 'function') {
+        try {
+          await batch.presence.untrack();
+        } catch (_) {}
+      }
+    }
+
+    const removals = Object.values(batch)
+      .filter(Boolean)
+      .map((ch) => removeSingleChannel(clientRef, ch));
+    await Promise.allSettled(removals);
+  }
+
+  async function teardownAllChannels() {
+    abortPendingMapSubscribe('DISCONNECTED');
     const prevSupa = supabase;
-    channels = {};
+    roomChannels = {};
+    mapChannels = {};
+    liveMapChannelSet.clear();
+    roomConnected = false;
+    mapConnected = false;
+    connected = false;
     supabase = null;
     if (prevSupa) {
       try {
@@ -153,12 +300,19 @@ export function createRealtimeClient(customConfig = {}) {
   }
 
   function scheduleReconnect() {
-    if (intentionalDisconnect || reconnectTimer || !currentRoomCode || !currentCharacterId) {
+    if (
+      intentionalDisconnect ||
+      reconnectTimer ||
+      !currentRoomCode ||
+      !currentCharacterId ||
+      !currentMapId
+    ) {
       return;
     }
     const attempt = reconnectAttempts;
     reconnectAttempts += 1;
     isReconnectCycle = true;
+    handoffState = 'RECONNECTING';
     const delayMs = calcReconnectDelayMs(attempt, cfg);
 
     emit('status', {
@@ -166,13 +320,15 @@ export function createRealtimeClient(customConfig = {}) {
       reconnecting: true,
       attempt: reconnectAttempts,
       delayMs,
-      roomCode: currentRoomCode
+      roomCode: currentRoomCode,
+      mapId: currentMapId,
+      handoffState
     });
 
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
       if (intentionalDisconnect) return;
-      openChannelsInternal().catch(() => {
+      openSessionInternal().catch(() => {
         scheduleReconnect();
       });
     }, delayMs);
@@ -182,117 +338,57 @@ export function createRealtimeClient(customConfig = {}) {
     }
   }
 
-  async function openChannelsInternal() {
-    const gen = ++connGeneration;
-    await teardownChannelsOnly();
-    moveThrottle.reset();
+  function openRoomChannelsInternal(clientRef, reqRoomGen) {
+    const rNames = getGlobalRoomChannelNames(currentRoomCode);
+    currentRoomChannelNames = rNames;
 
-    supabase = createClient(supabaseUrl, supabaseKey, {
-      auth: {
-        persistSession: false,
-        autoRefreshToken: false,
-        detectSessionInUrl: false
-      },
-      realtime: {
-        params: {
-          eventsPerSecond: 20
-        }
-      }
-    });
-
-    const names = getRoomChannelNames(currentRoomCode);
-    currentChannelNames = names;
-
-    const presenceCh = supabase.channel(names.presence, {
-      config: {
-        broadcast: { self: false, ack: false },
-        presence: { key: String(currentCharacterId) }
-      }
-    });
-    const moveCh = supabase.channel(names.move, {
+    const chatCh = clientRef.channel(rNames.chat, {
       config: { broadcast: { self: false, ack: false } }
     });
-    const fxCh = supabase.channel(names.fx, {
-      config: { broadcast: { self: false, ack: false } }
-    });
-    const chatCh = supabase.channel(names.chat, {
-      config: { broadcast: { self: false, ack: false } }
-    });
-    const stateCh = supabase.channel(names.state, {
+    const stateCh = clientRef.channel(rNames.state, {
       config: { broadcast: { self: false, ack: false } }
     });
 
-    channels = {
-      presence: presenceCh,
-      move: moveCh,
-      fx: fxCh,
+    roomChannels = {
       chat: chatCh,
       state: stateCh
     };
 
-    presenceCh
-      .on('presence', { event: 'sync' }, () => {
-        if (gen !== connGeneration) return;
-        emit('presence_sync', getPresenceState());
-      })
-      .on('presence', { event: 'join' }, (ev) => {
-        if (gen !== connGeneration) return;
-        emit('presence_join', ev);
-      })
-      .on('presence', { event: 'leave' }, (ev) => {
-        if (gen !== connGeneration) return;
-        emit('presence_leave', ev);
-      });
-
-    moveCh.on('broadcast', { event: 'move' }, (env) => {
-      if (gen !== connGeneration) return;
-      const now = Date.now();
-      recordRx(now);
-      const data = unwrapBroadcast(env);
-      if (data && typeof data.ts === 'number') {
-        const diff = now - data.ts;
-        if (diff >= 0 && diff <= 5000) {
-          recordLatency(diff);
-        }
-      }
-      emit('move', data);
-    });
-
-    fxCh.on('broadcast', { event: 'fx' }, (env) => {
-      if (gen !== connGeneration) return;
-      recordRx(Date.now());
-      emit('fx', unwrapBroadcast(env));
-    });
-
     chatCh.on('broadcast', { event: 'chat' }, (env) => {
-      if (gen !== connGeneration) return;
+      if (intentionalDisconnect || reqRoomGen !== connGeneration) return;
       recordRx(Date.now());
       emit('chat', unwrapBroadcast(env));
     });
 
     stateCh.on('broadcast', { event: 'state' }, (env) => {
-      if (gen !== connGeneration) return;
+      if (intentionalDisconnect || reqRoomGen !== connGeneration) return;
       recordRx(Date.now());
-      emit('state', unwrapBroadcast(env));
+      const data = unwrapBroadcast(env);
+      if (data && MAP_LOCAL_STATE_TYPES.has(data.type) && !isPayloadForMap(data, currentMapId)) {
+        return;
+      }
+      emit('state', data);
     });
 
-    const entries = Object.entries(channels);
+    const entries = Object.entries(roomChannels);
 
     return new Promise((resolve) => {
       const subscribedKeys = new Set();
       let settled = false;
 
       const timeoutId = setTimeout(() => {
-        if (settled || gen !== connGeneration) return;
+        if (settled || reqRoomGen !== connGeneration) return;
         settled = true;
+        roomConnected = false;
         connected = false;
         scheduleReconnect();
         resolve({
           ok: false,
           code: 'SUBSCRIBE_TIMEOUT',
-          roomCode: currentRoomCode
+          roomCode: currentRoomCode,
+          mapId: currentMapId
         });
-      }, 8000);
+      }, subscribeTimeoutMs);
 
       if (timeoutId && typeof timeoutId.unref === 'function') {
         timeoutId.unref();
@@ -300,46 +396,25 @@ export function createRealtimeClient(customConfig = {}) {
 
       for (const [key, ch] of entries) {
         ch.subscribe((status, err) => {
-          if (gen !== connGeneration || intentionalDisconnect) return;
+          if (intentionalDisconnect || reqRoomGen !== connGeneration) return;
 
           if (status === 'SUBSCRIBED') {
             subscribedKeys.add(key);
-            if (key === 'presence' && currentProfile) {
-              ch.track({
-                character_id: String(currentCharacterId),
-                ...currentProfile,
-                ts: Date.now()
-              }).catch(() => {});
-            }
-
             if (subscribedKeys.size === entries.length && !settled) {
               settled = true;
               clearTimeout(timeoutId);
-              const recovered = hasConnectedOnce && isReconnectCycle;
-              connected = true;
-              hasConnectedOnce = true;
-              isReconnectCycle = false;
-              reconnectAttempts = 0;
-
-              emit('status', {
-                connected: true,
-                roomCode: currentRoomCode,
-                channels: names
-              });
-              if (recovered) {
-                emit('reconnect', { roomCode: currentRoomCode, channels: names });
+              roomConnected = true;
+              connected = roomConnected && mapConnected;
+              if (connected) {
+                finalizeActiveConnection();
               }
-
-              resolve({
-                ok: true,
-                roomCode: currentRoomCode,
-                channels: names
-              });
+              resolve({ ok: true, roomCode: currentRoomCode });
             }
             return;
           }
 
           if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+            roomConnected = false;
             connected = false;
             if (!settled) {
               settled = true;
@@ -360,7 +435,492 @@ export function createRealtimeClient(customConfig = {}) {
     });
   }
 
-  async function connectRoom({ roomCode, characterId, profile = {} } = {}) {
+  function finalizeActiveConnection() {
+    const recovered = hasConnectedOnce && isReconnectCycle;
+    connected = true;
+    handoffState = 'ACTIVE';
+    hasConnectedOnce = true;
+    isReconnectCycle = false;
+    reconnectAttempts = 0;
+
+    const combined = getCombinedChannelNames();
+    emit('status', {
+      connected: true,
+      roomCode: currentRoomCode,
+      mapId: currentMapId,
+      handoffState,
+      channels: combined
+    });
+    if (recovered) {
+      emit('reconnect', {
+        roomCode: currentRoomCode,
+        mapId: currentMapId,
+        channels: combined
+      });
+    }
+  }
+
+  function handleIncomingMapEnterSnapshot(data, targetMapId, reqRoomGen, reqMapGen) {
+    if (!data || typeof data !== 'object') return;
+    const peerId = String(data.id ?? data.character_id ?? '').trim();
+    if (!peerId || peerId === currentCharacterId) return;
+    if (!isPayloadForMap(data, targetMapId)) return;
+
+    if (Number.isFinite(Number(data.x)) && Number.isFinite(Number(data.y))) {
+      emit('move', {
+        id: peerId,
+        character_id: peerId,
+        name: data.name || '영웅',
+        classId: data.classId || data.class_id || 'knight',
+        polyId: data.polyId ?? null,
+        level: Number(data.level || 1),
+        map: targetMapId,
+        x: Number(data.x),
+        y: Number(data.y),
+        dir: data.dir ?? 1,
+        anim: String(data.anim || 'idle'),
+        ts: Number(data.ts || Date.now())
+      });
+    }
+
+    if (
+      data.requestReply === true &&
+      mapConnected &&
+      mapChannels.combat &&
+      currentProfile &&
+      reqRoomGen === connGeneration &&
+      reqMapGen === mapGeneration &&
+      currentMapId === targetMapId
+    ) {
+      const now = Date.now();
+      const prevReplyAt = lastSnapshotReplyByPeer.get(peerId) || 0;
+      if (now - prevReplyAt >= 500) {
+        lastSnapshotReplyByPeer.set(peerId, now);
+        while (lastSnapshotReplyByPeer.size > 64) {
+          const firstKey = lastSnapshotReplyByPeer.keys().next().value;
+          if (firstKey === undefined) break;
+          lastSnapshotReplyByPeer.delete(firstKey);
+        }
+        mapChannels.combat
+          .send({
+            type: 'broadcast',
+            event: 'combat',
+            payload: {
+              type: 'map_enter_snapshot',
+              id: currentCharacterId,
+              character_id: currentCharacterId,
+              ...currentProfile,
+              map: targetMapId,
+              requestReply: false,
+              ts: now
+            }
+          })
+          .catch(() => {});
+        recordTx(now);
+      }
+    }
+  }
+
+  function openMapChannelsInternal(clientRef, targetMapId, prevMapId, reqRoomGen, reqMapGen) {
+    const mNames = getMapChannelNames(currentRoomCode, targetMapId);
+    currentMapChannelNames = mNames;
+    handoffState = 'JOINING_MAP';
+
+    const isCurrentMapGen = () =>
+      !intentionalDisconnect &&
+      clientRef === supabase &&
+      reqRoomGen === connGeneration &&
+      reqMapGen === mapGeneration &&
+      currentMapId === targetMapId;
+
+    const presenceCh = clientRef.channel(mNames.presence, {
+      config: {
+        broadcast: { self: false, ack: false },
+        presence: { key: String(currentCharacterId) }
+      }
+    });
+    const moveCh = clientRef.channel(mNames.move, {
+      config: { broadcast: { self: false, ack: false } }
+    });
+    const fxCh = clientRef.channel(mNames.fx, {
+      config: { broadcast: { self: false, ack: false } }
+    });
+    const combatCh = clientRef.channel(mNames.combat, {
+      config: { broadcast: { self: false, ack: false } }
+    });
+
+    mapChannels = {
+      presence: presenceCh,
+      move: moveCh,
+      fx: fxCh,
+      combat: combatCh
+    };
+    liveMapChannelSet.add(presenceCh);
+    liveMapChannelSet.add(moveCh);
+    liveMapChannelSet.add(fxCh);
+    liveMapChannelSet.add(combatCh);
+
+    presenceCh
+      .on('presence', { event: 'sync' }, () => {
+        if (!isCurrentMapGen()) return;
+        emit('presence_sync', getPresenceState());
+      })
+      .on('presence', { event: 'join' }, (ev) => {
+        if (!isCurrentMapGen()) return;
+        emit('presence_join', ev);
+      })
+      .on('presence', { event: 'leave' }, (ev) => {
+        if (!isCurrentMapGen()) return;
+        emit('presence_leave', ev);
+      });
+
+    moveCh.on('broadcast', { event: 'move' }, (env) => {
+      if (!isCurrentMapGen()) return;
+      const data = unwrapBroadcast(env);
+      if (!isPayloadForMap(data, targetMapId)) return;
+      const now = Date.now();
+      recordRx(now);
+      if (data && typeof data.ts === 'number') {
+        const diff = now - data.ts;
+        if (diff >= 0 && diff <= 5000) {
+          recordLatency(diff);
+        }
+      }
+      emit('move', { ...data, map: targetMapId });
+    });
+
+    fxCh.on('broadcast', { event: 'fx' }, (env) => {
+      if (!isCurrentMapGen()) return;
+      const data = unwrapBroadcast(env);
+      if (!isPayloadForMap(data, targetMapId)) return;
+      recordRx(Date.now());
+      emit('fx', { ...data, map: targetMapId });
+    });
+
+    combatCh.on('broadcast', { event: 'combat' }, (env) => {
+      if (!isCurrentMapGen()) return;
+      const data = unwrapBroadcast(env);
+      if (!isPayloadForMap(data, targetMapId)) return;
+      recordRx(Date.now());
+
+      if (data?.type === 'map_enter_snapshot') {
+        handleIncomingMapEnterSnapshot(data, targetMapId, reqRoomGen, reqMapGen);
+        return;
+      }
+
+      emit('combat', { ...data, map: targetMapId });
+      if (data && MAP_LOCAL_STATE_TYPES.has(data.type)) {
+        emit('state', { ...data, map: targetMapId });
+      }
+    });
+
+    const entries = Object.entries(mapChannels);
+
+    return new Promise((resolve) => {
+      const subscribedKeys = new Set();
+      let settled = false;
+
+      const timeoutId = setTimeout(() => {
+        if (settled || !isCurrentMapGen()) return;
+        settled = true;
+        pendingMapSubscribeAbort = null;
+        mapConnected = false;
+        connected = false;
+        scheduleReconnect();
+        resolve({
+          ok: false,
+          code: 'SUBSCRIBE_TIMEOUT',
+          roomCode: currentRoomCode,
+          mapId: targetMapId,
+          generation: reqMapGen
+        });
+      }, subscribeTimeoutMs);
+
+      if (timeoutId && typeof timeoutId.unref === 'function') {
+        timeoutId.unref();
+      }
+
+      pendingMapSubscribeAbort = (abortCode = 'SUPERSEDED') => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeoutId);
+        resolve({
+          ok: false,
+          code: abortCode,
+          roomCode: currentRoomCode,
+          mapId: targetMapId,
+          generation: reqMapGen
+        });
+      };
+
+      for (const [key, ch] of entries) {
+        ch.subscribe((status, err) => {
+          if (!isCurrentMapGen()) return;
+
+          if (status === 'SUBSCRIBED') {
+            subscribedKeys.add(key);
+
+            if (subscribedKeys.size === entries.length && !settled) {
+              settled = true;
+              pendingMapSubscribeAbort = null;
+              clearTimeout(timeoutId);
+              mapConnected = true;
+              connected = roomConnected && mapConnected;
+              moveThrottle.reset();
+
+              const now = Date.now();
+              const snapshotProfile = {
+                character_id: String(currentCharacterId),
+                ...(currentProfile || {}),
+                map: targetMapId,
+                ts: now
+              };
+
+              Promise.resolve(presenceCh.track(snapshotProfile)).catch(() => {});
+
+              if (currentProfile && typeof combatCh.send === 'function') {
+                combatCh
+                  .send({
+                    type: 'broadcast',
+                    event: 'combat',
+                    payload: {
+                      type: 'map_enter_snapshot',
+                      id: String(currentCharacterId),
+                      ...snapshotProfile,
+                      requestReply: true
+                    }
+                  })
+                  .catch(() => {});
+                recordTx(now);
+              }
+
+              if (roomConnected) {
+                finalizeActiveConnection();
+              } else {
+                handoffState = 'JOINING_MAP';
+              }
+
+              const presenceSnapshot = getPresenceState();
+              emit('presence_sync', presenceSnapshot);
+              emit('map_joined', {
+                roomCode: currentRoomCode,
+                mapId: targetMapId,
+                fromMapId: prevMapId || null,
+                generation: reqMapGen,
+                channels: getCombinedChannelNames(),
+                presenceState: presenceSnapshot
+              });
+
+              resolve({
+                ok: true,
+                roomCode: currentRoomCode,
+                mapId: targetMapId,
+                fromMapId: prevMapId || null,
+                generation: reqMapGen,
+                channels: getCombinedChannelNames()
+              });
+            }
+            return;
+          }
+
+          if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+            mapConnected = false;
+            connected = false;
+            if (!settled) {
+              settled = true;
+              pendingMapSubscribeAbort = null;
+              clearTimeout(timeoutId);
+              scheduleReconnect();
+              resolve({
+                ok: false,
+                code: status,
+                error: err?.message || status,
+                roomCode: currentRoomCode,
+                mapId: targetMapId,
+                generation: reqMapGen
+              });
+            } else {
+              scheduleReconnect();
+            }
+          }
+        });
+      }
+    });
+  }
+
+  function performMapHandoff(
+    nextMapId,
+    nextProfile = null,
+    { isInitial = false, reqRoomGen = connGeneration } = {}
+  ) {
+    const targetMapId = normalizeMapChannelId(
+      nextMapId ?? nextProfile?.map ?? nextProfile?.mapId ?? currentMapId ?? DEFAULT_MAP_ID
+    );
+
+    if (nextProfile && typeof nextProfile === 'object' && Object.keys(nextProfile).length > 0) {
+      currentProfile = {
+        ...(currentProfile || {}),
+        ...nextProfile,
+        map: targetMapId
+      };
+    } else if (currentProfile) {
+      currentProfile = {
+        ...currentProfile,
+        map: targetMapId
+      };
+    }
+
+    if (!currentRoomCode || !currentCharacterId || !supabase || intentionalDisconnect) {
+      return Promise.resolve({
+        ok: false,
+        code: 'NOT_CONNECTED',
+        mapId: targetMapId
+      });
+    }
+
+    if (
+      !isInitial &&
+      targetMapId === currentMapId &&
+      mapConnected &&
+      handoffState === 'ACTIVE' &&
+      mapChannels.presence &&
+      mapChannels.move
+    ) {
+      moveThrottle.reset();
+      trackPresence({ ...(currentProfile || {}), map: targetMapId }).catch(() => {});
+      return Promise.resolve({
+        ok: true,
+        sameMap: true,
+        roomCode: currentRoomCode,
+        mapId: currentMapId,
+        generation: mapGeneration,
+        channels: getCombinedChannelNames()
+      });
+    }
+
+    const prevMapId = isInitial ? '' : currentMapId;
+    const wasMapConnected = mapConnected;
+    const clientRef = supabase;
+    const leavingCharId = currentCharacterId;
+    const reqMapGen = ++mapGeneration;
+
+    abortPendingMapSubscribe('SUPERSEDED');
+
+    currentMapId = targetMapId;
+    mapConnected = false;
+    connected = false;
+    handoffState = isInitial ? 'CONNECTING' : 'LEAVING_MAP';
+    moveThrottle.reset();
+
+    if (!isInitial) {
+      emit('map_leaving', {
+        roomCode: currentRoomCode,
+        fromMapId: prevMapId || null,
+        toMapId: targetMapId,
+        generation: reqMapGen
+      });
+    }
+
+    const outgoingBatch = detachCurrentMapChannelBatch();
+    mapTeardownChain = mapTeardownChain
+      .catch(() => {})
+      .then(() =>
+        teardownMapChannelBatch(clientRef, outgoingBatch, {
+          sendLeave: Boolean(!isInitial && wasMapConnected && prevMapId),
+          leavingId: leavingCharId,
+          leavingMapId: prevMapId
+        })
+      );
+
+    const handoffPromise = mapTeardownChain.then(() => {
+      if (
+        intentionalDisconnect ||
+        !supabase ||
+        clientRef !== supabase ||
+        reqRoomGen !== connGeneration ||
+        reqMapGen !== mapGeneration ||
+        currentMapId !== targetMapId
+      ) {
+        return {
+          ok: false,
+          code: 'SUPERSEDED',
+          roomCode: currentRoomCode,
+          mapId: targetMapId,
+          generation: reqMapGen
+        };
+      }
+      return openMapChannelsInternal(clientRef, targetMapId, prevMapId, reqRoomGen, reqMapGen);
+    });
+
+    activeMapHandoffPromise = handoffPromise;
+    return handoffPromise;
+  }
+
+  async function openSessionInternal() {
+    const reqRoomGen = ++connGeneration;
+    await teardownAllChannels();
+    moveThrottle.reset();
+    handoffState = 'CONNECTING';
+
+    if (intentionalDisconnect || reqRoomGen !== connGeneration) {
+      return { ok: false, code: 'DISCONNECTED', roomCode: currentRoomCode };
+    }
+
+    supabase = clientFactory(supabaseUrl, supabaseKey, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUrl: false
+      },
+      realtime: {
+        params: {
+          eventsPerSecond: 20
+        }
+      }
+    });
+
+    const clientRef = supabase;
+    const initialMap = normalizeMapChannelId(
+      currentMapId || currentProfile?.map || currentProfile?.mapId || DEFAULT_MAP_ID
+    );
+    currentMapId = initialMap;
+
+    const roomPromise = openRoomChannelsInternal(clientRef, reqRoomGen);
+    performMapHandoff(initialMap, currentProfile, {
+      isInitial: true,
+      reqRoomGen
+    });
+
+    const roomRes = await roomPromise;
+    if (!roomRes.ok) {
+      return roomRes;
+    }
+
+    let mapRes = await activeMapHandoffPromise;
+    while (
+      mapRes?.code === 'SUPERSEDED' &&
+      !intentionalDisconnect &&
+      reqRoomGen === connGeneration
+    ) {
+      const pending = activeMapHandoffPromise;
+      mapRes = await pending;
+      if (pending === activeMapHandoffPromise) break;
+    }
+
+    if (!mapRes?.ok) {
+      return mapRes;
+    }
+
+    return {
+      ok: true,
+      roomCode: currentRoomCode,
+      mapId: currentMapId,
+      generation: mapGeneration,
+      channels: getCombinedChannelNames()
+    };
+  }
+
+  async function connectRoom({ roomCode, mapId, characterId, profile = {} } = {}) {
     if (!characterId) {
       return { ok: false, code: 'INVALID_CHARACTER_ID' };
     }
@@ -376,14 +936,54 @@ export function createRealtimeClient(customConfig = {}) {
 
     currentRoomCode = sanitizeRoomCode(roomCode);
     currentCharacterId = String(characterId);
-    currentProfile = profile && Object.keys(profile).length > 0 ? { ...profile } : null;
+    const initialMapId = normalizeMapChannelId(
+      mapId ?? profile?.map ?? profile?.mapId ?? DEFAULT_MAP_ID
+    );
+    currentMapId = initialMapId;
+    currentProfile =
+      profile && Object.keys(profile).length > 0
+        ? { ...profile, map: initialMapId }
+        : { map: initialMapId };
 
-    return openChannelsInternal();
+    return openSessionInternal();
+  }
+
+  function switchMap(nextMapId, nextProfile = {}) {
+    return performMapHandoff(nextMapId, nextProfile, {
+      isInitial: false,
+      reqRoomGen: connGeneration
+    });
   }
 
   function sendMove(sample, nowMs = Date.now()) {
-    if (!connected || !channels.move || !sample) return false;
-    if (!moveThrottle.shouldSend(sample, nowMs)) return false;
+    if (!sample) return false;
+    const sampleMap = normalizeMapChannelId(
+      sample.map ?? sample.mapId ?? currentMapId ?? DEFAULT_MAP_ID
+    );
+
+    if (sampleMap === currentMapId && currentProfile) {
+      if (Number.isFinite(Number(sample.x))) currentProfile.x = Number(sample.x);
+      if (Number.isFinite(Number(sample.y))) currentProfile.y = Number(sample.y);
+      if (sample.dir !== undefined) currentProfile.dir = sample.dir;
+      if (sample.anim || sample.pose) currentProfile.anim = String(sample.anim ?? sample.pose);
+      if (sample.level) currentProfile.level = Number(sample.level);
+      if (sample.polyId !== undefined) currentProfile.polyId = sample.polyId;
+      currentProfile.map = currentMapId;
+    }
+
+    if (
+      !connected ||
+      !mapConnected ||
+      handoffState !== 'ACTIVE' ||
+      !mapChannels.move ||
+      sampleMap !== currentMapId
+    ) {
+      return false;
+    }
+
+    if (!moveThrottle.shouldSend({ ...sample, map: currentMapId }, nowMs)) {
+      return false;
+    }
 
     const payload = {
       id: currentCharacterId,
@@ -391,7 +991,7 @@ export function createRealtimeClient(customConfig = {}) {
       classId: sample.classId || currentProfile?.classId || 'knight',
       polyId: sample.polyId ?? currentProfile?.polyId ?? null,
       level: Number(sample.level || currentProfile?.level || 1),
-      map: String(sample.map ?? sample.mapId ?? 'whisper_isle'),
+      map: currentMapId,
       x: Number(sample.x),
       y: Number(sample.y),
       dir: sample.dir ?? 1,
@@ -399,7 +999,7 @@ export function createRealtimeClient(customConfig = {}) {
       ts: Number(nowMs)
     };
 
-    channels.move
+    mapChannels.move
       .send({
         type: 'broadcast',
         event: 'move',
@@ -407,18 +1007,49 @@ export function createRealtimeClient(customConfig = {}) {
       })
       .catch(() => {});
 
-    moveThrottle.markSent(sample, nowMs);
+    moveThrottle.markSent({ ...sample, map: currentMapId }, nowMs);
     recordTx(nowMs);
     return true;
   }
 
   function sendFx(payload) {
-    if (!connected || !channels.fx || !payload) return false;
-    channels.fx
+    if (!connected || !mapConnected || handoffState !== 'ACTIVE' || !mapChannels.fx || !payload) {
+      return false;
+    }
+    const fxMap = normalizeMapChannelId(payload.map ?? payload.mapId ?? currentMapId);
+    if (fxMap !== currentMapId) return false;
+
+    mapChannels.fx
       .send({
         type: 'broadcast',
         event: 'fx',
-        payload: { ...payload, ts: payload.ts ?? Date.now() }
+        payload: { ...payload, map: currentMapId, ts: payload.ts ?? Date.now() }
+      })
+      .catch(() => {});
+    recordTx(Date.now());
+    return true;
+  }
+
+  function sendCombat(payload) {
+    if (
+      !connected ||
+      !mapConnected ||
+      handoffState !== 'ACTIVE' ||
+      !mapChannels.combat ||
+      !payload
+    ) {
+      return false;
+    }
+    const combatMap = normalizeMapChannelId(
+      payload.map ?? payload.mapId ?? payload.zone ?? currentMapId
+    );
+    if (combatMap !== currentMapId) return false;
+
+    mapChannels.combat
+      .send({
+        type: 'broadcast',
+        event: 'combat',
+        payload: { ...payload, map: currentMapId, ts: payload.ts ?? Date.now() }
       })
       .catch(() => {});
     recordTx(Date.now());
@@ -426,8 +1057,8 @@ export function createRealtimeClient(customConfig = {}) {
   }
 
   function sendChat(payload) {
-    if (!connected || !channels.chat || !payload) return false;
-    channels.chat
+    if (!roomConnected || !roomChannels.chat || !payload) return false;
+    roomChannels.chat
       .send({
         type: 'broadcast',
         event: 'chat',
@@ -439,8 +1070,12 @@ export function createRealtimeClient(customConfig = {}) {
   }
 
   function sendState(payload) {
-    if (!connected || !channels.state || !payload) return false;
-    channels.state
+    if (!payload) return false;
+    if (MAP_LOCAL_STATE_TYPES.has(payload.type)) {
+      return sendCombat(payload);
+    }
+    if (!roomConnected || !roomChannels.state) return false;
+    roomChannels.state
       .send({
         type: 'broadcast',
         event: 'state',
@@ -452,12 +1087,32 @@ export function createRealtimeClient(customConfig = {}) {
   }
 
   async function trackPresence(meta = {}) {
-    currentProfile = { ...(currentProfile || {}), ...meta };
-    if (!connected || !channels.presence || !currentCharacterId) return false;
+    const metaMap =
+      meta?.map || meta?.mapId
+        ? normalizeMapChannelId(meta.map ?? meta.mapId)
+        : currentMapId || DEFAULT_MAP_ID;
+    if (currentMapId && metaMap !== currentMapId) {
+      return false;
+    }
+    currentProfile = {
+      ...(currentProfile || {}),
+      ...meta,
+      map: currentMapId || metaMap
+    };
+    if (
+      !connected ||
+      !mapConnected ||
+      handoffState !== 'ACTIVE' ||
+      !mapChannels.presence ||
+      !currentCharacterId
+    ) {
+      return false;
+    }
     try {
-      await channels.presence.track({
+      await mapChannels.presence.track({
         character_id: currentCharacterId,
         ...currentProfile,
+        map: currentMapId,
         ts: meta.ts ?? Date.now()
       });
       return true;
@@ -467,9 +1122,9 @@ export function createRealtimeClient(customConfig = {}) {
   }
 
   async function untrackPresence() {
-    if (!channels.presence) return false;
+    if (!mapChannels.presence) return false;
     try {
-      await channels.presence.untrack();
+      await mapChannels.presence.untrack();
       return true;
     } catch (_) {
       return false;
@@ -477,9 +1132,9 @@ export function createRealtimeClient(customConfig = {}) {
   }
 
   function getPresenceState() {
-    if (!channels.presence) return {};
+    if (!mapConnected || !mapChannels.presence) return {};
     try {
-      return channels.presence.presenceState() || {};
+      return mapChannels.presence.presenceState() || {};
     } catch (_) {
       return {};
     }
@@ -490,7 +1145,12 @@ export function createRealtimeClient(customConfig = {}) {
     const sorted = [...latencySamples].sort((a, b) => a - b);
     return {
       connected,
+      roomConnected,
+      mapConnected,
+      handoffState,
       roomCode: currentRoomCode,
+      mapId: currentMapId,
+      mapGeneration,
       reconnectAttempts,
       txPerSec: txTimestamps.length,
       rxPerSec: rxTimestamps.length,
@@ -505,59 +1165,76 @@ export function createRealtimeClient(customConfig = {}) {
   async function disconnectRoom() {
     intentionalDisconnect = true;
     connGeneration += 1;
+    mapGeneration += 1;
     clearReconnectTimer();
+    abortPendingMapSubscribe('DISCONNECTED');
 
-    const wasConnected = connected;
+    const wasMapLive = mapConnected;
     const leavingId = currentCharacterId;
-    const stateCh = channels.state;
-    const presenceCh = channels.presence;
+    const leavingMap = currentMapId;
+    const combatCh = mapChannels.combat;
+    const presenceCh = mapChannels.presence;
 
+    roomConnected = false;
+    mapConnected = false;
     connected = false;
+    handoffState = 'DISCONNECTED';
     isReconnectCycle = false;
     moveThrottle.reset();
+    lastSnapshotReplyByPeer.clear();
 
-    if (wasConnected && leavingId) {
-      if (stateCh) {
+    if (wasMapLive && leavingId) {
+      if (combatCh && typeof combatCh.send === 'function') {
         try {
-          await stateCh.send({
+          await combatCh.send({
             type: 'broadcast',
-            event: 'state',
+            event: 'combat',
             payload: {
               type: 'player_leave',
               character_id: leavingId,
+              map: leavingMap || undefined,
+              reason: 'disconnect',
               ts: Date.now()
             }
           });
         } catch (_) {}
       }
-      if (presenceCh) {
+      if (presenceCh && typeof presenceCh.untrack === 'function') {
         try {
           await presenceCh.untrack();
         } catch (_) {}
       }
     }
 
-    await teardownChannelsOnly();
+    await teardownAllChannels();
     currentRoomCode = '';
+    currentMapId = '';
     currentCharacterId = '';
     currentProfile = null;
-    currentChannelNames = null;
+    currentRoomChannelNames = null;
+    currentMapChannelNames = null;
 
-    emit('status', { connected: false, roomCode: '' });
+    emit('status', { connected: false, roomCode: '', mapId: '', handoffState });
   }
 
   return {
     on,
     connectRoom,
+    switchMap,
     disconnectRoom,
     sendMove,
     sendFx,
+    sendCombat,
     sendChat,
     sendState,
     trackPresence,
     untrackPresence,
     getPresenceState,
-    getMetrics
+    getMetrics,
+    getCurrentMapId: () => currentMapId,
+    getMapGeneration: () => mapGeneration,
+    getHandoffState: () => handoffState,
+    getActiveChannelTopics
   };
 }
 

@@ -152,6 +152,7 @@ export function createEntitiesDomain(ctx = {}) {
   function enterMap(mapId, spawnX, spawnY, silent = false) {
     const player = state.player;
     if (!player) return;
+    const prevMapId = player.mapId ? normalizeMapId(player.mapId) : '';
     const normId = normalizeMapId(mapId);
     const map = GameData.MAPS[normId] || GameData.MAPS.whisper_isle;
     player.mapId = map.id;
@@ -228,8 +229,20 @@ export function createEntitiesDomain(ctx = {}) {
     state.lastSnapshotX = player.x;
     state.lastSnapshotY = player.y;
     state.lastSnapshotMap = player.mapId;
+    const nextProfile = buildPresenceProfile();
     if (state.activeCharacterId) {
-      state.net?.PresenceManager?.updateState(buildPresenceProfile());
+      const rtCurrentMap = state.net?.RealtimeClient?.getCurrentMapId?.() || '';
+      const shouldHandoff =
+        (prevMapId && prevMapId !== map.id) ||
+        (rtCurrentMap && rtCurrentMap !== map.id);
+      if (shouldHandoff && typeof actions.handoffMultiplayerMap === 'function') {
+        actions.handoffMultiplayerMap(map.id, nextProfile, prevMapId).catch(() => {});
+      } else {
+        actions.prepareLocalMapScope?.(map.id, { sameMap: true });
+        state.net?.PresenceManager?.updateState?.(nextProfile);
+      }
+    } else {
+      actions.prepareLocalMapScope?.(map.id, { sameMap: false });
     }
     state.callbacks?.onHudUpdate?.();
   }

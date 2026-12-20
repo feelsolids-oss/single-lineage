@@ -2217,6 +2217,7 @@ export function createCombatDomain(ctx = {}) {
 
     state.net?.RealtimeClient?.sendState({
       type: 'pvp_sync',
+      map: myZone,
       attackerId: myId,
       attackerName: player.nickname,
       targetId: cleanTargetId,

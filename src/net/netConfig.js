@@ -22,11 +22,21 @@ export const NET_CONFIG = Object.freeze({
   CHAT_MAX_LEN: 120
 });
 
+export const DEFAULT_MAP_ID = 'whisper_isle';
+
 export function sanitizeRoomCode(rawCode) {
   const cleaned = String(rawCode ?? '')
     .replace(/[^A-Za-z0-9]/g, '')
     .slice(0, 12);
   return cleaned.length >= 2 ? cleaned : '1234';
+}
+
+export function normalizeMapChannelId(rawMapId) {
+  const raw = String(rawMapId ?? '').trim().toLowerCase();
+  if (raw === 'village') return 'whisper_isle';
+  if (raw === 'forest') return 'ash_forest';
+  const cleaned = raw.replace(/[^a-z0-9_]/g, '').slice(0, 32);
+  return cleaned.length > 0 ? cleaned : DEFAULT_MAP_ID;
 }
 
 export function getRoomChannelNames(roomCode) {
@@ -38,6 +48,30 @@ export function getRoomChannelNames(roomCode) {
     fx: `room:${code}:fx`,
     chat: `room:${code}:chat`,
     state: `room:${code}:state`
+  };
+}
+
+export function getGlobalRoomChannelNames(roomCode) {
+  const code = sanitizeRoomCode(roomCode);
+  return {
+    roomCode: code,
+    chat: `room:${code}:chat`,
+    state: `room:${code}:state`
+  };
+}
+
+export function getMapChannelNames(roomCode, mapId = DEFAULT_MAP_ID) {
+  const code = sanitizeRoomCode(roomCode);
+  const cleanMapId = normalizeMapChannelId(mapId);
+  const topicPrefix = `room:${code}:map:${cleanMapId}`;
+  return {
+    roomCode: code,
+    mapId: cleanMapId,
+    topicPrefix,
+    presence: `${topicPrefix}:presence`,
+    move: `${topicPrefix}:move`,
+    fx: `${topicPrefix}:fx`,
+    combat: `${topicPrefix}:combat`
   };
 }
 

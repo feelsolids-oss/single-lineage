@@ -1,10 +1,10 @@
 /* ==========================================================================
-   presence.js - 발트라 연대기 방 동시 접속자 추적기
-   - character_id 기준 중복 제거, 탭 종료(pagehide) 즉시 퇴장(<= 3초 제거)
-   - 30초 무응답 유령 캐릭터 자동 제거(pruneStale) 및 재연결 자동 재등록
+   presence.js - 발트라 연대기 맵 단위 동시 접속자(Presence) 추적기
+   - 현재 mapId 기준 원격 캐릭터 격리, 맵 전환 핸드오프 시 이전 맵 유저 목록 즉시 초기화
+   - character_id 기준 중복 제거, 탭 종료(pagehide) 즉시 퇴장, 30초 무응답 유령 자동 제거
    ========================================================================== */
 
-import { NET_CONFIG } from './netConfig.js';
+import { NET_CONFIG, DEFAULT_MAP_ID, normalizeMapChannelId } from './netConfig.js';
 import { RealtimeClient } from './realtime.js';
 
 export function createPresenceManager(rtClient = RealtimeClient) {
@@ -14,6 +14,7 @@ export function createPresenceManager(rtClient = RealtimeClient) {
 
   let attached = false;
   let roomCode = '';
+  let currentMapId = '';
   let selfId = '';
   let selfProfile = null;
   let pruneTimer = null;
@@ -32,12 +33,15 @@ export function createPresenceManager(rtClient = RealtimeClient) {
   function normalizeMeta(raw, fallbackId = '', nowMs = Date.now()) {
     const cid = String(raw?.character_id ?? raw?.id ?? fallbackId ?? '').trim();
     if (!cid) return null;
+    const normMap = normalizeMapChannelId(
+      raw?.map ?? raw?.mapId ?? currentMapId ?? DEFAULT_MAP_ID
+    );
     return {
       character_id: cid,
       name: String(raw?.name ?? ''),
       classId: String(raw?.classId ?? raw?.class_id ?? 'knight'),
       level: Number(raw?.level || 1),
-      map: String(raw?.map ?? raw?.mapId ?? 'whisper_isle'),
+      map: normMap,
       x: Number.isFinite(Number(raw?.x)) ? Number(raw.x) : 13,
       y: Number.isFinite(Number(raw?.y)) ? Number(raw.y) : 15,
       dir: raw?.dir ?? 1,
@@ -58,6 +62,7 @@ export function createPresenceManager(rtClient = RealtimeClient) {
       for (const meta of metas) {
         const norm = normalizeMeta(meta, key, nowMs);
         if (!norm || norm.character_id === selfId) continue;
+        if (currentMapId && norm.map !== currentMapId) continue;
 
         const leftTs = recentlyLeft.get(norm.character_id);
         if (leftTs !== undefined && norm.ts <= leftTs + 500) {
@@ -117,6 +122,14 @@ export function createPresenceManager(rtClient = RealtimeClient) {
     const cid = String(characterId ?? '').trim();
     if (!cid || cid === selfId) return false;
 
+    const existing = peers.get(cid);
+    const patchMap = normalizeMapChannelId(
+      patch?.map ?? patch?.mapId ?? existing?.map ?? currentMapId ?? DEFAULT_MAP_ID
+    );
+    if (attached && currentMapId && patchMap !== currentMapId) {
+      return false;
+    }
+
     const leftTs = recentlyLeft.get(cid);
     const packetTs = Number(patch?.ts || nowMs);
     if (leftTs !== undefined) {
@@ -124,14 +137,13 @@ export function createPresenceManager(rtClient = RealtimeClient) {
       recentlyLeft.delete(cid);
     }
 
-    const existing = peers.get(cid);
     const isNew = !existing;
     const next = {
       character_id: cid,
       name: patch.name ?? existing?.name ?? '',
-      classId: patch.classId ?? existing?.classId ?? 'knight',
+      classId: patch.classId ?? patch.class_id ?? existing?.classId ?? 'knight',
       level: Number(patch.level ?? existing?.level ?? 1),
-      map: String(patch.map ?? existing?.map ?? 'whisper_isle'),
+      map: patchMap,
       x: Number.isFinite(Number(patch.x)) ? Number(patch.x) : (existing?.x ?? 13),
       y: Number.isFinite(Number(patch.y)) ? Number(patch.y) : (existing?.y ?? 15),
       dir: patch.dir ?? existing?.dir ?? 1,
@@ -142,7 +154,12 @@ export function createPresenceManager(rtClient = RealtimeClient) {
     };
 
     peers.set(cid, next);
-    if (isNew || existing.map !== next.map || existing.level !== next.level || existing.polyId !== next.polyId) {
+    if (
+      isNew ||
+      existing.map !== next.map ||
+      existing.level !== next.level ||
+      existing.polyId !== next.polyId
+    ) {
       notifyChange();
     }
     return true;
@@ -163,7 +180,10 @@ export function createPresenceManager(rtClient = RealtimeClient) {
     const removed = [];
     for (const [cid, peer] of peers.entries()) {
       if (cid === selfId) continue;
-      if (nowMs - peer.lastSeenAt > NET_CONFIG.PRESENCE_STALE_MS) {
+      if (
+        (currentMapId && peer.map !== currentMapId) ||
+        nowMs - peer.lastSeenAt > NET_CONFIG.PRESENCE_STALE_MS
+      ) {
         peers.delete(cid);
         removed.push(cid);
       }
@@ -179,18 +199,79 @@ export function createPresenceManager(rtClient = RealtimeClient) {
     return removed;
   }
 
-  function attach({ roomCode: nextRoom, characterId, initialProfile = {} } = {}) {
+  function beginMapHandoff(nextMapId, partialProfile = null) {
+    if (!attached) return false;
+    const targetMap = normalizeMapChannelId(nextMapId || currentMapId || DEFAULT_MAP_ID);
+    const hadPeers = peers.size > 0;
+    const mapChanged = currentMapId !== targetMap;
+
+    peers.clear();
+    recentlyLeft.clear();
+    currentMapId = targetMap;
+
+    const now = Date.now();
+    if (selfProfile) {
+      selfProfile = {
+        ...selfProfile,
+        ...(partialProfile && typeof partialProfile === 'object' ? partialProfile : {}),
+        character_id: selfId,
+        map: targetMap,
+        ts: now,
+        lastSeenAt: now
+      };
+    }
+
+    if (hadPeers || mapChanged || partialProfile) {
+      notifyChange();
+    }
+    return true;
+  }
+
+  function completeMapHandoff(nextMapId, partialProfile = null) {
+    if (!attached) return false;
+    const targetMap = normalizeMapChannelId(nextMapId || currentMapId || DEFAULT_MAP_ID);
+    if (currentMapId && targetMap !== currentMapId) {
+      return false;
+    }
+    currentMapId = targetMap;
+
+    const now = Date.now();
+    if (selfProfile && partialProfile && typeof partialProfile === 'object') {
+      selfProfile = {
+        ...selfProfile,
+        ...partialProfile,
+        character_id: selfId,
+        map: targetMap,
+        ts: now,
+        lastSeenAt: now
+      };
+    }
+
+    syncFromRealtimePresence(now);
+    notifyChange();
+    return true;
+  }
+
+  function attach({ roomCode: nextRoom, mapId: nextMap, characterId, initialProfile = {} } = {}) {
     detach();
     if (!characterId) return false;
 
     attached = true;
     roomCode = String(nextRoom || '1234');
     selfId = String(characterId);
+    currentMapId = normalizeMapChannelId(
+      nextMap ??
+        initialProfile?.map ??
+        initialProfile?.mapId ??
+        rtClient.getCurrentMapId?.() ??
+        DEFAULT_MAP_ID
+    );
     const now = Date.now();
     selfProfile = normalizeMeta(
       {
         character_id: selfId,
         ...initialProfile,
+        map: currentMapId,
         ts: now
       },
       selfId,
@@ -198,12 +279,28 @@ export function createPresenceManager(rtClient = RealtimeClient) {
     );
 
     unsubscribers.push(
+      rtClient.on('map_leaving', (ev) => {
+        if (ev?.toMapId) {
+          beginMapHandoff(ev.toMapId);
+        }
+      }),
+      rtClient.on('map_joined', (ev) => {
+        if (ev?.mapId) {
+          completeMapHandoff(ev.mapId);
+        }
+      }),
       rtClient.on('presence_sync', () => syncFromRealtimePresence()),
       rtClient.on('presence_join', () => syncFromRealtimePresence()),
       rtClient.on('presence_leave', () => syncFromRealtimePresence()),
       rtClient.on('move', (payload) => {
-        if (payload?.id) {
-          touchPeer(payload.id, payload);
+        const pid = payload?.id ?? payload?.character_id;
+        if (pid) {
+          touchPeer(pid, payload);
+        }
+      }),
+      rtClient.on('combat', (payload) => {
+        if (payload?.type === 'player_leave' && payload.character_id) {
+          markPeerLeft(payload.character_id, Number(payload.ts || Date.now()));
         }
       }),
       rtClient.on('state', (payload) => {
@@ -214,6 +311,7 @@ export function createPresenceManager(rtClient = RealtimeClient) {
       rtClient.on('reconnect', () => {
         if (attached && selfProfile) {
           selfProfile.ts = Date.now();
+          selfProfile.map = currentMapId;
           rtClient.trackPresence({ ...selfProfile });
         }
       })
@@ -243,26 +341,53 @@ export function createPresenceManager(rtClient = RealtimeClient) {
   async function updateState(partialProfile = {}) {
     if (!attached || !selfProfile) return false;
     const now = Date.now();
-    selfProfile = {
-      ...selfProfile,
-      ...partialProfile,
-      character_id: selfId,
-      ts: now,
-      lastSeenAt: now
-    };
+    const nextMap =
+      partialProfile?.map || partialProfile?.mapId
+        ? normalizeMapChannelId(partialProfile.map ?? partialProfile.mapId)
+        : currentMapId;
+
+    if (nextMap && currentMapId && nextMap !== currentMapId) {
+      beginMapHandoff(nextMap, partialProfile);
+    } else {
+      selfProfile = {
+        ...selfProfile,
+        ...partialProfile,
+        character_id: selfId,
+        map: currentMapId,
+        ts: now,
+        lastSeenAt: now
+      };
+    }
+
     const ok = await rtClient.trackPresence({ ...selfProfile });
     notifyChange();
     return ok;
+  }
+
+  async function switchMap(nextMapId, partialProfile = {}) {
+    if (!attached) return { ok: false, code: 'NOT_ATTACHED' };
+    const targetMap = normalizeMapChannelId(nextMapId || DEFAULT_MAP_ID);
+    beginMapHandoff(targetMap, partialProfile);
+    if (typeof rtClient.switchMap === 'function') {
+      const res = await rtClient.switchMap(targetMap, selfProfile || partialProfile);
+      if (res?.ok) {
+        completeMapHandoff(targetMap);
+      }
+      return res;
+    }
+    completeMapHandoff(targetMap);
+    return { ok: true, mapId: targetMap };
   }
 
   function getOnlineList(nowMs = Date.now()) {
     if (!attached) return [];
     const byId = new Map();
     if (selfProfile && selfId) {
-      byId.set(selfId, { ...selfProfile, isSelf: true });
+      byId.set(selfId, { ...selfProfile, map: currentMapId, isSelf: true });
     }
     for (const [cid, peer] of peers.entries()) {
       if (cid === selfId) continue;
+      if (currentMapId && peer.map !== currentMapId) continue;
       if (nowMs - peer.lastSeenAt > NET_CONFIG.PRESENCE_STALE_MS) continue;
       byId.set(cid, { ...peer, isSelf: false });
     }
@@ -303,6 +428,7 @@ export function createPresenceManager(rtClient = RealtimeClient) {
     peers.clear();
     recentlyLeft.clear();
     roomCode = '';
+    currentMapId = '';
     selfId = '';
     selfProfile = null;
   }
@@ -310,6 +436,9 @@ export function createPresenceManager(rtClient = RealtimeClient) {
   return {
     attach,
     detach,
+    beginMapHandoff,
+    completeMapHandoff,
+    switchMap,
     updateState,
     touchPeer,
     markPeerLeft,
@@ -317,7 +446,8 @@ export function createPresenceManager(rtClient = RealtimeClient) {
     getOnlineList,
     getOnlineCount,
     onChange,
-    getRoomCode: () => roomCode
+    getRoomCode: () => roomCode,
+    getMapId: () => currentMapId
   };
 }
 

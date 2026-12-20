@@ -42,6 +42,7 @@ export function createLoopDomain(ctx = {}) {
   if (state.socialPollTimer === undefined) state.socialPollTimer = null;
   if (state.activeCharacterId === undefined) state.activeCharacterId = '';
   if (state.mpConnectSeq === undefined) state.mpConnectSeq = 0;
+  if (state.mapHandoffSeq === undefined) state.mapHandoffSeq = 0;
   if (state.lastSnapshotX === undefined) state.lastSnapshotX = NaN;
   if (state.lastSnapshotY === undefined) state.lastSnapshotY = NaN;
   if (state.lastSnapshotMap === undefined) state.lastSnapshotMap = '';
@@ -216,8 +217,68 @@ export function createLoopDomain(ctx = {}) {
     return Boolean(state.paused);
   }
 
+  function prepareLocalMapScope(mapId, { sameMap = false } = {}) {
+    if (!mapId) return;
+    if (sameMap && typeof RemotePlayers.setActiveMap === 'function') {
+      RemotePlayers.setActiveMap(mapId, { clearOnChange: true, forceClear: false });
+    } else if (typeof RemotePlayers.handoffToMap === 'function') {
+      RemotePlayers.handoffToMap(mapId);
+    }
+  }
+
+  function handoffMultiplayerMap(nextMapId, nextProfile = null, prevMapId = '') {
+    const normMapFn = actions.normalizeMapId || ((m) => m || 'whisper_isle');
+    const targetMapId = normMapFn(nextMapId);
+    const handoffSeq = ++state.mapHandoffSeq;
+
+    // ① 기존 맵 원격 엔티티 및 Presence 캐시 즉시 초기화 + 신규 mapId 필터 고정
+    if (typeof RemotePlayers.handoffToMap === 'function') {
+      RemotePlayers.handoffToMap(targetMapId);
+    } else {
+      RemotePlayers.clear();
+    }
+
+    const profile = nextProfile || actions.buildPresenceProfile?.() || { map: targetMapId };
+    const pr = getPresence();
+    pr?.beginMapHandoff?.(targetMapId, profile);
+    state.callbacks?.onHudUpdate?.();
+    actions.emitSocialStateEvent?.();
+
+    const rt = getRealtime();
+    if (!state.activeCharacterId || !rt || typeof rt.switchMap !== 'function') {
+      return Promise.resolve({
+        ok: false,
+        code: 'NO_REALTIME_SWITCH',
+        mapId: targetMapId,
+        fromMapId: prevMapId || null
+      });
+    }
+
+    // ② 기존 맵 채널 구독 해제 후 신규 맵 채널 구독 및 초기 Presence·스냅샷 동기화
+    return Promise.resolve(rt.switchMap(targetMapId, profile)).then((res) => {
+      if (handoffSeq !== state.mapHandoffSeq || !state.player) {
+        return res;
+      }
+      const liveMap = normMapFn(state.player.mapId);
+      if (liveMap !== targetMapId) {
+        return res;
+      }
+      if (res?.ok) {
+        const freshProfile = actions.buildPresenceProfile?.() || profile;
+        pr?.completeMapHandoff?.(targetMapId, freshProfile);
+        if (typeof pr?.getOnlineList === 'function') {
+          RemotePlayers.syncFromPresence(pr.getOnlineList(), state.activeCharacterId);
+        }
+        state.callbacks?.onHudUpdate?.();
+        actions.emitSocialStateEvent?.();
+      }
+      return res;
+    });
+  }
+
   async function disconnectMultiplayer() {
     state.mpConnectSeq += 1;
+    state.mapHandoffSeq += 1;
     if (state.presenceHeartbeatTimer) {
       clearInterval(state.presenceHeartbeatTimer);
       state.presenceHeartbeatTimer = null;
@@ -245,6 +306,7 @@ export function createLoopDomain(ctx = {}) {
 
   async function connectMultiplayer() {
     const seq = ++state.mpConnectSeq;
+    state.mapHandoffSeq += 1;
     if (state.presenceHeartbeatTimer) {
       clearInterval(state.presenceHeartbeatTimer);
       state.presenceHeartbeatTimer = null;
@@ -272,6 +334,9 @@ export function createLoopDomain(ctx = {}) {
         `${state.session.secretCode}:${state.session.nickname}`
     );
     state.activeCharacterId = characterId;
+    if (typeof RemotePlayers.handoffToMap === 'function') {
+      RemotePlayers.handoffToMap(player.mapId);
+    }
 
     SessionManager.bindUnloadFlush(() =>
       state.player ? { player: state.player, roomCode: state.session.secretCode, session: state.session } : null
@@ -281,8 +346,11 @@ export function createLoopDomain(ctx = {}) {
     state.lastSnapshotY = player.y;
     state.lastSnapshotMap = player.mapId;
 
-    state.netUnsubs.push(
+    const unsubs = [
       rt.on('move', (pkt) => {
+        if (!state.player || !pkt) return;
+        const pktMap = actions.normalizeMapId ? actions.normalizeMapId(pkt.map ?? pkt.mapId) : pkt.map;
+        if (pktMap && pktMap !== state.player.mapId) return;
         RemotePlayers.onMovePacket(pkt, characterId);
       }),
       rt.on('fx', (pkt) => {
@@ -304,6 +372,10 @@ export function createLoopDomain(ctx = {}) {
       }),
       rt.on('state', (pkt) => {
         if (!state.player || !pkt || typeof pkt !== 'object' || String(pkt.fromId || pkt.attackerId || '') === characterId) return;
+        if (pkt.type === 'player_leave' && pkt.character_id) {
+          RemotePlayers.removePeer?.(pkt.character_id);
+          return;
+        }
         if (pkt.type === 'social_sync') {
           if (!pkt.targetId || String(pkt.targetId) === characterId || ['party_exp', 'party', 'guild', 'trade'].includes(pkt.domain)) {
             (pkt.reloadChar ? actions.reloadAuthoritativeCharacter({ preserveLocalPosition: true }) : Promise.resolve())
@@ -311,6 +383,8 @@ export function createLoopDomain(ctx = {}) {
               .catch(() => {});
           }
         } else if (pkt.type === 'pvp_sync' && String(pkt.targetId || '') === characterId) {
+          const pktMap = pkt.map ? (actions.normalizeMapId ? actions.normalizeMapId(pkt.map) : pkt.map) : state.player.mapId;
+          if (pktMap !== state.player.mapId) return;
           const dead = Boolean(pkt.killed);
           const who = String(pkt.attackerName || '상대 모험가');
           const dmg = Math.max(1, Math.floor(Number(pkt.damage || 1)));
@@ -340,11 +414,35 @@ export function createLoopDomain(ctx = {}) {
             .catch(() => {});
         }
       })
-    );
+    ];
+
+    if (typeof rt.on === 'function') {
+      const offLeave = rt.on('map_leaving', (ev) => {
+        if (ev?.toMapId && typeof RemotePlayers.handoffToMap === 'function') {
+          RemotePlayers.handoffToMap(ev.toMapId);
+        }
+      });
+      const offJoined = rt.on('map_joined', (ev) => {
+        if (!state.player || !ev?.mapId) return;
+        const curMap = actions.normalizeMapId ? actions.normalizeMapId(state.player.mapId) : state.player.mapId;
+        if (ev.mapId === curMap) {
+          RemotePlayers.setActiveMap?.(curMap);
+          if (typeof pr.getOnlineList === 'function') {
+            RemotePlayers.syncFromPresence(pr.getOnlineList(), characterId);
+          }
+          state.callbacks?.onHudUpdate?.();
+        }
+      });
+      if (typeof offLeave === 'function') unsubs.push(offLeave);
+      if (typeof offJoined === 'function') unsubs.push(offJoined);
+    }
+
+    state.netUnsubs.push(...unsubs);
 
     const initialProfile = actions.buildPresenceProfile?.();
     const connRes = await rt.connectRoom({
       roomCode: state.session.secretCode,
+      mapId: player.mapId,
       characterId,
       profile: initialProfile
     });
@@ -352,8 +450,11 @@ export function createLoopDomain(ctx = {}) {
     if (seq !== state.mpConnectSeq || !state.player) return;
 
     if (connRes?.ok) {
+      const liveMapId = state.player.mapId;
+      RemotePlayers.setActiveMap?.(liveMapId);
       pr.attach({
         roomCode: state.session.secretCode,
+        mapId: liveMapId,
         characterId,
         initialProfile: actions.buildPresenceProfile?.() || initialProfile
       });
@@ -435,10 +536,16 @@ export function createLoopDomain(ctx = {}) {
     }
     actions.refreshLegendaryCooldown?.().catch(() => {});
     actions.refreshSocialState?.({ silent: true }).catch(() => {});
+    if (SessionManager.getToken()) {
+      StorageService.getRoomCapacityAsync?.(state.session.secretCode).catch(() => {});
+    }
     if (state.socialPollTimer) clearInterval(state.socialPollTimer);
     state.socialPollTimer = setInterval(() => {
       if (state.player && state.running) {
         actions.refreshSocialState?.({ silent: true }).catch(() => {});
+        if (SessionManager.getToken()) {
+          StorageService.getRoomCapacityAsync?.(state.session.secretCode).catch(() => {});
+        }
       }
     }, 10000);
     state.callbacks?.onHudUpdate?.();
@@ -476,10 +583,13 @@ export function createLoopDomain(ctx = {}) {
       p50Ms: 0,
       p95Ms: 0
     };
-    const onlineCount = Math.max(1, getPresence()?.getOnlineCount?.() || 0);
+    const mapOnlineCount = Math.max(1, getPresence()?.getOnlineCount?.() || 0);
+    const worldActiveCount = Number(StorageService.getActiveCount?.(state.session?.secretCode) || 0);
+    const onlineCount = Math.max(mapOnlineCount, worldActiveCount);
     const monsters = state.monsters || [];
     return {
       ...rtMetrics,
+      mapOnlineCount,
       onlineCount,
       remoteTotalCount: RemotePlayers.getCount(),
       remoteOnMapCount: RemotePlayers.getVisibleCount(mapId),
@@ -491,7 +601,9 @@ export function createLoopDomain(ctx = {}) {
   function getState() {
     const mapId = state.player?.mapId || '';
     const monsters = state.monsters || [];
-    const onlineCount = Math.max(1, getPresence()?.getOnlineCount?.() || 0);
+    const mapOnlineCount = Math.max(1, getPresence()?.getOnlineCount?.() || 0);
+    const worldActiveCount = Number(StorageService.getActiveCount?.(state.session?.secretCode) || 0);
+    const onlineCount = Math.max(mapOnlineCount, worldActiveCount);
     return {
       session: state.session,
       player: state.player,
@@ -502,6 +614,7 @@ export function createLoopDomain(ctx = {}) {
       activeMonsterCount: monsters.filter((m) => m.hp > 0).length,
       forestBossKillGauge: state.forestBossKillGauge,
       bossAlive: monsters.some((m) => m.tpl.isBoss),
+      mapOnlineCount,
       onlineCount,
       remoteOnMapCount: RemotePlayers.getVisibleCount(mapId),
       legendaryCooldown: actions.getLiveLegendaryCooldown ? actions.getLiveLegendaryCooldown() : null,
@@ -521,6 +634,8 @@ export function createLoopDomain(ctx = {}) {
     resumeLoop,
     isRunning,
     isPaused,
+    prepareLocalMapScope,
+    handoffMultiplayerMap,
     connectMultiplayer,
     disconnectMultiplayer,
     startSession,

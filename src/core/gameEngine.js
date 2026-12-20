@@ -15,19 +15,28 @@ function assembleGameEngine() {
     RealtimeClient: {
       on: () => () => {},
       connectRoom: async () => ({ ok: false }),
+      switchMap: async () => ({ ok: false }),
       disconnectRoom: async () => {},
       sendMove: () => false,
       sendFx: () => false,
+      sendCombat: () => false,
       sendState: () => false,
+      getCurrentMapId: () => '',
+      getHandoffState: () => 'IDLE',
+      getActiveChannelTopics: () => [],
       getMetrics: () => ({ status: 'IDLE', txPerSec: 0, rxPerSec: 0, p50Ms: 0, p95Ms: 0 })
     },
     PresenceManager: {
       attach: () => {},
       detach: () => {},
+      beginMapHandoff: () => false,
+      completeMapHandoff: () => false,
+      switchMap: async () => ({ ok: false }),
       updateState: () => {},
       onChange: () => () => {},
       getOnlineList: () => [],
-      getOnlineCount: () => 0
+      getOnlineCount: () => 0,
+      getMapId: () => ''
     },
     ready: null
   };
@@ -120,7 +129,8 @@ function assembleGameEngine() {
   return Object.defineProperties(publicApi, {
     getTalentState: { value: combat.getTalentState },
     allocateTalent: { value: combat.allocateTalent },
-    resetTalents: { value: combat.resetTalents }
+    resetTalents: { value: combat.resetTalents },
+    handoffMultiplayerMap: { value: loop.handoffMultiplayerMap }
   });
 }
 
