@@ -47,9 +47,14 @@ export function createEntitiesDomain(ctx = {}) {
       collisionTicks: 0,
       hadCollisionThisTick: false,
       cooldown: 0,
+      strikes: 0,
+      detour: { sign: 0, prop: null, timer: 0, hitStreak: 0, lastTx: NaN, lastTy: NaN },
       initialized: false
     };
+  } else if (!state.stuckWatchdog.detour) {
+    state.stuckWatchdog.detour = { sign: 0, prop: null, timer: 0, hitStreak: 0, lastTx: NaN, lastTy: NaN };
   }
+  const unreachableUntilByTarget = new WeakMap();
   if (!state.groundDropsByMap) state.groundDropsByMap = new Map();
   if (!state.monsters) state.monsters = [];
   if (!state.respawnQueue) state.respawnQueue = [];
@@ -144,6 +149,15 @@ export function createEntitiesDomain(ctx = {}) {
     ensurePlayerUnstuck(map);
     state.stuckWatchdog.anchorX = player.x;
     state.stuckWatchdog.anchorY = player.y;
+    state.stuckWatchdog.timer = 0;
+    state.stuckWatchdog.collisionTicks = 0;
+    state.stuckWatchdog.strikes = 0;
+    if (state.stuckWatchdog.detour) {
+      state.stuckWatchdog.detour.sign = 0;
+      state.stuckWatchdog.detour.prop = null;
+      state.stuckWatchdog.detour.timer = 0;
+      state.stuckWatchdog.detour.hitStreak = 0;
+    }
     state.stuckWatchdog.initialized = true;
     state.projectiles = [];
     state.groundDrops = getMapDrops(map.id);
@@ -338,6 +352,43 @@ export function createEntitiesDomain(ctx = {}) {
     return findPropOverlap(map, wx, wy, actorRadius) !== null;
   }
 
+  function calcTotalOverlapDepth(map, wx, wy, actorRadius = PLAYER_COLLISION_RADIUS) {
+    const maxW = map.width || map.size;
+    const maxH = map.height || map.size;
+    const minB = 1.5;
+    const maxBX = maxW - 1.5;
+    const maxBY = maxH - 1.5;
+    let count = 0;
+    let totalDepth = 0;
+
+    if (wx < minB) {
+      count += 1;
+      totalDepth += minB - wx;
+    } else if (wx > maxBX) {
+      count += 1;
+      totalDepth += wx - maxBX;
+    }
+    if (wy < minB) {
+      count += 1;
+      totalDepth += minB - wy;
+    } else if (wy > maxBY) {
+      count += 1;
+      totalDepth += wy - maxBY;
+    }
+
+    const props = map.props || [];
+    for (let i = 0; i < props.length; i++) {
+      const p = props[i];
+      const r = (p.radius || 0.45) + actorRadius * 0.65;
+      const dist = Math.hypot(wx - p.x, wy - p.y);
+      if (dist < r) {
+        count += 1;
+        totalDepth += r - dist;
+      }
+    }
+    return { count, totalDepth };
+  }
+
   function ensurePlayerUnstuck(targetMap = null) {
     const player = state.player;
     if (!player) return { unstuck: false, moved: false };
@@ -361,7 +412,13 @@ export function createEntitiesDomain(ctx = {}) {
 
     let cx = clampX(player.x);
     let cy = clampY(player.y);
-    for (let iter = 0; iter < 6; iter++) {
+    if ((cx !== player.x || cy !== player.y) && !isBlockedByProp(map, cx, cy, PLAYER_COLLISION_RADIUS)) {
+      player.x = cx;
+      player.y = cy;
+      return { unstuck: true, moved: true, method: 'bound_clamp', x: cx, y: cy };
+    }
+
+    for (let iter = 0; iter < 8; iter++) {
       let sumX = 0;
       let sumY = 0;
       let hit = false;
@@ -374,14 +431,22 @@ export function createEntitiesDomain(ctx = {}) {
         const dist = Math.hypot(dx, dy);
         if (dist < r) {
           hit = true;
-          const nx = dist > 1e-4 ? dx / dist : Math.cos(iter * 1.1);
-          const ny = dist > 1e-4 ? dy / dist : Math.sin(iter * 1.1);
+          const fallbackAng = iter * 1.0471975511965976;
+          const nx = dist > 1e-4 ? dx / dist : Math.cos(fallbackAng);
+          const ny = dist > 1e-4 ? dy / dist : Math.sin(fallbackAng);
           const push = r - dist + 0.015;
           sumX += nx * push;
           sumY += ny * push;
         }
       }
-      if (!hit) break;
+      if (!hit) {
+        if (!isBlockedByProp(map, cx, cy, triggerRadius)) {
+          player.x = cx;
+          player.y = cy;
+          return { unstuck: true, moved: true, method: 'mtv', x: cx, y: cy };
+        }
+        break;
+      }
       cx = clampX(cx + sumX);
       cy = clampY(cy + sumY);
       if (!isBlockedByProp(map, cx, cy, PLAYER_COLLISION_RADIUS)) {
@@ -389,6 +454,12 @@ export function createEntitiesDomain(ctx = {}) {
         player.y = cy;
         return { unstuck: true, moved: true, method: 'mtv', x: cx, y: cy };
       }
+    }
+
+    if (!isBlockedByProp(map, cx, cy, triggerRadius)) {
+      player.x = cx;
+      player.y = cy;
+      return { unstuck: true, moved: true, method: 'mtv_skin', x: cx, y: cy };
     }
 
     const origX = clampX(player.x);
@@ -416,9 +487,27 @@ export function createEntitiesDomain(ctx = {}) {
       }
     }
 
-    const safePt = findWalkablePointNear(map, map.spawnX, map.spawnY, 3.0);
-    player.x = safePt.x;
-    player.y = safePt.y;
+    const baseSpawnX = clampX(Number.isFinite(map.spawnX) ? map.spawnX : maxW * 0.5);
+    const baseSpawnY = clampY(Number.isFinite(map.spawnY) ? map.spawnY : maxH * 0.5);
+    if (!isBlockedByProp(map, baseSpawnX, baseSpawnY, triggerRadius)) {
+      player.x = baseSpawnX;
+      player.y = baseSpawnY;
+      return { unstuck: true, moved: true, method: 'spawn_fallback', x: player.x, y: player.y };
+    }
+    for (let radius = 0.4; radius <= 4.0; radius += 0.4) {
+      for (let s = 0; s < 16; s++) {
+        const ang = (s / 16) * Math.PI * 2;
+        const tx = clampX(baseSpawnX + Math.cos(ang) * radius);
+        const ty = clampY(baseSpawnY + Math.sin(ang) * radius);
+        if (!isBlockedByProp(map, tx, ty, triggerRadius)) {
+          player.x = tx;
+          player.y = ty;
+          return { unstuck: true, moved: true, method: 'spawn_fallback', x: tx, y: ty };
+        }
+      }
+    }
+    player.x = baseSpawnX;
+    player.y = baseSpawnY;
     return { unstuck: true, moved: true, method: 'spawn_fallback', x: player.x, y: player.y };
   }
 
@@ -445,18 +534,24 @@ export function createEntitiesDomain(ctx = {}) {
     const dLen = Math.hypot(dirX, dirY);
     const ux = dLen > 1e-4 ? dirX / dLen : 0;
     const uy = dLen > 1e-4 ? dirY / dLen : 0;
+    const prefSign = state.stuckWatchdog?.detour?.sign || 1;
+    const perpX = -uy * prefSign;
+    const perpY = ux * prefSign;
 
     let best = null;
     let bestScore = -Infinity;
     for (let radius = 0.42; radius <= 2.2; radius += 0.32) {
       for (let s = 0; s < 16; s++) {
         const ang = (s / 16) * Math.PI * 2;
-        const tx = clampX(player.x + Math.cos(ang) * radius);
-        const ty = clampY(player.y + Math.sin(ang) * radius);
+        const ca = Math.cos(ang);
+        const sa = Math.sin(ang);
+        const tx = clampX(player.x + ca * radius);
+        const ty = clampY(player.y + sa * radius);
         if (Math.hypot(tx - player.x, ty - player.y) < 0.25) continue;
         if (!isBlockedByProp(map, tx, ty, PLAYER_COLLISION_RADIUS + COLLISION_SKIN_EPS)) {
-          const align = dLen > 1e-4 ? Math.cos(ang) * ux + Math.sin(ang) * uy : 0;
-          const score = align * 1.4 - radius * 0.45;
+          const forwardAlign = dLen > 1e-4 ? ca * ux + sa * uy : 0;
+          const tangentAlign = dLen > 1e-4 ? ca * perpX + sa * perpY : 0;
+          const score = tangentAlign * 1.15 + forwardAlign * 0.65 - radius * 0.4;
           if (score > bestScore) {
             bestScore = score;
             best = { x: tx, y: ty };
@@ -496,6 +591,71 @@ export function createEntitiesDomain(ctx = {}) {
     }
   }
 
+  function distPointToSegment(px, py, x1, y1, x2, y2) {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq <= 1e-8) return Math.hypot(px - x1, py - y1);
+    const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+    return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+  }
+
+  function chooseDeterministicDetourSign(map, px, py, tx, ty, prop, slideRadius) {
+    const effR = (prop.radius || 0.45) + slideRadius * 0.65 + 0.02;
+    const baseAng = Math.atan2(py - prop.y, px - prop.x);
+    const evalSide = (sgn) => {
+      const angA = baseAng + sgn * 0.7;
+      const angB = baseAng + sgn * 1.4;
+      const ax = prop.x + Math.cos(angA) * effR;
+      const ay = prop.y + Math.sin(angA) * effR;
+      const bx = prop.x + Math.cos(angB) * effR;
+      const by = prop.y + Math.sin(angB) * effR;
+      const penalty =
+        (isBlockedByProp(map, ax, ay, slideRadius) ? 45 : 0) +
+        (isBlockedByProp(map, bx, by, slideRadius) ? 45 : 0);
+      return Math.hypot(tx - bx, ty - by) + 0.35 * Math.hypot(tx - ax, ty - ay) + penalty;
+    };
+    const costPlus = evalSide(1);
+    const costMinus = evalSide(-1);
+    if (Math.abs(costPlus - costMinus) > 1e-5) {
+      return costPlus < costMinus ? 1 : -1;
+    }
+    const midX = (map.width || map.size) * 0.5;
+    const midY = (map.height || map.size) * 0.5;
+    const angPlus = baseAng + 1.05;
+    const angMinus = baseAng - 1.05;
+    const centerPlus = Math.hypot(prop.x + Math.cos(angPlus) * effR - midX, prop.y + Math.sin(angPlus) * effR - midY);
+    const centerMinus = Math.hypot(prop.x + Math.cos(angMinus) * effR - midX, prop.y + Math.sin(angMinus) * effR - midY);
+    return centerPlus <= centerMinus ? 1 : -1;
+  }
+
+  function orbitStepAroundProp(map, p, speedLen, slideRadius, signOrder, canAcceptPos) {
+    const player = state.player;
+    const effR = (p.radius || 0.45) + slideRadius * 0.65;
+    const rx = player.x - p.x;
+    const ry = player.y - p.y;
+    const rDist = Math.hypot(rx, ry);
+    const onx = rDist > 1e-5 ? rx / rDist : 1;
+    const ony = rDist > 1e-5 ? ry / rDist : 0;
+    const orbitR = Math.max(rDist, effR + 0.004);
+    const baseAng = Math.atan2(ony, onx);
+
+    for (const sgn of signOrder) {
+      for (const scale of [1.0, 0.7, 0.4]) {
+        const dTheta = (speedLen * scale) / orbitR;
+        const ang = baseAng + sgn * dTheta;
+        const cx = p.x + Math.cos(ang) * orbitR;
+        const cy = p.y + Math.sin(ang) * orbitR;
+        if (canAcceptPos(cx, cy)) {
+          player.x = cx;
+          player.y = cy;
+          return sgn;
+        }
+      }
+    }
+    return 0;
+  }
+
   function moveToward(map, tx, ty, dt) {
     const player = state.player;
     facePoint(tx, ty);
@@ -504,10 +664,82 @@ export function createEntitiesDomain(ctx = {}) {
     const dist = Math.hypot(dx, dy);
     if (dist < 0.05) return false;
     const step = Math.min(dist, state.derivedStats.moveSpeed * dt);
-    return stepMove(map, (dx / dist) * step, (dy / dist) * step);
+    const ux = dx / dist;
+    const uy = dy / dist;
+    const slideRadius = Math.max(0.24, PLAYER_COLLISION_RADIUS - COLLISION_SKIN_EPS);
+
+    const detour = state.stuckWatchdog.detour || (state.stuckWatchdog.detour = {
+      sign: 0,
+      prop: null,
+      timer: 0,
+      hitStreak: 0,
+      lastTx: NaN,
+      lastTy: NaN
+    });
+    if (Number.isFinite(detour.lastTx) && Math.hypot(tx - detour.lastTx, ty - detour.lastTy) > 2.5) {
+      detour.sign = 0;
+      detour.prop = null;
+      detour.timer = 0;
+      detour.hitStreak = 0;
+    }
+    detour.lastTx = tx;
+    detour.lastTy = ty;
+
+    const nextX = player.x + ux * step;
+    const nextY = player.y + uy * step;
+    const directHit = findPropOverlap(map, nextX, nextY, slideRadius);
+
+    if (!directHit && detour.timer <= 0) {
+      detour.hitStreak = 0;
+      return stepMove(map, ux * step, uy * step, 0);
+    }
+
+    if (!directHit && detour.timer > 0) {
+      const p = detour.prop;
+      const effR = p ? (p.radius || 0.45) + slideRadius * 0.65 : 0;
+      const targetInsideProp = p && Math.hypot(tx - p.x, ty - p.y) < effR;
+      const lookEnd = Math.min(dist, Math.max(step * 3.0, (p ? effR * 1.35 : 0.6)));
+      const segClearOfDetourProp =
+        !p ||
+        targetInsideProp ||
+        distPointToSegment(p.x, p.y, player.x, player.y, player.x + ux * lookEnd, player.y + uy * lookEnd) >= effR;
+
+      if (segClearOfDetourProp) {
+        detour.sign = 0;
+        detour.prop = null;
+        detour.timer = 0;
+        detour.hitStreak = 0;
+        return stepMove(map, ux * step, uy * step, 0);
+      }
+      detour.timer = Math.max(0, detour.timer - dt);
+      return stepMove(map, ux * step, uy * step, detour.sign || 1);
+    }
+
+    if (directHit && directHit.type === 'prop') {
+      const p = directHit.prop;
+      if (detour.prop === p) {
+        detour.hitStreak = (detour.hitStreak || 0) + 1;
+      } else {
+        detour.prop = p;
+        detour.hitStreak = 1;
+        detour.sign = 0;
+      }
+
+      // 1회성 스침(hitStreak === 1)이고 단일 축 슬라이딩이 자연스럽게 통과하는 경우 평시 물리 유지,
+      // 연속 접촉(hitStreak >= 2) 또는 정면/모서리 걸림 시 결정론적 우회 궤도(detour.sign) 고정
+      if (detour.hitStreak >= 2 || detour.timer > 0) {
+        if (detour.sign === 0) {
+          detour.sign = chooseDeterministicDetourSign(map, player.x, player.y, tx, ty, p, slideRadius);
+        }
+        detour.timer = 0.75;
+        return stepMove(map, ux * step, uy * step, detour.sign);
+      }
+    }
+
+    return stepMove(map, ux * step, uy * step, 0);
   }
 
-  function stepMove(map, vx, vy) {
+  function stepMove(map, vx, vy, detourSign = 0) {
     const player = state.player;
     const speedLen = Math.hypot(vx, vy);
     if (speedLen <= 1e-6) return false;
@@ -517,36 +749,84 @@ export function createEntitiesDomain(ctx = {}) {
       ensurePlayerUnstuck(map);
     }
 
+    const curOverlap = calcTotalOverlapDepth(map, player.x, player.y, slideRadius);
+    const canAcceptPos = (tx, ty) => {
+      const ov = calcTotalOverlapDepth(map, tx, ty, slideRadius);
+      if (ov.count === 0) return true;
+      if (curOverlap.count > 0 && ov.count <= curOverlap.count && ov.totalDepth < curOverlap.totalDepth - 1e-5) {
+        return true;
+      }
+      return false;
+    };
+
     const nx = player.x + vx;
     const ny = player.y + vy;
-    if (!isBlockedByProp(map, nx, ny, slideRadius)) {
+    if (detourSign === 0 && canAcceptPos(nx, ny)) {
       player.x = nx;
       player.y = ny;
       return true;
     }
 
     state.stuckWatchdog.hadCollisionThisTick = true;
+    const hit = findPropOverlap(map, nx, ny, slideRadius);
 
-    const canSlideX = Math.abs(vx) > 1e-5 && !isBlockedByProp(map, player.x + vx, player.y, slideRadius);
-    const canSlideY = Math.abs(vy) > 1e-5 && !isBlockedByProp(map, player.x, player.y + vy, slideRadius);
+    // 활성 우회 궤도(detourSign !== 0) 중에는 목표 구조물 외곽 원호를 따라 일관된 방향으로 회전
+    if (detourSign !== 0) {
+      const activeProp = (hit && hit.type === 'prop' ? hit.prop : null) || state.stuckWatchdog?.detour?.prop;
+      if (activeProp) {
+        const usedSign = orbitStepAroundProp(
+          map,
+          activeProp,
+          speedLen,
+          slideRadius,
+          [detourSign, -detourSign],
+          canAcceptPos
+        );
+        if (usedSign !== 0) {
+          if (usedSign !== detourSign && state.stuckWatchdog?.detour) {
+            state.stuckWatchdog.detour.sign = usedSign;
+          }
+          return true;
+        }
+      }
+    }
+
+    // 평시 단일 틱 벽면 접촉: X축 / Y축 분리 슬라이딩 우선 시도
+    const canSlideX = Math.abs(vx) > 1e-5 && canAcceptPos(player.x + vx, player.y);
+    const canSlideY = Math.abs(vy) > 1e-5 && canAcceptPos(player.x, player.y + vy);
 
     if (canSlideX && (!canSlideY || Math.abs(vx) >= Math.abs(vy))) {
       const fullX = player.x + Math.sign(vx) * speedLen;
-      player.x = !isBlockedByProp(map, fullX, player.y, slideRadius) ? fullX : player.x + vx;
+      player.x = canAcceptPos(fullX, player.y) ? fullX : player.x + vx;
       return true;
     }
     if (canSlideY) {
       const fullY = player.y + Math.sign(vy) * speedLen;
-      player.y = !isBlockedByProp(map, player.x, fullY, slideRadius) ? fullY : player.y + vy;
+      player.y = canAcceptPos(player.x, fullY) ? fullY : player.y + vy;
       return true;
     }
     if (canSlideX) {
       const fullX = player.x + Math.sign(vx) * speedLen;
-      player.x = !isBlockedByProp(map, fullX, player.y, slideRadius) ? fullX : player.x + vx;
+      player.x = canAcceptPos(fullX, player.y) ? fullX : player.x + vx;
       return true;
     }
 
-    const hit = findPropOverlap(map, nx, ny, slideRadius);
+    // 두 축 분리 이동이 모두 막히는 원형 모서리 접촉: 현재 플레이어 위치 기준 실제 외향 법선으로 원호 슬라이딩
+    if (hit && hit.type === 'prop') {
+      const p = hit.prop;
+      const rx = player.x - p.x;
+      const ry = player.y - p.y;
+      const rDist = Math.hypot(rx, ry);
+      const onx = rDist > 1e-5 ? rx / rDist : hit.nx;
+      const ony = rDist > 1e-5 ? ry / rDist : hit.ny;
+      const dotCcw = -ony * vx + onx * vy;
+      const dotCw = ony * vx - onx * vy;
+      const signOrder = Math.abs(dotCcw - dotCw) > 1e-6 ? (dotCcw >= dotCw ? [1, -1] : [-1, 1]) : [1, -1];
+      if (orbitStepAroundProp(map, p, speedLen, slideRadius, signOrder, canAcceptPos) !== 0) {
+        return true;
+      }
+    }
+
     const tangents = hit
       ? [
           { tx: -hit.ny, ty: hit.nx },
@@ -558,11 +838,11 @@ export function createEntitiesDomain(ctx = {}) {
         ];
     tangents.sort((a, b) => (b.tx * vx + b.ty * vy) - (a.tx * vx + a.ty * vy));
 
-    for (const scale of [1.0, 0.65]) {
+    for (const scale of [1.0, 0.65, 0.35]) {
       for (const t of tangents) {
         const cx = player.x + t.tx * speedLen * scale;
         const cy = player.y + t.ty * speedLen * scale;
-        if (!isBlockedByProp(map, cx, cy, slideRadius)) {
+        if (canAcceptPos(cx, cy)) {
           player.x = cx;
           player.y = cy;
           return true;
@@ -593,10 +873,14 @@ export function createEntitiesDomain(ctx = {}) {
       }
     }
 
+    const simNow = state.worldTime || 0;
+    const isTemporarilyExcluded = (obj) => (unreachableUntilByTarget.get(obj) || 0) > simNow;
+
     if (player.autoSettings.autoLoot && state.groundDrops.length > 0) {
       let nearestDrop = null;
       let minDropDist = 5.2;
       state.groundDrops.forEach((d) => {
+        if (isTemporarilyExcluded(d)) return;
         const dist = Math.hypot(d.x - player.x, d.y - player.y);
         if (dist < minDropDist) {
           minDropDist = dist;
@@ -611,6 +895,8 @@ export function createEntitiesDomain(ctx = {}) {
 
     let bestMob = null;
     let bestScore = Infinity;
+    let fallbackMob = null;
+    let fallbackScore = Infinity;
     for (const mob of state.monsters) {
       if (mob.hp <= 0) continue;
       const dist = Math.hypot(mob.x - player.x, mob.y - player.y);
@@ -618,14 +904,18 @@ export function createEntitiesDomain(ctx = {}) {
       if (mob.tpl.isBoss && player.level < 4 && dist > 4.5) {
         score += 25;
       }
-      if (score < bestScore) {
+      if (score < fallbackScore) {
+        fallbackScore = score;
+        fallbackMob = mob;
+      }
+      if (!isTemporarilyExcluded(mob) && score < bestScore) {
         bestScore = score;
         bestMob = mob;
       }
     }
 
-    if (bestMob) {
-      actorState.targetMonster = bestMob;
+    if (bestMob || fallbackMob) {
+      actorState.targetMonster = bestMob || fallbackMob;
     }
   }
 
@@ -653,9 +943,20 @@ export function createEntitiesDomain(ctx = {}) {
       stuckWatchdog.initialized = true;
     }
 
+    const slideRadius = Math.max(0.24, PLAYER_COLLISION_RADIUS - COLLISION_SKIN_EPS);
+    const getPointSurfaceReach = (px, py, baseReach) => {
+      const ov = findPropOverlap(map, px, py, slideRadius);
+      if (ov?.type === 'prop') {
+        const effR = (ov.prop.radius || 0.45) + slideRadius * 0.65;
+        const insideDist = Math.hypot(px - ov.prop.x, py - ov.prop.y);
+        return Math.max(baseReach, effR - insideDist + 0.22);
+      }
+      return baseReach;
+    };
+
     for (let i = state.groundDrops.length - 1; i >= 0; i--) {
       const d = state.groundDrops[i];
-      if (Math.hypot(player.x - d.x, player.y - d.y) <= 1.35) {
+      if (Math.hypot(player.x - d.x, player.y - d.y) <= getPointSurfaceReach(d.x, d.y, 1.35)) {
         collectDrop(i);
       }
     }
@@ -686,11 +987,17 @@ export function createEntitiesDomain(ctx = {}) {
       intentDy = wyDir / len;
       actorState.moveTarget = null;
       actorState.interactTarget = null;
+      if (stuckWatchdog.detour) {
+        stuckWatchdog.detour.sign = 0;
+        stuckWatchdog.detour.prop = null;
+        stuckWatchdog.detour.timer = 0;
+      }
       if (screenDx !== 0) actorState.facing = screenDx > 0 ? 1 : -1;
       moved = stepMove(map, intentDx * derivedStats.moveSpeed * dt, intentDy * derivedStats.moveSpeed * dt);
     } else if (actorState.interactTarget) {
       const { kind, ref } = actorState.interactTarget;
-      const stopDist = kind === 'npc' ? 1.85 : 0.9;
+      const baseStop = kind === 'npc' ? 1.85 : 0.9;
+      const stopDist = kind === 'drop' ? getPointSurfaceReach(ref.x, ref.y, baseStop) : baseStop;
       const dist = Math.hypot(ref.x - player.x, ref.y - player.y);
       if (dist <= stopDist) {
         if (kind === 'npc') {
@@ -735,7 +1042,8 @@ export function createEntitiesDomain(ctx = {}) {
       }
     } else if (actorState.moveTarget) {
       const dist = Math.hypot(actorState.moveTarget.x - player.x, actorState.moveTarget.y - player.y);
-      if (dist <= 0.22) {
+      const arriveDist = getPointSurfaceReach(actorState.moveTarget.x, actorState.moveTarget.y, 0.22);
+      if (dist <= arriveDist) {
         actorState.moveTarget = null;
       } else {
         hasMoveIntent = true;
@@ -748,22 +1056,44 @@ export function createEntitiesDomain(ctx = {}) {
     }
 
     if (hasMoveIntent) {
+      const progressThreshold = Math.max(0.42, STUCK_MIN_DISP * 8.4);
       const disp = Math.hypot(player.x - stuckWatchdog.anchorX, player.y - stuckWatchdog.anchorY);
-      if (disp >= STUCK_MIN_DISP * 2.4) {
+      if (disp >= progressThreshold) {
         stuckWatchdog.timer = 0;
         stuckWatchdog.collisionTicks = 0;
+        stuckWatchdog.strikes = 0;
         stuckWatchdog.anchorX = player.x;
         stuckWatchdog.anchorY = player.y;
-      } else if (!moved || stuckWatchdog.hadCollisionThisTick) {
+      } else {
         stuckWatchdog.timer += dt;
-        stuckWatchdog.collisionTicks += 1;
+        if (!moved || stuckWatchdog.hadCollisionThisTick) {
+          stuckWatchdog.collisionTicks += 1;
+        }
         if (
           stuckWatchdog.timer >= STUCK_WATCHDOG_SEC &&
           stuckWatchdog.collisionTicks >= 3 &&
           stuckWatchdog.cooldown <= 0
         ) {
+          if (stuckWatchdog.detour) {
+            stuckWatchdog.detour.sign = -(stuckWatchdog.detour.sign || 1);
+            stuckWatchdog.detour.timer = 0.9;
+          }
+          stuckWatchdog.strikes = (stuckWatchdog.strikes || 0) + 1;
           const nudged = nudgePlayerFromStuck(map, intentDx, intentDy);
           if (nudged) moved = true;
+          if (stuckWatchdog.strikes >= 3) {
+            stuckWatchdog.strikes = 0;
+            const simNow = state.worldTime || 0;
+            if (actorState.moveTarget) {
+              actorState.moveTarget = null;
+            } else if (actorState.autoHunt && actorState.interactTarget?.ref) {
+              unreachableUntilByTarget.set(actorState.interactTarget.ref, simNow + 4.0);
+              actorState.interactTarget = null;
+            } else if (actorState.autoHunt && actorState.targetMonster) {
+              unreachableUntilByTarget.set(actorState.targetMonster, simNow + 4.0);
+              actorState.targetMonster = null;
+            }
+          }
           stuckWatchdog.timer = 0;
           stuckWatchdog.collisionTicks = 0;
           stuckWatchdog.cooldown = 0.45;
@@ -774,6 +1104,7 @@ export function createEntitiesDomain(ctx = {}) {
     } else {
       stuckWatchdog.timer = 0;
       stuckWatchdog.collisionTicks = 0;
+      stuckWatchdog.strikes = 0;
       stuckWatchdog.anchorX = player.x;
       stuckWatchdog.anchorY = player.y;
     }

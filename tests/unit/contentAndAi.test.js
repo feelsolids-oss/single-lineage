@@ -17,6 +17,10 @@ import { stepMeleeBehavior } from '../../src/ai/behaviors/melee.js';
 import { stepRangedBehavior } from '../../src/ai/behaviors/ranged.js';
 import { stepFleeBehavior } from '../../src/ai/behaviors/flee.js';
 import { stepSummonerBehavior } from '../../src/ai/behaviors/summoner.js';
+import { GameData } from '../../src/data/gameData.js';
+import { SoundEngine } from '../../src/audio/soundEngine.js';
+import { createEntitiesDomain, PLAYER_COLLISION_RADIUS } from '../../src/game/entities.js';
+import { createCombatDomain } from '../../src/game/combat.js';
 
 describe('schema.js & registry.js — 콘텐츠 JSON 검증, 중복 차단, 교차참조 무결성', () => {
   it('T2-2: 필수 필드 누락 항목이 있어도 크래시 없이 파일·ID·필드명을 경고하고 정상 항목만 반환해야 한다', () => {
@@ -439,5 +443,193 @@ describe('monsterAI.js & behaviors — 5상태 전이, 리쉬 회복, 4종 전�
     expect(res.attacked).toBe(false);
     expect(onAttack).not.toHaveBeenCalled();
     expect(mob.stunTimer).toBeCloseTo(1.0, 5);
+  });
+});
+
+describe('[BUG-1] 맵 구조물 충돌 슬라이딩·겹침 탈출·자동사냥 우회 회귀 검증', () => {
+  function createMovementHarness(classId = 'knight') {
+    if (!SoundEngine.isMuted?.()) {
+      SoundEngine.toggleMute?.();
+    }
+    const state = {
+      worldTime: 0,
+      keysHeld: {},
+      callbacks: {
+        onLog: () => {},
+        onHudUpdate: () => {},
+        onOpenModal: () => {},
+        onInventoryChanged: () => {}
+      }
+    };
+    const actions = { log: () => {} };
+    const ctx = { state, actions };
+    const entities = createEntitiesDomain(ctx);
+    Object.assign(actions, entities);
+    const combat = createCombatDomain(ctx);
+    Object.assign(actions, combat);
+
+    const player = GameData.createNewCharacter('충돌검증', classId);
+    state.player = player;
+    combat.recalcStats();
+    player.hp = state.derivedStats.maxHp;
+    player.mp = state.derivedStats.maxMp;
+    return { state, entities, combat, player };
+  }
+
+  it('a) 구조물 대각선·원형 모서리(30° 현 침투 각도 및 WASD 대각 입력) 접촉 시 정지하지 않고 외곽을 따라 슬라이딩해야 한다', () => {
+    const { state, entities, player } = createMovementHarness('knight');
+    const map = GameData.MAPS.whisper_isle;
+    const shop = map.props.find((p) => p.type === 'building_shop');
+    const slideRadius = Math.max(0.24, PLAYER_COLLISION_RADIUS - 0.025);
+    const effR = shop.radius + slideRadius * 0.65;
+
+    // 기존 엔진에서 X/Y 단일 축과 내향 접선이 모두 막혀 false를 반환하던 30° 경사 진입 케이스
+    const ang30 = Math.PI / 6;
+    player.mapId = map.id;
+    player.x = shop.x + Math.cos(ang30) * (effR + 0.0005);
+    player.y = shop.y + Math.sin(ang30) * (effR + 0.0005);
+
+    const startX = player.x;
+    const startY = player.y;
+    const moved1 = entities.stepMove(map, -0.1699, -0.0057);
+    expect(moved1).toBe(true);
+    expect(Math.hypot(player.x - startX, player.y - startY)).toBeGreaterThan(0.1);
+    expect(entities.isBlockedByProp(map, player.x, player.y, slideRadius)).toBe(false);
+
+    // 수동 WASD(아이소메트릭 상단 W -> 월드 대각선 -X, -Y) 연속 입력 시 벽면 슬라이딩 지속 확인
+    player.x = shop.x + 0.35;
+    player.y = shop.y + effR + 0.25;
+    state.keysHeld.w = true;
+    for (let t = 0; t < 25; t += 1) {
+      const prevX = player.x;
+      const prevY = player.y;
+      entities.updatePlayerControlAndAI(0.05);
+      expect(Math.hypot(player.x - prevX, player.y - prevY)).toBeGreaterThan(0.05);
+      expect(entities.isBlockedByProp(map, player.x, player.y, slideRadius)).toBe(false);
+    }
+    expect(player.y).toBeLessThan(shop.y);
+  });
+
+  it('b) 구조물 충돌 반경 내부 또는 맵 경계에 겹친(overlap) 상태에서 하드락 및 Math.random 호출 없이 결정론적으로 외부 탈출해야 한다', () => {
+    const runOverlapEscape = (spy) => {
+      const { entities, player } = createMovementHarness('knight');
+      const map = GameData.MAPS.whisper_isle;
+      const shop = map.props.find((p) => p.type === 'building_shop');
+      const slideRadius = Math.max(0.24, PLAYER_COLLISION_RADIUS - 0.025);
+      spy.mockClear();
+
+      // 1) 구조물 반경 내부 겹침 상태 진입 후 이동 시도
+      player.mapId = map.id;
+      player.x = shop.x + shop.radius * 0.4;
+      player.y = shop.y - shop.radius * 0.3;
+      expect(entities.isBlockedByProp(map, player.x, player.y, slideRadius)).toBe(true);
+
+      const moved = entities.stepMove(map, 0.15, 0);
+      expect(moved).toBe(true);
+      expect(entities.isBlockedByProp(map, player.x, player.y, slideRadius)).toBe(false);
+      const afterProp = { x: player.x, y: player.y };
+
+      // 2) 맵 외곽 경계(< 1.5) 침투 상태 즉시 복구 확인
+      player.x = 1.15;
+      player.y = 14.0;
+      const resBound = entities.ensurePlayerUnstuck(map);
+      expect(resBound.unstuck).toBe(true);
+      expect(resBound.moved).toBe(true);
+      expect(entities.isBlockedByProp(map, player.x, player.y, PLAYER_COLLISION_RADIUS)).toBe(false);
+
+      return { afterProp, afterBound: { x: player.x, y: player.y } };
+    };
+
+    const randSpy = vi.spyOn(Math, 'random');
+    const r1 = runOverlapEscape(randSpy);
+    expect(randSpy).not.toHaveBeenCalled();
+    const r2 = runOverlapEscape(randSpy);
+    expect(randSpy).not.toHaveBeenCalled();
+    expect(r1).toEqual(r2);
+    randSpy.mockRestore();
+  });
+
+  it('c-1) 자동 사냥(Auto-Hunt) 중 플레이어와 몬스터 사이에 구조물이 일직선으로 가로막아도 무한 왕복 진동 없이 결정론적으로 우회해 타격해야 한다', () => {
+    const runDetourAutoHunt = () => {
+      const { state, entities, player } = createMovementHarness('knight');
+      const map = GameData.MAPS.ash_forest;
+      const rock = map.props.find((p) => p.x > 8 && p.x < map.width - 8 && p.y > 8 && p.y < map.height - 8);
+      expect(rock).toBeTruthy();
+
+      player.mapId = map.id;
+      player.x = rock.x - (rock.radius + 1.5);
+      player.y = rock.y;
+      state.monsters = [];
+
+      const dummyMob = createMonsterState(
+        GameData.MONSTERS.orc_warrior,
+        { x: rock.x + (rock.radius + 2.1), y: rock.y, homeX: rock.x + 2.5, homeY: rock.y },
+        'mob_behind_prop'
+      );
+      dummyMob.hp = 9999;
+      dummyMob.maxHp = 9999;
+      state.monsters.push(dummyMob);
+      state.actorState.autoHunt = true;
+
+      const trail = [];
+      let reachedAttackRange = false;
+      for (let tick = 0; tick < 120; tick += 1) {
+        state.worldTime += 0.05;
+        entities.updatePlayerControlAndAI(0.05);
+        trail.push(`${player.x.toFixed(4)},${player.y.toFixed(4)}`);
+        if (Math.hypot(dummyMob.x - player.x, dummyMob.y - player.y) <= state.derivedStats.attackRange) {
+          reachedAttackRange = true;
+          break;
+        }
+      }
+      return { reachedAttackRange, ticks: trail.length, endX: player.x, endY: player.y, trail };
+    };
+
+    const runA = runDetourAutoHunt();
+    const runB = runDetourAutoHunt();
+    expect(runA.reachedAttackRange).toBe(true);
+    expect(runA.ticks).toBeLessThan(120);
+    expect(runA).toEqual(runB);
+  });
+
+  it('c-2) 구조물 충돌 반경 내부로 바닥 클릭 이동하거나 드롭이 생성되어도 외곽 도달 시 무한 정체 없이 즉시 완료·수집되어야 한다', () => {
+    const { state, entities, player } = createMovementHarness('knight');
+    const map = GameData.MAPS.whisper_isle;
+    const shop = map.props.find((p) => p.type === 'building_shop');
+
+    player.mapId = map.id;
+    player.x = shop.x - (shop.radius + 1.8);
+    player.y = shop.y;
+    state.actorState.moveTarget = { x: shop.x, y: shop.y };
+
+    for (let tick = 0; tick < 60; tick += 1) {
+      state.worldTime += 0.05;
+      entities.updatePlayerControlAndAI(0.05);
+      if (!state.actorState.moveTarget) break;
+    }
+    expect(state.actorState.moveTarget).toBeNull();
+
+    // 대형 구조물 내부 좌표에 떨어진 드롭도 외곽 접촉 시 정체 없이 자동 수집되어야 함
+    const startCur = player.cur;
+    state.groundDrops = entities.getMapDrops(map.id);
+    state.groundDrops.length = 0;
+    entities.spawnGroundDrop({
+      kind: 'gold',
+      amount: 100,
+      name: '100 크로니아',
+      iconType: 'gold',
+      rarity: 'common',
+      x: shop.x,
+      y: shop.y
+    }, map.id);
+    state.actorState.interactTarget = { kind: 'drop', ref: state.groundDrops[0] };
+
+    for (let tick = 0; tick < 40; tick += 1) {
+      state.worldTime += 0.05;
+      entities.updatePlayerControlAndAI(0.05);
+      if (!state.actorState.interactTarget) break;
+    }
+    expect(state.actorState.interactTarget).toBeNull();
+    expect(player.cur).toBe(startCur + 100);
   });
 });
