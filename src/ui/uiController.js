@@ -9,6 +9,11 @@ import { SoundEngine } from '../audio/soundEngine.js';
 import { GameData } from '../data/gameData.js';
 import { SpriteBank } from '../render/spriteBank.js';
 import { SpriteAtlas } from './spriteAtlas.js';
+import {
+  drawUiIconToCanvas,
+  getOrBakeUiAtlas,
+  mountPixelIconInElement
+} from '../gfx/uiAtlas.js';
 import { GameEngine } from '../core/gameEngine.js';
 import { PowerSaveManager } from '../core/powerSave.js';
 import { createTalentPanelController, syncTalentHudBadge } from './talentPanel.js';
@@ -389,6 +394,92 @@ export function initUI() {
     }, 4800);
   }
 
+  function mountStaticHudPixelIcons() {
+    if (typeof document === 'undefined') return;
+    getOrBakeUiAtlas().applyUiSkinCssVariables(document);
+
+    const crestEl = document.querySelector('.gate-crest');
+    if (crestEl) mountPixelIconInElement(crestEl, 'ui_attack', 24);
+
+    const marqueeIco = document.querySelector('.server-marquee-frame .marquee-icon');
+    if (marqueeIco) mountPixelIconInElement(marqueeIco, 'ui_notice', 13);
+
+    if (els.hudGoldText?.parentElement && !els.hudGoldText.parentElement.querySelector('canvas.ui-px-icon')) {
+      const goldWrap = els.hudGoldText.parentElement;
+      goldWrap.classList.add('hud-coin-inline');
+      const coinSpan = document.createElement('span');
+      coinSpan.className = 'm-ico';
+      mountPixelIconInElement(coinSpan, 'ui_currency', 12);
+      if (goldWrap.firstChild && goldWrap.firstChild.nodeType === 3) {
+        goldWrap.firstChild.nodeValue = '';
+      }
+      goldWrap.insertBefore(coinSpan, goldWrap.firstChild);
+    }
+
+    const modalIconMap = {
+      inventory: 'ui_inventory',
+      equipment: 'ui_equipment',
+      talent: 'ui_talent',
+      shop: 'ui_shop',
+      worldmap: 'ui_worldmap',
+      polymorph: 'ui_polymorph',
+      ranking: 'ui_ranking',
+      autosetting: 'ui_settings',
+      party: 'ui_party',
+      trade: 'ui_trade',
+      mail: 'ui_mail',
+      guild: 'ui_guild'
+    };
+
+    document.querySelectorAll('.menu-icon-btn[data-modal]').forEach((btn) => {
+      const icoEl = btn.querySelector('.m-ico');
+      const iconKey = modalIconMap[btn.dataset.modal];
+      if (icoEl && iconKey) mountPixelIconInElement(icoEl, iconKey, 14);
+    });
+
+    document.querySelectorAll('.popover-menu-item[data-modal]').forEach((btn) => {
+      const icoEl = btn.querySelector('.p-ico');
+      const iconKey = modalIconMap[btn.dataset.modal];
+      if (icoEl && iconKey) mountPixelIconInElement(icoEl, iconKey, 15);
+    });
+
+    const settingsIco = els.btnHudSettingsToggle?.querySelector('.m-ico');
+    if (settingsIco) mountPixelIconInElement(settingsIco, 'ui_settings', 14);
+
+    const saveIco = els.btnManualSave?.querySelector('.p-ico');
+    if (saveIco) mountPixelIconInElement(saveIco, 'ui_save', 15);
+
+    if (els.soundToggleIcon) {
+      mountPixelIconInElement(
+        els.soundToggleIcon,
+        SoundEngine.isMuted() ? 'ui_sound_off' : 'ui_sound_on',
+        15
+      );
+    }
+
+    const socialToggleIco = els.btnSocialBarToggle?.querySelector('.sb-ico');
+    if (socialToggleIco) mountPixelIconInElement(socialToggleIco, 'ui_party', 13);
+
+    const greenAutoIco = els.btnAutoGreenToggle?.querySelector('.ab-ico');
+    if (greenAutoIco) mountPixelIconInElement(greenAutoIco, 'ui_auto_green_off', 12);
+
+    const polyAutoIco = els.btnAutoPolyToggle?.querySelector('.ab-ico');
+    if (polyAutoIco) mountPixelIconInElement(polyAutoIco, 'ui_auto_poly_off', 12);
+
+    const subSkillIco = els.btnSubSkill?.querySelector('.ac-icon');
+    if (subSkillIco) mountPixelIconInElement(subSkillIco, 'skill_heal', 15);
+
+    const psIco = els.btnPowerSaveMode?.querySelector('.ac-icon');
+    if (psIco) mountPixelIconInElement(psIco, 'ui_powersave', 15);
+
+    const pickupIco = els.btnPickupAction?.querySelector('.ac-icon');
+    if (pickupIco) mountPixelIconInElement(pickupIco, 'ui_pickup', 15);
+
+    if (els.btnCloseModal) {
+      mountPixelIconInElement(els.btnCloseModal, 'ui_close', 14);
+    }
+  }
+
   function mountHudEnhancements() {
     injectStage3HudStyles();
 
@@ -498,6 +589,8 @@ export function initUI() {
         menuGrid.appendChild(btn);
       });
     }
+
+    mountStaticHudPixelIcons();
   }
 
   const SOCIAL_BAR_STORAGE_KEY = 'valtra_ui_social_bar_collapsed';
@@ -898,9 +991,9 @@ export function initUI() {
       keySpan.textContent = slot.key;
 
       const cvs = document.createElement('canvas');
-      cvs.width = 24;
-      cvs.height = 24;
-      SpriteBank.drawIconToCanvas(cvs, slot.icon);
+      cvs.width = 32;
+      cvs.height = 32;
+      drawUiIconToCanvas(cvs, slot.icon);
 
       const nameSpan = document.createElement('span');
       nameSpan.className = 'qs-name';
@@ -982,12 +1075,15 @@ export function initUI() {
     const d = st.derivedStats;
     const a = st.actorState;
 
-    // 프로필 아바타 (변신 중일 때는 변신 초상화로 실시간 전환!)
-    const avatarKey = (p.polymorph?.activeId && p.polymorph.remainSec > 0)
-      ? `poly_${p.polymorph.activeId}`
-      : p.classId;
+    // 프로필 아바타 (32색 픽셀 캐릭터·변신 아틀라스 초상화로 실시간 전환!)
+    const isPolyActive = Boolean(p.polymorph?.activeId && p.polymorph.remainSec > 0);
+    const avatarKey = isPolyActive ? `poly_${p.polymorph.activeId}` : p.classId;
     if (avatarKey !== lastAvatarSpriteKey) {
-      SpriteBank.drawActorPortrait(els.profileAvatarCanvas, avatarKey);
+      drawAtlasPortraitOrFallback(
+        els.profileAvatarCanvas,
+        isPolyActive ? 'polymorph' : p.classId,
+        avatarKey
+      );
       lastAvatarSpriteKey = avatarKey;
     }
 
@@ -1144,6 +1240,14 @@ export function initUI() {
       els.btnAutoGreenToggle.classList.toggle('active', autoGreenOn);
       els.btnAutoGreenToggle.classList.toggle('waiting', greenWaiting);
       els.btnAutoGreenToggle.setAttribute('aria-pressed', autoGreenOn ? 'true' : 'false');
+      const greenIcoEl = els.btnAutoGreenToggle.querySelector('.ab-ico');
+      if (greenIcoEl) {
+        mountPixelIconInElement(
+          greenIcoEl,
+          autoGreenOn ? 'ui_auto_green_on' : 'ui_auto_green_off',
+          12
+        );
+      }
       if (els.autoGreenStateLabel) {
         els.autoGreenStateLabel.textContent = !autoGreenOn ? 'OFF' : greenWaiting ? '0대기' : 'AUTO';
       }
@@ -1158,6 +1262,14 @@ export function initUI() {
       els.btnAutoPolyToggle.classList.toggle('active', autoPolyOn);
       els.btnAutoPolyToggle.classList.toggle('waiting', polyWaiting);
       els.btnAutoPolyToggle.setAttribute('aria-pressed', autoPolyOn ? 'true' : 'false');
+      const polyIcoEl = els.btnAutoPolyToggle.querySelector('.ab-ico');
+      if (polyIcoEl) {
+        mountPixelIconInElement(
+          polyIcoEl,
+          autoPolyOn ? 'ui_auto_poly_on' : 'ui_auto_poly_off',
+          12
+        );
+      }
       if (els.autoPolyStateLabel) {
         els.autoPolyStateLabel.textContent = !autoPolyOn ? 'OFF' : polyWaiting ? '0대기' : 'AUTO';
       }
@@ -1402,9 +1514,9 @@ export function initUI() {
       const top = document.createElement('div');
       top.className = 'item-card-top';
       const cvs = document.createElement('canvas');
-      cvs.width = 24;
-      cvs.height = 24;
-      SpriteBank.drawIconToCanvas(cvs, tpl.iconType);
+      cvs.width = 32;
+      cvs.height = 32;
+      drawUiIconToCanvas(cvs, tpl.iconType || tpl.sprite || tpl.id);
 
       const info = document.createElement('div');
       info.innerHTML = `
@@ -1485,9 +1597,9 @@ export function initUI() {
       const top = document.createElement('div');
       top.className = 'item-card-top';
       const cvs = document.createElement('canvas');
-      cvs.width = 24;
-      cvs.height = 24;
-      SpriteBank.drawIconToCanvas(cvs, item.iconType);
+      cvs.width = 32;
+      cvs.height = 32;
+      drawUiIconToCanvas(cvs, item.iconType || tpl.iconType || tpl.sprite || item.templateId);
 
       const enchPrefix = item.enchant > 0 ? `+${item.enchant} ` : '';
       const titleCls = item.rarity === 'legend' ? 'legend-name' : item.enchant >= 7 ? 'high-enchant' : '';
@@ -1766,17 +1878,25 @@ export function initUI() {
       armor: '갑옷',
       sub: '보조'
     };
+    const slotDefaultIcons = {
+      weapon: 'sword',
+      helm: 'helm',
+      armor: 'armor',
+      sub: 'shield'
+    };
 
     let slotsHtml = '';
     Object.entries(slotLabels).forEach(([slot, label]) => {
       const eq = p.equipment[slot];
+      const rarityCls = eq?.rarity ? `rarity-${escapeHtml(eq.rarity)}` : 'rarity-common';
       const nameTxt = eq
-        ? `${eq.enchant > 0 ? '+' + eq.enchant + ' ' : ''}${eq.name}`
+        ? `${eq.enchant > 0 ? '+' + eq.enchant + ' ' : ''}${escapeHtml(eq.name)}`
         : '<span style="color:#6b7280;">미장착</span>';
       slotsHtml += `
         <div class="equip-slot-row">
+          <span class="equip-icon-frame ${rarityCls}" data-eq-slot-icon="${slot}"></span>
           <span class="slot-type">${label}</span>
-          <span class="slot-item-name" style="color:${eq?.enchant >= 7 ? '#ffd86b' : '#f5ead6'}">${nameTxt}</span>
+          <span class="slot-item-name" style="color:${eq?.enchant >= 7 ? '#f2c94c' : '#e6dec8'}">${nameTxt}</span>
           ${eq ? `<button class="btn-classic" data-unequip="${slot}" style="padding:4px 8px; font-size:11px;">해제</button>` : ''}
         </div>
       `;
@@ -1809,6 +1929,14 @@ export function initUI() {
         </div>
       </div>
     `;
+
+    body.querySelectorAll('[data-eq-slot-icon]').forEach((box) => {
+      const slot = box.dataset.eqSlotIcon;
+      const eq = p.equipment[slot];
+      const tpl = eq ? GameData.EQUIP_TEMPLATES[eq.templateId] : null;
+      const iconKey = eq?.iconType || tpl?.iconType || tpl?.sprite || slotDefaultIcons[slot] || 'ui_equipment';
+      mountPixelIconInElement(box, iconKey, 20);
+    });
 
     body.querySelectorAll('[data-unequip]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1920,7 +2048,7 @@ export function initUI() {
       `<button class="sub-tab-btn ${forgeScrollId === 'armor_scroll' ? 'active' : ''}" data-fscroll="armor_scroll">방어구 강화 두루마리 (${p.consumables.armor_scroll || 0})</button>` +
       `<button class="sub-tab-btn ${forgeScrollId === 'blessed_scroll' ? 'active' : ''}" data-fscroll="blessed_scroll">축복의 강화 서 (${p.consumables.blessed_scroll || 0})</button></div>` +
       `<div class="forge-box"><div style="font-size:12px;color:#d6c39d">"무기는 +6, 방어구는 +4까지 내 이름을 걸고 안전하게 벼려주지. 그 이상은 운명에 맡기게!"</div>` +
-      `<div class="forge-slots"><div class="forge-slot ${scrollCnt > 0 ? 'filled' : ''}"><strong style="color:#ffd86b">${scrollTpl.name}</strong><span>보유: ${scrollCnt}장 · ${isBlessed ? '예상 +1~+3 도약' : '예상 +1 상승'}</span></div><span style="font-size:20px;color:#cfa863">+</span><div class="forge-slot ${targetItem ? 'filled' : ''}"><strong style="color:#fff">${targetItem ? `+${curEnchant} ${targetItem.name}` : '대상 장비 없음'}</strong><span style="color:#a99b84">${targetItem ? `${targetItem.equipCategory === 'weapon' ? '무기' : '방어구'} (상한 +${maxEnhance})` : '-'}</span></div></div>` +
+      `<div class="forge-slots"><div class="forge-slot ${scrollCnt > 0 ? 'filled' : ''}"><span class="equip-icon-frame rarity-rare" id="forgeScrollIconSlot"></span><strong style="color:#f2c94c">${scrollTpl.name}</strong><span>보유: ${scrollCnt}장 · ${isBlessed ? '예상 +1~+3 도약' : '예상 +1 상승'}</span></div><span style="font-size:20px;color:#a66d46">+</span><div class="forge-slot ${targetItem ? 'filled' : ''}"><span class="equip-icon-frame rarity-${escapeHtml(targetItem?.rarity || 'common')}" id="forgeTargetIconSlot"></span><strong style="color:#fff7d6">${targetItem ? `+${curEnchant} ${targetItem.name}` : '대상 장비 없음'}</strong><span style="color:#9aa6b5">${targetItem ? `${targetItem.equipCategory === 'weapon' ? '무기' : '방어구'} (상한 +${maxEnhance})` : '-'}</span></div></div>` +
       `${rateBadge}${feeLineHtml}${disableReason ? `<div class="forge-disable-reason">⚠ ${escapeHtml(disableReason)}</div>` : ''}` +
       `${lastEnchantFeedback ? `<div style="margin:8px 0;font-size:12.5px;font-weight:800;color:${lastEnchantFeedback.vaporized ? '#93c5fd' : '#ffd86b'}">${escapeHtml(lastEnchantFeedback.text)}</div>` : ''}` +
       `<div><button class="btn-classic gold" id="btnStrikeAnvil" style="padding:10px 24px;font-size:14px" ${canStrike ? '' : 'disabled'}>🔨 모루 위에서 강화 시도${targetItem && !atCap ? ` (${requiredFee.toLocaleString()} 크로니아)` : ''}</button></div></div>` +
@@ -1933,6 +2061,19 @@ export function initUI() {
         renderForgeModal(GameEngine.getState());
       };
     });
+
+    const forgeScrollIco = body.querySelector('#forgeScrollIconSlot');
+    if (forgeScrollIco) {
+      mountPixelIconInElement(forgeScrollIco, scrollTpl.iconType || scrollTpl.sprite || forgeScrollId, 20);
+    }
+    const forgeTargetIco = body.querySelector('#forgeTargetIconSlot');
+    if (forgeTargetIco) {
+      mountPixelIconInElement(
+        forgeTargetIco,
+        targetItem?.iconType || targetTpl?.iconType || targetTpl?.sprite || 'ui_forge',
+        20
+      );
+    }
 
     const grid = body.querySelector('#forgeEquipGrid');
     validTargets.forEach((eq) => {
@@ -1947,10 +2088,20 @@ export function initUI() {
           );
       const card = document.createElement('div');
       card.className = `item-slot-card rarity-${eq.rarity} ${eq.uid === forgeTargetUid ? 'enchant-target-glow' : ''}`;
-      card.innerHTML = `
-        <div class="item-title ${eqLv >= 7 ? 'high-enchant' : ''}">+${eqLv} ${eq.name}</div>
+      const top = document.createElement('div');
+      top.className = 'item-card-top';
+      const cvs = document.createElement('canvas');
+      cvs.width = 32;
+      cvs.height = 32;
+      drawUiIconToCanvas(cvs, eq.iconType || eqTpl?.iconType || eqTpl?.sprite || 'sword');
+      const txtBox = document.createElement('div');
+      txtBox.innerHTML = `
+        <div class="item-title ${eqLv >= 7 ? 'high-enchant' : ''}">+${eqLv} ${escapeHtml(eq.name)}</div>
         <div class="item-meta-line">${eqLv >= eqCap ? `최대 강화 (+${eqCap} MAX)` : `수수료: ${eqFee.toLocaleString()} 크로니아`}</div>
       `;
+      top.appendChild(cvs);
+      top.appendChild(txtBox);
+      card.appendChild(top);
       card.onclick = () => {
         forgeTargetUid = eq.uid;
         lastEnchantFeedback = null;
@@ -2109,9 +2260,9 @@ export function initUI() {
         const left = document.createElement('div');
         left.className = 'shop-item-left';
         const cvs = document.createElement('canvas');
-        cvs.width = 24;
-        cvs.height = 24;
-        SpriteBank.drawIconToCanvas(cvs, tpl.iconType);
+        cvs.width = 32;
+        cvs.height = 32;
+        drawUiIconToCanvas(cvs, tpl.iconType || tpl.sprite || id);
 
         const txt = document.createElement('div');
         txt.innerHTML = `
@@ -2160,9 +2311,9 @@ export function initUI() {
         const left = document.createElement('div');
         left.className = 'shop-item-left';
         const cvs = document.createElement('canvas');
-        cvs.width = 24;
-        cvs.height = 24;
-        SpriteBank.drawIconToCanvas(cvs, tpl.iconType);
+        cvs.width = 32;
+        cvs.height = 32;
+        drawUiIconToCanvas(cvs, tpl.iconType || tpl.sprite || tplId);
 
         const txt = document.createElement('div');
         txt.innerHTML = `
@@ -2214,13 +2365,24 @@ export function initUI() {
         const sellVal = (tpl?.sellPrice || 100) + (eq.enchant || 0) * 250;
         const row = document.createElement('div');
         row.className = 'shop-row';
-        row.innerHTML = `
-          <div>
-            <div class="item-title">${eq.enchant > 0 ? '+' + eq.enchant + ' ' : ''}${eq.name}</div>
-            <div class="item-meta-line" style="color:#fde047;">매입가: ${sellVal.toLocaleString()} 크로니아</div>
-          </div>
-          <button class="btn-classic danger">판매</button>
+        const left = document.createElement('div');
+        left.className = 'shop-item-left';
+        const cvs = document.createElement('canvas');
+        cvs.width = 32;
+        cvs.height = 32;
+        drawUiIconToCanvas(cvs, eq.iconType || tpl?.iconType || tpl?.sprite || eq.templateId);
+        const infoDiv = document.createElement('div');
+        infoDiv.innerHTML = `
+          <div class="item-title">${eq.enchant > 0 ? '+' + eq.enchant + ' ' : ''}${escapeHtml(eq.name)}</div>
+          <div class="item-meta-line" style="color:#f2c94c;">매입가: ${sellVal.toLocaleString()} 크로니아</div>
         `;
+        left.appendChild(cvs);
+        left.appendChild(infoDiv);
+        const sellBtn = document.createElement('button');
+        sellBtn.className = 'btn-classic danger';
+        sellBtn.textContent = '판매';
+        row.appendChild(left);
+        row.appendChild(sellBtn);
         row.querySelector('button').onclick = () => {
           p.bagEquips.splice(idx, 1);
           p.cur = Math.floor(p.cur ?? p.gold ?? 0) + sellVal;
@@ -2301,9 +2463,24 @@ export function initUI() {
       bagEl.innerHTML = `<div style="font-size:11.5px; color:#9ca3af; padding:10px;">보관할 미장착 장비가 없습니다.</div>`;
     } else {
       p.bagEquips.forEach((eq, idx) => {
+        const tpl = GameData.EQUIP_TEMPLATES[eq.templateId] || null;
         const div = document.createElement('div');
         div.className = 'shop-row';
-        div.innerHTML = `<span class="item-title">${eq.enchant > 0 ? '+' + eq.enchant + ' ' : ''}${eq.name}</span><button class="btn-classic">보관</button>`;
+        const left = document.createElement('div');
+        left.className = 'shop-item-left';
+        const frame = document.createElement('span');
+        frame.className = `equip-icon-frame rarity-${eq.rarity || 'common'}`;
+        mountPixelIconInElement(frame, eq.iconType || tpl?.iconType || tpl?.sprite || 'sword', 20);
+        const titleSpan = document.createElement('span');
+        titleSpan.className = 'item-title';
+        titleSpan.textContent = `${eq.enchant > 0 ? '+' + eq.enchant + ' ' : ''}${eq.name}`;
+        left.appendChild(frame);
+        left.appendChild(titleSpan);
+        const depBtn = document.createElement('button');
+        depBtn.className = 'btn-classic';
+        depBtn.textContent = '보관';
+        div.appendChild(left);
+        div.appendChild(depBtn);
         div.querySelector('button').onclick = () => {
           p.bagEquips.splice(idx, 1);
           wh.equips.push(eq);
@@ -2319,9 +2496,24 @@ export function initUI() {
       vaultEl.innerHTML = `<div style="font-size:11.5px; color:#9ca3af; padding:10px;">창고가 비어 있습니다.</div>`;
     } else {
       wh.equips.forEach((eq, idx) => {
+        const tpl = GameData.EQUIP_TEMPLATES[eq.templateId] || null;
         const div = document.createElement('div');
         div.className = 'shop-row';
-        div.innerHTML = `<span class="item-title">${eq.enchant > 0 ? '+' + eq.enchant + ' ' : ''}${eq.name}</span><button class="btn-classic gold">찾기</button>`;
+        const left = document.createElement('div');
+        left.className = 'shop-item-left';
+        const frame = document.createElement('span');
+        frame.className = `equip-icon-frame rarity-${eq.rarity || 'common'}`;
+        mountPixelIconInElement(frame, eq.iconType || tpl?.iconType || tpl?.sprite || 'sword', 20);
+        const titleSpan = document.createElement('span');
+        titleSpan.className = 'item-title';
+        titleSpan.textContent = `${eq.enchant > 0 ? '+' + eq.enchant + ' ' : ''}${eq.name}`;
+        left.appendChild(frame);
+        left.appendChild(titleSpan);
+        const wdBtn = document.createElement('button');
+        wdBtn.className = 'btn-classic gold';
+        wdBtn.textContent = '찾기';
+        div.appendChild(left);
+        div.appendChild(wdBtn);
         div.querySelector('button').onclick = () => {
           wh.equips.splice(idx, 1);
           p.bagEquips.push(eq);
@@ -3410,9 +3602,9 @@ export function initUI() {
     els.btnSoundToggle.addEventListener('click', () => {
       const muted = SoundEngine.toggleMute();
       if (els.soundToggleIcon) {
-        els.soundToggleIcon.textContent = muted ? '🔇' : '🔊';
+        mountPixelIconInElement(els.soundToggleIcon, muted ? 'ui_sound_off' : 'ui_sound_on', 15);
       } else {
-        els.btnSoundToggle.textContent = muted ? '🔇' : '🔊';
+        els.btnSoundToggle.textContent = muted ? '효과음 OFF' : '효과음 ON';
       }
       if (els.soundToggleLabel) {
         els.soundToggleLabel.textContent = muted ? '효과음 OFF' : '효과음 ON';
