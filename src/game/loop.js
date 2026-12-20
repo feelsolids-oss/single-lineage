@@ -7,6 +7,7 @@ import { GameData } from '../data/gameData.js';
 import { StorageService } from '../net/storage.js';
 import { SessionManager } from '../net/session.js';
 import { RemotePlayers } from './remotePlayers.js';
+import { PowerSaveManager } from '../core/powerSave.js';
 import {
   MAX_LEVEL,
   isMaxLevel,
@@ -143,8 +144,13 @@ export function createLoopDomain(ctx = {}) {
         }
         RemotePlayers.update(dt, wallNow);
         actions.updateCamera?.(dt);
-        actions.renderWorld?.();
-        actions.renderMinimap?.();
+        const skipCanvasRender = Boolean(
+          state.powerSaveActive || PowerSaveManager.isPowerSaveActive()
+        );
+        if (!skipCanvasRender) {
+          actions.renderWorld?.();
+          actions.renderMinimap?.();
+        }
         state.callbacks?.onHudUpdate?.();
       }
     } catch (err) {
@@ -224,6 +230,10 @@ export function createLoopDomain(ctx = {}) {
     }
     state.netUnsubs = [];
     state.activeCharacterId = '';
+    PowerSaveManager.setAutoHuntActive(false);
+    if (PowerSaveManager.isPowerSaveActive()) {
+      PowerSaveManager.exitPowerSave();
+    }
     if (state.net?.ready) await state.net.ready;
     getPresence()?.detach();
     RemotePlayers.clear();
@@ -397,6 +407,7 @@ export function createLoopDomain(ctx = {}) {
     }
 
     startLoop();
+    PowerSaveManager.setAutoHuntActive(Boolean(state.actorState?.autoHunt));
 
     actions.log?.(`[발트라 대륙] ${player.nickname}(${player.className}, Lv.${player.level})님 환영합니다!`, 'enchant-ok');
     actions.log?.('조작: 바닥/몬스터 클릭 또는 WASD 이동 | 우하단 [AUTO] 자동사냥', 'info');

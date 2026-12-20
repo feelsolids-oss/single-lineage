@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="42%" r="62%">
+      <stop offset="0%" stop-color="#261d14" />
+      <stop offset="68%" stop-color="#110e0b" />
+      <stop offset="100%" stop-color="#050504" />
+    </radialGradient>
+    <linearGradient id="gold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fef08a" />
+      <stop offset="50%" stop-color="#eab308" />
+      <stop offset="100%" stop-color="#92400e" />
+    </linearGradient>
+    <linearGradient id="blade" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#f8fafc" />
+      <stop offset="55%" stop-color="#cbd5e1" />
+      <stop offset="100%" stop-color="#64748b" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="96" fill="url(#bg)" />
+  <rect x="24" y="24" width="464" height="464" rx="80" fill="none" stroke="url(#gold)" stroke-width="10" stroke-opacity="0.72" />
+  <path d="M256 78 L384 128 V246 C384 334 328 398 256 434 C184 398 128 334 128 246 V128 Z" fill="#18130e" stroke="url(#gold)" stroke-width="14" stroke-linejoin="round" />
+  <path d="M256 106 L358 146 V244 C358 314 314 368 256 398 C198 368 154 314 154 244 V146 Z" fill="none" stroke="#eab308" stroke-opacity="0.28" stroke-width="4" />
+  <path d="M256 124 L274 166 L268 310 H244 L238 166 Z" fill="url(#blade)" />
+  <rect x="206" y="302" width="100" height="18" rx="6" fill="url(#gold)" />
+  <rect x="246" y="320" width="20" height="48" rx="4" fill="#78350f" />
+  <circle cx="256" cy="376" r="14" fill="url(#gold)" />
+</svg>

@@ -7,6 +7,7 @@ import { GameData } from '../data/gameData.js';
 import { SpriteBank } from '../render/spriteBank.js';
 import { RemotePlayers } from './remotePlayers.js';
 import { WIZARD_BASIC_SPLASH_HALF_TILES } from '../core/rules.js';
+import { PowerSaveManager } from '../core/powerSave.js';
 
 export const TILE_W = 84;
 export const TILE_H = 42;
@@ -135,6 +136,7 @@ export function createRendererDomain(ctx = {}) {
   }
 
   function renderWorld() {
+    if (state.powerSaveActive || PowerSaveManager.isPowerSaveActive()) return;
     const canvas = state.canvas;
     const gCtx = state.ctx;
     const player = state.player;
@@ -797,6 +799,7 @@ export function createRendererDomain(ctx = {}) {
   }
 
   function renderMinimap() {
+    if (state.powerSaveActive || PowerSaveManager.isPowerSaveActive()) return;
     const minimapCtx = state.minimapCtx;
     const minimapCanvas = state.minimapCanvas;
     const player = state.player;

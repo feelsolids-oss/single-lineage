@@ -9,6 +9,7 @@ import { SoundEngine } from '../audio/soundEngine.js';
 import { GameData } from '../data/gameData.js';
 import { SpriteBank } from '../render/spriteBank.js';
 import { GameEngine } from '../core/gameEngine.js';
+import { PowerSaveManager } from '../core/powerSave.js';
 import {
   MAX_LEVEL,
   isMaxLevel,
@@ -120,9 +121,31 @@ export function initUI() {
 
     btnSubSkill: document.getElementById('btnSubSkill'),
     subSkillLabel: document.getElementById('subSkillLabel'),
+    btnPowerSaveMode: document.getElementById('btnPowerSaveMode'),
+    btnPwaInstall: document.getElementById('btnPwaInstall'),
     btnPickupAction: document.getElementById('btnPickupAction'),
     btnAutoToggle: document.getElementById('btnAutoToggle'),
     autoStateLabel: document.getElementById('autoStateLabel'),
+
+    powerSaveOverlay: document.getElementById('powerSaveOverlay'),
+    powerSaveShiftBox: document.getElementById('powerSaveShiftBox'),
+    psWakeLockBadge: document.getElementById('psWakeLockBadge'),
+    psCurrentClock: document.getElementById('psCurrentClock'),
+    psElapsedTime: document.getElementById('psElapsedTime'),
+    psCharMeta: document.getElementById('psCharMeta'),
+    psAutoStatus: document.getElementById('psAutoStatus'),
+    psHpFill: document.getElementById('psHpFill'),
+    psHpText: document.getElementById('psHpText'),
+    psMpFill: document.getElementById('psMpFill'),
+    psMpText: document.getElementById('psMpText'),
+    psExpGained: document.getElementById('psExpGained'),
+    psGoldGained: document.getElementById('psGoldGained'),
+    psItemsGained: document.getElementById('psItemsGained'),
+    psTopItems: document.getElementById('psTopItems'),
+    psUnlockSlider: document.getElementById('psUnlockSlider'),
+    btnPowerSaveHoldUnlock: document.getElementById('btnPowerSaveHoldUnlock'),
+    psHoldProgressFill: document.getElementById('psHoldProgressFill'),
+    psTapHint: document.getElementById('psTapHint'),
 
     orbHpFill: document.getElementById('orbHpFill'),
     orbMpFill: document.getElementById('orbMpFill'),
@@ -798,6 +821,11 @@ export function initUI() {
   function updateHud() {
     const st = GameEngine.getState();
     if (!st.player || !st.derivedStats) return;
+
+    if (PowerSaveManager.isPowerSaveActive()) {
+      renderPowerSaveOverlay(st);
+      return;
+    }
 
     const p = st.player;
     const d = st.derivedStats;
@@ -2927,6 +2955,13 @@ export function initUI() {
       GameEngine.toggleAutoHunt();
     });
 
+    if (els.btnPowerSaveMode) {
+      els.btnPowerSaveMode.addEventListener('click', () => {
+        SoundEngine.unlock();
+        openPowerSaveOverlay();
+      });
+    }
+
     els.btnPickupAction.addEventListener('click', () => {
       SoundEngine.unlock();
       GameEngine.pickupNearestOrInteract();
@@ -2981,6 +3016,247 @@ export function initUI() {
       .replace(/"/g, '&quot;');
   }
 
+  // ==========================================================================
+  // PH-2.5: 블랙 절전 오버레이(OLED pixel-shift + 오터치 방지 해제) 및 PWA 설치
+  // ==========================================================================
+  const OLED_SHIFT_OFFSETS = [
+    [0, 0],
+    [5, -4],
+    [-6, 4],
+    [4, 6],
+    [-5, -5],
+    [7, 0],
+    [-4, 7],
+    [0, -6]
+  ];
+  const HOLD_UNLOCK_MS = 1200;
+  let powerSaveClockTimer = null;
+  let powerSaveShiftTimer = null;
+  let powerSaveShiftIdx = 0;
+  let holdUnlockTimer = null;
+  let holdUnlockStartMs = 0;
+  let tapHintPulseTimer = null;
+  let deferredInstallPrompt = null;
+
+  function formatDurationHms(ms) {
+    const totalSec = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+    const hh = String(Math.floor(totalSec / 3600)).padStart(2, '0');
+    const mm = String(Math.floor((totalSec % 3600) / 60)).padStart(2, '0');
+    const ss = String(totalSec % 60).padStart(2, '0');
+    return `${hh}:${mm}:${ss}`;
+  }
+
+  function formatWallClock(nowDate = new Date()) {
+    const hh = String(nowDate.getHours()).padStart(2, '0');
+    const mm = String(nowDate.getMinutes()).padStart(2, '0');
+    const ss = String(nowDate.getSeconds()).padStart(2, '0');
+    return `${hh}:${mm}:${ss}`;
+  }
+
+  function renderPowerSaveOverlay(stateOverride = null) {
+    if (!els.powerSaveOverlay || els.powerSaveOverlay.classList.contains('hidden')) return;
+    const st = stateOverride || GameEngine.getState();
+    const ps = PowerSaveManager.getSnapshot();
+
+    if (els.psCurrentClock) els.psCurrentClock.textContent = formatWallClock();
+    if (els.psElapsedTime) els.psElapsedTime.textContent = `절전 유지 ${formatDurationHms(ps.elapsedMs)}`;
+
+    if (els.psWakeLockBadge) {
+      if (ps.wakeLockStatus === 'active') {
+        els.psWakeLockBadge.className = 'ps-wakelock-badge active';
+        els.psWakeLockBadge.textContent = '화면유지 ON';
+      } else if (ps.wakeLockStatus === 'denied' || ps.wakeLockStatus === 'unsupported') {
+        els.psWakeLockBadge.className = 'ps-wakelock-badge warn';
+        els.psWakeLockBadge.textContent = 'OS 절전모드 해제 필요';
+      } else {
+        els.psWakeLockBadge.className = 'ps-wakelock-badge idle';
+        els.psWakeLockBadge.textContent = '화면유지 대기';
+      }
+    }
+
+    const p = st?.player;
+    const d = st?.derivedStats;
+    if (p && d) {
+      const hpCur = Math.ceil(p.hp);
+      const mpCur = Math.floor(p.mp);
+      const hpPct = Math.max(0, Math.min(100, (hpCur / Math.max(1, d.maxHp)) * 100));
+      const mpPct = Math.max(0, Math.min(100, (mpCur / Math.max(1, d.maxMp)) * 100));
+      if (els.psCharMeta) els.psCharMeta.textContent = `Lv.${p.level} ${p.nickname}`;
+      if (els.psHpFill) els.psHpFill.style.width = `${hpPct}%`;
+      if (els.psHpText) els.psHpText.textContent = `${hpCur} / ${d.maxHp}`;
+      if (els.psMpFill) els.psMpFill.style.width = `${mpPct}%`;
+      if (els.psMpText) els.psMpText.textContent = `${mpCur} / ${d.maxMp}`;
+    }
+
+    const isAutoOn = Boolean(st?.actorState?.autoHunt);
+    if (els.psAutoStatus) {
+      els.psAutoStatus.className = `ps-auto-pill ${isAutoOn ? 'on' : 'off'}`;
+      els.psAutoStatus.textContent = isAutoOn ? 'AUTO ON' : 'AUTO OFF';
+    }
+
+    if (els.psExpGained) els.psExpGained.textContent = `+${ps.expGained.toLocaleString()}`;
+    if (els.psGoldGained) els.psGoldGained.textContent = `+${ps.goldGained.toLocaleString()}`;
+    if (els.psItemsGained) els.psItemsGained.textContent = `${ps.itemsGained.toLocaleString()}개`;
+    if (els.psTopItems) {
+      els.psTopItems.textContent =
+        ps.topItems.length > 0
+          ? `주요 획득: ${ps.topItems.map((it) => `${it.name} x${it.count}`).join(' · ')}`
+          : '주요 획득 내역 없음';
+    }
+  }
+
+  function resetHoldUnlockGesture() {
+    if (holdUnlockTimer) {
+      clearInterval(holdUnlockTimer);
+      holdUnlockTimer = null;
+    }
+    holdUnlockStartMs = 0;
+    if (els.psHoldProgressFill) els.psHoldProgressFill.style.width = '0%';
+  }
+
+  function applyOledPixelShift() {
+    if (!els.powerSaveShiftBox) return;
+    powerSaveShiftIdx = (powerSaveShiftIdx + 1) % OLED_SHIFT_OFFSETS.length;
+    const [dx, dy] = OLED_SHIFT_OFFSETS[powerSaveShiftIdx];
+    els.powerSaveShiftBox.style.transform = `translate(${dx}px, ${dy}px)`;
+  }
+
+  function openPowerSaveOverlay() {
+    if (!els.powerSaveOverlay) return;
+    if (activeModalType) closeModal();
+    setSettingsPopoverOpen(false);
+
+    PowerSaveManager.enterPowerSave();
+    els.powerSaveOverlay.classList.remove('hidden');
+    if (els.btnPowerSaveMode) els.btnPowerSaveMode.classList.add('active');
+    if (els.psUnlockSlider) els.psUnlockSlider.value = '0';
+    resetHoldUnlockGesture();
+    powerSaveShiftIdx = 0;
+    if (els.powerSaveShiftBox) els.powerSaveShiftBox.style.transform = 'translate(0px, 0px)';
+
+    renderPowerSaveOverlay();
+    if (powerSaveClockTimer) clearInterval(powerSaveClockTimer);
+    powerSaveClockTimer = setInterval(() => renderPowerSaveOverlay(), 1000);
+
+    if (powerSaveShiftTimer) clearInterval(powerSaveShiftTimer);
+    powerSaveShiftTimer = setInterval(() => applyOledPixelShift(), 60000);
+  }
+
+  function closePowerSaveOverlay() {
+    resetHoldUnlockGesture();
+    if (powerSaveClockTimer) {
+      clearInterval(powerSaveClockTimer);
+      powerSaveClockTimer = null;
+    }
+    if (powerSaveShiftTimer) {
+      clearInterval(powerSaveShiftTimer);
+      powerSaveShiftTimer = null;
+    }
+    if (els.psUnlockSlider) els.psUnlockSlider.value = '0';
+    if (els.powerSaveShiftBox) els.powerSaveShiftBox.style.transform = 'translate(0px, 0px)';
+    if (els.powerSaveOverlay) els.powerSaveOverlay.classList.add('hidden');
+    if (els.btnPowerSaveMode) els.btnPowerSaveMode.classList.remove('active');
+
+    PowerSaveManager.exitPowerSave();
+    updateHud();
+  }
+
+  function bindPowerSaveOverlayControls() {
+    if (!els.powerSaveOverlay) return;
+
+    els.powerSaveOverlay.addEventListener('click', (e) => {
+      if (e.target === els.psUnlockSlider || e.target.closest('#btnPowerSaveHoldUnlock')) return;
+      if (els.psTapHint) {
+        els.psTapHint.classList.add('pulse');
+        if (tapHintPulseTimer) clearTimeout(tapHintPulseTimer);
+        tapHintPulseTimer = setTimeout(() => els.psTapHint?.classList.remove('pulse'), 900);
+      }
+    });
+
+    if (els.psUnlockSlider) {
+      els.psUnlockSlider.addEventListener('input', () => {
+        if (Number(els.psUnlockSlider.value) >= 92) {
+          closePowerSaveOverlay();
+        }
+      });
+      const snapBackSlider = () => {
+        if (PowerSaveManager.isPowerSaveActive() && Number(els.psUnlockSlider.value) < 92) {
+          els.psUnlockSlider.value = '0';
+        }
+      };
+      els.psUnlockSlider.addEventListener('change', snapBackSlider);
+      els.psUnlockSlider.addEventListener('pointerup', snapBackSlider);
+      els.psUnlockSlider.addEventListener('touchend', snapBackSlider, { passive: true });
+    }
+
+    if (els.btnPowerSaveHoldUnlock) {
+      const startHold = (e) => {
+        if (e.cancelable) e.preventDefault();
+        resetHoldUnlockGesture();
+        holdUnlockStartMs = Date.now();
+        holdUnlockTimer = setInterval(() => {
+          const elapsed = Date.now() - holdUnlockStartMs;
+          const pct = Math.min(100, (elapsed / HOLD_UNLOCK_MS) * 100);
+          if (els.psHoldProgressFill) els.psHoldProgressFill.style.width = `${pct}%`;
+          if (elapsed >= HOLD_UNLOCK_MS) {
+            closePowerSaveOverlay();
+          }
+        }, 40);
+      };
+      els.btnPowerSaveHoldUnlock.addEventListener('pointerdown', startHold);
+      els.btnPowerSaveHoldUnlock.addEventListener('pointerup', resetHoldUnlockGesture);
+      els.btnPowerSaveHoldUnlock.addEventListener('pointerleave', resetHoldUnlockGesture);
+      els.btnPowerSaveHoldUnlock.addEventListener('pointercancel', resetHoldUnlockGesture);
+    }
+
+    PowerSaveManager.subscribe(() => {
+      if (PowerSaveManager.isPowerSaveActive()) {
+        renderPowerSaveOverlay();
+      }
+    });
+  }
+
+  function isStandalonePwa() {
+    if (typeof window === 'undefined') return false;
+    const byMedia = typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches;
+    const byNavigator = Boolean(window.navigator?.standalone);
+    return byMedia || byNavigator;
+  }
+
+  function initPwaInstallSupport() {
+    if (!els.btnPwaInstall || typeof window === 'undefined') return;
+    if (isStandalonePwa()) {
+      els.btnPwaInstall.classList.add('hidden');
+      return;
+    }
+
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      if (!isStandalonePwa()) {
+        els.btnPwaInstall.classList.remove('hidden');
+      }
+    });
+
+    window.addEventListener('appinstalled', () => {
+      deferredInstallPrompt = null;
+      els.btnPwaInstall.classList.add('hidden');
+      GameEngine.log('📲 발트라 연대기 앱 설치가 완료되었습니다.', 'enchant-ok');
+    });
+
+    els.btnPwaInstall.addEventListener('click', async () => {
+      if (!deferredInstallPrompt) return;
+      try {
+        deferredInstallPrompt.prompt();
+        const choice = await deferredInstallPrompt.userChoice;
+        if (choice?.outcome === 'accepted') {
+          deferredInstallPrompt = null;
+          els.btnPwaInstall.classList.add('hidden');
+        }
+      } catch (_) {}
+    });
+  }
+
   // 엔진 콜백 연결 및 구동 시작
   GameEngine.setCallbacks({
     onLog: appendSystemLog,
@@ -2997,6 +3273,8 @@ export function initUI() {
   mountHudEnhancements();
   initCompactHudStateAndObserver();
   bindHudButtons();
+  bindPowerSaveOverlayControls();
+  initPwaInstallSupport();
   initLoginScreen();
 
   const optionalChat = import.meta.glob('./chatPanel.js');

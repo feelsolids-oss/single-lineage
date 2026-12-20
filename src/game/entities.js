@@ -8,6 +8,7 @@ import { SoundEngine } from '../audio/soundEngine.js';
 import { StorageService } from '../net/storage.js';
 import { SessionManager } from '../net/session.js';
 import { createMonsterState, updateMonsterAI } from '../ai/monsterAI.js';
+import { PowerSaveManager } from '../core/powerSave.js';
 
 export const PLAYER_COLLISION_RADIUS = 0.34;
 const COLLISION_SKIN_EPS = 0.025;
@@ -872,11 +873,13 @@ export function createEntitiesDomain(ctx = {}) {
     if (d.kind === 'gold') {
       player.cur = Math.max(0, Math.floor((player.cur ?? player.gold ?? 0) + d.amount));
       player.gold = player.cur;
+      PowerSaveManager.recordGoldGain(d.amount);
       SoundEngine.playGoldDrop();
       actions.log?.(`💰 ${d.amount.toLocaleString()} 크로니아를 획득했습니다.`, 'gold');
     } else if (d.kind === 'consumable' || d.kind === 'material') {
       const qty = Math.max(1, Math.floor(Number(d.amount ?? d.count ?? 1)));
       player.consumables[d.itemId] = (player.consumables[d.itemId] || 0) + qty;
+      PowerSaveManager.recordItemGain(d.name || d.itemId, qty);
       SoundEngine.playItemDrop(false);
       actions.log?.(`📦 [${d.name}] ${qty}개를 획득했습니다.`, 'drop');
     } else if (d.kind === 'equip') {
@@ -900,6 +903,7 @@ export function createEntitiesDomain(ctx = {}) {
         enchant: 0
       };
       player.bagEquips.push(newEquip);
+      PowerSaveManager.recordItemGain(tpl.name, 1);
       SoundEngine.playItemDrop(false);
       actions.log?.(`⚔ 장비 [${tpl.name}]을(를) 획득했습니다!`, 'drop');
     }
@@ -912,6 +916,7 @@ export function createEntitiesDomain(ctx = {}) {
   }
 
   function isPowerSaveActive() {
+    if (state.powerSaveActive || PowerSaveManager.isPowerSaveActive()) return true;
     if (typeof document !== 'undefined' && document.hidden) return true;
     if (
       typeof window !== 'undefined' &&
@@ -1083,6 +1088,7 @@ export function createEntitiesDomain(ctx = {}) {
   function toggleAutoHunt() {
     const player = state.player;
     state.actorState.autoHunt = !state.actorState.autoHunt;
+    PowerSaveManager.setAutoHuntActive(state.actorState.autoHunt);
     if (state.actorState.autoHunt) {
       state.actorState.moveTarget = null;
       actions.log?.(

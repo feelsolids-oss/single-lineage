@@ -8,6 +8,7 @@ import { SessionManager } from '../net/session.js';
 import { SocialService } from '../net/social.js';
 import { SoundEngine } from '../audio/soundEngine.js';
 import { GameData } from '../data/gameData.js';
+import { PowerSaveManager } from '../core/powerSave.js';
 import {
   MAX_LEVEL,
   isMaxLevel,
@@ -239,6 +240,7 @@ export function createCombatDomain(ctx = {}) {
           enchant: 0
         };
         player.bagEquips.push(newEquip);
+        PowerSaveManager.recordItemGain(eTpl.name, 1);
 
         SoundEngine.playItemDrop(true);
         actions.triggerScreenFlash?.('rgba(255, 215, 70, 1)', 0.28);
@@ -374,6 +376,7 @@ export function createCombatDomain(ctx = {}) {
       if ((player.consumables.return_scroll || 0) > 0) {
         if (actorState.autoHunt) {
           actorState.autoHunt = false;
+          PowerSaveManager.setAutoHuntActive(false);
         }
         useConsumableItem('return_scroll', true);
         actions.log?.(
@@ -856,6 +859,7 @@ export function createCombatDomain(ctx = {}) {
       : Number(Math.min(100, (player.exp / Math.max(1, needed)) * 100).toFixed(2));
 
     actorState.autoHunt = false;
+    PowerSaveManager.setAutoHuntActive(false);
     actorState.targetMonster = null;
     actorState.moveTarget = null;
     actorState.interactTarget = null;
@@ -1082,6 +1086,7 @@ export function createCombatDomain(ctx = {}) {
     }
 
     player.exp = Math.max(0, Math.floor((player.exp || 0) + gain));
+    PowerSaveManager.recordExpGain(gain);
     let needed = calcExpNeeded(player.level);
     actions.log?.(`${mobName} 처치! 경험치 +${gain.toLocaleString()} 획득`, 'exp');
 

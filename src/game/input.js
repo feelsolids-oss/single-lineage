@@ -5,6 +5,7 @@
 
 import { GameData } from '../data/gameData.js';
 import { SoundEngine } from '../audio/soundEngine.js';
+import { PowerSaveManager } from '../core/powerSave.js';
 
 export function createInputDomain(ctx = {}) {
   const state = ctx.state || {};
@@ -139,6 +140,7 @@ export function createInputDomain(ctx = {}) {
     if (canvas) {
       addTrackedListener(canvas, 'pointerdown', (e) => {
         if (!state.player) return;
+        if (state.powerSaveActive || PowerSaveManager.isPowerSaveActive()) return;
         SoundEngine.unlock();
         const backdrop = typeof document !== 'undefined' ? document.getElementById?.('modalBackdrop') : null;
         const modalOpen = backdrop ? !backdrop.classList.contains('hidden') : false;
@@ -154,6 +156,7 @@ export function createInputDomain(ctx = {}) {
     if (typeof window !== 'undefined') {
       addTrackedListener(window, 'keydown', (e) => {
         if (!state.player) return;
+        if (state.powerSaveActive || PowerSaveManager.isPowerSaveActive()) return;
         const activeTag = typeof document !== 'undefined' ? document.activeElement?.tagName : '';
         if (['INPUT', 'TEXTAREA', 'SELECT'].includes(activeTag)) return;
         const backdrop = typeof document !== 'undefined' ? document.getElementById?.('modalBackdrop') : null;

@@ -3,6 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0b0d0a" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="발트라 연대기" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
   <title>발트라 연대기 : 비공개 10인 클래식 2.5D MMORPG</title>
 </head>
 <body>
@@ -174,6 +182,10 @@
           </button>
         </div>
 
+        <button type="button" id="btnPwaInstall" class="pwa-install-btn hidden" title="홈 화면에 앱 설치">
+          <span>📲</span><span>앱 설치</span>
+        </button>
+
         <!-- 보조 환경/시스템 통합 팝오버 -->
         <div id="hud-settings-popover" class="hud-settings-popover stone-panel hidden" role="menu" aria-label="환경 및 시스템 메뉴">
           <button type="button" class="popover-menu-item" data-modal="polymorph" title="변신 (P)">
@@ -238,6 +250,10 @@
         <span class="ac-icon" id="subSkillIcon">✨</span>
         <span class="ac-label" id="subSkillLabel">회복</span>
         <span class="ac-key">Q</span>
+      </button>
+      <button type="button" id="btnPowerSaveMode" class="action-circle-btn power-save" title="블랙 절전모드 (화면 꺼짐 방지)">
+        <span class="ac-icon">🌙</span>
+        <span class="ac-label">절전</span>
       </button>
       <button type="button" id="btnPickupAction" class="action-circle-btn pickup" title="주변 아이템 줍기 / 상호작용 (F)">
         <span class="ac-icon">✋</span>
@@ -311,6 +327,67 @@
   <div id="enchantCursorBanner" class="enchant-cursor-banner hidden">
     <span id="enchantCursorText">📜 [무기 강화 두루마리] 강화할 장비를 선택하세요!</span>
     <button type="button" id="btnCancelEnchantMode" class="btn-small-cancel">취소</button>
+  </div>
+
+  <!-- 인게임 순수 블랙 절전모드 오버레이 (OLED 번인 완화 pixel-shift + 오터치 방지 해제) -->
+  <div id="powerSaveOverlay" class="power-save-overlay hidden" role="dialog" aria-modal="true" aria-label="절전모드">
+    <div id="powerSaveShiftBox" class="power-save-card">
+      <div class="ps-top-row">
+        <span class="ps-title">🌙 발트라 절전모드</span>
+        <span id="psWakeLockBadge" class="ps-wakelock-badge idle">화면유지 대기</span>
+      </div>
+
+      <div class="ps-clock-wrap">
+        <div id="psCurrentClock" class="ps-clock">--:--:--</div>
+        <div id="psElapsedTime" class="ps-elapsed">절전 유지 00:00:00</div>
+      </div>
+
+      <div class="ps-status-row">
+        <span id="psCharMeta" class="ps-char-meta">Lv.1 영웅</span>
+        <span id="psAutoStatus" class="ps-auto-pill off">AUTO OFF</span>
+      </div>
+
+      <div class="ps-vitals">
+        <div class="ps-bar-row">
+          <span class="ps-bar-lbl hp">HP</span>
+          <div class="ps-bar-track"><div id="psHpFill" class="ps-bar-fill hp"></div></div>
+          <span id="psHpText" class="ps-bar-val">0 / 0</span>
+        </div>
+        <div class="ps-bar-row">
+          <span class="ps-bar-lbl mp">MP</span>
+          <div class="ps-bar-track"><div id="psMpFill" class="ps-bar-fill mp"></div></div>
+          <span id="psMpText" class="ps-bar-val">0 / 0</span>
+        </div>
+      </div>
+
+      <div class="ps-stats-grid">
+        <div class="ps-stat-cell">
+          <span class="ps-stat-k">누적 EXP</span>
+          <strong id="psExpGained">+0</strong>
+        </div>
+        <div class="ps-stat-cell">
+          <span class="ps-stat-k">누적 크로니아</span>
+          <strong id="psGoldGained">+0</strong>
+        </div>
+        <div class="ps-stat-cell">
+          <span class="ps-stat-k">획득 아이템</span>
+          <strong id="psItemsGained">0개</strong>
+        </div>
+      </div>
+      <div id="psTopItems" class="ps-top-items">주요 획득 내역 없음</div>
+
+      <div class="ps-unlock-zone">
+        <div class="ps-slider-wrap">
+          <span class="ps-slider-label">밀어서 절전 해제 ➔</span>
+          <input type="range" id="psUnlockSlider" class="ps-unlock-slider" min="0" max="100" value="0" aria-label="밀어서 절전 해제" />
+        </div>
+        <button type="button" id="btnPowerSaveHoldUnlock" class="ps-hold-btn">
+          <span id="psHoldProgressFill" class="ps-hold-fill"></span>
+          <span class="ps-hold-label">1.2초 길게 눌러 해제</span>
+        </button>
+        <div id="psTapHint" class="ps-tap-hint">오터치 방지 중 · 슬라이드 또는 1.2초 길게 누르기로 해제</div>
+      </div>
+    </div>
   </div>
 
   <script type="module" src="/src/main.js"></script>
