@@ -6,6 +6,7 @@
 import { GameData } from '../data/gameData.js';
 import { StorageService } from '../net/storage.js';
 import { SessionManager } from '../net/session.js';
+import { AOI_RADIUS_TILES, isWithinAoiRadius } from '../net/netConfig.js';
 import { RemotePlayers } from './remotePlayers.js';
 import { PowerSaveManager } from '../core/powerSave.js';
 import {
@@ -146,7 +147,7 @@ export function createLoopDomain(ctx = {}) {
           state.lastSnapshotY = player.y;
           state.lastSnapshotMap = player.mapId;
         }
-        RemotePlayers.update(dt, wallNow);
+        RemotePlayers.update(dt, wallNow, { origin: player, radius: AOI_RADIUS_TILES });
         actions.updateCamera?.(dt);
         const skipCanvasRender = Boolean(
           state.powerSaveActive || PowerSaveManager.isPowerSaveActive()
@@ -360,7 +361,12 @@ export function createLoopDomain(ctx = {}) {
           String(pkt.id || '') !== characterId &&
           actions.normalizeMapId?.(pkt.map) === state.player.mapId &&
           Number.isFinite(Number(pkt.x)) &&
-          Number.isFinite(Number(pkt.y))
+          Number.isFinite(Number(pkt.y)) &&
+          isWithinAoiRadius(
+            state.player,
+            { x: Number(pkt.x), y: Number(pkt.y) },
+            AOI_RADIUS_TILES
+          )
         ) {
           actions.spawnBurstParticles?.(Number(pkt.x), Number(pkt.y), pkt.color || '#fde047', 12);
         }
@@ -591,8 +597,10 @@ export function createLoopDomain(ctx = {}) {
       ...rtMetrics,
       mapOnlineCount,
       onlineCount,
+      aoiRadiusTiles: AOI_RADIUS_TILES,
       remoteTotalCount: RemotePlayers.getCount(),
       remoteOnMapCount: RemotePlayers.getVisibleCount(mapId),
+      remoteInAoiCount: RemotePlayers.getAoiVisibleCount?.(mapId, state.player, AOI_RADIUS_TILES) ?? RemotePlayers.getVisibleCount(mapId),
       activeMonsterCount: monsters.filter((m) => m.hp > 0).length,
       fps: state.currentFps
     };

@@ -7,6 +7,7 @@ import { GameData } from '../data/gameData.js';
 import { SoundEngine } from '../audio/soundEngine.js';
 import { StorageService } from '../net/storage.js';
 import { SessionManager } from '../net/session.js';
+import { AOI_RADIUS_TILES, isWithinAoiRadius } from '../net/netConfig.js';
 import { createMonsterState, updateMonsterAI } from '../ai/monsterAI.js';
 import {
   BOSS_PATTERN_STATES,
@@ -1733,6 +1734,14 @@ export function createEntitiesDomain(ctx = {}) {
   }
 
   function addFloatingText(wx, wy, text, style = 'normal', fixedDriftX = null) {
+    if (
+      state.player &&
+      Number.isFinite(Number(state.player.x)) &&
+      Number.isFinite(Number(state.player.y)) &&
+      !isWithinAoiRadius(state.player, { x: wx, y: wy }, AOI_RADIUS_TILES)
+    ) {
+      return false;
+    }
     state.floatingTexts.push({
       wx,
       wy,
@@ -1742,10 +1751,19 @@ export function createEntitiesDomain(ctx = {}) {
       life: style === 'crit' ? 1.05 : 0.82,
       driftX: fixedDriftX !== null ? Number(fixedDriftX) : (Math.random() - 0.5) * 16
     });
+    return true;
   }
 
   function spawnBurstParticles(wx, wy, color, count = 12) {
-    if (isPowerSaveActive()) return;
+    if (isPowerSaveActive()) return false;
+    if (
+      state.player &&
+      Number.isFinite(Number(state.player.x)) &&
+      Number.isFinite(Number(state.player.y)) &&
+      !isWithinAoiRadius(state.player, { x: wx, y: wy }, AOI_RADIUS_TILES)
+    ) {
+      return false;
+    }
     for (let i = 0; i < count; i++) {
       const ang = Math.random() * Math.PI * 2;
       const spd = 25 + Math.random() * 75;
@@ -1762,6 +1780,7 @@ export function createEntitiesDomain(ctx = {}) {
         life: 0.35 + Math.random() * 0.35
       });
     }
+    return true;
   }
 
   function updateDropsAndParticles(dt) {

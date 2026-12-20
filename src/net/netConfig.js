@@ -5,6 +5,8 @@
 export const SUPABASE_URL = 'https://jlxsngavjjsflsmuzryk.supabase.co';
 export const SUPABASE_ANON_KEY = 'sb_publishable_ngK_Vk-kiXooV5eCx5HPwQ_0Ftj6UcK';
 
+export const AOI_RADIUS_TILES = 12;
+
 export const NET_CONFIG = Object.freeze({
   MOVE_HZ: 6,
   MOVE_INTERVAL_MS: 167,
@@ -14,6 +16,7 @@ export const NET_CONFIG = Object.freeze({
   INTERP_DELAY_MS: 120,
   MAX_EXTRAPOLATE_MS: 200,
   SNAP_DISTANCE_TILES: 6.0,
+  AOI_RADIUS_TILES,
   PRESENCE_STALE_MS: 30000,
   RECONNECT_BASE_MS: 1000,
   RECONNECT_MAX_MS: 16000,
@@ -73,6 +76,44 @@ export function getMapChannelNames(roomCode, mapId = DEFAULT_MAP_ID) {
     fx: `${topicPrefix}:fx`,
     combat: `${topicPrefix}:combat`
   };
+}
+
+export function calcTileDistance(ax, ay, bx, by) {
+  const x1 = Number(ax);
+  const y1 = Number(ay);
+  const x2 = Number(bx);
+  const y2 = Number(by);
+  if (
+    !Number.isFinite(x1) ||
+    !Number.isFinite(y1) ||
+    !Number.isFinite(x2) ||
+    !Number.isFinite(y2)
+  ) {
+    return Infinity;
+  }
+  return Math.hypot(x2 - x1, y2 - y1);
+}
+
+export function isWithinAoiRadius(origin, target, radiusTiles = AOI_RADIUS_TILES) {
+  if (!origin || !target) return false;
+  const ox = Number(origin.x ?? origin.wx);
+  const oy = Number(origin.y ?? origin.wy);
+  const tx = Number(target.x ?? target.wx);
+  const ty = Number(target.y ?? target.wy);
+  const limit = Number(radiusTiles);
+  if (
+    !Number.isFinite(ox) ||
+    !Number.isFinite(oy) ||
+    !Number.isFinite(tx) ||
+    !Number.isFinite(ty) ||
+    !Number.isFinite(limit) ||
+    limit < 0
+  ) {
+    return false;
+  }
+  const dx = tx - ox;
+  const dy = ty - oy;
+  return dx * dx + dy * dy <= limit * limit + 1e-9;
 }
 
 export function calcIsoMovePx(dWx, dWy) {

@@ -16,6 +16,7 @@ import {
   createSpriteAtlasRegistry,
   validatePaletteCompliance
 } from '../ui/spriteAtlas.js';
+import { AOI_RADIUS_TILES, isWithinAoiRadius } from '../net/netConfig.js';
 
 export const DEFAULT_MAX_PARTICLES = 64;
 export const DEFAULT_MAX_FLOATERS = 24;
@@ -1062,6 +1063,36 @@ export function createCombatFxManager(options = {}) {
   const ingestedGroundEffects = new WeakSet();
   let lastSyncedMapId = '';
   let lastSyncedWorldTime = null;
+  let defaultAoiOrigin = null;
+  let defaultAoiRadius = Number.isFinite(Number(options.aoiRadiusTiles))
+    ? Number(options.aoiRadiusTiles)
+    : AOI_RADIUS_TILES;
+  let culledByAoiCount = 0;
+
+  function setAoiOrigin(origin, radiusTiles = defaultAoiRadius) {
+    if (origin && Number.isFinite(Number(origin.x ?? origin.wx)) && Number.isFinite(Number(origin.y ?? origin.wy))) {
+      defaultAoiOrigin = { x: Number(origin.x ?? origin.wx), y: Number(origin.y ?? origin.wy) };
+    } else {
+      defaultAoiOrigin = null;
+    }
+    if (Number.isFinite(Number(radiusTiles)) && Number(radiusTiles) >= 0) {
+      defaultAoiRadius = Number(radiusTiles);
+    }
+    return defaultAoiOrigin ? { ...defaultAoiOrigin, radius: defaultAoiRadius } : null;
+  }
+
+  function isCulledOutsideAoi(wx, wy, params = null) {
+    const origin = params?.aoiOrigin !== undefined ? params.aoiOrigin : defaultAoiOrigin;
+    if (!origin) return false;
+    const radius = Number.isFinite(Number(params?.aoiRadius))
+      ? Number(params.aoiRadius)
+      : defaultAoiRadius;
+    if (!isWithinAoiRadius(origin, { x: wx, y: wy }, radius)) {
+      culledByAoiCount += 1;
+      return true;
+    }
+    return false;
+  }
 
   function acquireSlot(pool) {
     let oldestIdx = 0;
@@ -1079,6 +1110,11 @@ export function createCombatFxManager(options = {}) {
   }
 
   function spawnHitEffect(params = {}) {
+    const wx = Number(params.wx) || 0;
+    const wy = Number(params.wy) || 0;
+    if (isCulledOutsideAoi(wx, wy, params)) {
+      return { slot: null, recycled: false, skipped: true, culledByAoi: true };
+    }
     const normType = normalizeHitEffectType(params.type);
     const spec = HIT_EFFECT_SPECS[normType];
     const { slot, recycled } = acquireSlot(hitEffectPool);
@@ -1086,8 +1122,8 @@ export function createCombatFxManager(options = {}) {
     slot.active = true;
     slot.seq = seqCounter++;
     slot.type = normType;
-    slot.wx = Number(params.wx) || 0;
-    slot.wy = Number(params.wy) || 0;
+    slot.wx = wx;
+    slot.wy = wy;
     slot.offsetX = Math.round(Number(params.offsetX) || 0);
     slot.offsetY = Math.round(Number.isFinite(Number(params.offsetY)) ? Number(params.offsetY) : -26);
     slot.direction = params.direction || 'right';
@@ -1102,13 +1138,16 @@ export function createCombatFxManager(options = {}) {
   }
 
   function spawnParticles(params = {}) {
+    const wx = Number(params.wx) || 0;
+    const wy = Number(params.wy) || 0;
+    if (isCulledOutsideAoi(wx, wy, params)) {
+      return { spawned: 0, recycledCount: 0, skipped: true, culledByAoi: true };
+    }
     const kind = typeof params.kind === 'string' && params.kind in PARTICLE_PALETTE_PRESETS
       ? params.kind
       : 'hit';
     const preset = PARTICLE_PALETTE_PRESETS[kind];
     const count = Math.max(1, Math.min(maxParticles, Math.trunc(Number(params.count) || 8)));
-    const wx = Number(params.wx) || 0;
-    const wy = Number(params.wy) || 0;
     const explicitColor = params.color ? resolvePaletteFxColor(params.color) : null;
     let recycledCount = 0;
 
@@ -1142,15 +1181,20 @@ export function createCombatFxManager(options = {}) {
     return { spawned: count, recycledCount };
   }
 
-  function ingestExternalParticle(pt) {
+  function ingestExternalParticle(pt, aoiOpts = null) {
     if (!pt || ingestedParticles.has(pt)) return null;
     ingestedParticles.add(pt);
+    const wx = Number(pt.wx) || 0;
+    const wy = Number(pt.wy) || 0;
+    if (isCulledOutsideAoi(wx, wy, aoiOpts)) {
+      return null;
+    }
     const { slot, recycled } = acquireSlot(particlePool);
 
     slot.active = true;
     slot.seq = seqCounter++;
-    slot.wx = Number(pt.wx) || 0;
-    slot.wy = Number(pt.wy) || 0;
+    slot.wx = wx;
+    slot.wy = wy;
     slot.ox = Number(pt.ox) || 0;
     slot.oy = Number(pt.oy) || -20;
     slot.vx = Number(pt.vx) || 0;
@@ -1199,11 +1243,14 @@ export function createCombatFxManager(options = {}) {
   }
 
   function spawnFloater(params = {}) {
+    const wx = Number(params.wx) || 0;
+    const wy = Number(params.wy) || 0;
+    if (isCulledOutsideAoi(wx, wy, params)) {
+      return { slot: null, recycled: false, stagger: null, skipped: true, culledByAoi: true };
+    }
     const rawStyle = typeof params.style === 'string' ? params.style.trim().toLowerCase() : 'normal';
     const normStyle = rawStyle in FLOATER_STYLE_SPECS ? rawStyle : 'normal';
     const spec = FLOATER_STYLE_SPECS[normStyle];
-    const wx = Number(params.wx) || 0;
-    const wy = Number(params.wy) || 0;
     const stagger = computeComboStagger(wx, wy);
     const { slot, recycled } = acquireSlot(floaterPool);
 
@@ -1335,6 +1382,12 @@ export function createCombatFxManager(options = {}) {
       lastSyncedWorldTime = nowWorld;
     }
 
+    const aoiOrigin =
+      state.player && Number.isFinite(Number(state.player.x)) && Number.isFinite(Number(state.player.y))
+        ? state.player
+        : defaultAoiOrigin;
+    const aoiOpts = aoiOrigin ? { aoiOrigin, aoiRadius: defaultAoiRadius } : null;
+
     const groundEffects = state.groundEffects;
     if (Array.isArray(groundEffects)) {
       for (let i = 0; i < groundEffects.length; i += 1) {
@@ -1346,9 +1399,9 @@ export function createCombatFxManager(options = {}) {
           ef.type === 'stun_wave' ||
           ef.type === 'meteor_ring'
         ) {
-          spawnHitEffect({ type: 'skill', wx: ef.x, wy: ef.y, offsetY: -22 });
+          spawnHitEffect({ type: 'skill', wx: ef.x, wy: ef.y, offsetY: -22, ...(aoiOpts || {}) });
         } else if (ef.type === 'cross_slash') {
-          spawnHitEffect({ type: 'crit', wx: ef.x, wy: ef.y, offsetY: -26 });
+          spawnHitEffect({ type: 'crit', wx: ef.x, wy: ef.y, offsetY: -26, ...(aoiOpts || {}) });
         }
       }
     }
@@ -1356,7 +1409,7 @@ export function createCombatFxManager(options = {}) {
     const particles = state.particles;
     if (Array.isArray(particles)) {
       for (let i = 0; i < particles.length; i += 1) {
-        ingestExternalParticle(particles[i]);
+        ingestExternalParticle(particles[i], aoiOpts);
       }
     }
 
@@ -1376,8 +1429,10 @@ export function createCombatFxManager(options = {}) {
           age: ft.age,
           life: ft.life,
           driftX: ft.driftX,
-          sourceRef: ft
+          sourceRef: ft,
+          ...(aoiOpts || {})
         });
+        if (!res.slot) continue;
 
         const txt = String(ft.text || '');
         if (
@@ -1392,7 +1447,8 @@ export function createCombatFxManager(options = {}) {
             wy: ft.wy,
             offsetX: Math.round(res.stagger.staggerX * 0.35),
             offsetY: -28 + Math.round(res.stagger.staggerY * 0.25),
-            direction: facingDir
+            direction: facingDir,
+            ...(aoiOpts || {})
           });
         } else if (res.slot.style === 'player_hit') {
           spawnHitEffect({
@@ -1400,9 +1456,10 @@ export function createCombatFxManager(options = {}) {
             wx: ft.wx,
             wy: ft.wy,
             offsetY: -28,
-            direction: facingDir === 'right' ? 'left' : 'right'
+            direction: facingDir === 'right' ? 'left' : 'right',
+            ...(aoiOpts || {})
           });
-          spawnParticles({ wx: ft.wx, wy: ft.wy, kind: 'player_hit', count: 5 });
+          spawnParticles({ wx: ft.wx, wy: ft.wy, kind: 'player_hit', count: 5, ...(aoiOpts || {}) });
         }
       }
     }
@@ -1413,12 +1470,17 @@ export function createCombatFxManager(options = {}) {
   function renderHitEffectsAndParticles(ctx, worldToScreen, renderOpts = {}) {
     if (!ctx || typeof worldToScreen !== 'function') return;
     const atlas = renderOpts.atlas || getOrBakeCombatFxAtlas();
+    const aoiOrigin = renderOpts.aoiOrigin ?? defaultAoiOrigin;
+    const aoiRadius = Number.isFinite(Number(renderOpts.aoiRadius))
+      ? Number(renderOpts.aoiRadius)
+      : defaultAoiRadius;
     ctx.imageSmoothingEnabled = false;
 
     // 1) 타격 이펙트 시퀀스 드로우
     for (let i = 0; i < hitEffectPool.length; i += 1) {
       const fx = hitEffectPool[i];
       if (!fx.active) continue;
+      if (aoiOrigin && !isWithinAoiRadius(aoiOrigin, { x: fx.wx, y: fx.wy }, aoiRadius)) continue;
       const pos = worldToScreen(fx.wx, fx.wy);
       const sx = Math.round(pos.sx + fx.offsetX);
       const sy = Math.round(pos.sy + fx.offsetY);
@@ -1437,6 +1499,7 @@ export function createCombatFxManager(options = {}) {
     for (let i = 0; i < particlePool.length; i += 1) {
       const pt = particlePool[i];
       if (!pt.active) continue;
+      if (aoiOrigin && !isWithinAoiRadius(aoiOrigin, { x: pt.wx, y: pt.wy }, aoiRadius)) continue;
       const pos = worldToScreen(pt.wx, pt.wy);
       const px = Math.round(pos.sx + pt.ox);
       const py = Math.round(pos.sy + pt.oy);
@@ -1457,13 +1520,18 @@ export function createCombatFxManager(options = {}) {
     }
   }
 
-  function renderDamageFloaters(ctx, worldToScreen) {
+  function renderDamageFloaters(ctx, worldToScreen, renderOpts = {}) {
     if (!ctx || typeof worldToScreen !== 'function') return;
+    const aoiOrigin = renderOpts.aoiOrigin ?? defaultAoiOrigin;
+    const aoiRadius = Number.isFinite(Number(renderOpts.aoiRadius))
+      ? Number(renderOpts.aoiRadius)
+      : defaultAoiRadius;
     ctx.imageSmoothingEnabled = false;
 
     for (let i = 0; i < floaterPool.length; i += 1) {
       const fl = floaterPool[i];
       if (!fl.active) continue;
+      if (aoiOrigin && !isWithinAoiRadius(aoiOrigin, { x: fl.wx, y: fl.wy }, aoiRadius)) continue;
       const t = Math.max(0, Math.min(1, fl.age / fl.life));
       const alpha = t > 0.72 ? Math.max(0, (1 - t) / 0.28) : 1;
       if (alpha <= 0) continue;
@@ -1513,6 +1581,7 @@ export function createCombatFxManager(options = {}) {
       activeEffects,
       activeParticles,
       activeFloaters,
+      culledByAoiCount,
       maxHitEffects,
       maxParticles,
       maxFloaters,
@@ -1535,10 +1604,11 @@ export function createCombatFxManager(options = {}) {
   }
 
   return {
+    setAoiOrigin,
     spawnHitEffect,
     spawnParticles,
-    spawnDeathBurst: (wx, wy, isBoss = false) =>
-      spawnParticles({ wx, wy, kind: 'death', count: isBoss ? 22 : 12 }),
+    spawnDeathBurst: (wx, wy, isBoss = false, aoiOpts = null) =>
+      spawnParticles({ wx, wy, kind: 'death', count: isBoss ? 22 : 12, ...(aoiOpts || {}) }),
     ingestExternalParticle,
     spawnFloater,
     update,

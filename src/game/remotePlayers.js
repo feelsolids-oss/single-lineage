@@ -4,6 +4,11 @@
    ========================================================================== */
 
 import { createInterpBuffer } from '../net/interp.js';
+import {
+  AOI_RADIUS_TILES,
+  calcTileDistance,
+  isWithinAoiRadius
+} from '../net/netConfig.js';
 import { SpriteBank } from '../render/spriteBank.js';
 import { VALTRA_PALETTE_BY_KEY } from '../ui/palette.js';
 import { SpriteAtlas } from '../ui/spriteAtlas.js';
@@ -26,6 +31,127 @@ export function createRemotePlayersTracker(interpOptions = {}) {
   const interp = createInterpBuffer(interpOptions);
   const peers = new Map();
   let activeMapId = '';
+  let aoiOrigin = null;
+  let aoiRadiusTiles = Number.isFinite(Number(interpOptions.aoiRadiusTiles))
+    ? Number(interpOptions.aoiRadiusTiles)
+    : AOI_RADIUS_TILES;
+
+  function normalizeOrigin(rawOrigin) {
+    if (!rawOrigin || typeof rawOrigin !== 'object') return null;
+    const x = Number(rawOrigin.x ?? rawOrigin.wx);
+    const y = Number(rawOrigin.y ?? rawOrigin.wy);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    return { x, y };
+  }
+
+  function buildPeerSnapshot(peer) {
+    const snap = {
+      x: peer.x,
+      y: peer.y,
+      map: peer.map,
+      dir: peer.dir,
+      anim: peer.anim,
+      name: peer.name,
+      classId: peer.classId,
+      polyId: peer.polyId,
+      level: peer.level
+    };
+    if (peer.hp !== undefined) snap.hp = peer.hp;
+    if (peer.maxHp !== undefined) snap.maxHp = peer.maxHp;
+    return snap;
+  }
+
+  function evictPeerRenderState(peer) {
+    peer.inAoi = false;
+    peer.lastRenderX = undefined;
+    peer.lastRenderY = undefined;
+    interp.remove(peer.id);
+  }
+
+  function syncPeerAoiState(peer, origin, radius, nowMs, { pushIfAlreadyIn = false, packetSnap = null } = {}) {
+    if (!peer) return false;
+    const hasCoords = Number.isFinite(peer.x) && Number.isFinite(peer.y);
+    if (!hasCoords) {
+      evictPeerRenderState(peer);
+      return false;
+    }
+
+    const activeOrigin = origin || aoiOrigin;
+    const effectiveRadius = Number.isFinite(Number(radius)) ? Number(radius) : aoiRadiusTiles;
+
+    if (!activeOrigin) {
+      const wasIn = peer.inAoi === true;
+      peer.inAoi = true;
+      if (packetSnap) {
+        interp.pushSnapshot(peer.id, packetSnap, nowMs, { forceSnap: !wasIn });
+      } else if (pushIfAlreadyIn || !wasIn || !interp.sample(peer.id, nowMs)) {
+        interp.pushSnapshot(peer.id, buildPeerSnapshot(peer), nowMs, { forceSnap: !wasIn });
+      }
+      return true;
+    }
+
+    const inside = isWithinAoiRadius(activeOrigin, peer, effectiveRadius);
+    const wasIn = peer.inAoi === true;
+
+    if (!inside) {
+      if (wasIn || interp.sample(peer.id, nowMs)) {
+        evictPeerRenderState(peer);
+      } else {
+        peer.inAoi = false;
+      }
+      return false;
+    }
+
+    peer.inAoi = true;
+    if (!wasIn) {
+      // 12타일 밖에서 안으로 진입하는 순간 보간 잔상 없이 최신 타일 좌표로 즉시 스냅 노출
+      peer.lastRenderX = undefined;
+      peer.lastRenderY = undefined;
+      peer.snappedOnAoiEntryAt = nowMs;
+      interp.pushSnapshot(peer.id, packetSnap || buildPeerSnapshot(peer), nowMs, { forceSnap: true });
+    } else if (packetSnap) {
+      interp.pushSnapshot(peer.id, packetSnap, nowMs, { forceSnap: false });
+    } else if (pushIfAlreadyIn || !interp.sample(peer.id, nowMs)) {
+      interp.pushSnapshot(peer.id, buildPeerSnapshot(peer), nowMs, { forceSnap: false });
+    }
+    return true;
+  }
+
+  function setAoiOrigin(origin, radiusTiles = aoiRadiusTiles, nowMs = Date.now()) {
+    aoiOrigin = normalizeOrigin(origin);
+    if (Number.isFinite(Number(radiusTiles)) && Number(radiusTiles) >= 0) {
+      aoiRadiusTiles = Number(radiusTiles);
+    }
+    if (aoiOrigin) {
+      for (const peer of peers.values()) {
+        syncPeerAoiState(peer, aoiOrigin, aoiRadiusTiles, nowMs);
+      }
+    }
+    return aoiOrigin ? { ...aoiOrigin, radius: aoiRadiusTiles } : null;
+  }
+
+  function getAoiOrigin() {
+    return aoiOrigin ? { ...aoiOrigin, radius: aoiRadiusTiles } : null;
+  }
+
+  function syncAoi(origin, nowMs = Date.now(), radiusTiles = aoiRadiusTiles) {
+    const normOrigin = normalizeOrigin(origin) || aoiOrigin;
+    if (!normOrigin) return { active: peers.size, culled: 0, total: peers.size };
+    aoiOrigin = normOrigin;
+    const radius = Number.isFinite(Number(radiusTiles)) && Number(radiusTiles) >= 0
+      ? Number(radiusTiles)
+      : aoiRadiusTiles;
+    aoiRadiusTiles = radius;
+
+    let active = 0;
+    let culled = 0;
+    for (const peer of peers.values()) {
+      const inAoi = syncPeerAoiState(peer, normOrigin, radius, nowMs);
+      if (inAoi) active += 1;
+      else culled += 1;
+    }
+    return { active, culled, total: peers.size };
+  }
 
   function setActiveMap(mapId, { clearOnChange = true, forceClear = false } = {}) {
     if (mapId === null || mapId === undefined || mapId === '') {
@@ -63,10 +189,10 @@ export function createRemotePlayersTracker(interpOptions = {}) {
     return activeMapId;
   }
 
-  function syncFromPresence(onlineList = [], selfId = '') {
+  function syncFromPresence(onlineList = [], selfId = '', nowMs = Date.now()) {
     const selfKey = String(selfId || '').trim();
     const activeIds = new Set();
-    const now = Date.now();
+    const now = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
 
     for (const entry of onlineList) {
       const id = String(entry?.character_id ?? entry?.id ?? '').trim();
@@ -89,28 +215,19 @@ export function createRemotePlayersTracker(interpOptions = {}) {
           polyId: entry.polyId ?? null,
           level: Number(entry.level || 1),
           map: entryMap,
+          x: hasCoords ? Number(entry.x) : NaN,
+          y: hasCoords ? Number(entry.y) : NaN,
           dir: entry.dir ?? 1,
           anim: String(entry.anim || 'idle'),
-          animTimer: 0
+          hp: entry.hp !== undefined ? Number(entry.hp) : undefined,
+          maxHp: entry.maxHp !== undefined ? Number(entry.maxHp) : undefined,
+          animTimer: 0,
+          inAoi: false,
+          lastPacketTs: now
         };
         peers.set(id, peer);
-
         if (hasCoords) {
-          interp.pushSnapshot(
-            id,
-            {
-              x: Number(entry.x),
-              y: Number(entry.y),
-              map: peer.map,
-              dir: peer.dir,
-              anim: peer.anim,
-              name: peer.name,
-              classId: peer.classId,
-              polyId: peer.polyId,
-              level: peer.level
-            },
-            now
-          );
+          syncPeerAoiState(peer, aoiOrigin, aoiRadiusTiles, now, { pushIfAlreadyIn: true });
         }
       } else {
         const prevMap = peer.map;
@@ -119,23 +236,21 @@ export function createRemotePlayersTracker(interpOptions = {}) {
         peer.polyId = entry.polyId !== undefined ? entry.polyId : peer.polyId;
         peer.level = Number(entry.level || peer.level || 1);
         peer.map = entryMap || peer.map;
+        if (entry.dir !== undefined) peer.dir = entry.dir;
+        if (entry.anim) peer.anim = String(entry.anim);
+        if (entry.hp !== undefined) peer.hp = Number(entry.hp);
+        if (entry.maxHp !== undefined) peer.maxHp = Number(entry.maxHp);
+        if (hasCoords) {
+          peer.x = Number(entry.x);
+          peer.y = Number(entry.y);
+        }
+        peer.lastPacketTs = now;
 
-        if (hasCoords && (!interp.sample(id, now) || peer.map !== prevMap)) {
-          interp.pushSnapshot(
-            id,
-            {
-              x: Number(entry.x),
-              y: Number(entry.y),
-              map: peer.map,
-              dir: entry.dir ?? peer.dir ?? 1,
-              anim: String(entry.anim || 'idle'),
-              name: peer.name,
-              classId: peer.classId,
-              polyId: peer.polyId,
-              level: peer.level
-            },
-            now
-          );
+        if (hasCoords) {
+          const mapSwitched = peer.map !== prevMap;
+          syncPeerAoiState(peer, aoiOrigin, aoiRadiusTiles, now, {
+            pushIfAlreadyIn: mapSwitched || !interp.sample(id, now)
+          });
         }
       }
     }
@@ -148,7 +263,7 @@ export function createRemotePlayersTracker(interpOptions = {}) {
     }
   }
 
-  function onMovePacket(pkt, selfId = '') {
+  function onMovePacket(pkt, selfId = '', nowMs = Date.now()) {
     if (!pkt || !(pkt.id || pkt.character_id)) return false;
     const id = String(pkt.id ?? pkt.character_id).trim();
     if (!id || id === String(selfId || '').trim()) return false;
@@ -157,6 +272,9 @@ export function createRemotePlayersTracker(interpOptions = {}) {
     if (activeMapId && mapId !== activeMapId) {
       return false;
     }
+
+    const now = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+    const hasCoords = Number.isFinite(Number(pkt.x)) && Number.isFinite(Number(pkt.y));
 
     let peer = peers.get(id);
     if (!peer) {
@@ -167,9 +285,15 @@ export function createRemotePlayersTracker(interpOptions = {}) {
         polyId: pkt.polyId ?? null,
         level: Number(pkt.level || 1),
         map: mapId,
+        x: hasCoords ? Number(pkt.x) : NaN,
+        y: hasCoords ? Number(pkt.y) : NaN,
         dir: pkt.dir ?? 1,
         anim: String(pkt.anim || 'idle'),
-        animTimer: 0
+        hp: pkt.hp !== undefined ? Number(pkt.hp) : undefined,
+        maxHp: pkt.maxHp !== undefined ? Number(pkt.maxHp) : undefined,
+        animTimer: 0,
+        inAoi: false,
+        lastPacketTs: now
       };
       peers.set(id, peer);
     } else {
@@ -177,19 +301,33 @@ export function createRemotePlayersTracker(interpOptions = {}) {
       if (pkt.classId || pkt.class_id) peer.classId = String(pkt.classId || pkt.class_id);
       if (pkt.polyId !== undefined) peer.polyId = pkt.polyId;
       if (pkt.level) peer.level = Number(pkt.level);
+      if (pkt.hp !== undefined) peer.hp = Number(pkt.hp);
+      if (pkt.maxHp !== undefined) peer.maxHp = Number(pkt.maxHp);
       peer.map = mapId;
       peer.dir = pkt.dir ?? peer.dir;
       peer.anim = String(pkt.anim || 'idle');
+      if (hasCoords) {
+        peer.x = Number(pkt.x);
+        peer.y = Number(pkt.y);
+      }
+      peer.lastPacketTs = now;
     }
 
-    interp.pushSnapshot(
-      id,
-      {
+    if (hasCoords) {
+      const packetSnap = {
         ...pkt,
-        map: mapId
-      },
-      Date.now()
-    );
+        x: Number(pkt.x),
+        y: Number(pkt.y),
+        map: mapId,
+        name: peer.name,
+        classId: peer.classId,
+        polyId: peer.polyId,
+        level: peer.level
+      };
+      if (peer.hp !== undefined) packetSnap.hp = peer.hp;
+      if (peer.maxHp !== undefined) packetSnap.maxHp = peer.maxHp;
+      syncPeerAoiState(peer, aoiOrigin, aoiRadiusTiles, now, { packetSnap });
+    }
     return true;
   }
 
@@ -201,8 +339,22 @@ export function createRemotePlayersTracker(interpOptions = {}) {
     return existed;
   }
 
-  function update(dt) {
+  function update(dt, nowMs = Date.now(), aoiOpts = null) {
+    const nextOrigin = normalizeOrigin(aoiOpts?.origin ?? aoiOpts);
+    const radius = Number.isFinite(Number(aoiOpts?.radius))
+      ? Number(aoiOpts.radius)
+      : aoiRadiusTiles;
+
+    if (nextOrigin) {
+      aoiOrigin = nextOrigin;
+      aoiRadiusTiles = radius;
+    }
+
     for (const peer of peers.values()) {
+      if (aoiOrigin) {
+        syncPeerAoiState(peer, aoiOrigin, aoiRadiusTiles, nowMs);
+        if (!peer.inAoi) continue;
+      }
       peer.animTimer += dt;
     }
   }
@@ -342,17 +494,37 @@ export function createRemotePlayersTracker(interpOptions = {}) {
     return drawnByAtlas;
   }
 
-  function collectRenderables(currentMapId, worldToScreenFn, ctx, nowMs = Date.now()) {
+  function collectRenderables(currentMapId, worldToScreenFn, ctx, nowMs = Date.now(), aoiOpts = null) {
     const normCurrent = normalizeMapId(currentMapId);
     const renderables = [];
     const W = ctx?.canvas?.width || 1920;
     const H = ctx?.canvas?.height || 1080;
+    const origin = normalizeOrigin(aoiOpts?.origin ?? aoiOpts) || aoiOrigin;
+    const radius = Number.isFinite(Number(aoiOpts?.radius))
+      ? Number(aoiOpts.radius)
+      : aoiRadiusTiles;
+
+    if (origin) {
+      aoiOrigin = origin;
+      aoiRadiusTiles = radius;
+    }
 
     for (const [id, peer] of peers.entries()) {
+      const peerMap = normalizeMapId(peer.map);
+      if (peerMap !== normCurrent) continue;
+
+      if (origin) {
+        const inside = syncPeerAoiState(peer, origin, radius, nowMs);
+        if (!inside) continue;
+      }
+
       const sample = interp.sample(id, nowMs);
       if (!sample) continue;
-      const peerMap = normalizeMapId(sample.map || peer.map);
-      if (peerMap !== normCurrent) continue;
+      if (normalizeMapId(sample.map || peer.map) !== normCurrent) continue;
+      if (origin && !isWithinAoiRadius(origin, sample, radius)) {
+        evictPeerRenderState(peer);
+        continue;
+      }
 
       const pos = worldToScreenFn(sample.x, sample.y);
       if (pos.sx < -180 || pos.sx > W + 180 || pos.sy < -180 || pos.sy > H + 180) {
@@ -360,7 +532,11 @@ export function createRemotePlayersTracker(interpOptions = {}) {
       }
 
       renderables.push({
+        id,
         depthY: pos.iy,
+        x: sample.x,
+        y: sample.y,
+        snapped: Boolean(sample.snapped),
         draw: () => drawRemoteActor(ctx, peer, sample, pos.sx, pos.sy)
       });
     }
@@ -374,12 +550,15 @@ export function createRemotePlayersTracker(interpOptions = {}) {
 
     for (const [id, peer] of peers.entries()) {
       const sample = interp.sample(id, nowMs);
-      if (!sample) continue;
-      const peerMap = normalizeMapId(sample.map || peer.map);
+      const peerMap = normalizeMapId(sample?.map || peer.map);
       if (peerMap !== normCurrent) continue;
 
-      const mx = sample.x * scaleX;
-      const my = sample.y * scaleY;
+      const dotX = sample ? sample.x : peer.x;
+      const dotY = sample ? sample.y : peer.y;
+      if (!Number.isFinite(dotX) || !Number.isFinite(dotY)) continue;
+
+      const mx = dotX * scaleX;
+      const my = dotY * scaleY;
       minimapCtx.save();
       minimapCtx.fillStyle = '#34d399';
       minimapCtx.beginPath();
@@ -403,23 +582,88 @@ export function createRemotePlayersTracker(interpOptions = {}) {
     for (const [id, peer] of peers.entries()) {
       const sample = interp.sample(id, nowMs);
       const peerMap = normalizeMapId(sample?.map || peer.map);
-      if (sample && peerMap === normCurrent) {
+      const hasCoords = Boolean(sample) || (Number.isFinite(peer.x) && Number.isFinite(peer.y));
+      if (hasCoords && peerMap === normCurrent) {
         count += 1;
       }
     }
     return count;
   }
 
+  function getAoiVisibleCount(currentMapId, origin = aoiOrigin, radiusTiles = aoiRadiusTiles) {
+    if (!currentMapId) return 0;
+    const normCurrent = normalizeMapId(currentMapId);
+    const refOrigin = normalizeOrigin(origin) || aoiOrigin;
+    const radius = Number.isFinite(Number(radiusTiles)) ? Number(radiusTiles) : aoiRadiusTiles;
+    let count = 0;
+    for (const peer of peers.values()) {
+      if (normalizeMapId(peer.map) !== normCurrent) continue;
+      if (!Number.isFinite(peer.x) || !Number.isFinite(peer.y)) continue;
+      if (!refOrigin || isWithinAoiRadius(refOrigin, peer, radius)) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  function getAoiStats(currentMapId, origin = aoiOrigin, radiusTiles = aoiRadiusTiles) {
+    const normCurrent = currentMapId ? normalizeMapId(currentMapId) : '';
+    const refOrigin = normalizeOrigin(origin) || aoiOrigin;
+    const radius = Number.isFinite(Number(radiusTiles)) ? Number(radiusTiles) : aoiRadiusTiles;
+    let active = 0;
+    let culled = 0;
+    let total = 0;
+    for (const peer of peers.values()) {
+      if (normCurrent && normalizeMapId(peer.map) !== normCurrent) continue;
+      total += 1;
+      if (!refOrigin || (Number.isFinite(peer.x) && Number.isFinite(peer.y) && isWithinAoiRadius(refOrigin, peer, radius))) {
+        active += 1;
+      } else {
+        culled += 1;
+      }
+    }
+    return { active, culled, total, radius };
+  }
+
+  function getPeerMetadata(characterId) {
+    const id = String(characterId || '').trim();
+    const peer = peers.get(id);
+    if (!peer) return null;
+    const dist = aoiOrigin ? calcTileDistance(aoiOrigin.x, aoiOrigin.y, peer.x, peer.y) : null;
+    return {
+      id: peer.id,
+      name: peer.name,
+      classId: peer.classId,
+      level: peer.level,
+      map: peer.map,
+      x: peer.x,
+      y: peer.y,
+      dir: peer.dir,
+      anim: peer.anim,
+      animTimer: peer.animTimer,
+      inAoi: Boolean(peer.inAoi),
+      distanceTiles: dist
+    };
+  }
+
+  function getInterpSample(characterId, nowMs = Date.now()) {
+    return interp.sample(characterId, nowMs);
+  }
+
   function clear() {
     peers.clear();
     interp.clear();
     activeMapId = '';
+    aoiOrigin = null;
   }
 
   return {
     setActiveMap,
     handoffToMap,
     getActiveMap,
+    setAoiOrigin,
+    getAoiOrigin,
+    syncAoi,
     removePeer,
     syncFromPresence,
     onMovePacket,
@@ -428,6 +672,10 @@ export function createRemotePlayersTracker(interpOptions = {}) {
     drawMinimapDots,
     getCount,
     getVisibleCount,
+    getAoiVisibleCount,
+    getAoiStats,
+    getPeerMetadata,
+    getInterpSample,
     clear
   };
 }

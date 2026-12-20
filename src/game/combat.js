@@ -6,6 +6,7 @@
 import { StorageService } from '../net/storage.js';
 import { SessionManager } from '../net/session.js';
 import { SocialService } from '../net/social.js';
+import { AOI_RADIUS_TILES, isWithinAoiRadius } from '../net/netConfig.js';
 import { SoundEngine } from '../audio/soundEngine.js';
 import { GameData } from '../data/gameData.js';
 import { PowerSaveManager } from '../core/powerSave.js';
@@ -2205,7 +2206,12 @@ export function createCombatDomain(ctx = {}) {
       return { ...res, ok: false, code, message: msg };
     }
 
-    if (peer?.isOnline && Number.isFinite(Number(peer.x)) && Number.isFinite(Number(peer.y))) {
+    if (
+      peer?.isOnline &&
+      Number.isFinite(Number(peer.x)) &&
+      Number.isFinite(Number(peer.y)) &&
+      isWithinAoiRadius(player, peer, AOI_RADIUS_TILES)
+    ) {
       actions.spawnBurstParticles?.(
         Number(peer.x),
         Number(peer.y),

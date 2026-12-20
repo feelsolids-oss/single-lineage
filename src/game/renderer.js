@@ -6,6 +6,7 @@
 import { GameData } from '../data/gameData.js';
 import { SpriteBank } from '../render/spriteBank.js';
 import { RemotePlayers } from './remotePlayers.js';
+import { AOI_RADIUS_TILES, isWithinAoiRadius } from '../net/netConfig.js';
 import { WIZARD_BASIC_SPLASH_HALF_TILES } from '../core/rules.js';
 import { PowerSaveManager } from '../core/powerSave.js';
 import { VALTRA_PALETTE_BY_KEY } from '../ui/palette.js';
@@ -368,7 +369,12 @@ export function createRendererDomain(ctx = {}) {
             snap: prevSnap,
             startWorldSec: nowWorldSec
           });
-          combatFx.spawnDeathBurst(prevSnap.x, prevSnap.y, Boolean(prevSnap.tpl?.isBoss));
+          if (isWithinAoiRadius(player, prevSnap, AOI_RADIUS_TILES)) {
+            combatFx.spawnDeathBurst(prevSnap.x, prevSnap.y, Boolean(prevSnap.tpl?.isBoss), {
+              aoiOrigin: player,
+              aoiRadius: AOI_RADIUS_TILES
+            });
+          }
           liveMonstersLastFrame.delete(mob.uid);
         }
         return;
@@ -409,7 +415,12 @@ export function createRendererDomain(ctx = {}) {
           snap: prevSnap,
           startWorldSec: nowWorldSec
         });
-        combatFx.spawnDeathBurst(prevSnap.x, prevSnap.y, Boolean(prevSnap.tpl?.isBoss));
+        if (isWithinAoiRadius(player, prevSnap, AOI_RADIUS_TILES)) {
+          combatFx.spawnDeathBurst(prevSnap.x, prevSnap.y, Boolean(prevSnap.tpl?.isBoss), {
+            aoiOrigin: player,
+            aoiRadius: AOI_RADIUS_TILES
+          });
+        }
         liveMonstersLastFrame.delete(uid);
       }
     }
@@ -438,8 +449,13 @@ export function createRendererDomain(ctx = {}) {
       });
     }
 
-    // 동일 맵 원격 플레이어 캐릭터 (120ms 보간 + Y-깊이정렬)
-    entityList.push(...RemotePlayers.collectRenderables(player.mapId, worldToScreen, gCtx, Date.now()));
+    // 동일 맵 원격 플레이어 캐릭터 (12타일 AOI 컬링 + 120ms 보간 + Y-깊이정렬)
+    entityList.push(
+      ...RemotePlayers.collectRenderables(player.mapId, worldToScreen, gCtx, Date.now(), {
+        origin: player,
+        radius: AOI_RADIUS_TILES
+      })
+    );
 
     // 내 플레이어 캐릭터 그림자 & 엔티티
     const playerPos = worldToScreen(player.x, player.y);
@@ -1550,24 +1566,42 @@ export function createRendererDomain(ctx = {}) {
 
     const fxAtlas = getOrBakeCombatFxAtlas();
     const atlasReady = fxAtlas.isBaked('slash');
+    const aoiPlayer = state.player || null;
 
     if (atlasReady) {
-      // 레이어 4 - 32색 오프스크린 베이킹 타격 이펙트 아틀라스 & 64 상한 픽셀 파티클 풀
-      combatFx.renderHitEffectsAndParticles(gCtx, worldToScreen, { atlas: fxAtlas });
-      // 레이어 5 - 1px 다크 아웃라인 고가시성 데미지 플로터 풀
-      combatFx.renderDamageFloaters(gCtx, worldToScreen);
+      // 레이어 4 - 32색 오프스크린 베이킹 타격 이펙트 아틀라스 & 64 상한 픽셀 파티클 풀 (12타일 AOI 컬링)
+      combatFx.renderHitEffectsAndParticles(gCtx, worldToScreen, {
+        atlas: fxAtlas,
+        aoiOrigin: aoiPlayer,
+        aoiRadius: AOI_RADIUS_TILES
+      });
+      // 레이어 5 - 1px 다크 아웃라인 고가시성 데미지 플로터 풀 (12타일 AOI 컬링)
+      combatFx.renderDamageFloaters(gCtx, worldToScreen, {
+        aoiOrigin: aoiPlayer,
+        aoiRadius: AOI_RADIUS_TILES
+      });
       return;
     }
 
     // 아틀라스 미준비(헤드리스/오프스크린 미지원) 시 즉시 도형·텍스트 안전 폴백
-    combatFx.renderHitEffectsAndParticles(gCtx, worldToScreen, { atlas: fxAtlas });
+    combatFx.renderHitEffectsAndParticles(gCtx, worldToScreen, {
+      atlas: fxAtlas,
+      aoiOrigin: aoiPlayer,
+      aoiRadius: AOI_RADIUS_TILES
+    });
 
     if (combatFx.getStats().activeFloaters > 0) {
-      combatFx.renderDamageFloaters(gCtx, worldToScreen);
+      combatFx.renderDamageFloaters(gCtx, worldToScreen, {
+        aoiOrigin: aoiPlayer,
+        aoiRadius: AOI_RADIUS_TILES
+      });
       return;
     }
 
     (state.particles || []).forEach((pt) => {
+      if (aoiPlayer && !isWithinAoiRadius(aoiPlayer, { x: pt.wx, y: pt.wy }, AOI_RADIUS_TILES)) {
+        return;
+      }
       const { sx, sy } = worldToScreen(pt.wx, pt.wy);
       gCtx.save();
       gCtx.globalAlpha = Math.max(0, 1 - pt.age / pt.life);
@@ -1577,6 +1611,9 @@ export function createRendererDomain(ctx = {}) {
     });
 
     (state.floatingTexts || []).forEach((ft) => {
+      if (aoiPlayer && !isWithinAoiRadius(aoiPlayer, { x: ft.wx, y: ft.wy }, AOI_RADIUS_TILES)) {
+        return;
+      }
       const { sx, sy } = worldToScreen(ft.wx, ft.wy);
       const t = ft.age / ft.life;
       const liftY = sy - 54 - t * 36;

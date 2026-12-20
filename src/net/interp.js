@@ -14,7 +14,7 @@ export function createInterpBuffer(options = {}) {
   const entities = new Map();
 
   function cloneOut(snap, overrides = {}) {
-    return {
+    const out = {
       x: snap.x,
       y: snap.y,
       t: snap.t,
@@ -28,9 +28,12 @@ export function createInterpBuffer(options = {}) {
       snapped: Boolean(snap.snapped),
       ...overrides
     };
+    if (snap.hp !== undefined) out.hp = snap.hp;
+    if (snap.maxHp !== undefined) out.maxHp = snap.maxHp;
+    return out;
   }
 
-  function pushSnapshot(entityId, snapshot, recvNowMs) {
+  function pushSnapshot(entityId, snapshot, recvNowMs, opts = {}) {
     const id = entityId !== null && entityId !== undefined ? String(entityId).trim() : '';
     if (!id || !snapshot) return false;
 
@@ -66,8 +69,14 @@ export function createInterpBuffer(options = {}) {
       level: Number(snapshot.level ?? (last ? last.level : 1)),
       snapped: false
     };
+    if (snapshot.hp !== undefined) nextSnap.hp = Number(snapshot.hp);
+    else if (last && last.hp !== undefined) nextSnap.hp = last.hp;
+    if (snapshot.maxHp !== undefined) nextSnap.maxHp = Number(snapshot.maxHp);
+    else if (last && last.maxHp !== undefined) nextSnap.maxHp = last.maxHp;
 
+    const forceSnap = Boolean(opts?.forceSnap);
     const shouldSnap =
+      forceSnap ||
       !last ||
       nextSnap.map !== last.map ||
       Math.hypot(x - last.x, y - last.y) >= snapDistanceTiles;
@@ -117,7 +126,7 @@ export function createInterpBuffer(options = {}) {
       if (s0.t <= targetT && targetT <= s1.t) {
         const span = s1.t - s0.t;
         const alpha = span <= 0 ? 1 : (targetT - s0.t) / span;
-        return {
+        const interpOut = {
           x: s0.x + (s1.x - s0.x) * alpha,
           y: s0.y + (s1.y - s0.y) * alpha,
           t: targetT,
@@ -130,6 +139,9 @@ export function createInterpBuffer(options = {}) {
           level: s1.level,
           snapped: false
         };
+        if (s1.hp !== undefined) interpOut.hp = s1.hp;
+        if (s1.maxHp !== undefined) interpOut.maxHp = s1.maxHp;
+        return interpOut;
       }
     }
 
