@@ -12,6 +12,36 @@ import { PowerSaveManager } from '../core/powerSave.js';
 export const TILE_W = 84;
 export const TILE_H = 42;
 
+export function computeViewportLayout({
+  cssWidth = 1280,
+  cssHeight = 720,
+  topInset = 0,
+  bottomInset = 0
+} = {}) {
+  const w = Math.max(240, Number(cssWidth) || 1280);
+  const h = Math.max(200, Number(cssHeight) || 720);
+  const wZoom = w <= 380 ? 0.78 : w <= 440 ? 0.82 : w < 780 ? 0.9 : 1.0;
+  const hZoom = h <= 420 ? 0.78 : h < 560 ? 0.86 : 1.0;
+  const zoom = Math.min(wZoom, hZoom);
+
+  const canvasWidth = Math.max(240, Math.round(w / zoom));
+  const canvasHeight = Math.max(200, Math.round(h / zoom));
+
+  const safeTop = Math.max(0, Number(topInset) || 0);
+  const safeBottom = Math.max(0, Number(bottomInset) || 0);
+  const rawShift = ((safeTop - safeBottom) * 0.5) / zoom;
+  const centerOffsetY = Math.round(Math.max(-48, Math.min(24, rawShift)));
+
+  return {
+    cssWidth: w,
+    cssHeight: h,
+    zoom,
+    canvasWidth,
+    canvasHeight,
+    centerOffsetY
+  };
+}
+
 export function createRendererDomain(ctx = {}) {
   const state = ctx.state || {};
   const actions = ctx.actions || {};
@@ -30,9 +60,14 @@ export function createRendererDomain(ctx = {}) {
       shakeIntensity: 0,
       offsetX: 0,
       offsetY: 0,
+      centerOffsetY: 0,
+      zoom: 1,
       flashColor: null,
       flashAlpha: 0
     };
+  }
+  if (!state.hudInsets) {
+    state.hudInsets = { top: 0, bottom: 0 };
   }
 
   function worldToIso(wx, wy) {
@@ -46,9 +81,10 @@ export function createRendererDomain(ctx = {}) {
     const { ix, iy } = worldToIso(wx, wy);
     const cw = state.canvas ? state.canvas.width : 1280;
     const ch = state.canvas ? state.canvas.height : 720;
+    const cy = ch * 0.5 + (state.camera.centerOffsetY || 0);
     return {
       sx: cw * 0.5 + (ix - state.camera.isoX) + state.camera.offsetX,
-      sy: ch * 0.5 + (iy - state.camera.isoY) + state.camera.offsetY,
+      sy: cy + (iy - state.camera.isoY) + state.camera.offsetY,
       iy
     };
   }
@@ -56,8 +92,9 @@ export function createRendererDomain(ctx = {}) {
   function screenToWorld(sx, sy) {
     const cw = state.canvas ? state.canvas.width : 1280;
     const ch = state.canvas ? state.canvas.height : 720;
-    const relX = sx - cw * 0.5 + state.camera.isoX;
-    const relY = sy - ch * 0.5 + state.camera.isoY;
+    const cy = ch * 0.5 + (state.camera.centerOffsetY || 0);
+    const relX = sx - cw * 0.5 - (state.camera.offsetX || 0) + state.camera.isoX;
+    const relY = sy - cy - (state.camera.offsetY || 0) + state.camera.isoY;
     const halfW = TILE_W * 0.5;
     const halfH = TILE_H * 0.5;
     const wx = (relY / halfH + relX / halfW) * 0.5;
@@ -87,12 +124,35 @@ export function createRendererDomain(ctx = {}) {
 
     const resize = () => {
       if (!state.canvas || !state.ctx || typeof window === 'undefined') return;
-      state.canvas.width = window.innerWidth;
-      state.canvas.height = window.innerHeight;
+      const layout = computeViewportLayout({
+        cssWidth: window.innerWidth,
+        cssHeight: window.innerHeight,
+        topInset: state.hudInsets?.top || 0,
+        bottomInset: state.hudInsets?.bottom || 0
+      });
+      state.canvas.width = layout.canvasWidth;
+      state.canvas.height = layout.canvasHeight;
+      state.camera.zoom = layout.zoom;
+      state.camera.centerOffsetY = layout.centerOffsetY;
       state.ctx.imageSmoothingEnabled = false;
     };
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
       window.addEventListener('resize', resize);
+      window.addEventListener('valtra-hud-insets', (e) => {
+        if (e?.detail) {
+          state.hudInsets = {
+            top: Number(e.detail.top) || 0,
+            bottom: Number(e.detail.bottom) || 0
+          };
+          const layout = computeViewportLayout({
+            cssWidth: window.innerWidth,
+            cssHeight: window.innerHeight,
+            topInset: state.hudInsets.top,
+            bottomInset: state.hudInsets.bottom
+          });
+          state.camera.centerOffsetY = layout.centerOffsetY;
+        }
+      });
     }
     resize();
 

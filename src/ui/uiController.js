@@ -271,7 +271,7 @@ export function initUI() {
     const styleEl = document.createElement('style');
     styleEl.id = 'valtraStage3HudStyles';
     styleEl.textContent = [
-      '.legendary-cd-badge{margin-top:3px;padding:2px 6px;border-radius:3px;font-size:clamp(9px,2.3vw,10.5px);font-weight:800;letter-spacing:.15px;display:flex;align-items:center;justify-content:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+      '.legendary-cd-badge{margin-top:2px;padding:1px 5px;border-radius:3px;font-size:clamp(8.5px,2.1vw,10px);font-weight:800;letter-spacing:.1px;display:flex;align-items:center;justify-content:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.25}',
       '.legendary-cd-badge.ready{background:rgba(24,48,30,.88);border:1px solid rgba(74,222,128,.55);color:#86efac}',
       '.legendary-cd-badge.cooldown{background:rgba(54,28,16,.9);border:1px solid rgba(251,191,36,.55);color:#fde047}',
       '.death-penalty-toast{margin-top:4px;padding:4px 10px;border-radius:4px;background:rgba(34,14,14,.92);border:1px solid #ef4444;color:#fecaca;font-size:clamp(10px,2.6vw,11.5px);font-weight:800;text-align:center;box-shadow:0 4px 12px rgba(0,0,0,.65);pointer-events:none}',
@@ -432,7 +432,23 @@ export function initUI() {
 
   const SOCIAL_BAR_STORAGE_KEY = 'valtra_ui_social_bar_collapsed';
   const MINIMAP_STORAGE_KEY = 'valtra_ui_minimap_collapsed';
+  const SYSLOG_STORAGE_KEY = 'valtra_ui_syslog_collapsed';
   let hudLayoutRaf = 0;
+  let marqueeIdleCollapseTimer = null;
+
+  function applySysLogCollapsed(collapsed, persist = false) {
+    if (!els.systemLogBox || !els.btnToggleLog) return;
+    const isCollapsed = Boolean(collapsed);
+    els.systemLogBox.classList.toggle('collapsed', isCollapsed);
+    els.btnToggleLog.textContent = isCollapsed ? '📜 기록' : '접기';
+    els.btnToggleLog.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
+    if (persist) {
+      try {
+        localStorage.setItem(SYSLOG_STORAGE_KEY, isCollapsed ? '1' : '0');
+      } catch (_) {}
+    }
+    scheduleHudLayoutSync();
+  }
 
   function setSettingsPopoverOpen(open) {
     if (!els.hudSettingsPopover || !els.btnHudSettingsToggle) return;
@@ -480,19 +496,39 @@ export function initUI() {
 
     const leftBottom = leftEl ? leftEl.getBoundingClientRect().bottom : 0;
     const rightBottom = rightEl ? rightEl.getBoundingClientRect().bottom : 0;
-    const topSafe = Math.max(70, Math.min(260, Math.ceil(Math.max(leftBottom, rightBottom))));
+    const topCenterEl = document.querySelector('.top-center-wrap');
+    if (leftBottom > 0) {
+      root.style.setProperty('--hud-left-bottom', `${Math.ceil(leftBottom)}px`);
+    }
+    const topSafe = Math.max(46, Math.min(220, Math.ceil(Math.max(leftBottom, rightBottom))));
     if (topSafe > 0) {
       root.style.setProperty('--hud-top-safe', `${topSafe}px`);
     }
 
-    const bottomH = bottomHudEl ? Math.ceil(bottomHudEl.getBoundingClientRect().height) : 82;
+    const bottomH = bottomHudEl ? Math.ceil(bottomHudEl.getBoundingClientRect().height) : 64;
     if (bottomH > 20) {
       root.style.setProperty('--hud-bottom-h', `${bottomH}px`);
     }
 
-    const sysLogH = sysLogEl ? Math.ceil(sysLogEl.getBoundingClientRect().height) : 80;
-    if (sysLogH > 16) {
+    const sysLogH = sysLogEl ? Math.ceil(sysLogEl.getBoundingClientRect().height) : 44;
+    if (sysLogH > 12) {
       root.style.setProperty('--syslog-h', `${sysLogH}px`);
+    }
+
+    const topCenterBottom =
+      topCenterEl && topCenterEl.getBoundingClientRect().height > 2
+        ? topCenterEl.getBoundingClientRect().bottom
+        : 0;
+    const effectiveTopInset = Math.min(
+      Math.round(window.innerHeight * 0.34),
+      Math.ceil(Math.max(leftBottom, topCenterBottom))
+    );
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(
+        new CustomEvent('valtra-hud-insets', {
+          detail: { top: effectiveTopInset, bottom: bottomH }
+        })
+      );
     }
   }
 
@@ -508,14 +544,24 @@ export function initUI() {
   function initCompactHudStateAndObserver() {
     let savedSocial = null;
     let savedMinimap = null;
+    let savedSysLog = null;
     try {
       savedSocial = localStorage.getItem(SOCIAL_BAR_STORAGE_KEY);
       savedMinimap = localStorage.getItem(MINIMAP_STORAGE_KEY);
+      savedSysLog = localStorage.getItem(SYSLOG_STORAGE_KEY);
     } catch (_) {}
 
-    const defaultSocialCollapsed = savedSocial !== null ? savedSocial === '1' : window.innerWidth <= 768;
+    const isCompactViewport = window.innerWidth <= 768 || window.innerHeight <= 520;
+    const defaultSocialCollapsed =
+      savedSocial !== null ? savedSocial === '1' : (window.innerWidth <= 900 || window.innerHeight <= 560);
+    const defaultMinimapCollapsed =
+      savedMinimap !== null ? savedMinimap === '1' : isCompactViewport;
+    const defaultSysLogCollapsed =
+      savedSysLog !== null ? savedSysLog === '1' : window.innerHeight <= 520;
+
     applySocialBarCollapsed(defaultSocialCollapsed, false);
-    applyMinimapCollapsed(savedMinimap === '1', false);
+    applyMinimapCollapsed(defaultMinimapCollapsed, false);
+    applySysLogCollapsed(defaultSysLogCollapsed, false);
 
     if (typeof ResizeObserver !== 'undefined') {
       const ro = new ResizeObserver(() => scheduleHudLayoutSync());
@@ -539,6 +585,7 @@ export function initUI() {
 
     buildQuickslotsUI(charData.classId);
     setupSecondarySkillButton(charData.classId);
+    scheduleIdleMarqueeCompact(4500);
     loadInitialMarquee(code);
 
     GameEngine.startSession(code, nickname, pin, charData);
@@ -665,8 +712,16 @@ export function initUI() {
     }, 12000);
   }
 
+  function scheduleIdleMarqueeCompact(delayMs = 5000) {
+    if (marqueeIdleCollapseTimer) clearTimeout(marqueeIdleCollapseTimer);
+    marqueeIdleCollapseTimer = setTimeout(() => {
+      els.serverMarqueeFrame?.classList.add('idle-compact');
+      scheduleHudLayoutSync();
+    }, delayMs);
+  }
+
   function displayMarqueeNotice(message, tone = 'gold') {
-    els.serverMarqueeFrame.classList.remove('alert-gold', 'alert-red');
+    els.serverMarqueeFrame.classList.remove('alert-gold', 'alert-red', 'idle-compact');
     els.serverMarqueeFrame.classList.add(tone === 'red' ? 'alert-red' : 'alert-gold');
 
     els.serverMarqueeText.classList.toggle('crimson-notice', tone === 'red');
@@ -676,9 +731,11 @@ export function initUI() {
     els.serverMarqueeText.style.animation = 'none';
     void els.serverMarqueeText.offsetWidth;
     els.serverMarqueeText.style.animation = 'marqueeSlide 13s linear infinite';
+    scheduleHudLayoutSync();
 
     setTimeout(() => {
       els.serverMarqueeFrame.classList.remove('alert-gold', 'alert-red');
+      scheduleIdleMarqueeCompact(1200);
     }, 6000);
   }
 
@@ -2945,9 +3002,8 @@ export function initUI() {
     });
 
     els.btnToggleLog.addEventListener('click', () => {
-      const collapsed = els.systemLogBox.classList.toggle('collapsed');
-      els.btnToggleLog.textContent = collapsed ? '펼치기' : '접기';
-      scheduleHudLayoutSync();
+      const nextCollapsed = !els.systemLogBox.classList.contains('collapsed');
+      applySysLogCollapsed(nextCollapsed, true);
     });
 
     els.btnAutoToggle.addEventListener('click', () => {

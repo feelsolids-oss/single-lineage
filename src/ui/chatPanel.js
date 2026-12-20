@@ -20,30 +20,49 @@ function injectChatPanelStyles() {
   styleEl.textContent = `
     #chatPanel {
       position: fixed;
-      left: 6px;
-      bottom: calc(var(--hud-bottom-h, 82px) + var(--syslog-h, 108px) + 12px);
-      width: min(296px, calc(100vw - 126px));
+      left: max(6px, env(safe-area-inset-left, 0px));
+      bottom: calc(var(--hud-bottom-h, 64px) + var(--syslog-h, 46px) + 8px + env(safe-area-inset-bottom, 0px));
+      width: min(272px, calc(100vw - 134px));
       z-index: 23;
-      background: rgba(15, 13, 10, 0.78);
-      border: 1px solid rgba(143, 111, 59, 0.62);
-      border-radius: 4px;
+      background: rgba(13, 11, 9, 0.72);
+      border: 1px solid rgba(143, 111, 59, 0.52);
+      border-radius: 5px;
       backdrop-filter: blur(2px);
-      box-shadow: 0 3px 12px rgba(0, 0, 0, 0.65);
+      box-shadow: 0 3px 10px rgba(0, 0, 0, 0.6);
       display: flex;
       flex-direction: column;
       overflow: hidden;
       pointer-events: auto;
     }
 
+    #chatPanel.collapsed {
+      width: auto;
+      max-width: 164px;
+      border-radius: 999px;
+      background: rgba(15, 13, 10, 0.62);
+      border-color: rgba(143, 111, 59, 0.45);
+    }
+
     .chat-panel-header {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 6px;
-      padding: 3px 7px;
-      background: rgba(34, 28, 20, 0.9);
-      border-bottom: 1px solid rgba(143, 111, 59, 0.38);
-      font-size: 11px;
+      gap: 5px;
+      padding: 2px 7px;
+      background: rgba(30, 24, 18, 0.85);
+      border-bottom: 1px solid rgba(143, 111, 59, 0.34);
+      font-size: 10.5px;
+      min-height: 24px;
+    }
+
+    #chatPanel.collapsed .chat-panel-header {
+      border-bottom: none;
+      padding: 2px 9px;
+      background: transparent;
+    }
+
+    #chatPanel.collapsed .chat-tab-group {
+      display: none;
     }
 
     .chat-tab-group {
@@ -92,14 +111,14 @@ function injectChatPanelStyles() {
     }
 
     #chatMessageList {
-      height: clamp(56px, 11vh, 92px);
+      height: clamp(46px, 9.5vh, 78px);
       overflow-y: auto;
-      padding: 4px 7px;
+      padding: 3px 7px;
       display: flex;
       flex-direction: column;
       gap: 2px;
-      font-size: clamp(10px, 2.5vw, 11px);
-      line-height: 1.38;
+      font-size: clamp(9.5px, 2.3vw, 11px);
+      line-height: 1.34;
     }
 
     #chatMessageList::-webkit-scrollbar {
@@ -215,25 +234,43 @@ function injectChatPanelStyles() {
     }
 
     @media (max-width: 768px) {
-      #chatPanel {
-        width: min(220px, calc(100vw - 116px));
+      #chatPanel:not(.collapsed) {
+        width: min(214px, calc(100vw - 120px));
       }
 
       #chatMessageList {
-        height: 58px;
-        font-size: 10px;
+        height: 46px;
+        font-size: 9.5px;
       }
 
       #chatInput,
       #btnChatSend {
-        height: 23px;
+        height: 24px;
         font-size: 10.5px;
       }
     }
 
     @media (max-width: 420px) {
+      #chatPanel:not(.collapsed) {
+        width: min(196px, calc(100vw - 112px));
+      }
+    }
+
+    @media (max-height: 520px) {
       #chatPanel {
-        width: min(204px, calc(100vw - 108px));
+        bottom: calc(var(--hud-bottom-h, 48px) + var(--syslog-h, 24px) + 6px + env(safe-area-inset-bottom, 0px));
+      }
+      #chatPanel:not(.collapsed) {
+        width: min(220px, 42vw);
+      }
+      #chatMessageList {
+        height: 36px;
+        font-size: 9.5px;
+      }
+      #chatInput,
+      #btnChatSend {
+        height: 22px;
+        font-size: 10px;
       }
     }
   `;
@@ -397,9 +434,32 @@ export function initChatPanel() {
     ChatService.setChannel('room');
   });
 
+  const CHAT_COLLAPSED_KEY = 'valtra_ui_chat_collapsed';
+  function applyChatCollapsed(collapsed, persist = false) {
+    const next = Boolean(collapsed);
+    panel.classList.toggle('collapsed', next);
+    btnToggle.textContent = next ? '💬 채팅' : '접기';
+    btnToggle.setAttribute('aria-expanded', next ? 'false' : 'true');
+    if (persist) {
+      try {
+        localStorage.setItem(CHAT_COLLAPSED_KEY, next ? '1' : '0');
+      } catch (_) {}
+    }
+  }
+
+  let savedChatCollapsed = null;
+  try {
+    savedChatCollapsed = localStorage.getItem(CHAT_COLLAPSED_KEY);
+  } catch (_) {}
+  const defaultChatCollapsed =
+    savedChatCollapsed !== null
+      ? savedChatCollapsed === '1'
+      : (typeof window !== 'undefined' && (window.innerWidth <= 900 || window.innerHeight <= 560));
+  applyChatCollapsed(defaultChatCollapsed, false);
+
   btnToggle.addEventListener('click', () => {
-    const collapsed = panel.classList.toggle('collapsed');
-    btnToggle.textContent = collapsed ? '펼치기' : '접기';
+    const next = !panel.classList.contains('collapsed');
+    applyChatCollapsed(next, true);
   });
 
   async function submitInputMessage() {
@@ -471,8 +531,7 @@ export function initChatPanel() {
 
     e.preventDefault();
     if (panel.classList.contains('collapsed')) {
-      panel.classList.remove('collapsed');
-      btnToggle.textContent = '접기';
+      applyChatCollapsed(false, true);
     }
     input.focus();
   });

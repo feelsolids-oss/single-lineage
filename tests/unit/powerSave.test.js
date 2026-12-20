@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createPowerSaveManager, PowerSaveManager } from '../../src/core/powerSave.js';
 import { createLoopDomain } from '../../src/game/loop.js';
-import { createRendererDomain } from '../../src/game/renderer.js';
+import { createRendererDomain, computeViewportLayout } from '../../src/game/renderer.js';
+import { createInputDomain } from '../../src/game/input.js';
 import { createEntitiesDomain } from '../../src/game/entities.js';
 import { createCombatDomain } from '../../src/game/combat.js';
 import { GameData } from '../../src/data/gameData.js';
@@ -226,5 +227,104 @@ describe('[PH-2.5] powerSave.js — Wake Lock 제어, 거부 처리, 세션 통�
       if (prevDoc === undefined) delete globalThis.document;
       else globalThis.document = prevDoc;
     }
+  });
+});
+
+describe('[BUG-2] 반응형 뷰포트 시야 확장·가시 중심 보정 및 포인터 좌표 역변환 정합성', () => {
+  it('1) computeViewportLayout은 소형 모바일(360x740, 390x844)과 가로(844x390)에서 시야를 확장하고 가시 중심을 상향 보정해야 한다', () => {
+    const m360 = computeViewportLayout({ cssWidth: 360, cssHeight: 740, topInset: 58, bottomInset: 98 });
+    expect(m360.zoom).toBeCloseTo(0.78, 3);
+    expect(m360.canvasWidth).toBeGreaterThan(360);
+    expect(m360.canvasHeight).toBeGreaterThan(740);
+    expect(m360.centerOffsetY).toBeLessThan(0);
+
+    const m390 = computeViewportLayout({ cssWidth: 390, cssHeight: 844, topInset: 58, bottomInset: 98 });
+    expect(m390.zoom).toBeCloseTo(0.82, 3);
+    expect(m390.canvasWidth).toBe(Math.round(390 / 0.82));
+    expect(m390.centerOffsetY).toBeLessThan(0);
+
+    const land = computeViewportLayout({ cssWidth: 844, cssHeight: 390, topInset: 38, bottomInset: 52 });
+    expect(land.zoom).toBeCloseTo(0.78, 3);
+    expect(land.canvasHeight).toBe(Math.round(390 / 0.78));
+
+    const desk = computeViewportLayout({ cssWidth: 1280, cssHeight: 800, topInset: 64, bottomInset: 64 });
+    expect(desk.zoom).toBe(1);
+    expect(desk.canvasWidth).toBe(1280);
+    expect(desk.canvasHeight).toBe(800);
+    expect(desk.centerOffsetY).toBe(0);
+  });
+
+  it('2) 가시 중심 오프셋(centerOffsetY) 및 모바일 스케일 적용 시에도 worldToScreen <-> screenToWorld 및 바닥 클릭 이동 좌표가 정확히 일치해야 한다', async () => {
+    const pointerHandlers = {};
+    const layout = computeViewportLayout({ cssWidth: 390, cssHeight: 844, topInset: 56, bottomInset: 104 });
+    const fakeCanvas = {
+      width: layout.canvasWidth,
+      height: layout.canvasHeight,
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 390, height: 844 }),
+      addEventListener: (ev, fn) => {
+        pointerHandlers[ev] = fn;
+      },
+      removeEventListener: () => {}
+    };
+
+    const state = {
+      canvas: fakeCanvas,
+      camera: {
+        isoX: 120,
+        isoY: 340,
+        shakeTime: 0,
+        shakeDuration: 0,
+        shakeIntensity: 0,
+        offsetX: 3.5,
+        offsetY: -2.5,
+        centerOffsetY: layout.centerOffsetY,
+        zoom: layout.zoom,
+        flashColor: null,
+        flashAlpha: 0
+      },
+      monsters: [],
+      groundDrops: [],
+      groundEffects: [],
+      actorState: {
+        moveTarget: null,
+        targetMonster: null,
+        interactTarget: null
+      }
+    };
+    const actions = {};
+    const ctx = { state, actions };
+    const renderer = Object.assign(actions, createRendererDomain(ctx));
+    const input = Object.assign(actions, createInputDomain(ctx));
+
+    const hero = GameData.createNewCharacter('뷰포트검증', 'knight');
+    hero.mapId = 'ash_forest';
+    hero.x = 18.4;
+    hero.y = 21.2;
+    state.player = hero;
+
+    // 1) 임의 월드 좌표 왕복 역변환 오차 1e-6 미만 검증
+    const targetWorld = { wx: 21.75, wy: 19.35 };
+    const scr = renderer.worldToScreen(targetWorld.wx, targetWorld.wy);
+    const roundTrip = renderer.screenToWorld(scr.sx, scr.sy);
+    expect(roundTrip.wx).toBeCloseTo(targetWorld.wx, 6);
+    expect(roundTrip.wy).toBeCloseTo(targetWorld.wy, 6);
+
+    // 2) CSS 픽셀 포인터 클릭 -> 캔버스 버퍼 스케일 보정 -> 정확한 월드 moveTarget 설정 검증
+    input.bindInputEvents(fakeCanvas);
+    const cssClickX = scr.sx * (390 / fakeCanvas.width);
+    const cssClickY = scr.sy * (844 / fakeCanvas.height);
+    pointerHandlers.pointerdown({ clientX: cssClickX, clientY: cssClickY });
+
+    expect(state.actorState.moveTarget).not.toBeNull();
+    expect(state.actorState.moveTarget.x).toBeCloseTo(targetWorld.wx, 5);
+    expect(state.actorState.moveTarget.y).toBeCloseTo(targetWorld.wy, 5);
+
+    // 3) 절전모드 ON 중에는 캔버스 포인터 입력이 차단되어야 함 (오터치 방지 호환성)
+    state.actorState.moveTarget = null;
+    await PowerSaveManager.enterPowerSave(5000);
+    pointerHandlers.pointerdown({ clientX: cssClickX, clientY: cssClickY });
+    expect(state.actorState.moveTarget).toBeNull();
+    await PowerSaveManager.exitPowerSave();
+    input.unbindInputEvents();
   });
 });
