@@ -174,6 +174,10 @@
           <button type="button" class="menu-icon-btn" data-modal="equipment" title="장비 (E)">
             <span class="m-ico">🛡</span><span class="m-lbl">장비</span>
           </button>
+          <button type="button" class="menu-icon-btn talent-menu-btn" id="btnHudTalent" data-modal="talent" title="직업 특성 트리 (T)">
+            <span class="m-ico">✦</span><span class="m-lbl">특성</span>
+            <span id="hudBadgeTalent" class="talent-notif-badge hidden">+0</span>
+          </button>
           <button type="button" class="menu-icon-btn" data-modal="shop" title="잡화 상점 (B)">
             <span class="m-ico">⚖</span><span class="m-lbl">상점</span>
           </button>
@@ -328,7 +332,7 @@
     </div>
   </div>
 
-  <!-- 공통 모달 창 컨테이너 (인벤토리 / 장비 / 강화 대장간 / 변신 / 상점 / 창고 / 랭킹 / 자동사냥 설정 / 소셜 4종) -->
+  <!-- 공통 모달 창 컨테이너 (인벤토리 / 장비 / 특성 트리 / 강화 대장간 / 변신 / 상점 / 창고 / 랭킹 / 자동사냥 설정 / 소셜 4종) -->
   <div id="modalBackdrop" class="modal-backdrop hidden">
     <div class="classic-modal stone-panel" id="classicModalBox">
       <div class="modal-titlebar">

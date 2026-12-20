@@ -10,6 +10,7 @@ import { GameData } from '../data/gameData.js';
 import { SpriteBank } from '../render/spriteBank.js';
 import { GameEngine } from '../core/gameEngine.js';
 import { PowerSaveManager } from '../core/powerSave.js';
+import { createTalentPanelController, syncTalentHudBadge } from './talentPanel.js';
 import {
   MAX_LEVEL,
   isMaxLevel,
@@ -39,6 +40,18 @@ export function initUI() {
   let legendaryBadgeTimer = null;
   let wasLegendaryOnCooldown = false;
   let deathToastHideTimer = null;
+  let lastTalentModalSignature = '';
+
+  const talentPanel = createTalentPanelController({
+    engine: GameEngine,
+    onStateChanged: () => {
+      lastTalentModalSignature = talentPanel.getLiveSignature();
+      updateHud();
+    },
+    onSwitchModal: (nextModal) => {
+      openModal(nextModal);
+    }
+  });
 
   // Stage 4: 소셜 패널 4종(파티 / 1:1 거래 / 우편 / 결의단·공용창고) 및 PvP UI 상태
   const SOCIAL_MODAL_TYPES = new Set(['party', 'trade', 'mail', 'guild']);
@@ -105,6 +118,8 @@ export function initUI() {
     minimapZoneName: document.getElementById('minimapZoneName'),
     btnMinimapToggle: document.getElementById('btnMinimapToggle'),
     hudOnlineBadge: document.getElementById('hudOnlineBadge'),
+    btnHudTalent: document.getElementById('btnHudTalent'),
+    hudBadgeTalent: document.getElementById('hudBadgeTalent'),
     btnHudSettingsToggle: document.getElementById('btnHudSettingsToggle'),
     hudSettingsPopover: document.getElementById('hud-settings-popover'),
     btnSoundToggle: document.getElementById('btnSoundToggle'),
@@ -410,6 +425,37 @@ export function initUI() {
       els.hudOnlineBadge = badge;
     }
 
+    const coreRow = document.querySelector('.top-menu-core-row');
+    if (coreRow && !coreRow.querySelector('[data-modal="talent"]')) {
+      const tBtn = document.createElement('button');
+      tBtn.type = 'button';
+      tBtn.id = 'btnHudTalent';
+      tBtn.className = 'menu-icon-btn talent-menu-btn';
+      tBtn.dataset.modal = 'talent';
+      tBtn.title = '직업 특성 트리 (T)';
+      const ico = document.createElement('span');
+      ico.className = 'm-ico';
+      ico.textContent = '✦';
+      const lbl = document.createElement('span');
+      lbl.className = 'm-lbl';
+      lbl.textContent = '특성';
+      const bdg = document.createElement('span');
+      bdg.id = 'hudBadgeTalent';
+      bdg.className = 'talent-notif-badge hidden';
+      bdg.textContent = '+0';
+      tBtn.appendChild(ico);
+      tBtn.appendChild(lbl);
+      tBtn.appendChild(bdg);
+      const shopBtn = coreRow.querySelector('[data-modal="shop"]');
+      if (shopBtn) {
+        coreRow.insertBefore(tBtn, shopBtn);
+      } else {
+        coreRow.appendChild(tBtn);
+      }
+      els.btnHudTalent = tBtn;
+      els.hudBadgeTalent = bdg;
+    }
+
     const menuGrid = document.querySelector('.top-menu-grid');
     if (menuGrid && !menuGrid.querySelector('[data-modal="party"]')) {
       const socialMenus = [
@@ -583,6 +629,8 @@ export function initUI() {
   }
 
   function bootIntoWorld(code, nickname, pin, charData) {
+    if (activeModalType) closeModal();
+    talentPanel.close();
     els.loginOverlay.classList.add('hidden');
     els.hudLayer.classList.remove('hidden');
     scheduleHudLayoutSync();
@@ -891,9 +939,23 @@ export function initUI() {
     const st = GameEngine.getState();
     if (!st.player || !st.derivedStats) return;
 
+    syncTalentHudBadge({
+      badgeEl: els.hudBadgeTalent,
+      buttonEl: els.btnHudTalent,
+      talentState: st.talents,
+      player: st.player
+    });
+
     if (PowerSaveManager.isPowerSaveActive()) {
       renderPowerSaveOverlay(st);
       return;
+    }
+
+    if (activeModalType === 'talent' && !talentPanel.isMutating()) {
+      const liveSig = talentPanel.getLiveSignature();
+      if (liveSig && liveSig !== lastTalentModalSignature) {
+        renderActiveModal();
+      }
     }
 
     const p = st.player;
@@ -1144,6 +1206,9 @@ export function initUI() {
       lastEnchantFeedback = null;
       setEnchantPendingMode(extraParam);
     } else {
+      if (activeModalType === 'talent' && type !== 'talent') {
+        talentPanel.close();
+      }
       activeModalType = type;
       if (type !== 'inventory') {
         setEnchantPendingMode(null);
@@ -1178,6 +1243,8 @@ export function initUI() {
 
   function closeModal() {
     activeModalType = null;
+    talentPanel.close();
+    lastTalentModalSignature = '';
     if (socialModalPollTimer) {
       clearInterval(socialModalPollTimer);
       socialModalPollTimer = null;
@@ -1210,6 +1277,11 @@ export function initUI() {
       case 'equipment':
         els.modalTitleText.textContent = '🛡 장착 장비 & 영웅 능력치';
         renderEquipmentModal(st);
+        break;
+      case 'talent':
+        els.modalTitleText.textContent = '✦ 직업 특성 트리';
+        talentPanel.render(els.modalBodyContent);
+        lastTalentModalSignature = talentPanel.getLiveSignature();
         break;
       case 'forge':
         els.modalTitleText.textContent = '🔨 강화의 대장장이 철루';
@@ -1695,9 +1767,10 @@ export function initUI() {
         <div>
           <div style="font-size:12.5px; font-weight:800; color:#cfa863; margin-bottom:7px;">현재 착용 장비</div>
           <div class="equip-slots-list">${slotsHtml}</div>
-          <div style="margin-top:12px; display:flex; gap:8px;">
+          <div style="margin-top:12px; display:flex; flex-wrap:wrap; gap:8px;">
             <button class="btn-classic gold" id="btnGoInvFromEq" style="flex:1;">인벤토리 / 두루마리 강화</button>
             <button class="btn-classic" id="btnGoForgeFromEq" style="flex:1;">대장간 모루 강화</button>
+            <button class="btn-classic" id="btnGoTalentFromEq" style="flex:1;">✦ 직업 특성 트리 (${st.talents?.allocatedPoints ?? 0}/${st.talents?.earnedPoints ?? 0}pt)</button>
           </div>
         </div>
         <div>
@@ -1726,6 +1799,8 @@ export function initUI() {
 
     body.querySelector('#btnGoInvFromEq').onclick = () => openModal('inventory');
     body.querySelector('#btnGoForgeFromEq').onclick = () => openModal('forge');
+    const btnGoTalent = body.querySelector('#btnGoTalentFromEq');
+    if (btnGoTalent) btnGoTalent.onclick = () => openModal('talent');
   }
 
   // --------------------------------------------------------------------------

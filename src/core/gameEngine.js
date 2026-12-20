@@ -82,7 +82,7 @@ function assembleGameEngine() {
   const loop = createLoopDomain(ctx);
   Object.assign(actions, loop);
 
-  return {
+  const publicApi = {
     setCallbacks,
     startSession: loop.startSession,
     disconnectMultiplayer: loop.disconnectMultiplayer,
@@ -116,6 +116,12 @@ function assembleGameEngine() {
     resetMovementInputs: input.resetMovementInputs,
     log
   };
+
+  return Object.defineProperties(publicApi, {
+    getTalentState: { value: combat.getTalentState },
+    allocateTalent: { value: combat.allocateTalent },
+    resetTalents: { value: combat.resetTalents }
+  });
 }
 
 export const GameEngine = (() => {

@@ -194,6 +194,8 @@ export function createInputDomain(ctx = {}) {
           state.callbacks?.onOpenModal?.('autosetting');
         } else if (k === 'm') {
           state.callbacks?.onOpenModal?.('worldmap');
+        } else if (k === 't' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          state.callbacks?.onOpenModal?.('talent');
         }
       });
 
