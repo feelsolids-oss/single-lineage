@@ -321,9 +321,163 @@ export function createRendererDomain(ctx = {}) {
     gCtx.restore();
   }
 
+  function traceWorldPolygon(gCtx, points) {
+    if (!points || points.length === 0) return;
+    gCtx.beginPath();
+    for (let i = 0; i < points.length; i++) {
+      const pt = worldToScreen(points[i].x, points[i].y);
+      if (i === 0) gCtx.moveTo(pt.sx, pt.sy);
+      else gCtx.lineTo(pt.sx, pt.sy);
+    }
+    gCtx.closePath();
+  }
+
+  function buildLinePolygon(ox, oy, ux, uy, halfW, reach) {
+    const px = -uy;
+    const py = ux;
+    return [
+      { x: ox + px * halfW, y: oy + py * halfW },
+      { x: ox + ux * reach + px * halfW, y: oy + uy * reach + py * halfW },
+      { x: ox + ux * reach - px * halfW, y: oy + uy * reach - py * halfW },
+      { x: ox - px * halfW, y: oy - py * halfW }
+    ];
+  }
+
+  function buildConePolygon(ox, oy, baseAng, halfRad, reach, segments = 18) {
+    const pts = [{ x: ox, y: oy }];
+    for (let s = 0; s <= segments; s++) {
+      const a = baseAng - halfRad + (2 * halfRad * s) / segments;
+      pts.push({
+        x: ox + Math.cos(a) * reach,
+        y: oy + Math.sin(a) * reach
+      });
+    }
+    return pts;
+  }
+
+  function renderBossTelegraphs() {
+    if (state.powerSaveActive || PowerSaveManager.isPowerSaveActive()) return;
+    const gCtx = state.ctx;
+    const telegraphs = state.activeTelegraphs;
+    if (!gCtx || !Array.isArray(telegraphs) || telegraphs.length === 0) return;
+
+    for (let i = 0; i < telegraphs.length; i++) {
+      const tg = telegraphs[i];
+      if (!tg) continue;
+      const progress = Math.max(0, Math.min(1, Number(tg.progress) || 0));
+      const imminent = progress >= 0.82;
+      const borderColor = imminent
+        ? 'rgba(254, 240, 138, 0.96)'
+        : 'rgba(248, 113, 113, 0.86)';
+      const borderWidth = imminent ? 2.6 : 2.1;
+      const chargeFillAlpha = (0.18 + progress * 0.30).toFixed(3);
+      const chargeRingAlpha = (0.38 + progress * 0.48).toFixed(3);
+
+      gCtx.save();
+      if (tg.shape === 'line') {
+        const ux = Number(tg.dirX ?? 1);
+        const uy = Number(tg.dirY ?? 0);
+        const halfW = Math.max(0.2, Number(tg.width || 1.6) * 0.5);
+        const len = Math.max(0.4, Number(tg.length || 4.0));
+
+        traceWorldPolygon(gCtx, buildLinePolygon(tg.x, tg.y, ux, uy, halfW, len));
+        gCtx.fillStyle = 'rgba(220, 38, 38, 0.14)';
+        gCtx.fill();
+
+        if (progress > 0.01) {
+          traceWorldPolygon(
+            gCtx,
+            buildLinePolygon(tg.x, tg.y, ux, uy, halfW, Math.max(0.08, len * progress))
+          );
+          gCtx.fillStyle = `rgba(239, 68, 68, ${chargeFillAlpha})`;
+          gCtx.fill();
+          gCtx.strokeStyle = `rgba(253, 224, 71, ${chargeRingAlpha})`;
+          gCtx.lineWidth = 1.4;
+          gCtx.stroke();
+        }
+
+        traceWorldPolygon(gCtx, buildLinePolygon(tg.x, tg.y, ux, uy, halfW, len));
+        gCtx.strokeStyle = borderColor;
+        gCtx.lineWidth = borderWidth;
+        gCtx.stroke();
+      } else if (tg.shape === 'cone') {
+        const baseAng = Number.isFinite(tg.angleRad)
+          ? tg.angleRad
+          : Math.atan2(Number(tg.dirY || 0), Number(tg.dirX ?? 1));
+        const radius = Math.max(0.4, Number(tg.radius ?? tg.length ?? 4.0));
+        const angleDeg = Math.max(10, Math.min(360, Number(tg.angleDeg ?? 75)));
+        const halfRad = (angleDeg * Math.PI) / 360;
+
+        traceWorldPolygon(gCtx, buildConePolygon(tg.x, tg.y, baseAng, halfRad, radius));
+        gCtx.fillStyle = 'rgba(220, 38, 38, 0.14)';
+        gCtx.fill();
+
+        if (progress > 0.01) {
+          traceWorldPolygon(
+            gCtx,
+            buildConePolygon(
+              tg.x,
+              tg.y,
+              baseAng,
+              halfRad,
+              Math.max(0.08, radius * progress)
+            )
+          );
+          gCtx.fillStyle = `rgba(239, 68, 68, ${chargeFillAlpha})`;
+          gCtx.fill();
+          gCtx.strokeStyle = `rgba(253, 224, 71, ${chargeRingAlpha})`;
+          gCtx.lineWidth = 1.4;
+          gCtx.stroke();
+        }
+
+        traceWorldPolygon(gCtx, buildConePolygon(tg.x, tg.y, baseAng, halfRad, radius));
+        gCtx.strokeStyle = borderColor;
+        gCtx.lineWidth = borderWidth;
+        gCtx.stroke();
+      } else {
+        const { sx, sy } = worldToScreen(tg.x, tg.y);
+        const rTiles = Math.max(0.4, Number(tg.radius || 2.5));
+        const rx = rTiles * (TILE_W * 0.5) * Math.SQRT2;
+        const ry = rTiles * (TILE_H * 0.5) * Math.SQRT2;
+
+        gCtx.fillStyle = 'rgba(220, 38, 38, 0.14)';
+        gCtx.beginPath();
+        gCtx.ellipse(sx, sy, rx, ry, 0, 0, Math.PI * 2);
+        gCtx.fill();
+
+        if (progress > 0.01) {
+          gCtx.fillStyle = `rgba(239, 68, 68, ${chargeFillAlpha})`;
+          gCtx.strokeStyle = `rgba(253, 224, 71, ${chargeRingAlpha})`;
+          gCtx.lineWidth = 1.4;
+          gCtx.beginPath();
+          gCtx.ellipse(
+            sx,
+            sy,
+            Math.max(2, rx * progress),
+            Math.max(1, ry * progress),
+            0,
+            0,
+            Math.PI * 2
+          );
+          gCtx.fill();
+          gCtx.stroke();
+        }
+
+        gCtx.strokeStyle = borderColor;
+        gCtx.lineWidth = borderWidth;
+        gCtx.beginPath();
+        gCtx.ellipse(sx, sy, rx, ry, 0, 0, Math.PI * 2);
+        gCtx.stroke();
+      }
+      gCtx.restore();
+    }
+  }
+
   function renderGroundIndicators() {
     const gCtx = state.ctx;
     const actorState = state.actorState;
+
+    renderBossTelegraphs();
 
     (state.groundEffects || []).forEach((ef) => {
       const { sx, sy } = worldToScreen(ef.x, ef.y);
@@ -382,6 +536,37 @@ export function createRendererDomain(ctx = {}) {
         gCtx.beginPath();
         gCtx.ellipse(sx, sy, pxR, pxR * 0.5, 0, 0, Math.PI * 2);
         gCtx.stroke();
+      } else if (ef.type === 'boss_pattern_burst') {
+        const fade = Math.max(0, 1 - t);
+        gCtx.fillStyle = `rgba(239, 68, 68, ${(0.26 * fade).toFixed(3)})`;
+        gCtx.strokeStyle = `rgba(254, 240, 138, ${(0.88 * fade).toFixed(3)})`;
+        gCtx.lineWidth = 2.6;
+        if (ef.shape === 'line') {
+          const ux = Number(ef.dirX ?? 1);
+          const uy = Number(ef.dirY ?? 0);
+          const halfW = Math.max(0.2, Number(ef.width || 1.6) * 0.5);
+          const len = Math.max(0.4, Number(ef.length || 4.0));
+          traceWorldPolygon(gCtx, buildLinePolygon(ef.x, ef.y, ux, uy, halfW, len));
+          gCtx.fill();
+          gCtx.stroke();
+        } else if (ef.shape === 'cone') {
+          const baseAng = Number.isFinite(ef.angleRad)
+            ? ef.angleRad
+            : Math.atan2(Number(ef.dirY || 0), Number(ef.dirX ?? 1));
+          const radius = Math.max(0.4, Number(ef.radius ?? ef.length ?? 4.0));
+          const halfRad = (Math.max(10, Math.min(360, Number(ef.angleDeg ?? 75))) * Math.PI) / 360;
+          traceWorldPolygon(gCtx, buildConePolygon(ef.x, ef.y, baseAng, halfRad, radius));
+          gCtx.fill();
+          gCtx.stroke();
+        } else {
+          const rTiles = Math.max(0.4, Number(ef.radius || 2.5));
+          const rx = rTiles * (TILE_W * 0.5) * Math.SQRT2;
+          const ry = rTiles * (TILE_H * 0.5) * Math.SQRT2;
+          gCtx.beginPath();
+          gCtx.ellipse(sx, sy, rx, ry, 0, 0, Math.PI * 2);
+          gCtx.fill();
+          gCtx.stroke();
+        }
       } else if (ef.type === 'cross_slash') {
         gCtx.strokeStyle = `rgba(248, 113, 113, ${1 - t})`;
         gCtx.lineWidth = 3;
@@ -595,7 +780,12 @@ export function createRendererDomain(ctx = {}) {
         ? '#d8b4fe'
         : '#fca5a5';
 
-    drawNameTag(sx, barY - 6, mobLabel, mobColor, null, !mob.tpl.isBoss);
+    const castSubLabel =
+      mob.patternState?.state === 'telegraph' && mob.patternState.activeTelegraph?.name
+        ? `⚠ ${mob.patternState.activeTelegraph.name}`
+        : null;
+
+    drawNameTag(sx, barY - 6, mobLabel, mobColor, castSubLabel, !mob.tpl.isBoss);
   }
 
   function drawPlayerEntity(sx, sy) {
@@ -933,6 +1123,7 @@ export function createRendererDomain(ctx = {}) {
     initCanvas,
     ensureDisplayReady,
     updateCamera,
+    renderBossTelegraphs,
     renderWorld,
     renderMinimap
   };

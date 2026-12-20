@@ -10,6 +10,11 @@ import { SoundEngine } from '../audio/soundEngine.js';
 import { GameData } from '../data/gameData.js';
 import { PowerSaveManager } from '../core/powerSave.js';
 import {
+  isPointInTelegraph,
+  calcBossPatternDamage,
+  cancelBossTelegraph
+} from '../ai/bossPattern.js';
+import {
   MAX_LEVEL,
   isMaxLevel,
   calcExpNeeded,
@@ -434,6 +439,9 @@ export function createCombatDomain(ctx = {}) {
 
     const projectiles = state.projectiles || [];
     if (projectiles.length > 0) {
+      return true;
+    }
+    if ((state.activeTelegraphs || []).length > 0) {
       return true;
     }
     return false;
@@ -953,6 +961,74 @@ export function createCombatDomain(ctx = {}) {
     }
   }
 
+  function executeBossPattern(boss, pattern, telegraph) {
+    if (boss?.uid) {
+      actions.clearBossTelegraphs?.(boss.uid);
+      if (Array.isArray(state.activeTelegraphs)) {
+        state.activeTelegraphs = state.activeTelegraphs.filter((t) => t.bossUid !== boss.uid);
+      }
+    }
+
+    if (telegraph) {
+      state.groundEffects?.push({
+        type: 'boss_pattern_burst',
+        shape: telegraph.shape,
+        x: telegraph.x,
+        y: telegraph.y,
+        dirX: telegraph.dirX,
+        dirY: telegraph.dirY,
+        angleRad: telegraph.angleRad,
+        radius: telegraph.radius,
+        width: telegraph.width,
+        length: telegraph.length,
+        angleDeg: telegraph.angleDeg,
+        life: 0.34,
+        maxLife: 0.34,
+        color: '#ef4444'
+      });
+    }
+
+    const player = state.player;
+    const derivedStats = state.derivedStats;
+    const curMap = player ? GameData.MAPS[player.mapId] : null;
+    if (
+      !player ||
+      !derivedStats ||
+      player.hp <= 0 ||
+      !telegraph ||
+      !curMap ||
+      curMap.isSafeZone ||
+      actions.isPointInSafePad?.(curMap, player.x, player.y)
+    ) {
+      return { hit: false, dodged: false, damage: 0 };
+    }
+
+    const inside = isPointInTelegraph(telegraph, player.x, player.y);
+    if (!inside) {
+      actions.addFloatingText?.(player.x, player.y, '회피!', 'miss', 0);
+      return { hit: false, dodged: true, damage: 0 };
+    }
+
+    const dmg = calcBossPatternDamage({
+      bossAtk: boss?.tpl?.atk ?? 10,
+      targetDef: derivedStats.def,
+      damageMultiplier: pattern?.damageMultiplier,
+      fixedDamage: pattern?.fixedDamage
+    });
+
+    player.hp = Math.max(0, player.hp - dmg);
+    if (state.actorState) {
+      state.actorState.hitFlashTimer = 0.14;
+    }
+    actions.addFloatingText?.(player.x, player.y, `-${dmg}!`, 'player_hit', 0);
+    actions.triggerShake?.(7.5, 0.22);
+
+    if (player.hp <= 0) {
+      handlePlayerDeath();
+    }
+    return { hit: true, dodged: false, damage: dmg };
+  }
+
   function handlePlayerDeath() {
     const player = state.player;
     const derivedStats = state.derivedStats;
@@ -1023,6 +1099,13 @@ export function createCombatDomain(ctx = {}) {
     const player = state.player;
     const monsters = state.monsters;
     const actorState = state.actorState;
+    if (mob?.patternState) {
+      cancelBossTelegraph(mob.patternState);
+    }
+    actions.clearBossTelegraphs?.(mob?.uid);
+    if (Array.isArray(state.activeTelegraphs) && mob?.uid) {
+      state.activeTelegraphs = state.activeTelegraphs.filter((t) => t.bossUid !== mob.uid);
+    }
     const idx = monsters.indexOf(mob);
     if (idx >= 0) monsters.splice(idx, 1);
     if (actorState.targetMonster === mob) {
@@ -2143,6 +2226,7 @@ export function createCombatDomain(ctx = {}) {
     usePrimarySkill,
     useSecondarySkill,
     executeMonsterAttack,
+    executeBossPattern,
     applyDamageToPlayer,
     handlePlayerDeath,
     handleMonsterDeath,

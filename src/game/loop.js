@@ -496,6 +496,7 @@ export function createLoopDomain(ctx = {}) {
       derivedStats: state.derivedStats,
       actorState: state.actorState,
       monsters,
+      activeTelegraphs: state.activeTelegraphs || [],
       activeMonsterCount: monsters.filter((m) => m.hp > 0).length,
       forestBossKillGauge: state.forestBossKillGauge,
       bossAlive: monsters.some((m) => m.tpl.isBoss),

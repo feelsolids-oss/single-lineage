@@ -8,6 +8,7 @@ import { SoundEngine } from '../audio/soundEngine.js';
 import { StorageService } from '../net/storage.js';
 import { SessionManager } from '../net/session.js';
 import { createMonsterState, updateMonsterAI } from '../ai/monsterAI.js';
+import { BOSS_PATTERN_STATES, cancelBossTelegraph } from '../ai/bossPattern.js';
 import { PowerSaveManager } from '../core/powerSave.js';
 
 export const PLAYER_COLLISION_RADIUS = 0.34;
@@ -63,6 +64,7 @@ export function createEntitiesDomain(ctx = {}) {
   if (!state.floatingTexts) state.floatingTexts = [];
   if (!state.particles) state.particles = [];
   if (!state.groundEffects) state.groundEffects = [];
+  if (!state.activeTelegraphs) state.activeTelegraphs = [];
   if (state.forestBossKillGauge === undefined) state.forestBossKillGauge = 0;
 
   function toIso(wx, wy) {
@@ -164,6 +166,7 @@ export function createEntitiesDomain(ctx = {}) {
     state.monsters = [];
     state.respawnQueue = [];
     state.groundEffects = [];
+    state.activeTelegraphs = [];
 
     if (!map.isSafeZone) {
       state.forestBossKillGauge = 0;
@@ -1131,10 +1134,53 @@ export function createEntitiesDomain(ctx = {}) {
     }
   }
 
+  function clearBossTelegraphs(bossUid = null) {
+    if (!Array.isArray(state.activeTelegraphs)) {
+      state.activeTelegraphs = [];
+    }
+    if (!bossUid) {
+      state.activeTelegraphs = [];
+      for (const m of state.monsters || []) {
+        if (m?.patternState) cancelBossTelegraph(m.patternState);
+      }
+      return;
+    }
+    state.activeTelegraphs = state.activeTelegraphs.filter((t) => t.bossUid !== bossUid);
+    for (const m of state.monsters || []) {
+      if (m && m.uid === bossUid && m.patternState?.activeTelegraph) {
+        cancelBossTelegraph(m.patternState);
+      }
+    }
+  }
+
+  function syncActiveTelegraphs() {
+    const live = [];
+    for (const m of state.monsters || []) {
+      if (!m) continue;
+      if (m.hp <= 0) {
+        if (m.patternState?.activeTelegraph) cancelBossTelegraph(m.patternState);
+        continue;
+      }
+      if (
+        m.patternState?.state === BOSS_PATTERN_STATES.TELEGRAPH &&
+        m.patternState.activeTelegraph
+      ) {
+        live.push(m.patternState.activeTelegraph);
+      }
+    }
+    state.activeTelegraphs = live;
+    return live;
+  }
+
   function updateMonsters(dt) {
     const player = state.player;
     const map = GameData.MAPS[player?.mapId];
-    if (!map || map.isSafeZone) return;
+    if (!map || map.isSafeZone) {
+      if (state.activeTelegraphs?.length) state.activeTelegraphs = [];
+      return;
+    }
+
+    syncActiveTelegraphs();
 
     const targetInSafe = Boolean(
       map.isSafeZone || map.safe || isPointInSafePad(map, player.x, player.y)
@@ -1184,6 +1230,22 @@ export function createEntitiesDomain(ctx = {}) {
       },
       onAttack: (attacker, atkInfo) => {
         actions.executeMonsterAttack?.(attacker, atkInfo);
+      },
+      onTelegraphStart: (boss, telegraph) => {
+        state.activeTelegraphs = (state.activeTelegraphs || []).filter(
+          (t) => t.bossUid !== boss.uid
+        );
+        state.activeTelegraphs.push(telegraph);
+      },
+      onTelegraphCancel: (boss) => {
+        clearBossTelegraphs(boss?.uid);
+      },
+      onPatternExecute: (boss, pattern, telegraph) => {
+        clearBossTelegraphs(boss?.uid);
+        if (actions.executeBossPattern) {
+          return actions.executeBossPattern(boss, pattern, telegraph);
+        }
+        return { hit: false, dodged: false, damage: 0 };
       }
     };
 
@@ -1192,6 +1254,8 @@ export function createEntitiesDomain(ctx = {}) {
       if (mob.hp <= 0) continue;
       updateMonsterAI(mob, aiCtx, dt);
     }
+
+    syncActiveTelegraphs();
   }
 
   function spawnGroundDrop(dropObj, targetMapId = state.player?.mapId) {
@@ -1325,7 +1389,7 @@ export function createEntitiesDomain(ctx = {}) {
     }
   }
 
-  function addFloatingText(wx, wy, text, style = 'normal') {
+  function addFloatingText(wx, wy, text, style = 'normal', fixedDriftX = null) {
     state.floatingTexts.push({
       wx,
       wy,
@@ -1333,7 +1397,7 @@ export function createEntitiesDomain(ctx = {}) {
       style,
       age: 0,
       life: style === 'crit' ? 1.05 : 0.82,
-      driftX: (Math.random() - 0.5) * 16
+      driftX: fixedDriftX !== null ? Number(fixedDriftX) : (Math.random() - 0.5) * 16
     });
   }
 
@@ -1467,6 +1531,8 @@ export function createEntitiesDomain(ctx = {}) {
     stepMove,
     runAutoHuntBrain,
     updatePlayerControlAndAI,
+    clearBossTelegraphs,
+    syncActiveTelegraphs,
     updateMonsters,
     spawnGroundDrop,
     collectDrop,

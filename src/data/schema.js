@@ -24,6 +24,8 @@ export const VALID_ITEM_GRADES = Object.freeze(['common', 'rare', 'unique', 'leg
 
 export const VALID_MONSTER_AIS = Object.freeze(['melee', 'ranged', 'flee', 'summoner']);
 
+export const VALID_BOSS_PATTERN_SHAPES = Object.freeze(['circle', 'line', 'cone']);
+
 export const VALID_MAP_TYPES = Object.freeze(['town', 'field', 'dungeon']);
 
 const ID_PATTERN = /^[a-z0-9_]+$/;
@@ -427,6 +429,112 @@ export function validateMonstersDoc(
 
     if (!isNonEmptyString(mob.sprite)) {
       fail('sprite', 'Required non-empty sprite string.');
+    }
+
+    if (mob.patterns !== undefined) {
+      if (!Array.isArray(mob.patterns)) {
+        fail('patterns', 'Optional field "patterns" must be an array.');
+      } else {
+        const seenPatternIds = new Set();
+        mob.patterns.forEach((pat, pIdx) => {
+          const pField = (sub) => `patterns[${pIdx}].${sub}`;
+          if (!isPlainObject(pat)) {
+            fail(`patterns[${pIdx}]`, 'Boss pattern entry must be an object.');
+            return;
+          }
+          if (!isNonEmptyString(pat.id) || !ID_PATTERN.test(pat.id)) {
+            fail(pField('id'), 'Required lowercase alphanumeric/underscore id (/^[a-z0-9_]+$/).');
+          } else if (seenPatternIds.has(pat.id)) {
+            fail(pField('id'), `Duplicate pattern id "${pat.id}" in monster "${entryId}".`);
+          } else {
+            seenPatternIds.add(pat.id);
+          }
+
+          if (!isNonEmptyString(pat.name)) {
+            fail(pField('name'), 'Required non-empty pattern name string.');
+          }
+
+          if (!isNonEmptyString(pat.shape) || !VALID_BOSS_PATTERN_SHAPES.includes(pat.shape)) {
+            fail(
+              pField('shape'),
+              `Must be one of [${VALID_BOSS_PATTERN_SHAPES.join(', ')}].`
+            );
+          } else if (pat.shape === 'circle') {
+            if (!isFiniteNumber(pat.radius) || pat.radius <= 0) {
+              fail(pField('radius'), 'Circle pattern requires finite radius > 0.');
+            }
+          } else if (pat.shape === 'line') {
+            if (!isFiniteNumber(pat.width) || pat.width <= 0) {
+              fail(pField('width'), 'Line pattern requires finite width > 0.');
+            }
+            if (!isFiniteNumber(pat.length) || pat.length <= 0) {
+              fail(pField('length'), 'Line pattern requires finite length > 0.');
+            }
+          } else if (pat.shape === 'cone') {
+            const coneReach = pat.radius ?? pat.length;
+            if (!isFiniteNumber(coneReach) || coneReach <= 0) {
+              fail(pField('radius'), 'Cone pattern requires finite radius or length > 0.');
+            }
+            const coneAngle = pat.angleDeg ?? pat.angle;
+            if (
+              coneAngle !== undefined &&
+              (!isFiniteNumber(coneAngle) || coneAngle <= 0 || coneAngle > 360)
+            ) {
+              fail(pField('angleDeg'), 'Optional cone angleDeg must be in (0, 360].');
+            }
+          }
+
+          if (pat.anchor !== undefined && pat.anchor !== 'self' && pat.anchor !== 'target') {
+            fail(pField('anchor'), 'Optional anchor must be "self" or "target".');
+          }
+
+          const hasWindup =
+            pat.windupTicks !== undefined ||
+            pat.windupMs !== undefined ||
+            pat.windupSec !== undefined;
+          if (!hasWindup) {
+            fail(pField('windupTicks'), 'Pattern requires windupTicks, windupMs, or windupSec.');
+          } else {
+            for (const wk of ['windupTicks', 'windupMs', 'windupSec']) {
+              if (pat[wk] !== undefined && (!isFiniteNumber(pat[wk]) || pat[wk] <= 0)) {
+                fail(pField(wk), `Field "${wk}" must be a finite number > 0.`);
+              }
+            }
+          }
+
+          const hasCooldown =
+            pat.cooldownTicks !== undefined ||
+            pat.cooldownMs !== undefined ||
+            pat.cooldownSec !== undefined;
+          if (!hasCooldown) {
+            fail(
+              pField('cooldownTicks'),
+              'Pattern requires cooldownTicks, cooldownMs, or cooldownSec.'
+            );
+          } else {
+            for (const ck of ['cooldownTicks', 'cooldownMs', 'cooldownSec']) {
+              if (pat[ck] !== undefined && (!isFiniteNumber(pat[ck]) || pat[ck] < 0)) {
+                fail(pField(ck), `Field "${ck}" must be a finite number >= 0.`);
+              }
+            }
+          }
+
+          const hasDmgMult = pat.damageMultiplier !== undefined;
+          const hasFixedDmg = pat.fixedDamage !== undefined;
+          if (!hasDmgMult && !hasFixedDmg) {
+            fail(
+              pField('damageMultiplier'),
+              'Pattern requires damageMultiplier or fixedDamage.'
+            );
+          }
+          if (hasDmgMult && (!isFiniteNumber(pat.damageMultiplier) || pat.damageMultiplier <= 0)) {
+            fail(pField('damageMultiplier'), 'Optional damageMultiplier must be > 0.');
+          }
+          if (hasFixedDmg && (!isFiniteNumber(pat.fixedDamage) || pat.fixedDamage <= 0)) {
+            fail(pField('fixedDamage'), 'Optional fixedDamage must be > 0.');
+          }
+        });
+      }
     }
 
     if (entryOk) {

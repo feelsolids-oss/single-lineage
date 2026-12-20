@@ -13,6 +13,14 @@ import {
 import { stepRangedBehavior } from './behaviors/ranged.js';
 import { stepFleeBehavior } from './behaviors/flee.js';
 import { stepSummonerBehavior } from './behaviors/summoner.js';
+import {
+  BOSS_PATTERN_STATES,
+  hasBossPatterns,
+  createBossPatternState,
+  cancelBossTelegraph,
+  tickBossPatternCooldowns,
+  stepBossPatternState
+} from './bossPattern.js';
 
 export const MONSTER_STATES = Object.freeze({
   IDLE: 'idle',
@@ -57,12 +65,17 @@ export function createMonsterState(tpl, spawnPos = {}, uid = null, extra = {}) {
     provoked: false,
     isSummonedMinion: Boolean(extra.isSummonedMinion),
     summonerUid: extra.summonerUid || null,
-    activeSummonCount: 0
+    activeSummonCount: 0,
+    patternState: createBossPatternState(tpl)
   };
 }
 
 export function updateMonsterAI(mob, ctx = {}, dt = 0.016) {
   if (!mob || mob.hp <= 0) {
+    if (mob?.patternState?.activeTelegraph) {
+      const cancelled = cancelBossTelegraph(mob.patternState);
+      if (cancelled) ctx.onTelegraphCancel?.(mob, cancelled);
+    }
     return {
       state: mob?.aiState || MONSTER_STATES.IDLE,
       moved: false,
@@ -121,6 +134,10 @@ export function updateMonsterAI(mob, ctx = {}, dt = 0.016) {
     (mob.aiState === MONSTER_STATES.CHASE || mob.aiState === MONSTER_STATES.ATTACK) &&
     (!targetValid || distFromHome > leashRange)
   ) {
+    if (mob.patternState?.activeTelegraph) {
+      const cancelled = cancelBossTelegraph(mob.patternState);
+      if (cancelled) ctx.onTelegraphCancel?.(mob, cancelled);
+    }
     mob.aiState = MONSTER_STATES.RETURN;
     mob.provoked = false;
     mob.isFleeing = false;
@@ -129,6 +146,13 @@ export function updateMonsterAI(mob, ctx = {}, dt = 0.016) {
 
   // 2. 본진 귀환(return) 및 체력 회복 처리
   if (mob.aiState === MONSTER_STATES.RETURN) {
+    if (mob.patternState) {
+      if (mob.patternState.activeTelegraph) {
+        const cancelled = cancelBossTelegraph(mob.patternState);
+        if (cancelled) ctx.onTelegraphCancel?.(mob, cancelled);
+      }
+      tickBossPatternCooldowns(mob.patternState, dt);
+    }
     mob.hp = Math.min(mob.maxHp, mob.hp + mob.maxHp * 0.35 * dt);
 
     let moved = false;
@@ -179,8 +203,55 @@ export function updateMonsterAI(mob, ctx = {}, dt = 0.016) {
     mob.patrolDir = null;
   }
 
-  // 4. 교전 상태(chase / attack) 시 4종 AI 행동 모듈 디스패치
+  // 4. 교전 상태(chase / attack) 시 보스 특수 패턴 우선 판정 후 4종 AI 행동 모듈 디스패치
   if (mob.aiState === MONSTER_STATES.CHASE || mob.aiState === MONSTER_STATES.ATTACK) {
+    if (mob.patternState || hasBossPatterns(mob.tpl)) {
+      const patStep = stepBossPatternState(mob, {
+        target,
+        targetValid,
+        distToTarget,
+        dt,
+        onTelegraphStart: ctx.onTelegraphStart,
+        onTelegraphUpdate: ctx.onTelegraphUpdate,
+        onPatternExecute: ctx.onPatternExecute,
+        onTelegraphCancel: ctx.onTelegraphCancel
+      });
+
+      if (patStep.blocking) {
+        mob.aiState = MONSTER_STATES.ATTACK;
+        mob.isFleeing = false;
+        if (patStep.phase === BOSS_PATTERN_STATES.EXECUTE) {
+          mob.pose = 'attack';
+          mob.attackAnimTimer = 0.36;
+          const baseInterval = Math.max(0.4, Number(mob.tpl?.attackInterval ?? 1.2));
+          mob.attackCd = Math.max(mob.attackCd || 0, Math.min(0.65, baseInterval * 0.5));
+          return {
+            state: mob.aiState,
+            patternPhase: patStep.phase,
+            executedPattern: patStep.pattern,
+            executionResult: patStep.executionResult,
+            moved: false,
+            attacked: true,
+            summoned: false,
+            fleeing: false,
+            returnedHome: false
+          };
+        }
+
+        mob.pose = 'idle';
+        return {
+          state: mob.aiState,
+          patternPhase: patStep.phase,
+          telegraph: patStep.telegraph,
+          moved: false,
+          attacked: false,
+          summoned: false,
+          fleeing: false,
+          returnedHome: false
+        };
+      }
+    }
+
     const aiType =
       mob.tpl?.ai || (mob.tpl?.attackType === 'bow' ? 'ranged' : 'melee');
     const bCtx = { ...ctx, distToTarget };
@@ -199,12 +270,20 @@ export function updateMonsterAI(mob, ctx = {}, dt = 0.016) {
     return {
       summoned: false,
       returnedHome: false,
+      ...(mob.patternState ? { patternPhase: mob.patternState.state } : {}),
       ...res,
       state: mob.aiState
     };
   }
 
   // 5. 평화 상태 (idle <-> patrol)
+  if (mob.patternState) {
+    if (mob.patternState.activeTelegraph) {
+      const cancelled = cancelBossTelegraph(mob.patternState);
+      if (cancelled) ctx.onTelegraphCancel?.(mob, cancelled);
+    }
+    tickBossPatternCooldowns(mob.patternState, dt);
+  }
   const rng = typeof ctx.rng === 'function' ? ctx.rng : Math.random;
   const patrolRadius = Number(mob.tpl?.patrolRadius ?? 4.5);
 

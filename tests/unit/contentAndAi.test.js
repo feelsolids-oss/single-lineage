@@ -13,6 +13,12 @@ import {
   createMonsterState,
   updateMonsterAI
 } from '../../src/ai/monsterAI.js';
+import {
+  BOSS_PATTERN_STATES,
+  isPointInTelegraph,
+  calcBossPatternDamage
+} from '../../src/ai/bossPattern.js';
+import { PowerSaveManager } from '../../src/core/powerSave.js';
 import { stepMeleeBehavior } from '../../src/ai/behaviors/melee.js';
 import { stepRangedBehavior } from '../../src/ai/behaviors/ranged.js';
 import { stepFleeBehavior } from '../../src/ai/behaviors/flee.js';
@@ -857,5 +863,549 @@ describe('[FEAT-2] 보스 없는 초보 안전 파밍 사냥터(dawn_meadow) 로
     // 순수 획득 크로니아만으로도 소비한 물약 상점가를 상회하며 총 순이익이 확실한 흑자여야 함
     expect(runA.earnedCur).toBeGreaterThan(runA.netPotionCost);
     expect(runA.netProfit).toBeGreaterThan(250);
+  });
+});
+
+describe('[P5-1] 결정론적 보스 패턴 상태머신(idle -> telegraph -> execute -> cooldown) 및 바닥 텔레그래프 검증', () => {
+  function createBossPatternHarness(classId = 'knight') {
+    if (!SoundEngine.isMuted?.()) {
+      SoundEngine.toggleMute?.();
+    }
+    const drawOps = [];
+    const fakeCtx = new Proxy(
+      {
+        canvas: { width: 960, height: 640 },
+        ellipse: (...args) => drawOps.push({ op: 'ellipse', args }),
+        moveTo: (...args) => drawOps.push({ op: 'moveTo', args }),
+        lineTo: (...args) => drawOps.push({ op: 'lineTo', args }),
+        fill: () => drawOps.push({ op: 'fill' }),
+        stroke: () => drawOps.push({ op: 'stroke' }),
+        fillText: (...args) => drawOps.push({ op: 'fillText', args }),
+        fillRect: (...args) => drawOps.push({ op: 'fillRect', args }),
+        drawImage: () => {}
+      },
+      {
+        get: (target, key) =>
+          key in target ? target[key] : () => ({ addColorStop: () => {} })
+      }
+    );
+
+    const state = {
+      canvas: { width: 960, height: 640 },
+      ctx: fakeCtx,
+      minimapCanvas: { width: 156, height: 114 },
+      minimapCtx: fakeCtx,
+      net: {
+        RealtimeClient: {
+          on: () => () => {},
+          connectRoom: async () => ({ ok: false }),
+          disconnectRoom: async () => {},
+          sendMove: () => false,
+          sendFx: () => false,
+          sendState: () => false,
+          getMetrics: () => ({ status: 'IDLE', txPerSec: 0, rxPerSec: 0, p50Ms: 0, p95Ms: 0 })
+        },
+        PresenceManager: {
+          attach: () => {},
+          detach: () => {},
+          updateState: () => {},
+          onChange: () => () => {},
+          getOnlineList: () => [],
+          getOnlineCount: () => 1
+        },
+        ready: Promise.resolve()
+      },
+      callbacks: {
+        onLog: () => {},
+        onHudUpdate: () => {},
+        onOpenModal: () => {},
+        onInventoryChanged: () => {}
+      }
+    };
+
+    const actions = {
+      setCallbacks: (cb) => {
+        state.callbacks = { ...state.callbacks, ...cb };
+      },
+      log: (msg, cat = 'info') => state.callbacks.onLog(msg, cat)
+    };
+    const ctx = { state, actions };
+    const renderer = Object.assign(actions, createRendererDomain(ctx));
+    const entities = Object.assign(actions, createEntitiesDomain(ctx));
+    const combat = Object.assign(actions, createCombatDomain(ctx));
+    const input = Object.assign(actions, createInputDomain(ctx));
+    const loop = Object.assign(actions, createLoopDomain(ctx));
+
+    const player = GameData.createNewCharacter('패턴검증기사', classId);
+    player.level = 25;
+    player.autoSettings.autoPotionPct = 0;
+    player.autoSettings.autoReturnPct = 0;
+    state.player = player;
+    combat.recalcStats();
+    player.hp = state.derivedStats.maxHp;
+    player.mp = state.derivedStats.maxMp;
+
+    entities.enterMap('ash_forest', 20.0, 20.0, true);
+    state.monsters = [];
+    state.respawnQueue = [];
+    state.activeTelegraphs = [];
+
+    return { state, actions, renderer, entities, combat, input, loop, player, drawOps };
+  }
+
+  function makeTestBossTemplate(patterns) {
+    return {
+      ...GameData.MONSTERS.ember_tomb_lord,
+      id: 'test_pattern_boss',
+      name: '잿불 시험체 무덤군주',
+      isBoss: true,
+      hp: 15000,
+      maxHp: 15000,
+      atk: 100,
+      def: 80,
+      speed: 2.5,
+      attackRange: 1.95,
+      attackInterval: 1.2,
+      aggroRange: 9.0,
+      leashRange: 18.0,
+      patterns
+    };
+  }
+
+  it('1) telegraph 진입 시 고정 장판이 생성되고 예고 틱 동안 보스 이동·평타가 정지하며 데미지가 발생하지 않아야 한다', () => {
+    // 기존 patterns 미정의 보스는 patternState가 null로 기존 평타 행동을 그대로 유지
+    const legacyBoss = createMonsterState(GameData.MONSTERS.ember_tomb_lord, { x: 20, y: 20 }, 'legacy_boss');
+    expect(legacyBoss.patternState).toBeNull();
+
+    const h = createBossPatternHarness('knight');
+    const { state, entities, player } = h;
+    const bossTpl = makeTestBossTemplate([
+      {
+        id: 'ember_nova',
+        name: '잿불 파동',
+        shape: 'circle',
+        anchor: 'self',
+        radius: 3.0,
+        windupTicks: 4,
+        cooldownTicks: 6,
+        damageMultiplier: 2.0
+      }
+    ]);
+
+    const boss = createMonsterState(
+      bossTpl,
+      { x: 21.4, y: 20.0, homeX: 21.4, homeY: 20.0 },
+      'boss_p5_1',
+      { attackCd: 0 }
+    );
+    state.monsters.push(boss);
+
+    const startBossX = boss.x;
+    const startBossY = boss.y;
+    const startHp = player.hp;
+    expect(boss.patternState.state).toBe(BOSS_PATTERN_STATES.IDLE);
+
+    // Tick 1: 어그로 포착과 동시에 idle -> telegraph 진입 및 장판 고정
+    entities.updateMonsters(0.05);
+    expect(boss.patternState.state).toBe(BOSS_PATTERN_STATES.TELEGRAPH);
+    expect(state.activeTelegraphs).toHaveLength(1);
+    const lockedTg = state.activeTelegraphs[0];
+    expect(lockedTg).toMatchObject({
+      bossUid: 'boss_p5_1',
+      patternId: 'ember_nova',
+      shape: 'circle',
+      x: startBossX,
+      y: startBossY,
+      radius: 3.0,
+      remainTicks: 4,
+      progress: 0
+    });
+    expect(player.hp).toBe(startHp);
+
+    // 예고 중 플레이어가 이동하더라도 고정된 장판 좌표와 보스 위치는 변하지 않고 데미지도 0이어야 함
+    player.x = 20.3;
+    player.y = 20.2;
+    for (let step = 1; step <= 3; step += 1) {
+      entities.updateMonsters(0.05);
+      expect(boss.patternState.state).toBe(BOSS_PATTERN_STATES.TELEGRAPH);
+      expect(state.activeTelegraphs).toHaveLength(1);
+      expect(state.activeTelegraphs[0].x).toBe(startBossX);
+      expect(state.activeTelegraphs[0].y).toBe(startBossY);
+      expect(state.activeTelegraphs[0].progress).toBeCloseTo(step / 4, 5);
+      expect(boss.x).toBe(startBossX);
+      expect(boss.y).toBe(startBossY);
+      expect(player.hp).toBe(startHp);
+    }
+  });
+
+  it('2) execute 시점에 장판 내부면 방어 공식 연동 데미지를 입고, 예고 중 반경·직선·부채꼴 외부로 이동하면 데미지 0(회피) 처리되어야 한다', () => {
+    // A. 원형(circle) 장판 내부 피격 및 execute -> cooldown -> idle 상태 전이 확인
+    const hHit = createBossPatternHarness('knight');
+    const bossCircle = createMonsterState(
+      makeTestBossTemplate([
+        {
+          id: 'circle_slam',
+          name: '대지 분쇄',
+          shape: 'circle',
+          anchor: 'self',
+          radius: 2.6,
+          windupTicks: 3,
+          cooldownTicks: 2,
+          damageMultiplier: 1.8
+        }
+      ]),
+      { x: 21.2, y: 20.0, homeX: 21.2, homeY: 20.0 },
+      'boss_hit'
+    );
+    hHit.state.monsters.push(bossCircle);
+    const hpBeforeHit = hHit.player.hp;
+    const expectedDmg = calcBossPatternDamage({
+      bossAtk: 100,
+      targetDef: hHit.state.derivedStats.def,
+      damageMultiplier: 1.8
+    });
+
+    hHit.entities.updateMonsters(0.05); // idle -> telegraph (remain 3)
+    hHit.entities.updateMonsters(0.05); // remain 2
+    hHit.entities.updateMonsters(0.05); // remain 1
+    expect(hHit.player.hp).toBe(hpBeforeHit);
+
+    hHit.entities.updateMonsters(0.05); // remain 0 -> execute!
+    expect(bossCircle.patternState.state).toBe(BOSS_PATTERN_STATES.EXECUTE);
+    expect(bossCircle.patternState.lastExecution).toMatchObject({
+      patternId: 'circle_slam',
+      hit: true,
+      dodged: false,
+      damage: expectedDmg
+    });
+    expect(hHit.player.hp).toBe(hpBeforeHit - expectedDmg);
+    expect(hHit.state.activeTelegraphs).toHaveLength(0);
+
+    // 다음 틱 execute -> cooldown -> 쿨다운 소진 후 idle 복귀 확인
+    hHit.entities.updateMonsters(0.05); // execute -> cooldown (remain 1)
+    expect(bossCircle.patternState.state).toBe(BOSS_PATTERN_STATES.COOLDOWN);
+    hHit.entities.updateMonsters(0.05); // cooldown remain 0 -> idle
+    expect(bossCircle.patternState.state).toBe(BOSS_PATTERN_STATES.IDLE);
+
+    // B. 직선(line) 장판 예고 도중 측면 이탈 회피(데미지 0) 및 부채꼴(cone) 기하 판정 확인
+    const hDodge = createBossPatternHarness('knight');
+    const bossLine = createMonsterState(
+      makeTestBossTemplate([
+        {
+          id: 'flame_lance',
+          name: '화염 관통창',
+          shape: 'line',
+          width: 1.6,
+          length: 5.5,
+          windupTicks: 3,
+          cooldownTicks: 4,
+          fixedDamage: 95
+        }
+      ]),
+      { x: 20.0, y: 20.0, homeX: 20.0, homeY: 20.0 },
+      'boss_line'
+    );
+    hDodge.player.x = 23.0;
+    hDodge.player.y = 20.0; // +X 방향 직선 위
+    hDodge.state.monsters.push(bossLine);
+    const hpBeforeDodge = hDodge.player.hp;
+
+    hDodge.entities.updateMonsters(0.05); // telegraph 고정 (+X 방향, width 1.6 -> |y - 20| <= 0.8)
+    expect(hDodge.state.activeTelegraphs).toHaveLength(1);
+    expect(isPointInTelegraph(hDodge.state.activeTelegraphs[0], 23.0, 20.0)).toBe(true);
+
+    // 예고 도중 직선 폭 밖(y = 21.5, 측면 거리 1.5 > 0.8)으로 수동 회피
+    hDodge.player.y = 21.5;
+    expect(isPointInTelegraph(hDodge.state.activeTelegraphs[0], hDodge.player.x, hDodge.player.y)).toBe(false);
+
+    hDodge.entities.updateMonsters(0.05); // remain 2
+    hDodge.entities.updateMonsters(0.05); // remain 1
+    hDodge.entities.updateMonsters(0.05); // remain 0 -> execute (회피 성공!)
+    expect(bossLine.patternState.lastExecution).toMatchObject({
+      patternId: 'flame_lance',
+      hit: false,
+      dodged: true,
+      damage: 0
+    });
+    expect(hDodge.player.hp).toBe(hpBeforeDodge);
+
+    // 부채꼴(cone, 60도, 반경 4.0, +X 방향) 기하 경계 정밀 검증
+    const coneTg = {
+      shape: 'cone',
+      x: 10,
+      y: 10,
+      dirX: 1,
+      dirY: 0,
+      radius: 4.0,
+      angleDeg: 60
+    };
+    expect(isPointInTelegraph(coneTg, 13.0, 10.5)).toBe(true); // 정면 부채꼴 내부
+    expect(isPointInTelegraph(coneTg, 12.0, 13.0)).toBe(false); // 각도(> 30도) 외부
+    expect(isPointInTelegraph(coneTg, 14.5, 10.0)).toBe(false); // 사거리(> 4.0) 외부
+  });
+
+  it('3) 예고 도중 보스 사망 또는 맵 이동 시 잔여 텔레그래프가 즉시 제거되어 후속 틱 지연 피격이 절대 발생하지 않아야 한다', () => {
+    // 케이스 1: 예고 도중 보스 처치
+    const hKill = createBossPatternHarness('knight');
+    const bossA = createMonsterState(
+      makeTestBossTemplate([
+        {
+          id: 'doom_blast',
+          name: '파멸 폭발',
+          shape: 'circle',
+          radius: 4.0,
+          windupTicks: 3,
+          cooldownTicks: 5,
+          fixedDamage: 250
+        }
+      ]),
+      { x: 20.8, y: 20.0, homeX: 20.8, homeY: 20.0 },
+      'boss_die_mid_cast'
+    );
+    bossA.hp = 10;
+    hKill.state.monsters.push(bossA);
+
+    hKill.entities.updateMonsters(0.05); // telegraph 시작
+    expect(hKill.state.activeTelegraphs).toHaveLength(1);
+    const hpAtKill = hKill.player.hp;
+
+    hKill.combat.resolvePlayerHitOnMonster(bossA, 5.0, { guaranteedHit: true });
+    expect(bossA.hp).toBe(0);
+    expect(hKill.state.activeTelegraphs).toHaveLength(0);
+
+    // 원래 execute가 터졌어야 할 후속 10틱을 더 진행해도 피해가 0이어야 함
+    for (let i = 0; i < 10; i += 1) {
+      hKill.entities.updateMonsters(0.05);
+    }
+    expect(hKill.state.activeTelegraphs).toHaveLength(0);
+    expect(hKill.player.hp).toBe(hpAtKill);
+
+    // 케이스 2: 예고 도중 다른 맵으로 이동(enterMap)
+    const hMove = createBossPatternHarness('knight');
+    const bossB = createMonsterState(
+      makeTestBossTemplate([
+        {
+          id: 'map_blast',
+          name: '균열 붕괴',
+          shape: 'circle',
+          anchor: 'target',
+          radius: 3.5,
+          windupTicks: 2,
+          cooldownTicks: 5,
+          fixedDamage: 250
+        }
+      ]),
+      { x: 22.0, y: 20.0, homeX: 22.0, homeY: 20.0 },
+      'boss_map_leave'
+    );
+    hMove.state.monsters.push(bossB);
+    hMove.entities.updateMonsters(0.05);
+    expect(hMove.state.activeTelegraphs).toHaveLength(1);
+
+    const hpBeforeTeleport = hMove.player.hp;
+    hMove.entities.enterMap('dawn_meadow', undefined, undefined, true);
+    expect(hMove.state.activeTelegraphs).toHaveLength(0);
+
+    for (let i = 0; i < 10; i += 1) {
+      hMove.entities.updateMonsters(0.05);
+    }
+    expect(hMove.state.activeTelegraphs).toHaveLength(0);
+    expect(hMove.player.hp).toBe(hpBeforeTeleport);
+  });
+
+  it('4) 동일 시드·동일 입력 2회 실행 시 패턴 예고·발동 틱 시퀀스와 누적 피해량이 완벽히 일치(결정론)해야 한다', () => {
+    const runDeterministicBossBout = (seed) => {
+      const randSpy = vi.spyOn(Math, 'random').mockImplementation(createSeededRng(seed));
+      try {
+        const h = createBossPatternHarness('knight');
+        h.player.hp = 9999;
+        h.state.derivedStats.maxHp = 9999;
+        h.player.x = 21.3;
+        h.player.y = 20.0;
+
+        const boss = createMonsterState(
+          makeTestBossTemplate([
+            {
+              id: 'pat_circle',
+              name: '화염 고리',
+              shape: 'circle',
+              anchor: 'self',
+              radius: 3.0,
+              windupTicks: 3,
+              cooldownTicks: 5,
+              damageMultiplier: 1.5
+            },
+            {
+              id: 'pat_cone',
+              name: '잿불 숨결',
+              shape: 'cone',
+              radius: 4.2,
+              angleDeg: 80,
+              windupTicks: 4,
+              cooldownTicks: 6,
+              damageMultiplier: 1.75
+            }
+          ]),
+          { x: 20.0, y: 20.0, homeX: 20.0, homeY: 20.0 },
+          'boss_det_1',
+          { attackCd: 999 } // 평타 개입 분리 후 순수 패턴 스케줄러·피해 결정론 측정
+        );
+        h.state.monsters.push(boss);
+
+        const events = [];
+        let cumulativeDamage = 0;
+        let telegraphSeenCount = 0;
+        for (let tick = 1; tick <= 60; tick += 1) {
+          const prevHp = h.player.hp;
+          h.entities.updateMonsters(0.05);
+          // 두 번째 패턴 예고(telegraph)가 고정된 직후 장판 밖으로 결정론적 회피 이동
+          if (
+            boss.patternState.state === BOSS_PATTERN_STATES.TELEGRAPH &&
+            boss.patternState.activeTelegraph?.remainTicks ===
+              boss.patternState.activeTelegraph?.totalTicks
+          ) {
+            telegraphSeenCount += 1;
+            if (telegraphSeenCount === 2) {
+              h.player.x = 16.0;
+              h.player.y = 20.0; // 전방 부채꼴(+X) 후방으로 회피
+            } else {
+              h.player.x = 21.3;
+              h.player.y = 20.0;
+            }
+          }
+          const dmg = prevHp - h.player.hp;
+          cumulativeDamage += dmg;
+          if (boss.patternState.state === BOSS_PATTERN_STATES.EXECUTE) {
+            events.push({
+              tick,
+              patternId: boss.patternState.lastExecution.patternId,
+              hit: boss.patternState.lastExecution.hit,
+              dodged: boss.patternState.lastExecution.dodged,
+              damage: dmg
+            });
+            // 회피 성공 후 다음 패턴 교전을 위해 다시 사거리 내 복귀
+            h.player.x = 21.3;
+            h.player.y = 20.0;
+          }
+        }
+
+        return { events, cumulativeDamage, finalHp: h.player.hp };
+      } finally {
+        randSpy.mockRestore();
+      }
+    };
+
+    const runA = runDeterministicBossBout(20261220);
+    const runB = runDeterministicBossBout(20261220);
+    expect(runA.events.length).toBeGreaterThanOrEqual(4);
+    expect(runA.events.some((e) => e.hit)).toBe(true);
+    expect(runA.events.some((e) => e.dodged)).toBe(true);
+    expect(runA).toEqual(runB);
+  });
+
+  it('5) 무보스 사냥터(dawn_meadow)·절전 모드 렌더 스킵 호환성 및 스키마 선택적 patterns 검증이 정상 동작해야 한다', async () => {
+    // 1) 무보스 사냥터(dawn_meadow) 및 마을(whisper_isle) 루프·렌더 안전성 (헤드리스 Node 환경)
+    const h = createBossPatternHarness('knight');
+    h.state.canvas = null;
+    h.entities.enterMap('dawn_meadow', undefined, undefined, true);
+    for (let t = 0; t < 20; t += 1) {
+      expect(() => h.loop.stepTick(0.05, 1000 + t * 50, 1000 + t * 50)).not.toThrow();
+      expect(() => h.renderer.renderBossTelegraphs()).not.toThrow();
+    }
+    expect(h.loop.getState().activeTelegraphs).toEqual([]);
+
+    // 2) 활성 텔레그래프 3종(circle/line/cone) 캔버스 렌더링 및 블랙 절전 모드 스킵 검증
+    const hRender = createBossPatternHarness('knight');
+    const boss = createMonsterState(
+      makeTestBossTemplate([
+        {
+          id: 'render_slam',
+          name: '심연 파장',
+          shape: 'circle',
+          radius: 2.8,
+          windupTicks: 3,
+          cooldownTicks: 4,
+          fixedDamage: 60
+        }
+      ]),
+      { x: 21.0, y: 20.0, homeX: 21.0, homeY: 20.0 },
+      'boss_render'
+    );
+    hRender.state.monsters.push(boss);
+    hRender.entities.updateMonsters(0.05); // telegraph 생성
+    expect(hRender.state.activeTelegraphs).toHaveLength(1);
+
+    hRender.drawOps.length = 0;
+    hRender.renderer.renderBossTelegraphs();
+    expect(hRender.drawOps.some((d) => d.op === 'ellipse')).toBe(true);
+    expect(hRender.drawOps.some((d) => d.op === 'stroke')).toBe(true);
+
+    // line / cone 형태도 예외 없이 폴리곤 드로잉 수행 확인
+    hRender.state.activeTelegraphs = [
+      { shape: 'line', x: 20, y: 20, dirX: 1, dirY: 0, width: 1.6, length: 4.5, progress: 0.5 },
+      { shape: 'cone', x: 20, y: 20, dirX: 1, dirY: 0, angleRad: 0, radius: 4.0, angleDeg: 70, progress: 0.6 }
+    ];
+    hRender.drawOps.length = 0;
+    hRender.renderer.renderBossTelegraphs();
+    expect(hRender.drawOps.filter((d) => d.op === 'lineTo').length).toBeGreaterThan(10);
+
+    // 블랙 절전 모드 활성화 중에는 캔버스 드로잉 0건 + 백그라운드 패턴 발동 정상 진행
+    hRender.state.activeTelegraphs = [boss.patternState.activeTelegraph];
+    const hpBeforePowerSave = hRender.player.hp;
+    await PowerSaveManager.enterPowerSave(5000);
+    try {
+      hRender.drawOps.length = 0;
+      for (let i = 0; i < 3; i += 1) {
+        hRender.loop.stepTick(0.05, 5050 + i * 50, 5050 + i * 50);
+      }
+      expect(hRender.drawOps).toHaveLength(0); // 절전 중 드로잉 완전 생략
+      expect(hRender.player.hp).toBeLessThan(hpBeforePowerSave); // 패턴 execute 피해 정상 반영
+    } finally {
+      await PowerSaveManager.exitPowerSave();
+    }
+
+    // 3) schema.js 선택적 patterns 필드 유효/무효 검증
+    const validRes = validateMonstersDoc(
+      {
+        schemaVersion: 1,
+        monsters: [
+          {
+            ...DEFAULT_CONTENT_DOCS.monsters.monsters[0],
+            id: 'schema_boss_ok',
+            patterns: [
+              {
+                id: 'cone_breath',
+                name: '화염 숨결',
+                shape: 'cone',
+                radius: 4.0,
+                angleDeg: 75,
+                windupMs: 1200,
+                cooldownMs: 5000,
+                damageMultiplier: 1.7
+              }
+            ]
+          },
+          {
+            ...DEFAULT_CONTENT_DOCS.monsters.monsters[0],
+            id: 'schema_boss_bad_shape',
+            patterns: [
+              {
+                id: 'bad_pat',
+                name: '잘못된장판',
+                shape: 'hexagon',
+                radius: 3.0,
+                windupTicks: 10,
+                cooldownTicks: 20,
+                damageMultiplier: 1.5
+              }
+            ]
+          }
+        ]
+      },
+      { logger: null }
+    );
+    expect(validRes.valid.map((m) => m.id)).toEqual(['schema_boss_ok']);
+    expect(validRes.errors).toHaveLength(1);
+    expect(validRes.errors[0].field).toBe('patterns[0].shape');
   });
 });

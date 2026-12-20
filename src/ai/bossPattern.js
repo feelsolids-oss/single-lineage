@@ -1,0 +1,445 @@
+/* ==========================================================================
+   bossPattern.js - 결정론적 보스 특수 패턴 상태머신 및 바닥 텔레그래프 기하 판정 모듈
+   - 상태 전이: idle -> telegraph -> execute -> cooldown (-> idle)
+   - 지원 기하(shape): circle (자신/타겟 중심 원형), line (직선 전방기), cone (부채꼴 전방기)
+   - 비결정적 API(Math.random, Date.now, performance.now) 호출 0건
+   ========================================================================== */
+
+import { calcMeleeDamage } from '../core/rules.js';
+import { faceIsoPoint } from './behaviors/melee.js';
+
+export const BOSS_PATTERN_TICK_SEC = 0.05;
+
+export const BOSS_PATTERN_STATES = Object.freeze({
+  IDLE: 'idle',
+  TELEGRAPH: 'telegraph',
+  EXECUTE: 'execute',
+  COOLDOWN: 'cooldown'
+});
+
+export const VALID_BOSS_PATTERN_SHAPES = Object.freeze(['circle', 'line', 'cone']);
+
+function roundSec(val) {
+  const num = Number(val);
+  if (!Number.isFinite(num) || num <= 1e-6) return 0;
+  return Math.round(num * 1e6) / 1e6;
+}
+
+export function resolveDurationSec({ ticks, ms, sec, fallbackSec = 1.0, minSec = 0 } = {}) {
+  if (ticks !== undefined && ticks !== null && Number.isFinite(Number(ticks))) {
+    return roundSec(Math.max(minSec, Number(ticks) * BOSS_PATTERN_TICK_SEC));
+  }
+  if (ms !== undefined && ms !== null && Number.isFinite(Number(ms))) {
+    return roundSec(Math.max(minSec, Number(ms) / 1000));
+  }
+  if (sec !== undefined && sec !== null && Number.isFinite(Number(sec))) {
+    return roundSec(Math.max(minSec, Number(sec)));
+  }
+  return roundSec(Math.max(minSec, Number(fallbackSec) || 0));
+}
+
+export function hasBossPatterns(tpl) {
+  return Boolean(tpl && Array.isArray(tpl.patterns) && tpl.patterns.length > 0);
+}
+
+export function normalizeBossPattern(raw, index = 0, bossTpl = null) {
+  if (!raw || typeof raw !== 'object') return null;
+  const shape = VALID_BOSS_PATTERN_SHAPES.includes(raw.shape) ? raw.shape : 'circle';
+  const anchor = raw.anchor === 'target' ? 'target' : 'self';
+
+  const radius = Math.max(0.4, Number(raw.radius ?? raw.length ?? 2.8));
+  const width = Math.max(0.4, Number(raw.width ?? 1.8));
+  const length = Math.max(0.6, Number(raw.length ?? raw.radius ?? 5.0));
+  const angleDeg = Math.max(10, Math.min(360, Number(raw.angleDeg ?? raw.angle ?? 75)));
+
+  const windupSec = resolveDurationSec({
+    ticks: raw.windupTicks,
+    ms: raw.windupMs,
+    sec: raw.windupSec,
+    fallbackSec: 1.0,
+    minSec: BOSS_PATTERN_TICK_SEC
+  });
+
+  const cooldownSec = resolveDurationSec({
+    ticks: raw.cooldownTicks,
+    ms: raw.cooldownMs,
+    sec: raw.cooldownSec,
+    fallbackSec: 4.0,
+    minSec: 0
+  });
+
+  let defaultTriggerRange = radius;
+  if (shape === 'line') {
+    defaultTriggerRange = length;
+  } else if (shape === 'cone') {
+    defaultTriggerRange = radius;
+  } else if (anchor === 'target') {
+    defaultTriggerRange = Math.max(radius * 2.2, Number(bossTpl?.aggroRange ?? 8.0));
+  } else {
+    defaultTriggerRange = Math.max(radius, Number(bossTpl?.attackRange ?? 1.95));
+  }
+
+  const explicitRange = Number(raw.triggerRange ?? raw.castRange ?? raw.range);
+  const triggerRange =
+    Number.isFinite(explicitRange) && explicitRange > 0 ? explicitRange : defaultTriggerRange;
+
+  const hasFixed =
+    raw.fixedDamage !== undefined &&
+    raw.fixedDamage !== null &&
+    Number.isFinite(Number(raw.fixedDamage)) &&
+    Number(raw.fixedDamage) > 0;
+  const fixedDamage = hasFixed ? Math.max(1, Math.round(Number(raw.fixedDamage))) : null;
+  const damageMultiplier = Math.max(0.1, Number(raw.damageMultiplier ?? 1.6));
+  const maxHpRatio =
+    raw.maxHpRatio !== undefined && Number.isFinite(Number(raw.maxHpRatio))
+      ? Math.max(0, Math.min(1, Number(raw.maxHpRatio)))
+      : 1.0;
+
+  return {
+    id: String(raw.id || `pattern_${index}`),
+    name: String(raw.name || raw.id || '특수 패턴'),
+    shape,
+    anchor,
+    radius,
+    width,
+    length,
+    angleDeg,
+    windupSec,
+    windupTicks: Math.max(1, Math.round(windupSec / BOSS_PATTERN_TICK_SEC)),
+    cooldownSec,
+    cooldownTicks: Math.max(0, Math.round(cooldownSec / BOSS_PATTERN_TICK_SEC)),
+    triggerRange,
+    damageMultiplier,
+    fixedDamage,
+    maxHpRatio
+  };
+}
+
+export function createBossPatternState(tpl) {
+  if (!hasBossPatterns(tpl)) return null;
+  const patterns = tpl.patterns
+    .map((p, idx) => normalizeBossPattern(p, idx, tpl))
+    .filter(Boolean);
+  if (patterns.length === 0) return null;
+
+  const patternCooldowns = {};
+  for (const pat of patterns) {
+    patternCooldowns[pat.id] = 0;
+  }
+
+  return {
+    state: BOSS_PATTERN_STATES.IDLE,
+    patterns,
+    patternCooldowns,
+    cursorIndex: 0,
+    cooldownRemainSec: 0,
+    activePattern: null,
+    activeTelegraph: null,
+    tickCount: 0,
+    castSeq: 0,
+    lastExecution: null
+  };
+}
+
+export function buildLockedTelegraph(boss, pattern, target, castSeq = 1) {
+  const bx = Number(boss?.x ?? 0);
+  const by = Number(boss?.y ?? 0);
+  const tx = Number(target?.x ?? bx);
+  const ty = Number(target?.y ?? by);
+
+  const rawDx = tx - bx;
+  const rawDy = ty - by;
+  const rawLen = Math.hypot(rawDx, rawDy);
+  const fallbackSign = (boss?.facing ?? 1) >= 0 ? 1 : -1;
+  const dirX = rawLen > 1e-5 ? rawDx / rawLen : fallbackSign * Math.SQRT1_2;
+  const dirY = rawLen > 1e-5 ? rawDy / rawLen : -fallbackSign * Math.SQRT1_2;
+  const angleRad = Math.atan2(dirY, dirX);
+
+  const isTargetCircle = pattern.shape === 'circle' && pattern.anchor === 'target';
+  const originX = isTargetCircle ? tx : bx;
+  const originY = isTargetCircle ? ty : by;
+
+  return {
+    id: `tg_${boss?.uid || 'boss'}_${castSeq}`,
+    bossUid: boss?.uid || 'boss',
+    patternId: pattern.id,
+    name: pattern.name,
+    shape: pattern.shape,
+    anchor: pattern.anchor,
+    x: originX,
+    y: originY,
+    aimX: rawLen > 1e-5 ? tx : bx + dirX * 2.0,
+    aimY: rawLen > 1e-5 ? ty : by + dirY * 2.0,
+    dirX,
+    dirY,
+    angleRad,
+    radius: pattern.radius,
+    width: pattern.width,
+    length: pattern.length,
+    angleDeg: pattern.angleDeg,
+    endX: originX + dirX * pattern.length,
+    endY: originY + dirY * pattern.length,
+    totalSec: pattern.windupSec,
+    remainSec: pattern.windupSec,
+    elapsedSec: 0,
+    totalTicks: pattern.windupTicks,
+    remainTicks: pattern.windupTicks,
+    progress: 0
+  };
+}
+
+export function isPointInTelegraph(telegraph, px, py) {
+  if (!telegraph || !Number.isFinite(px) || !Number.isFinite(py)) return false;
+
+  if (telegraph.shape === 'circle') {
+    const dist = Math.hypot(px - telegraph.x, py - telegraph.y);
+    return dist <= Number(telegraph.radius || 0) + 1e-6;
+  }
+
+  const rx = px - telegraph.x;
+  const ry = py - telegraph.y;
+  const ux = Number(telegraph.dirX ?? 1);
+  const uy = Number(telegraph.dirY ?? 0);
+
+  if (telegraph.shape === 'line') {
+    const proj = rx * ux + ry * uy;
+    const perp = Math.abs(-rx * uy + ry * ux);
+    const len = Number(telegraph.length || 0);
+    const halfW = Number(telegraph.width || 0) * 0.5;
+    return proj >= -1e-6 && proj <= len + 1e-6 && perp <= halfW + 1e-6;
+  }
+
+  if (telegraph.shape === 'cone') {
+    const radius = Number(telegraph.radius ?? telegraph.length ?? 0);
+    const dist = Math.hypot(rx, ry);
+    if (dist > radius + 1e-6) return false;
+    if (dist <= 1e-6) return true;
+    const angleDeg = Math.max(1, Math.min(360, Number(telegraph.angleDeg ?? 75)));
+    if (angleDeg >= 360 - 1e-6) return true;
+    const halfAngleRad = (angleDeg * Math.PI) / 360;
+    const cosAngle = (rx * ux + ry * uy) / dist;
+    return cosAngle >= Math.cos(halfAngleRad) - 1e-6;
+  }
+
+  return false;
+}
+
+export function calcBossPatternDamage({
+  bossAtk = 10,
+  targetDef = 0,
+  damageMultiplier = 1.6,
+  fixedDamage = null
+} = {}) {
+  if (fixedDamage !== null && fixedDamage !== undefined && Number(fixedDamage) > 0) {
+    return Math.max(1, Math.round(Number(fixedDamage)));
+  }
+  return calcMeleeDamage({
+    atk: Math.max(0, Number(bossAtk) || 0),
+    targetDef: Number(targetDef) || 0,
+    damageMult: Math.max(0.1, Number(damageMultiplier) || 1.0),
+    variance: 1.0,
+    isCrit: false,
+    isDouble: false
+  });
+}
+
+export function cancelBossTelegraph(ps) {
+  if (!ps) return null;
+  const prev = ps.activeTelegraph;
+  ps.activeTelegraph = null;
+  ps.activePattern = null;
+  if (
+    ps.state === BOSS_PATTERN_STATES.TELEGRAPH ||
+    ps.state === BOSS_PATTERN_STATES.EXECUTE
+  ) {
+    ps.state =
+      ps.cooldownRemainSec > 0
+        ? BOSS_PATTERN_STATES.COOLDOWN
+        : BOSS_PATTERN_STATES.IDLE;
+  }
+  return prev;
+}
+
+export function tickBossPatternCooldowns(ps, dt) {
+  if (!ps || !(dt > 0)) return;
+  for (const pat of ps.patterns) {
+    const cur = ps.patternCooldowns[pat.id] || 0;
+    if (cur > 0) {
+      ps.patternCooldowns[pat.id] = roundSec(Math.max(0, cur - dt));
+    }
+  }
+  if (ps.cooldownRemainSec > 0) {
+    ps.cooldownRemainSec = roundSec(Math.max(0, ps.cooldownRemainSec - dt));
+  }
+}
+
+function pickNextReadyPattern(mob, ps, distToTarget) {
+  const count = ps.patterns.length;
+  if (count === 0) return null;
+  const hpRatio = mob.maxHp > 0 ? mob.hp / mob.maxHp : 1.0;
+
+  for (let offset = 0; offset < count; offset += 1) {
+    const idx = (ps.cursorIndex + offset) % count;
+    const pat = ps.patterns[idx];
+    const cd = ps.patternCooldowns[pat.id] || 0;
+    if (cd > 0) continue;
+    if (hpRatio > pat.maxHpRatio + 1e-6) continue;
+    if (distToTarget > pat.triggerRange + 1e-6) continue;
+    ps.cursorIndex = (idx + 1) % count;
+    return pat;
+  }
+  return null;
+}
+
+export function stepBossPatternState(mob, ctx = {}) {
+  if (!mob || mob.hp <= 0) return { active: false };
+  if (!mob.patternState && hasBossPatterns(mob.tpl)) {
+    mob.patternState = createBossPatternState(mob.tpl);
+  }
+  const ps = mob.patternState;
+  if (!ps) return { active: false };
+
+  const dt = Math.max(0, Number(ctx.dt ?? BOSS_PATTERN_TICK_SEC));
+  const target = ctx.target;
+  const targetValid = Boolean(ctx.targetValid && target);
+  const distToTarget = Number.isFinite(ctx.distToTarget)
+    ? ctx.distToTarget
+    : targetValid
+      ? Math.hypot(target.x - mob.x, target.y - mob.y)
+      : Infinity;
+
+  ps.tickCount += 1;
+
+  // 1. 현재 진행 중인 예고(telegraph) 카운트다운 및 발동(execute) 전이
+  if (ps.state === BOSS_PATTERN_STATES.TELEGRAPH) {
+    tickBossPatternCooldowns(ps, dt);
+    const tg = ps.activeTelegraph;
+    const pat = ps.activePattern;
+    if (!tg || !pat || !targetValid) {
+      const cancelled = cancelBossTelegraph(ps);
+      if (cancelled) ctx.onTelegraphCancel?.(mob, cancelled);
+      return { active: false, phase: ps.state };
+    }
+
+    faceIsoPoint(mob, tg.aimX, tg.aimY);
+    tg.remainSec = roundSec(Math.max(0, tg.remainSec - dt));
+    tg.elapsedSec = roundSec(Math.min(tg.totalSec, tg.totalSec - tg.remainSec));
+    tg.remainTicks = Math.max(0, Math.ceil(tg.remainSec / BOSS_PATTERN_TICK_SEC - 1e-6));
+    tg.progress =
+      tg.totalSec > 0 ? Math.min(1, Math.max(0, tg.elapsedSec / tg.totalSec)) : 1;
+
+    if (tg.remainSec <= 0) {
+      const lockedTelegraph = { ...tg, remainSec: 0, remainTicks: 0, progress: 1 };
+      ps.activeTelegraph = null;
+      ps.activePattern = null;
+      ps.state = BOSS_PATTERN_STATES.EXECUTE;
+
+      ps.patternCooldowns[pat.id] = pat.cooldownSec;
+      const allOnCd = ps.patterns.every((p) => (ps.patternCooldowns[p.id] || 0) > 0);
+      if (ps.patterns.length === 1) {
+        ps.cooldownRemainSec = pat.cooldownSec;
+      } else if (allOnCd) {
+        ps.cooldownRemainSec = Math.min(
+          ...ps.patterns.map((p) => ps.patternCooldowns[p.id] || 0)
+        );
+      } else {
+        ps.cooldownRemainSec = Math.min(pat.cooldownSec, 0.5);
+      }
+
+      const execOutcome = ctx.onPatternExecute?.(mob, pat, lockedTelegraph) || {
+        hit: false,
+        dodged: false,
+        damage: 0
+      };
+      ps.lastExecution = {
+        tick: ps.tickCount,
+        patternId: pat.id,
+        telegraphId: lockedTelegraph.id,
+        ...execOutcome
+      };
+
+      return {
+        active: true,
+        blocking: true,
+        phase: BOSS_PATTERN_STATES.EXECUTE,
+        pattern: pat,
+        telegraph: lockedTelegraph,
+        executionResult: ps.lastExecution
+      };
+    }
+
+    ctx.onTelegraphUpdate?.(mob, tg);
+    return {
+      active: true,
+      blocking: true,
+      phase: BOSS_PATTERN_STATES.TELEGRAPH,
+      pattern: pat,
+      telegraph: tg
+    };
+  }
+
+  // 2. 직전 틱에 execute가 완료된 경우 -> cooldown (또는 쿨다운 0초면 idle) 전이
+  if (ps.state === BOSS_PATTERN_STATES.EXECUTE) {
+    tickBossPatternCooldowns(ps, dt);
+    ps.state =
+      ps.cooldownRemainSec > 0
+        ? BOSS_PATTERN_STATES.COOLDOWN
+        : BOSS_PATTERN_STATES.IDLE;
+    if (ps.state === BOSS_PATTERN_STATES.COOLDOWN) {
+      return {
+        active: true,
+        blocking: false,
+        phase: BOSS_PATTERN_STATES.COOLDOWN
+      };
+    }
+  } else {
+    // 3. idle 또는 cooldown 상태에서 쿨다운 차감
+    tickBossPatternCooldowns(ps, dt);
+    if (
+      ps.state === BOSS_PATTERN_STATES.COOLDOWN &&
+      ps.cooldownRemainSec <= 0
+    ) {
+      ps.state = BOSS_PATTERN_STATES.IDLE;
+      return {
+        active: true,
+        blocking: false,
+        phase: BOSS_PATTERN_STATES.IDLE
+      };
+    }
+  }
+
+  if (ps.state === BOSS_PATTERN_STATES.COOLDOWN) {
+    return {
+      active: true,
+      blocking: false,
+      phase: BOSS_PATTERN_STATES.COOLDOWN
+    };
+  }
+
+  // 4. idle 상태에서 다음 사용 가능한 패턴 결정론적 선택 -> telegraph 진입
+  if (targetValid) {
+    const picked = pickNextReadyPattern(mob, ps, distToTarget);
+    if (picked) {
+      ps.castSeq += 1;
+      const telegraph = buildLockedTelegraph(mob, picked, target, ps.castSeq);
+      ps.state = BOSS_PATTERN_STATES.TELEGRAPH;
+      ps.activePattern = picked;
+      ps.activeTelegraph = telegraph;
+      faceIsoPoint(mob, telegraph.aimX, telegraph.aimY);
+      ctx.onTelegraphStart?.(mob, telegraph, picked);
+      return {
+        active: true,
+        blocking: true,
+        phase: BOSS_PATTERN_STATES.TELEGRAPH,
+        pattern: picked,
+        telegraph
+      };
+    }
+  }
+
+  return {
+    active: true,
+    blocking: false,
+    phase: BOSS_PATTERN_STATES.IDLE
+  };
+}
