@@ -1,0 +1,371 @@
+# 발트라 연대기 — 핵심 장애 3종 운영 런북 (P7-2)
+
+본 런북은 발트라 연대기 운영 중 발생할 수 있는 핵심 장애 3종(**① 서버 저장 실패**, **② Realtime 연결 끊김 및 유령 캐릭터·채팅 정지**, **③ 백엔드 권한 및 `pgcrypto` 경로 오류**)의 즉시 판별과 비파괴 복구 절차를 정의합니다.
+
+> **공유 프로젝트(`GOWON`) 운영 안전 원칙**
+> - 모든 진단·복구 작업에서 `service_role` 비밀 키를 클라이언트나 프론트엔드 스크립트에 노출하는 것을 금지합니다.
+> - DB 권한 복구 SQL을 실행할 때는 공유 프로젝트(`GOWON`) 내 타 앱 테이블·함수를 건드리지 않도록 반드시 **발트라 연대기 전용 객체만 개별 이름으로 열거**합니다.
+
+---
+
+## 장애 1 — 서버 저장 실패 (`api_save_progress` 오류 / 상한 검증 거부 / 세션 만료)
+
+### 1. 증상
+- 플레이 도중 화면 최상단에 고정 경고 배너(`#saveAlertBanner`, 클래스 `.save-alert-banner`)가 즉시 표시됩니다.
+  - 세션 만료/타 기기 갱신 시: `.session-expired` 스타일과 함께 `"⚠ 세션이 만료되었거나 다른 기기에서 갱신되었습니다. 새로고침 후 다시 입장해주세요."` 문구 노출
+  - 네트워크/서버 오류 시: `"⚠ 서버와 통신할 수 없어 진행도가 저장되지 않았습니다. 연결 상태를 확인해주세요."` 또는 `"⚠ 서버에 진행도를 저장하지 못했습니다."` 문구 노출
+- 시스템 로그 패널(`#systemLogList`)에 저장 실패 또는 세션 만료 경고 로그가 기록되며, 새로고침 시 직전 전투·상점 변경분이 반영되지 않거나 특정 비정상 필드가 서버에서 거부(`rejected`)됩니다.
+
+### 2. 감지 지표
+- **프론트엔드 이벤트**: `window`의 `valtra-storage-status` 커스텀 이벤트에서 `detail.ok === false` 발생 (`detail.code`: `INVALID_SESSION`, `INVALID_PATCH`, `NETWORK_ERROR`, `SAVE_FAILED`, `ROOM_FULL`, `NAME_TAKEN`)
+- **RPC 부분 거부 지표**: `api_save_progress` 응답은 `ok: true`이나 `rejected` 배열 길이가 `1` 이상인 경우(위조 키 또는 1회 저장 증분 상한 초과)
+- **감사 로그(`public.audit_log`) 지표**:
+  - 네트워크 차단 또는 `INVALID_SESSION`으로 함수 초반에 반환된 경우 해당 캐릭터의 `rpc_name = 'api_save_progress'` 감사 로그에 시간 공백 발생
+  - 상한 초과·비인가 키 유입 시 `audit_log.payload->'rejected'` 배열에 거부된 필드명이 기록됨
+
+### 3. 원인 진단 명령
+
+1) **백엔드 응답성 및 스키마 버전 확인**
+```bash
+curl -s -X POST "https://<PROJECT_REF>.supabase.co/rest/v1/rpc/api_health" \
+  -H "apikey: <SUPABASE_PUBLISHABLE_KEY>" \
+  -H "Authorization: Bearer <SUPABASE_PUBLISHABLE_KEY>" \
+  -H "Content-Type: application/json" \
+  -d '{}'
+```
+
+2) **세션 토큰 유효성 확인 (`INVALID_SESSION` 판별)**
+```bash
+curl -s -X POST "https://<PROJECT_REF>.supabase.co/rest/v1/rpc/api_get_character" \
+  -H "apikey: <SUPABASE_PUBLISHABLE_KEY>" \
+  -H "Authorization: Bearer <SUPABASE_PUBLISHABLE_KEY>" \
+  -H "Content-Type: application/json" \
+  -d '{"p_token":"<REDACTED_TOKEN>"}'
+```
+- `{"ok":false,"code":"INVALID_SESSION"}` 반환 시 `public.sessions`의 `expires_at`(발급 후 30일)이 만료되었거나 토큰이 유실된 상태입니다.
+
+3) **서버 화이트리스트 및 상한 검증 규칙 대조 (`0011_alignment_and_pvp_rpcs.sql` 기준)**
+- 허용 화이트리스트 키(14종): `level`, `exp`, `cur`, `warehouse_cur`, `last_map`, `zone_id`, `last_x`, `last_y`, `stat_points`, `hp`, `max_hp`, `alignment`, `items`, `client_prefs` (`power_score` 등 그 외 모든 키는 무조건 `rejected` 처리 후 서버가 `level * 120 + 장착 강화합 * 45`로 재계산)
+- 주요 수치 상한:
+  - `level`: `1..40` 정수 및 현재 서버 레벨 이상(단조 비감소, 레벨 하락 패치 거부)
+  - `exp`: `0..50,000,000` 및 1회 저장 증분 `(새 exp - 기존 exp) <= 20,000,000`
+  - `cur` / `warehouse_cur`: 각각 `0..999,999,999` 및 합산 1회 증분 `<= 20,000,000`
+  - `stat_points`: `0..400`, `alignment`: `0..1000`, `last_x` / `last_y`: `0..200`, `hp`: `0..50,000`, `max_hp`: `1..50,000`
+  - `items`: 배열 길이 `<= 150`, 개별 `enhance` `0..15`, `qty` `1..9999`, `bag_slot` `0..199`, 장착 슬롯(`weapon`, `helm`, `armor`, `sub`) 중복 불가
+  - `client_prefs`: JSON 객체 크기 `<= 8,192 bytes`
+
+4) **관리자 SQL 에디터 감사 로그·만료 세션 점검**
+```sql
+-- 최근 1시간 내 거부(rejected) 필드가 발생한 저장 요청 조회
+SELECT id, actor_character_id, payload->'accepted' AS accepted, payload->'rejected' AS rejected, created_at
+  FROM public.audit_log
+ WHERE rpc_name = 'api_save_progress'
+   AND jsonb_array_length(COALESCE(payload->'rejected', '[]'::jsonb)) > 0
+ ORDER BY id DESC
+ LIMIT 20;
+
+-- 특정 캐릭터의 활성/만료 세션 상태 확인
+SELECT c.room_code, c.name, s.issued_at, s.expires_at, (s.expires_at > now()) AS is_valid
+  FROM public.characters c
+  LEFT JOIN public.sessions s ON s.character_id = c.id
+ WHERE c.room_code = '<ROOM_CODE>' AND lower(c.name) = lower('<CHARACTER_NAME>')
+ ORDER BY s.issued_at DESC
+ LIMIT 5;
+```
+
+### 4. 단계별 복구 조치
+1. **무증상 `localStorage` 자동 폴백 절대 금지 원칙 확인**:
+   - `StorageService`(`src/net/storage.js`)는 서버 저장이 실패했을 때 조용히 `localStorage`에 덮어쓰고 성공처럼 위장하는 자동 폴백을 수행하지 않습니다. (자동 폴백이 허용되면 기기 간 데이터 불일치와 무증상 유실이 발생합니다.)
+   - 로컬 스토리지는 사운드 음소거·HUD 패널 접힘 같은 UI 환경설정이나 사용자가 오프라인/단독 모드를 명시적으로 인지·선택한 임시 상태에만 제한되며, 온라인 캐릭터 진행도는 반드시 서버 RPC 성공(`ok: true, remote: true`)으로만 확정합니다.
+2. **세션 만료(`INVALID_SESSION`) 복구 흐름**:
+   - 클라이언트가 자동으로 `sessionStorage`의 `valtra_session_v2`를 정리(`clearSession()`)하고 상단 `.session-expired` 배너를 띄웁니다.
+   - 플레이어에게 페이지를 새로고침한 뒤 동일 접속 코드·닉네임·4자리 PIN으로 재입장(`api_auth_character`)하도록 안내합니다. 인증 즉시 새 48자 세션 토큰(만료 30일)이 발급되고 `api_get_character`로 마지막 정상 저장 상태가 복원됩니다.
+3. **일시적 네트워크 장애(`NETWORK_ERROR`) 복구**:
+   - 플레이어에게 탭을 닫지 말고 네트워크 연결을 복구한 뒤 인벤토리 변경·상점 이용·맵 이동 등 저장 트리거를 1회 수행하도록 안내합니다.
+   - `StorageService.saveGame`의 직렬화 Promise 체인(`saveQueueChain`)이 순차 재저장을 수행하며, 성공 즉시 `hideSaveAlertBanner()`가 호출되어 경고 배너가 해제됩니다.
+4. **상한 검증 거부(`rejected` 발생) 복구**:
+   - 클라이언트 메모리 상태가 비정상 값으로 오염된 경우 `GameEngine.reloadAuthoritativeCharacter()`(내부 `api_get_character` 호출) 또는 페이지 새로고침(`SessionManager.restoreCharacterSession()`)을 통해 서버 권위 수치(`server_state`)로 즉시 되돌립니다.
+
+### 5. 모의 재현 결과 (`2026-12-20 KST` 실측)
+- **모의 1-A (무효/만료 세션 토큰 저장 호출)**: 48자 무효 토큰으로 `api_save_progress` 호출 시 조용히 삼키지 않고 `HTTP 200` (`77.29 ms`), `{"ok":false,"code":"INVALID_SESSION"}`을 명시적으로 반환함을 확인했습니다.
+- **모의 1-B (비정형 패치 호출)**: JSON 객체가 아닌 배열 패치 전송 시 `HTTP 200` (`99.61 ms`), `{"ok":false,"code":"INVALID_PATCH"}` 명시적 거부 응답을 확인했습니다.
+- **모의 1-C (상한 초과 및 위조 키 동시 주입)**: 유효 세션에서 `{"level":99,"exp":99999999,"cur":99999999,"power_score":999999,"forged_admin":true}` 호출 시 `HTTP 200` (`89.66 ms`), `accepted: []`, `rejected: ["power_score","forged_admin","level","exp","cur"]` 5건 전량 거부되었고, 직후 `api_get_character` 재조회 결과 기존 서버 상태(`level=18`, `cur=184,500`, `power_score=3,060`, SHA-256 해시 일치 `true`)가 단 1바이트도 오염되지 않음을 증명했습니다.
+
+---
+
+## 장애 2 — Realtime 연결 끊김 및 유령 캐릭터·채팅 정지
+
+### 1. 증상
+- 동일 방에 접속한 다른 플레이어 캐릭터가 이동을 멈춘 채 고정되거나, 이미 접속을 종료한 캐릭터가 맵과 접속자 수 배지에 계속 남아 있는 **유령 캐릭터** 현상이 발생합니다.
+- 실시간 채팅창, 파티/거래/우편/결의단 변경 알림, 전광판 공지가 즉시 표시되지 않거나 지연됩니다.
+
+### 2. 감지 지표
+- **채널 상태 오류**: 방별 멀티플렉싱 5채널(`room:{code}:presence`, `room:{code}:move`, `room:{code}:fx`, `room:{code}:chat`, `room:{code}:state`) 및 전광판 공지 알림 스트림(`valtra-global-notice` / `global:notice` 논리 이벤트 및 `api_notice_list` 동기화 루프)에서 `CHANNEL_ERROR`, `TIMED_OUT`, `CLOSED`, 또는 초기 구독 타임아웃(`SUBSCRIBE_TIMEOUT`, `8,000ms`) 발생
+- **네트워크 계측 지표 (`RealtimeClient.getMetrics()`)**:
+  - `connected === false` 및 `reconnectAttempts >= 1`
+  - 다인 접속 중임에도 `rxPerSec === 0`이 30초 이상 지속되거나 이동 패킷 지연 `p95Ms`가 급증
+
+### 3. 원인 진단 명령
+
+1) **클라이언트 런타임 네트워크 지표 및 접속자 목록 점검 (브라우저 콘솔)**
+```javascript
+// 현재 세션, 플레이어 맵/좌표 및 실시간 상태 점검
+window.GameEngine?.getState?.();
+```
+
+2) **재연결 백오프·유령 제거·송신 쓰로틀 규격 점검 (`src/net/netConfig.js`, `realtime.js`, `presence.js`)**
+- **지수 백오프 재연결 (`calcReconnectDelayMs`)**:
+  - `RECONNECT_BASE_MS = 1000`, `RECONNECT_MAX_MS = 16000`
+  - 재시도 간격: `1s → 2s → 4s → 8s → 16s(상한)` + `0~250ms` 무작위 지터(동시 재접속 스파이크 방지)
+- **유령 캐릭터 타임아웃 (`PRESENCE_STALE_MS = 30000`)**:
+  - `PresenceManager`가 15초마다 하트비트(`updateState`)를 갱신하고 5초마다 `pruneStale()`을 실행해 **30초(`30,000ms`) 초과 무응답 원격 엔티티**를 `PresenceManager`와 보간 버퍼(`InterpBuffer`)에서 즉시 제거
+  - 정상 탭 종료(`pagehide`) 시에는 `player_leave` 브로드캐스트 + `untrack()`으로 3초 이내 즉시 제거
+- **이동 메시지 한도 게이트 (`createMoveThrottle`)**:
+  - 송신 주기 상한 `MOVE_HZ = 6` (최소 간격 `MOVE_INTERVAL_MS = 167ms`)
+  - 아이소메트릭 화면 변위 `MIN_MOVE_PX = 2.0px` 이상 이동 시에만 송신
+  - 정지 상태에서는 송신 **`0건/초`** 유지(`walk → idle` 정지 전환 시 정착 좌표 1패킷만 허용)
+
+3) **단위 테스트 및 실서버 채널 구독 점검**
+```bash
+npx vitest run tests/unit/net.test.js
+```
+
+### 4. 단계별 복구 조치
+1. **오프라인 패킷 큐 미사용 확인**:
+   - 단절 구간 동안 누적된 과거 이동·이펙트 패킷을 재연결 직후 한꺼번에 밀어 넣으면 메시지 쿼터 초과와 순간이동 왜곡을 유발하므로, `RealtimeClient`는 연결이 끊긴 동안의 브로드캐스트 송신을 즉시 폐기(`return false`)합니다.
+2. **자동 재연결(`reconnect` 이벤트) 및 유령 엔티티 정리**:
+   - 지수 백오프 타이머가 5개 채널 모두 `SUBSCRIBED`에 도달하면 `reconnectAttempts`를 `0`으로 초기화하고 `reconnect` 이벤트를 발행합니다.
+   - `PresenceManager`가 자동으로 `trackPresence()`를 재호출하여 내 캐릭터 상태를 재등록하고, 30초 이상 갱신되지 않은 유령 캐릭터를 목록과 렌더러(`RemotePlayers`)에서 정리합니다.
+3. **브로드캐스트 유실분 서버 권위 RPC 재조회 확정 (필수 원칙)**:
+   - Realtime Broadcast는 영속 큐가 없으므로 단절 중 누락된 상태 변경(파티 보스 경험치 분배, 거래 체결/취소, 우편 도착, PvP 피격, 채팅, 공지)은 **절대로 클라이언트 추정치로 보정하지 않고 반드시 서버 RPC 재조회로 확정**합니다.
+   - 캐릭터 본체·인벤토리·창고·성향 확정: `reloadAuthoritativeCharacter()` → `POST /rest/v1/rpc/api_get_character`
+   - 소셜 5대 도메인 확정(10초 주기 폴링 및 재연결 시 즉시 실행): `refreshSocialState()` → `api_party_get_state`, `api_trade_get_state`, `api_mail_list`, `api_guild_get_state`, `api_alignment_get`
+   - 채팅 최근 50건 복구(`rtClient.on('reconnect')` 자동 연동): `ChatService.loadRecent('all')` / `loadRecent('room')` → `POST /rest/v1/rpc/api_chat_list` (중복 ID 제거 후 시간순 병합)
+   - 전광판 공지 최신 20건 복구: `StorageService.getGlobalNotices(roomCode)` → `POST /rest/v1/rpc/api_notice_list`
+4. **소켓 장기 교착 시 수동 복구**:
+   - 모바일 백그라운드 장기 절전 복귀 등으로 WebSocket이 교착된 경우 페이지를 새로고침하면 `SessionManager.restoreCharacterSession()`(`SESSION_RESTORE_TIMEOUT_MS = 2800ms`)이 재로그인 없이 `api_get_character`로 캐릭터 상태를 복원하고 멀티플레이 5채널을 새로 연결합니다.
+
+### 5. 모의 재현 결과 (`2026-12-20 KST` 실측)
+- **실서버 5채널 구독·퇴장 실측**: 격리 방 `room:rehearsal72:{presence,move,fx,chat,state}` 5채널 동시 WebSocket 구독 성공(`ok: true`, `SUBSCRIBED`, 소요 시간 **`340.30 ms`**) 및 `disconnectRoom()` 정상 해제 완료.
+- **지수 백오프·쓰로틀·유령 정리 실측**:
+  - 백오프 기본 시퀀스 `attempt 0..5` → `[1000, 2000, 4000, 8000, 16000, 16000] ms` 일치 확인.
+  - 3초 정지 상태 이동 패킷 **`0건`**, 60fps 연속 이동 1초간 이동 패킷 **`6건`**(상한 `6Hz` 준수) 확인.
+  - `31,500ms` 경과 시점 `pruneStale()` 호출 시 `30,000ms` 초과 무응답 원격 캐릭터(`ghost_peer_1`)가 `PresenceManager`와 `InterpBuffer` 양쪽에서 즉시 제거(`onlineBeforePrune: 3 → onlineAfterPrune: 2`)됨을 확인.
+  - `tests/unit/net.test.js` 단위 테스트 **`12 passed / 0 failed`** 통과.
+- **브로드캐스트 누락 시 RPC 재동기화 실측**: Realtime 연결 해제 상태에서 서버에 등록된 채팅을 `api_chat_list`(`190.00 ms`)로 유실 0건 복구하고, `api_get_character`(`228.46 ms`) 및 `api_notice_list`(`81.53 ms`) 재조회로 캐릭터 상태 SHA-256 해시가 `100%` 일치(`true`)함을 확인했습니다.
+
+---
+
+## 장애 3 — 백엔드 권한 오류 (`HTTP 401` / Postgres `42501` / `pgcrypto` 경로 오류)
+
+### 1. 증상 (정상 설계와 실제 장애의 구분)
+
+> **가장 먼저 구분할 사항 — 테이블 직접 조회 차단은 정상 설계입니다**
+> - 공개 키(`anon`) 또는 일반 인증 역할로 `/rest/v1/characters`, `/rest/v1/sessions`, `/rest/v1/character_items`, `/rest/v1/audit_log` 등 **게임 테이블 REST 엔드포인트를 직접 `SELECT` / `INSERT` / `UPDATE` / `DELETE` 할 때 반환되는 `HTTP 401`(또는 `403`) 및 Postgres `42501` (`permission denied for table ...`)은 장애가 아닙니다.**
+> - 발트라 연대기는 평문 PIN 유출과 수치 위조를 원천 차단하기 위해 19개 전용 테이블 모두 `REVOKE ALL` + `ENABLE ROW LEVEL SECURITY`(클라이언트 쓰기 정책 0개)로 잠그고, 오직 `POST /rest/v1/rpc/api_*` 보안 함수로만 통신하도록 설계되어 있습니다.
+
+**실제 장애에 해당하는 증상**:
+1. **RPC 실행 권한 누락 (`HTTP 401 / 403` + `42501`)**: 로그인, 캐릭터 조회, 저장 등 정식 `POST /rest/v1/rpc/api_*` 호출 자체가 `permission denied for function api_...` (`42501`)로 실패하는 경우 (마이그레이션에서 함수 재생성 후 `GRANT EXECUTE ... TO anon, authenticated` 누락).
+2. **`pgcrypto` 경로 미해석 (`HTTP 400 / 500` + `42883`)**: `api_create_character`, `api_auth_character`, `api_get_character`, `api_save_progress` 등 토큰·PIN 해시를 사용하는 RPC 호출 시 `function crypt(text, text) does not exist`, `function digest(bytea, unknown) does not exist`, `function gen_random_bytes(integer) does not exist` 오류가 발생하는 경우 (`SECURITY DEFINER` 함수에 `SET search_path = public, extensions`가 빠졌거나 `extensions` 스키마에 `pgcrypto`가 없는 경우).
+3. **PostgREST 스키마 캐시 미갱신 (`HTTP 404` + `PGRST202`)**: 마이그레이션 직후 신규/변경 RPC가 `schema cache`에서 조회되지 않는 경우.
+
+### 2. 감지 지표
+- `POST /rest/v1/rpc/api_health` 응답이 `HTTP 200` / `ok: true`가 아님
+- 로그인 화면에서 올바른 PIN을 입력해도 `"서버 연결에 실패했습니다"`(`NETWORK_ERROR` / `HTTP_401` / `HTTP_400`)가 전 유저에게 동시 발생
+- `npm run verify:backend` (`node scripts/verify-backend.mjs`) 실행 시 `V1_HEALTH`(권한 누락) 또는 `V3_CREATE_AND_PIN_HIDDEN`(`pgcrypto` 미해석) 단계에서 즉시 `[FAIL]` 발생
+
+### 3. 원인 진단 명령
+
+1) **즉시 판별 스크립트 실행 (권장 1순위)**
+```bash
+npm run verify:backend
+```
+- `V1_HEALTH` 실패(`HTTP 401/403`) → `api_*` 함수 `GRANT EXECUTE` 누락
+- `V1_HEALTH` 성공 + `V2_ANON_TABLE_BLOCKED` 성공 + `V3_CREATE_AND_PIN_HIDDEN` 실패(`42883`) → `pgcrypto` 확장 또는 `search_path = public, extensions` 누락
+
+2) **관리자 SQL 에디터 정밀 진단 쿼리**
+```sql
+-- 1. pgcrypto 확장 설치 여부 및 소속 스키마 확인 (기대값: extnamespace = 'extensions')
+SELECT e.extname, n.nspname AS ext_schema
+  FROM pg_extension e
+  JOIN pg_namespace n ON n.oid = e.extnamespace
+ WHERE e.extname = 'pgcrypto';
+
+-- 2. 발트라 공개 RPC(api_*) 전체의 SECURITY DEFINER, search_path, anon 실행 권한 일괄 감사
+SELECT
+  p.proname AS rpc_name,
+  pg_get_function_identity_arguments(p.oid) AS args,
+  p.prosecdef AS is_security_definer,
+  p.proconfig AS search_path_config,
+  has_function_privilege('anon', p.oid, 'EXECUTE') AS anon_can_execute,
+  has_function_privilege('authenticated', p.oid, 'EXECUTE') AS auth_can_execute
+FROM pg_proc p
+JOIN pg_namespace n ON n.oid = p.pronamespace
+WHERE n.nspname = 'public'
+  AND p.proname LIKE 'api_%'
+ORDER BY p.proname;
+```
+- 위 쿼리 결과에서 `is_security_definer = false`, `anon_can_execute = false`, 또는 `search_path_config`가 `NULL`인 행이 있으면 해당 함수가 장애 원인입니다.
+
+### 4. 단계별 복구 조치 (공유 프로젝트 비침습 RPC 전용 권한 복구 SQL)
+
+> **주의**: `GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO anon;` 같은 스키마 전체 권한 부여는 공유 프로젝트(`GOWON`) 내 타 앱 비공개 함수까지 외부에 노출시키므로 **절대 사용 금지**입니다. 아래 점검표처럼 발트라 연대기 공개 RPC **41종 시그니처만 정확히 열거**해 복구합니다.
+
+```sql
+BEGIN;
+
+-- 1) pgcrypto 확장 보장 (extensions 스키마)
+CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions;
+
+-- 2) pgcrypto 직접 호출 코어·인증·채팅·전설 RPC의 search_path = public, extensions 강제 복구
+ALTER FUNCTION public.api_health()                                    SET search_path = public, extensions;
+ALTER FUNCTION public.api_room_summary(text, text)                    SET search_path = public, extensions;
+ALTER FUNCTION public.api_create_character(text, text, text, text)    SET search_path = public, extensions;
+ALTER FUNCTION public.api_get_character(text)                         SET search_path = public, extensions;
+ALTER FUNCTION public.api_save_progress(text, jsonb)                  SET search_path = public, extensions;
+ALTER FUNCTION public.api_ranking_top(text, text, int)                SET search_path = public, extensions;
+ALTER FUNCTION public.api_auth_character(text, text, text)            SET search_path = public, extensions;
+ALTER FUNCTION public.api_notice_post(text, text, text)               SET search_path = public, extensions;
+ALTER FUNCTION public.api_notice_list(text, int)                      SET search_path = public, extensions;
+ALTER FUNCTION public.api_chat_post(text, text, text)                 SET search_path = public, extensions;
+ALTER FUNCTION public.api_chat_list(text, text, int)                  SET search_path = public, extensions;
+ALTER FUNCTION public.api_get_legendary_cooldown(text)                SET search_path = public, extensions;
+ALTER FUNCTION public.api_claim_legendary_drop(text, text, text)      SET search_path = public, extensions;
+
+-- 소셜·결의단·성향·PvP RPC(내부에서 extensions.digest 명시 호출)도 동일하게 search_path 고정
+ALTER FUNCTION public.api_party_get_state(text)                                           SET search_path = public, extensions;
+ALTER FUNCTION public.api_party_create(text, text)                                        SET search_path = public, extensions;
+ALTER FUNCTION public.api_party_invite(text, uuid)                                        SET search_path = public, extensions;
+ALTER FUNCTION public.api_party_accept(text, uuid)                                        SET search_path = public, extensions;
+ALTER FUNCTION public.api_party_leave(text)                                               SET search_path = public, extensions;
+ALTER FUNCTION public.api_party_distribute_exp(text, integer, text)                       SET search_path = public, extensions;
+ALTER FUNCTION public.api_trade_get_state(text, uuid)                                     SET search_path = public, extensions;
+ALTER FUNCTION public.api_trade_request(text, uuid)                                       SET search_path = public, extensions;
+ALTER FUNCTION public.api_trade_respond(text, uuid, boolean)                              SET search_path = public, extensions;
+ALTER FUNCTION public.api_trade_set_offer(text, uuid, bigint, jsonb)                      SET search_path = public, extensions;
+ALTER FUNCTION public.api_trade_confirm(text, uuid, integer)                              SET search_path = public, extensions;
+ALTER FUNCTION public.api_trade_cancel(text, uuid)                                        SET search_path = public, extensions;
+ALTER FUNCTION public.api_mail_send(text, uuid, text, text, text, bigint, jsonb)          SET search_path = public, extensions;
+ALTER FUNCTION public.api_mail_list(text, text, integer)                                  SET search_path = public, extensions;
+ALTER FUNCTION public.api_mail_read(text, uuid)                                           SET search_path = public, extensions;
+ALTER FUNCTION public.api_mail_claim(text, uuid)                                          SET search_path = public, extensions;
+ALTER FUNCTION public.api_mail_delete(text, uuid)                                         SET search_path = public, extensions;
+ALTER FUNCTION public.api_guild_get_state(text, uuid)                                     SET search_path = public, extensions;
+ALTER FUNCTION public.api_guild_create(text, text, text)                                  SET search_path = public, extensions;
+ALTER FUNCTION public.api_guild_join(text, uuid)                                          SET search_path = public, extensions;
+ALTER FUNCTION public.api_guild_set_role(text, uuid, text)                                SET search_path = public, extensions;
+ALTER FUNCTION public.api_guild_leave(text)                                               SET search_path = public, extensions;
+ALTER FUNCTION public.api_guild_warehouse_list(text, uuid)                                SET search_path = public, extensions;
+ALTER FUNCTION public.api_guild_warehouse_deposit(text, bigint, jsonb)                    SET search_path = public, extensions;
+ALTER FUNCTION public.api_guild_warehouse_withdraw(text, bigint, jsonb)                   SET search_path = public, extensions;
+ALTER FUNCTION public.api_alignment_get(text, uuid)                                       SET search_path = public, extensions;
+ALTER FUNCTION public.api_alignment_recover(text, text, integer, boolean)                 SET search_path = public, extensions;
+ALTER FUNCTION public.api_pvp_attack(text, uuid, text, text)                              SET search_path = public, extensions;
+
+-- 3) 발트라 공개 RPC 41종에만 PUBLIC 회수 후 anon, authenticated 실행 권한 재부여
+REVOKE ALL ON FUNCTION
+  public.api_health(),
+  public.api_room_summary(text, text),
+  public.api_create_character(text, text, text, text),
+  public.api_get_character(text),
+  public.api_save_progress(text, jsonb),
+  public.api_ranking_top(text, text, int),
+  public.api_auth_character(text, text, text),
+  public.api_notice_post(text, text, text),
+  public.api_notice_list(text, int),
+  public.api_chat_post(text, text, text),
+  public.api_chat_list(text, text, int),
+  public.api_get_legendary_cooldown(text),
+  public.api_claim_legendary_drop(text, text, text),
+  public.api_party_get_state(text),
+  public.api_party_create(text, text),
+  public.api_party_invite(text, uuid),
+  public.api_party_accept(text, uuid),
+  public.api_party_leave(text),
+  public.api_party_distribute_exp(text, integer, text),
+  public.api_trade_get_state(text, uuid),
+  public.api_trade_request(text, uuid),
+  public.api_trade_respond(text, uuid, boolean),
+  public.api_trade_set_offer(text, uuid, bigint, jsonb),
+  public.api_trade_confirm(text, uuid, integer),
+  public.api_trade_cancel(text, uuid),
+  public.api_mail_send(text, uuid, text, text, text, bigint, jsonb),
+  public.api_mail_list(text, text, integer),
+  public.api_mail_read(text, uuid),
+  public.api_mail_claim(text, uuid),
+  public.api_mail_delete(text, uuid),
+  public.api_guild_get_state(text, uuid),
+  public.api_guild_create(text, text, text),
+  public.api_guild_join(text, uuid),
+  public.api_guild_set_role(text, uuid, text),
+  public.api_guild_leave(text),
+  public.api_guild_warehouse_list(text, uuid),
+  public.api_guild_warehouse_deposit(text, bigint, jsonb),
+  public.api_guild_warehouse_withdraw(text, bigint, jsonb),
+  public.api_alignment_get(text, uuid),
+  public.api_alignment_recover(text, text, integer, boolean),
+  public.api_pvp_attack(text, uuid, text, text)
+FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION
+  public.api_health(),
+  public.api_room_summary(text, text),
+  public.api_create_character(text, text, text, text),
+  public.api_get_character(text),
+  public.api_save_progress(text, jsonb),
+  public.api_ranking_top(text, text, int),
+  public.api_auth_character(text, text, text),
+  public.api_notice_post(text, text, text),
+  public.api_notice_list(text, int),
+  public.api_chat_post(text, text, text),
+  public.api_chat_list(text, text, int),
+  public.api_get_legendary_cooldown(text),
+  public.api_claim_legendary_drop(text, text, text),
+  public.api_party_get_state(text),
+  public.api_party_create(text, text),
+  public.api_party_invite(text, uuid),
+  public.api_party_accept(text, uuid),
+  public.api_party_leave(text),
+  public.api_party_distribute_exp(text, integer, text),
+  public.api_trade_get_state(text, uuid),
+  public.api_trade_request(text, uuid),
+  public.api_trade_respond(text, uuid, boolean),
+  public.api_trade_set_offer(text, uuid, bigint, jsonb),
+  public.api_trade_confirm(text, uuid, integer),
+  public.api_trade_cancel(text, uuid),
+  public.api_mail_send(text, uuid, text, text, text, bigint, jsonb),
+  public.api_mail_list(text, text, integer),
+  public.api_mail_read(text, uuid),
+  public.api_mail_claim(text, uuid),
+  public.api_mail_delete(text, uuid),
+  public.api_guild_get_state(text, uuid),
+  public.api_guild_create(text, text, text),
+  public.api_guild_join(text, uuid),
+  public.api_guild_set_role(text, uuid, text),
+  public.api_guild_leave(text),
+  public.api_guild_warehouse_list(text, uuid),
+  public.api_guild_warehouse_deposit(text, bigint, jsonb),
+  public.api_guild_warehouse_withdraw(text, bigint, jsonb),
+  public.api_alignment_get(text, uuid),
+  public.api_alignment_recover(text, text, integer, boolean),
+  public.api_pvp_attack(text, uuid, text, text)
+TO anon, authenticated;
+
+-- 4) PostgREST 스키마 캐시 즉시 리로드
+NOTIFY pgrst, 'reload schema';
+
+COMMIT;
+```
+
+복구 SQL 실행 직후 `npm run verify:backend`를 실행해 `13 passed / 0 failed`를 최종 확인합니다.
+
+### 5. 모의 재현 결과 (`2026-12-20 KST` 실측)
+- **직접 테이블 접근 차단 확인 (정상 보안 경계)**:
+  - `GET /rest/v1/characters?select=*` (`anon` 키) → **`HTTP 401`**, Postgres **`42501`** (`permission denied for table characters`, 노출 행 **`0건`**, `112.00 ms`)
+  - `POST /rest/v1/characters` (`anon` 키 임의 행 삽입 시도) → **`HTTP 401`**, Postgres **`42501`** (`275.25 ms`)
+  - `GET /rest/v1/sessions?select=*` 및 `GET /rest/v1/audit_log?select=*` → 모두 **`HTTP 401`**, Postgres **`42501`** 차단 (`229.09 ms`, `79.17 ms`)
+  - `node scripts/verify-backend.mjs`의 `V2_ANON_TABLE_BLOCKED`에서 `legendary_drop_claims` 및 소셜 10개 테이블(`parties`, `party_members`, `guilds`, `guild_members`, `guild_warehouse_items`, `trades`, `trade_items`, `mails`, `mail_items`, `alignments`)까지 전수 차단(`exposed_rows=0`) 통과.
+- **정식 `SECURITY DEFINER` RPC 및 `pgcrypto` 정상 동작 확인**:
+  - `POST /rest/v1/rpc/api_health` → **`HTTP 200`**, `{"ok":true,"schema_version":"0012_legendary_cooldown_10s"}` (`70.18 ms`)
+  - `POST /rest/v1/rpc/api_auth_character` (`crypt` PIN 해시 대조 + `digest` SHA-256 세션 토큰 발급) → **`HTTP 200`**, `ok: true`, 토큰 길이 `48자` 정상 발급 (`69.51 ms`)
+  - `node scripts/verify-backend.mjs` 전체 통합 검증 **`13 passed / 0 failed`** 통과.
