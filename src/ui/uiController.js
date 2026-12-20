@@ -19,6 +19,9 @@ import { PowerSaveManager } from '../core/powerSave.js';
 import { createTalentPanelController, syncTalentHudBadge } from './talentPanel.js';
 import {
   MAX_LEVEL,
+  WORLD_MAX_CAPACITY,
+  RANKING_MAX_LIMIT,
+  clampRankingLimit,
   isMaxLevel,
   getEnchantChance,
   calcEnchantFee,
@@ -28,6 +31,37 @@ import {
   canSalvageDuplicateLegendary,
   salvageDuplicateLegendary
 } from '../core/rules.js';
+
+export function formatRoomFullBannerMessage(
+  roomCode = '1234',
+  activeCount = WORLD_MAX_CAPACITY,
+  maxPlayers = WORLD_MAX_CAPACITY
+) {
+  const cleanCode = String(roomCode || '1234').trim() || '1234';
+  const maxCap = Math.max(1, Math.floor(Number(maxPlayers) || WORLD_MAX_CAPACITY));
+  const curActive = Math.max(maxCap, Math.floor(Number(activeCount) || maxCap));
+  return `⚠ 접속 코드 [${cleanCode}] 정원 초과 (${curActive}/${maxCap}명) — 90초 비활성 세션 해제 후 [다시 시도]를 눌러주세요.`;
+}
+
+export function buildRankingRowsModel(
+  rankings = [],
+  myNickname = '',
+  maxRows = RANKING_MAX_LIMIT
+) {
+  const limit = clampRankingLimit(maxRows, RANKING_MAX_LIMIT);
+  const safeList = Array.isArray(rankings) ? rankings.slice(0, limit) : [];
+  return safeList.map((r, i) => ({
+    rank: i + 1,
+    medal: i === 0 ? '👑 1위' : i === 1 ? '🥈 2위' : i === 2 ? '🥉 3위' : `${i + 1}위`,
+    isMe: Boolean(myNickname && r?.nickname === myNickname),
+    nickname: String(r?.nickname || r?.name || ''),
+    className: String(r?.className || ''),
+    level: Number(r?.level || 1),
+    weaponText: String(r?.weaponText || '맨손'),
+    bossKills: Number(r?.bossKills || 0),
+    powerScore: Number(r?.powerScore || 0)
+  }));
+}
 
 let uiInitialized = false;
 
@@ -89,6 +123,9 @@ export function initUI() {
     roomCapacityBadge: document.getElementById('roomCapacityBadge'),
     classCardsContainer: document.getElementById('classCardsContainer'),
     selectedClassDesc: document.getElementById('selectedClassDesc'),
+    roomFullBanner: document.getElementById('roomFullBanner'),
+    roomFullBannerText: document.getElementById('roomFullBannerText'),
+    btnRetryEnterWorld: document.getElementById('btnRetryEnterWorld'),
     loginErrorMsg: document.getElementById('loginErrorMsg'),
     btnEnterWorld: document.getElementById('btnEnterWorld'),
 
@@ -221,6 +258,7 @@ export function initUI() {
     refreshRoomCountBadge();
 
     els.inputSecretCode.addEventListener('input', () => {
+      hideRoomFullBanner();
       refreshRoomCountBadge();
       checkExistingCharacterHint();
     });
@@ -232,15 +270,68 @@ export function initUI() {
     });
 
     els.btnEnterWorld.addEventListener('click', handleEnterWorld);
+    if (els.btnRetryEnterWorld) {
+      els.btnRetryEnterWorld.addEventListener('click', retryEnterAfterRoomFull);
+    }
+  }
+
+  let lastRoomFullMode = 'enter'; // 'enter' | 'restore'
+
+  function showRoomFullBanner({
+    roomCode = '1234',
+    activeCount = WORLD_MAX_CAPACITY,
+    maxPlayers = WORLD_MAX_CAPACITY,
+    mode = 'enter'
+  } = {}) {
+    lastRoomFullMode = mode;
+    const text = formatRoomFullBannerMessage(roomCode, activeCount, maxPlayers);
+    if (els.roomFullBannerText) {
+      els.roomFullBannerText.textContent = text;
+    }
+    if (els.roomFullBanner) {
+      els.roomFullBanner.classList.remove('hidden');
+    }
+  }
+
+  function hideRoomFullBanner() {
+    if (els.roomFullBanner) {
+      els.roomFullBanner.classList.add('hidden');
+    }
+  }
+
+  async function retryEnterAfterRoomFull() {
+    await refreshRoomCountBadge();
+    if (
+      lastRoomFullMode === 'restore' &&
+      SessionManager.getToken() &&
+      !els.inputPin?.value?.trim()
+    ) {
+      await tryAutoRestoreSession();
+      return;
+    }
+    await handleEnterWorld();
   }
 
   async function refreshRoomCountBadge() {
     const code = els.inputSecretCode.value.trim() || '1234';
-    const localCount = StorageService.getRegisteredCount(code);
-    els.roomCapacityBadge.innerHTML = `접속 코드 [${escapeHtml(code)}] 등록 영웅: <span id="registeredCountText">${localCount}</span> / 10명`;
-    const remoteCount = await StorageService.getRegisteredCountAsync(code);
+    const localActive = StorageService.getActiveCount
+      ? StorageService.getActiveCount(code)
+      : StorageService.getRegisteredCount(code);
+    els.roomCapacityBadge.innerHTML = `접속 코드 [${escapeHtml(code)}] 동시접속: <span id="registeredCountText">${localActive}</span> / ${WORLD_MAX_CAPACITY}명`;
+    const capInfo = StorageService.getRoomCapacityAsync
+      ? await StorageService.getRoomCapacityAsync(code)
+      : {
+          activeCount: await StorageService.getRegisteredCountAsync(code),
+          registeredCount: StorageService.getRegisteredCount(code),
+          maxPlayers: WORLD_MAX_CAPACITY
+        };
     if ((els.inputSecretCode.value.trim() || '1234') === code) {
-      els.roomCapacityBadge.innerHTML = `접속 코드 [${escapeHtml(code)}] 등록 영웅: <span id="registeredCountText">${remoteCount}</span> / 10명`;
+      const maxP = Number(capInfo.maxPlayers || WORLD_MAX_CAPACITY);
+      const regSuffix =
+        Number(capInfo.registeredCount || 0) > 0
+          ? ` · 등록 ${Number(capInfo.registeredCount)}명`
+          : '';
+      els.roomCapacityBadge.innerHTML = `접속 코드 [${escapeHtml(code)}] 동시접속: <span id="registeredCountText">${Number(capInfo.activeCount || 0)}</span> / ${maxP}명${regSuffix}`;
     }
   }
 
@@ -524,7 +615,7 @@ export function initUI() {
       badge.style.width = '100%';
       badge.style.justifyContent = 'center';
       badge.style.marginBottom = '4px';
-      badge.textContent = '🟢 접속 1 / 10명';
+      badge.textContent = `🟢 접속 1 / ${WORLD_MAX_CAPACITY}명`;
 
       const minimapPanel = els.minimapZoneName?.closest('.minimap-panel');
       const canvasWrap = minimapPanel?.querySelector('.minimap-canvas-wrap');
@@ -814,10 +905,25 @@ export function initUI() {
         res.data.y = Math.max(1.5, Math.min(maxBound, Number(localSnap.y)));
       }
 
+      hideRoomFullBanner();
       els.loginErrorMsg.textContent = '';
       bootIntoWorld(restoredCode, restoredName, '', res.data);
       GameEngine.log(`⚡ 세션이 복구되어 이전 위치(${res.elapsedMs}ms)에서 이어합니다.`, 'exp');
       GameEngine.saveCurrentCharacter(true);
+      return;
+    }
+
+    if (res?.code === 'ROOM_FULL') {
+      const sessRoom = SessionManager.getSession()?.roomCode || els.inputSecretCode.value.trim() || '1234';
+      showRoomFullBanner({
+        roomCode: sessRoom,
+        activeCount: WORLD_MAX_CAPACITY,
+        maxPlayers: WORLD_MAX_CAPACITY,
+        mode: 'restore'
+      });
+      els.loginErrorMsg.style.color = '#ff6b6b';
+      els.loginErrorMsg.textContent = `월드 동시접속 정원(${WORLD_MAX_CAPACITY}/${WORLD_MAX_CAPACITY}명)이 가득 차 대기 중입니다.`;
+      refreshRoomCountBadge();
       return;
     }
 
@@ -831,9 +937,19 @@ export function initUI() {
     const nickname = els.inputNickname.value.trim();
     const pin = els.inputPin.value.trim();
 
+    hideRoomFullBanner();
     els.loginErrorMsg.style.color = '#ff6b6b';
     const res = await StorageService.loadGame(code, nickname, pin);
     if (!res.ok) {
+      if (res.code === 'ROOM_FULL') {
+        showRoomFullBanner({
+          roomCode: code,
+          activeCount: res.activeCount ?? WORLD_MAX_CAPACITY,
+          maxPlayers: res.maxPlayers ?? WORLD_MAX_CAPACITY,
+          mode: 'enter'
+        });
+        refreshRoomCountBadge();
+      }
       els.loginErrorMsg.textContent = res.error;
       return;
     }
@@ -843,6 +959,15 @@ export function initUI() {
       charData = GameData.createNewCharacter(nickname, selectedClassId);
       const saveRes = await StorageService.saveGame(code, nickname, pin, charData);
       if (!saveRes || !saveRes.ok) {
+        if (saveRes?.code === 'ROOM_FULL') {
+          showRoomFullBanner({
+            roomCode: code,
+            activeCount: saveRes.activeCount ?? WORLD_MAX_CAPACITY,
+            maxPlayers: saveRes.maxPlayers ?? WORLD_MAX_CAPACITY,
+            mode: 'enter'
+          });
+          refreshRoomCountBadge();
+        }
         els.loginErrorMsg.textContent = saveRes?.error || '신규 캐릭터 서버 생성 및 저장에 실패했습니다. 잠시 후 다시 시도해주세요.';
         return;
       }
@@ -852,6 +977,7 @@ export function initUI() {
       }
     }
 
+    hideRoomFullBanner();
     bootIntoWorld(code, nickname, pin, charData);
   }
 
@@ -1191,8 +1317,8 @@ export function initUI() {
         const sameMapPeers = Number(st.remoteOnMapCount || 0);
         els.hudOnlineBadge.textContent =
           sameMapPeers > 0
-            ? `🟢 접속 ${onlineCnt} / 10명 (${sameMapPeers}명 동행)`
-            : `🟢 접속 ${onlineCnt} / 10명`;
+            ? `🟢 접속 ${onlineCnt} / ${WORLD_MAX_CAPACITY}명 (${sameMapPeers}명 동행)`
+            : `🟢 접속 ${onlineCnt} / ${WORLD_MAX_CAPACITY}명`;
       }
 
       // 필드 보스 강림 게이지 (보스 없는 안전파밍 사냥터 및 보스 직접 타겟팅 시 숨김)
@@ -1439,7 +1565,7 @@ export function initUI() {
         renderWarehouseModal(st);
         break;
       case 'ranking':
-        els.modalTitleText.textContent = '🏆 결의단 영웅 랭킹 (최대 10인)';
+        els.modalTitleText.textContent = `🏆 결의단 영웅 랭킹 (최대 ${RANKING_MAX_LIMIT}위)`;
         renderRankingModal(st);
         break;
       case 'autosetting':
@@ -2533,27 +2659,26 @@ export function initUI() {
   }
 
   // --------------------------------------------------------------------------
-  // [모달 7] 결의단 영웅 최대 10인 랭킹 & 서버 전광판 기록
+  // [모달 7] 결의단 영웅 최대 20위 랭킹 & 서버 전광판 기록
   // --------------------------------------------------------------------------
   async function renderRankingModal(st) {
     await GameEngine.saveCurrentCharacter(true);
-    const rankings = await StorageService.getRankings(st.session.secretCode);
+    const rankings = await StorageService.getRankings(st.session.secretCode, RANKING_MAX_LIMIT);
     const notices = await StorageService.getGlobalNotices(st.session.secretCode);
     const body = els.modalBodyContent;
 
+    const rowModels = buildRankingRowsModel(rankings, st.player.nickname, RANKING_MAX_LIMIT);
     let rowsHtml = '';
-    rankings.forEach((r, i) => {
-      const medal = i === 0 ? '👑 1위' : i === 1 ? '🥈 2위' : i === 2 ? '🥉 3위' : `${i + 1}위`;
-      const isMe = r.nickname === st.player.nickname;
+    rowModels.forEach((row) => {
       rowsHtml += `
-        <tr class="${isMe ? 'me-row' : ''}">
-          <td><strong>${medal}</strong></td>
-          <td style="color:#fff6dc; font-weight:700;">${escapeHtml(r.nickname)}</td>
-          <td>${r.className}</td>
-          <td>Lv.${r.level}</td>
-          <td style="color:#ffd86b;">${escapeHtml(r.weaponText)}</td>
-          <td>${r.bossKills}회</td>
-          <td>${r.powerScore.toLocaleString()}</td>
+        <tr class="${row.isMe ? 'me-row' : ''}">
+          <td><strong>${row.medal}</strong></td>
+          <td style="color:#fff6dc; font-weight:700;">${escapeHtml(row.nickname)}</td>
+          <td>${escapeHtml(row.className)}</td>
+          <td>Lv.${row.level}</td>
+          <td style="color:#ffd86b;">${escapeHtml(row.weaponText)}</td>
+          <td>${row.bossKills}회</td>
+          <td>${row.powerScore.toLocaleString()}</td>
         </tr>
       `;
     });
@@ -2566,23 +2691,25 @@ export function initUI() {
 
     body.innerHTML = `
       <div class="inv-gold-bar">
-        <span>비밀코드 <strong>[${escapeHtml(st.session.secretCode)}]</strong> 등록 영웅: <strong>${rankings.length} / 10명</strong></span>
+        <span>비밀코드 <strong>[${escapeHtml(st.session.secretCode)}]</strong> 랭킹 표시: <strong>${rowModels.length} / ${RANKING_MAX_LIMIT}위</strong> (동시접속 정원 ${WORLD_MAX_CAPACITY}명)</span>
         <span style="font-size:11px; color:#a99b84;">실시간 전투력 및 레벨 기준 순위</span>
       </div>
-      <table class="ranking-table">
-        <thead>
-          <tr>
-            <th>순위</th>
-            <th>닉네임</th>
-            <th>직업</th>
-            <th>레벨</th>
-            <th>장착 무기</th>
-            <th>보스</th>
-            <th>전투력</th>
-          </tr>
-        </thead>
-        <tbody>${rowsHtml}</tbody>
-      </table>
+      <div class="ranking-table-wrap">
+        <table class="ranking-table">
+          <thead>
+            <tr>
+              <th>순위</th>
+              <th>닉네임</th>
+              <th>직업</th>
+              <th>레벨</th>
+              <th>장착 무기</th>
+              <th>보스</th>
+              <th>전투력</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </div>
 
       <div style="margin-top:14px; padding:10px; background:#110e0b; border:1px solid #463927; border-radius:4px;">
         <div style="font-size:12px; font-weight:800; color:#cfa863; margin-bottom:5px;">📢 최근 서버 전광판 주요 기록</div>

@@ -1,14 +1,19 @@
 /* ==========================================================================
-   StorageService - 발트라 연대기 비공개 10인 v2 RPC 전용 클라이언트
+   StorageService - 발트라 연대기 비공개 20인 v2 RPC 전용 클라이언트
    - 모든 서버 통신은 POST /rest/v1/rpc/<fn> 으로만 수행 (테이블 직접 조회 0건)
    - 무증상 localStorage 세이브 폴백 제거 + 직렬 저장 큐 + 실패/세션만료 배너 즉시 표시
-   - Stage 3: Lv.40 확장 저장 정합성 및 전설 드롭 계정당 1일 1회(UTC) 서버 권위 RPC 래퍼
+   - Stage 3: Lv.40 확장 저장 정합성 및 전설 드롭 서버 권위 RPC 래퍼
+   - Stage 9 (P9-1): 90초 활성 세션 기반 동시접속 20인 정원 및 랭킹 20위 확장
    ========================================================================== */
 
 import { GameData } from '../data/gameData.js';
 
 import {
   LEGENDARY_COOLDOWN_SECONDS,
+  WORLD_MAX_CAPACITY,
+  RANKING_DEFAULT_LIMIT,
+  RANKING_MAX_LIMIT,
+  clampRankingLimit,
   normalizeAutoSettings,
   sanitizePlayerTalents
 } from '../core/rules.js';
@@ -21,7 +26,7 @@ export const StorageService = (() => {
   const LOCAL_LEGENDARY_CLAIM_KEY = 'valtra_legendary_claim_utc_v1';
   const MAX_CHARACTER_LEVEL = 40;
   const MAX_EQUIP_ENHANCE = 15;
-  const MAX_PLAYERS_PER_ROOM = 10;
+  const MAX_PLAYERS_PER_ROOM = WORLD_MAX_CAPACITY;
   const DEFAULT_SECRET_CODE = '1234';
 
   const CLASS_LABELS = {
@@ -33,6 +38,7 @@ export const StorageService = (() => {
 
   let currentSession = readSessionStorage();
   const roomCountCache = {};
+  const roomActiveCountCache = {};
   const peekCache = {};
   let saveQueueChain = Promise.resolve();
 
@@ -445,22 +451,43 @@ export const StorageService = (() => {
     };
   }
 
-  // ---- 공개 API 1: 방 인원수 및 캐릭터 존재 확인 ----
+  // ---- 공개 API 1: 방 인원수(활성 동시접속 / 등록) 및 캐릭터 존재 확인 ----
   function getRegisteredCount(secretCode) {
     const code = normalizeCode(secretCode);
     return roomCountCache[code] ?? 0;
   }
 
-  async function getRegisteredCountAsync(secretCode) {
+  function getActiveCount(secretCode) {
+    const code = normalizeCode(secretCode);
+    return roomActiveCountCache[code] ?? 0;
+  }
+
+  async function getRoomCapacityAsync(secretCode) {
     const code = normalizeCode(secretCode);
     try {
       const res = await callRpc('api_room_summary', { p_room: code });
       if (res?.ok) {
         roomCountCache[code] = Number(res.registered_count || 0);
-        return roomCountCache[code];
+        roomActiveCountCache[code] = Number(res.active_count ?? 0);
+        return {
+          roomCode: code,
+          activeCount: roomActiveCountCache[code],
+          registeredCount: roomCountCache[code],
+          maxPlayers: Number(res.max_players || MAX_PLAYERS_PER_ROOM)
+        };
       }
     } catch (_) {}
-    return roomCountCache[code] ?? 0;
+    return {
+      roomCode: code,
+      activeCount: roomActiveCountCache[code] ?? 0,
+      registeredCount: roomCountCache[code] ?? 0,
+      maxPlayers: MAX_PLAYERS_PER_ROOM
+    };
+  }
+
+  async function getRegisteredCountAsync(secretCode) {
+    const info = await getRoomCapacityAsync(secretCode);
+    return info.registeredCount;
   }
 
   function peekCharacter(secretCode, nickname) {
@@ -480,6 +507,9 @@ export const StorageService = (() => {
       const res = await callRpc('api_room_summary', { p_room: code, p_name: name });
       if (res?.ok) {
         roomCountCache[code] = Number(res.registered_count || 0);
+        if (res.active_count !== undefined) {
+          roomActiveCountCache[code] = Number(res.active_count || 0);
+        }
         if (res.existing) {
           const info = {
             nickname: res.existing.name,
@@ -494,6 +524,12 @@ export const StorageService = (() => {
       }
     } catch (_) {}
     return null;
+  }
+
+  function buildRoomFullError(code, activeCount, maxPlayers) {
+    const maxCap = Math.max(1, Number(maxPlayers || MAX_PLAYERS_PER_ROOM));
+    const curActive = Math.max(maxCap, Number(activeCount || maxCap));
+    return `비밀코드 [${code}] 월드 동시접속 정원(${curActive}/${maxCap}명)이 가득 찼습니다. 90초 비활성 세션 해제 후 다시 시도해주세요.`;
   }
 
   // ---- 공개 API 2: 인증 및 캐릭터 불러오기 ----
@@ -520,6 +556,19 @@ export const StorageService = (() => {
       });
 
       if (!authRes?.ok) {
+        if (authRes?.code === 'ROOM_FULL') {
+          const maxPlayers = Number(authRes.max_players || MAX_PLAYERS_PER_ROOM);
+          const activeCount = Number(authRes.active_count ?? maxPlayers);
+          roomActiveCountCache[code] = activeCount;
+          return {
+            ok: false,
+            code: 'ROOM_FULL',
+            activeCount,
+            maxPlayers,
+            error: buildRoomFullError(code, activeCount, maxPlayers)
+          };
+        }
+
         if (authRes?.code === 'BAD_PIN') {
           const attemptsLeft = Number(authRes.attempts_left ?? 0);
           return {
@@ -542,15 +591,21 @@ export const StorageService = (() => {
 
         if (authRes?.code === 'NO_CHARACTER') {
           const sumRes = await callRpc('api_room_summary', { p_room: code });
-          const count = Number(sumRes?.registered_count || 0);
+          const regCount = Number(sumRes?.registered_count || 0);
           const maxPlayers = Number(sumRes?.max_players || MAX_PLAYERS_PER_ROOM);
-          roomCountCache[code] = count;
+          const hasActiveMetric = sumRes && sumRes.active_count !== undefined && sumRes.active_count !== null;
+          const activeCount = hasActiveMetric ? Number(sumRes.active_count || 0) : regCount;
 
-          if (count >= maxPlayers) {
+          roomCountCache[code] = regCount;
+          roomActiveCountCache[code] = activeCount;
+
+          if (activeCount >= maxPlayers) {
             return {
               ok: false,
               code: 'ROOM_FULL',
-              error: `비밀코드 [${code}] 서버의 최대 인원(${maxPlayers}명)이 가득 찼습니다.`
+              activeCount,
+              maxPlayers,
+              error: buildRoomFullError(code, activeCount, maxPlayers)
             };
           }
 
@@ -563,6 +618,10 @@ export const StorageService = (() => {
           code: authRes?.code || 'AUTH_ERROR',
           error: '인증 처리 중 오류가 발생했습니다.'
         };
+      }
+
+      if (authRes.active_count !== undefined) {
+        roomActiveCountCache[code] = Number(authRes.active_count || 0);
       }
 
       // 인증 성공 -> 세션 저장 후 캐릭터 전체 상태 조회
@@ -578,6 +637,18 @@ export const StorageService = (() => {
       });
 
       if (!getRes?.ok) {
+        if (getRes?.code === 'ROOM_FULL') {
+          const maxPlayers = Number(getRes.max_players || MAX_PLAYERS_PER_ROOM);
+          const activeCount = Number(getRes.active_count ?? maxPlayers);
+          clearSession();
+          return {
+            ok: false,
+            code: 'ROOM_FULL',
+            activeCount,
+            maxPlayers,
+            error: buildRoomFullError(code, activeCount, maxPlayers)
+          };
+        }
         const msg = showSaveAlertBanner(getRes?.code || 'LOAD_FAILED', '캐릭터 데이터를 불러오지 못했습니다.');
         return { ok: false, code: getRes?.code || 'LOAD_FAILED', error: msg };
       }
@@ -622,14 +693,27 @@ export const StorageService = (() => {
 
         if (!createRes?.ok) {
           const errCode = createRes?.code || 'CREATE_FAILED';
+          const maxPlayers = Number(createRes?.max_players || MAX_PLAYERS_PER_ROOM);
+          const activeCount = Number(createRes?.active_count ?? maxPlayers);
           const errText =
             errCode === 'ROOM_FULL'
-              ? `비밀코드 [${code}] 서버 정원(10명)이 가득 차 저장할 수 없습니다.`
+              ? buildRoomFullError(code, activeCount, maxPlayers)
               : errCode === 'NAME_TAKEN'
               ? '이미 등록된 닉네임입니다. 새로고침 후 다시 인증해주세요.'
               : '신규 캐릭터 서버 등록에 실패했습니다.';
           showSaveAlertBanner(errCode, errText);
-          return { ok: false, remote: false, code: errCode, error: errText };
+          return {
+            ok: false,
+            remote: false,
+            code: errCode,
+            activeCount: errCode === 'ROOM_FULL' ? activeCount : undefined,
+            maxPlayers: errCode === 'ROOM_FULL' ? maxPlayers : undefined,
+            error: errText
+          };
+        }
+
+        if (createRes.active_count !== undefined) {
+          roomActiveCountCache[code] = Number(createRes.active_count || 0);
         }
 
         setSession({
@@ -751,19 +835,20 @@ export const StorageService = (() => {
     return [];
   }
 
-  async function getRankings(secretCode) {
+  async function getRankings(secretCode, limit = RANKING_DEFAULT_LIMIT) {
     const code = normalizeCode(secretCode);
+    const safeLimit = clampRankingLimit(limit, RANKING_MAX_LIMIT);
     const gd = getGameDataRef();
 
     try {
       const res = await callRpc('api_ranking_top', {
         p_room: code,
         p_metric: 'power_score',
-        p_limit: 10
+        p_limit: safeLimit
       });
 
       if (res?.ok && Array.isArray(res.rankings)) {
-        return res.rankings.map((r) => {
+        return res.rankings.slice(0, safeLimit).map((r) => {
           const level = clampInt(r.level || 1, 1, MAX_CHARACTER_LEVEL);
           const exp = Math.max(0, Number(r.exp || 0));
           const expNeeded = gd?.getExpNeeded ? gd.getExpNeeded(level) : fallbackExpNeeded(level);
@@ -1069,10 +1154,13 @@ export const StorageService = (() => {
   return {
     MAX_CHARACTER_LEVEL,
     MAX_PLAYERS_PER_ROOM,
+    RANKING_MAX_LIMIT,
     DEFAULT_SECRET_CODE,
     getSession,
     setSession,
     clearSession,
+    getActiveCount,
+    getRoomCapacityAsync,
     getRegisteredCount,
     getRegisteredCountAsync,
     peekCharacter,

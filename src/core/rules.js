@@ -688,6 +688,133 @@ export function calcPvpDeathPenalty({
   };
 }
 
+// ==========================================================================
+// Stage 9 (P9-1): 90초 활성 세션 기반 월드 동시접속 20인 정원 및 랭킹 20위 규칙
+// ==========================================================================
+export const WORLD_MAX_CAPACITY = 20;
+export const ACTIVE_SESSION_TTL_SECONDS = 90;
+export const ACTIVE_SESSION_TTL_MS = ACTIVE_SESSION_TTL_SECONDS * 1000;
+export const RANKING_DEFAULT_LIMIT = 20;
+export const RANKING_MAX_LIMIT = 20;
+
+function toEpochMs(ts) {
+  if (typeof ts === 'number' && Number.isFinite(ts)) return ts;
+  if (ts instanceof Date) return ts.getTime();
+  if (typeof ts === 'string' && ts.trim().length > 0) {
+    const parsed = Date.parse(ts);
+    return Number.isFinite(parsed) ? parsed : NaN;
+  }
+  return NaN;
+}
+
+export function isSessionActiveAt(
+  lastSeenAt,
+  nowMs = Date.now(),
+  ttlSec = ACTIVE_SESSION_TTL_SECONDS
+) {
+  const seenMs = toEpochMs(lastSeenAt);
+  const refNow = toEpochMs(nowMs);
+  const windowMs = Math.max(1, Number(ttlSec) || ACTIVE_SESSION_TTL_SECONDS) * 1000;
+  if (!Number.isFinite(seenMs) || !Number.isFinite(refNow)) return false;
+  return seenMs >= refNow - windowMs;
+}
+
+export function evaluateRoomEntryCapacity({
+  sessions = [],
+  candidateCharacterId = null,
+  nowMs = Date.now(),
+  maxCapacity = WORLD_MAX_CAPACITY,
+  ttlSec = ACTIVE_SESSION_TTL_SECONDS
+} = {}) {
+  const refNow = Number.isFinite(toEpochMs(nowMs)) ? toEpochMs(nowMs) : Date.now();
+  const cap = Math.max(1, Math.floor(Number(maxCapacity) || WORLD_MAX_CAPACITY));
+  const activeCharIds = new Set();
+
+  for (const sess of Array.isArray(sessions) ? sessions : []) {
+    if (!sess || typeof sess !== 'object') continue;
+    const cid = String(sess.characterId ?? sess.character_id ?? '').trim();
+    if (!cid) continue;
+    if (sess.deletedAt || sess.deleted_at) continue;
+
+    const rawExp = sess.expiresAt ?? sess.expires_at;
+    if (rawExp !== undefined && rawExp !== null) {
+      const expMs = toEpochMs(rawExp);
+      if (!Number.isFinite(expMs) || expMs <= refNow) continue;
+    }
+
+    const rawSeen = sess.lastSeenAt ?? sess.last_seen_at;
+    if (isSessionActiveAt(rawSeen, refNow, ttlSec)) {
+      activeCharIds.add(cid);
+    }
+  }
+
+  const cleanCandidate =
+    candidateCharacterId !== null && candidateCharacterId !== undefined
+      ? String(candidateCharacterId).trim()
+      : '';
+  const isReconnect = Boolean(cleanCandidate && activeCharIds.has(cleanCandidate));
+  const activeBefore = activeCharIds.size;
+
+  if (isReconnect) {
+    return {
+      allowed: true,
+      code: 'OK_RECONNECT',
+      isReconnect: true,
+      activeBefore,
+      activeCount: activeBefore,
+      maxPlayers: cap
+    };
+  }
+
+  if (activeBefore >= cap) {
+    return {
+      allowed: false,
+      code: 'ROOM_FULL',
+      isReconnect: false,
+      activeBefore,
+      activeCount: activeBefore,
+      maxPlayers: cap
+    };
+  }
+
+  return {
+    allowed: true,
+    code: 'OK',
+    isReconnect: false,
+    activeBefore,
+    activeCount: activeBefore + 1,
+    maxPlayers: cap
+  };
+}
+
+export function clampRankingLimit(
+  limit = RANKING_DEFAULT_LIMIT,
+  maxLimit = RANKING_MAX_LIMIT
+) {
+  const cap = Math.max(1, Math.floor(Number(maxLimit) || RANKING_MAX_LIMIT));
+  if (limit === undefined || limit === null || limit === '') {
+    return Math.min(cap, RANKING_DEFAULT_LIMIT);
+  }
+  const num = Number(limit);
+  if (!Number.isFinite(num)) {
+    return Math.min(cap, RANKING_DEFAULT_LIMIT);
+  }
+  return Math.max(1, Math.min(cap, Math.floor(num)));
+}
+
+export function sliceTopRankings(entries = [], limit = RANKING_DEFAULT_LIMIT) {
+  const safeLimit = clampRankingLimit(limit, RANKING_MAX_LIMIT);
+  const list = Array.isArray(entries) ? [...entries] : [];
+  list.sort((a, b) => {
+    const pDiff = (Number(b?.powerScore ?? b?.power_score) || 0) - (Number(a?.powerScore ?? a?.power_score) || 0);
+    if (pDiff !== 0) return pDiff;
+    const lvDiff = (Number(b?.level) || 0) - (Number(a?.level) || 0);
+    if (lvDiff !== 0) return lvDiff;
+    return (Number(b?.exp) || 0) - (Number(a?.exp) || 0);
+  });
+  return list.slice(0, safeLimit);
+}
+
 export {
   MAX_TALENT_POINTS,
   TALENT_UNLOCK_START_LEVEL,

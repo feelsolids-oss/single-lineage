@@ -14,7 +14,7 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
-  <title>발트라 연대기 : 비공개 10인 클래식 2.5D MMORPG</title>
+  <title>발트라 연대기 : 비공개 20인 클래식 2.5D MMORPG</title>
 </head>
 <body>
   <!-- 최상단 고정 저장 실패 및 세션 만료 경고 배너 -->
@@ -26,22 +26,22 @@
   <!-- 메인 풀스크린 2.5D 쿼터뷰 사냥터 캔버스 -->
   <canvas id="gameCanvas"></canvas>
 
-  <!-- 로그인 / 비공개 10인 성문 입장 모달 -->
+  <!-- 로그인 / 비공개 20인 성문 입장 모달 -->
   <div id="loginOverlay" class="castle-gate-overlay">
     <div class="torch-glow torch-left"></div>
     <div class="torch-glow torch-right"></div>
     <div class="login-gate-card">
       <div class="gate-crest">⚔</div>
       <h1 class="gate-title">결의단의 성문</h1>
-      <p class="gate-subtitle">비공개 10인 클래식 다크 판타지 월드</p>
+      <p class="gate-subtitle">비공개 20인 클래식 다크 판타지 월드</p>
 
       <div class="room-capacity-badge" id="roomCapacityBadge">
-        접속 코드 [1234] 등록 영웅: <span id="registeredCountText">0</span> / 10명
+        접속 코드 [1234] 동시접속: <span id="registeredCountText">0</span> / 20명
       </div>
 
       <div class="login-form">
         <div class="form-row">
-          <label for="inputSecretCode">비밀코드 (최대 10인 서버 코드)</label>
+          <label for="inputSecretCode">비밀코드 (최대 20인 서버 코드)</label>
           <input type="text" id="inputSecretCode" value="1234" maxlength="16" placeholder="기본값: 1234" autocomplete="off" />
         </div>
         <div class="form-row two-col">
@@ -61,6 +61,11 @@
             <!-- JS에서 4종 직업 카드 및 픽셀 프리뷰 렌더링 -->
           </div>
           <div class="selected-class-desc" id="selectedClassDesc"></div>
+        </div>
+
+        <div id="roomFullBanner" class="room-full-banner hidden" role="alert">
+          <span id="roomFullBannerText" class="room-full-banner-text">⚠ 월드 동시접속 정원(20/20명)이 가득 찼습니다.</span>
+          <button type="button" id="btnRetryEnterWorld" class="btn-room-full-retry">다시 시도</button>
         </div>
 
         <div id="loginErrorMsg" class="login-error-msg"></div>

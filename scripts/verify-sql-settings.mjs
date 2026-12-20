@@ -2,7 +2,7 @@
 /* ==========================================================================
    verify-sql-settings.mjs - 발트라 연대기 SQL 설정 고정 및 2회 연속 실행 검증기
    - 외부 npm 의존성 0건 (순수 Node.js 내장 모듈만 사용)
-   - 0001~0012 마이그레이션 정적 감사(멱등성 · SECURITY DEFINER search_path · 타 앱 8종 불가침)
+   - 0001~0013+ 마이그레이션 정적 감사(멱등성 · SECURITY DEFINER search_path · 타 앱 8종 불가침 · 보안 경고 0건)
    - 인메모리 카탈로그 2회 연속 실행(Pass 1 -> Pass 2) 및 격리 psql 샌드박스(--psql-sandbox) 지원
    ========================================================================== */
 
@@ -569,6 +569,45 @@ function isDoBlockGuarded(stmtSql) {
  *    - SECURITY DEFINER 함수의 search_path 누락/비허용 경로 (missingSearchPath)
  *    - 공유 프로젝트 보호 테이블 8종 침범 (protectedViolations)
  */
+function findSecurityWarningsInStmt(filename, stmt) {
+  const clean = buildSearchableExecutableSql(stmt.sql);
+  const firstLine = stmt.sql.split('\n')[0].trim().slice(0, 140);
+  const warnings = [];
+
+  const rules = [
+    {
+      code: 'WILDCARD_SCHEMA_GRANT_OR_REVOKE',
+      rx: /\b(?:grant|revoke)\b[\s\S]*?\bon\s+all\s+(?:tables|functions|sequences)\s+in\s+schema\s+public\b/i
+    },
+    {
+      code: 'DROP_PUBLIC_SCHEMA',
+      rx: /\bdrop\s+schema\s+(?:if\s+exists\s+)?public\b/i
+    },
+    {
+      code: 'DISABLE_ROW_LEVEL_SECURITY',
+      rx: /\balter\s+table\b[\s\S]*?\bdisable\s+row\s+level\s+security\b/i
+    },
+    {
+      code: 'GRANT_EXECUTE_TO_PUBLIC',
+      rx: /\bgrant\s+execute\s+on\s+function\b[\s\S]*?\bto\s+public\b/i
+    }
+  ];
+
+  for (const r of rules) {
+    const m = r.rx.exec(clean);
+    if (m) {
+      const relLine = (clean.slice(0, m.index).match(/\n/g) || []).length;
+      warnings.push({
+        file: filename,
+        line: stmt.line + relLine,
+        rule: r.code,
+        statement: firstLine
+      });
+    }
+  }
+  return warnings;
+}
+
 export function auditMigrationSql(filename, sqlText, protectedTables = []) {
   const statements = tokenizeSqlStatements(sqlText);
   const protectedSet = new Set((protectedTables || []).map((t) => normalizeIdentifier(t)).filter(Boolean));
@@ -576,6 +615,7 @@ export function auditMigrationSql(filename, sqlText, protectedTables = []) {
   const nonIdempotentDdl = [];
   const missingSearchPath = [];
   const protectedViolations = [];
+  const securityWarnings = [];
   const discoveredTables = new Set();
   const discoveredRpcs = new Set();
 
@@ -587,8 +627,9 @@ export function auditMigrationSql(filename, sqlText, protectedTables = []) {
     const firstLine = stmt.sql.split('\n')[0].trim().slice(0, 140);
     const headBeforeDollar = stmt.sql.split(/\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/)[0].trim();
 
-    // 1) 타 앱 보호 테이블 침범 검사 (최상위 + 함수 본문 + DO 블록 내부 전체)
+    // 1) 타 앱 보호 테이블 침범 검사 및 보안 경고 검사 (최상위 + 함수 본문 + DO 블록 내부 전체)
     protectedViolations.push(...findProtectedTableViolationsInStmt(filename, stmt, protectedSet));
+    securityWarnings.push(...findSecurityWarningsInStmt(filename, stmt));
 
     // 2) DO $$ ... $$ 블록 검사
     if (/^do\b/i.test(headBeforeDollar)) {
@@ -801,6 +842,7 @@ export function auditMigrationSql(filename, sqlText, protectedTables = []) {
     nonIdempotentDdl,
     missingSearchPath,
     protectedViolations,
+    securityWarnings,
     tables: Array.from(discoveredTables),
     rpcs: Array.from(discoveredRpcs)
   };
@@ -1200,6 +1242,7 @@ export function simulateTwoPassExecution(migrationsDir = DEFAULT_MIGRATIONS_DIR,
   const nonIdempotentDdl = [];
   const missingSearchPath = [];
   const protectedViolations = [];
+  const securityWarnings = [];
   const parsedMigrations = [];
 
   for (const file of sqlFiles) {
@@ -1209,6 +1252,7 @@ export function simulateTwoPassExecution(migrationsDir = DEFAULT_MIGRATIONS_DIR,
     nonIdempotentDdl.push(...audit.nonIdempotentDdl);
     missingSearchPath.push(...audit.missingSearchPath);
     protectedViolations.push(...audit.protectedViolations);
+    securityWarnings.push(...audit.securityWarnings);
     parsedMigrations.push({
       file,
       fullPath,
@@ -1276,12 +1320,14 @@ export function simulateTwoPassExecution(migrationsDir = DEFAULT_MIGRATIONS_DIR,
 
   return {
     ...summary,
+    securityWarningCount: securityWarnings.length,
     ok:
       summary.hasUntouchableHeaderIn0006 === true &&
       summary.protectedTableCount === 8 &&
       summary.nonIdempotentDdlCount === 0 &&
       summary.missingSearchPathCount === 0 &&
       summary.protectedViolationCount === 0 &&
+      securityWarnings.length === 0 &&
       summary.pass1Errors === 0 &&
       summary.pass2Errors === 0,
     tables: coreTables,
@@ -1291,6 +1337,7 @@ export function simulateTwoPassExecution(migrationsDir = DEFAULT_MIGRATIONS_DIR,
     nonIdempotentDdl,
     missingSearchPath,
     protectedViolations,
+    securityWarnings,
     pass1ErrorDetails,
     pass2ErrorDetails
   };
@@ -1343,23 +1390,24 @@ export function runVerifySqlSettingsCli(argv = process.argv.slice(2), env = proc
   };
 
   let passed = result.ok;
-  if (checkMode) {
+  if (checkMode || migrationsDir === DEFAULT_MIGRATIONS_DIR) {
     passed =
       passed &&
-      summary.migrationCount === 12 &&
+      summary.migrationCount >= 13 &&
       summary.tableCount === 16 &&
       summary.rpcCount === 41 &&
-      summary.protectedTableCount === 8;
+      summary.protectedTableCount === 8 &&
+      result.securityWarningCount === 0;
   }
 
   if (jsonMode) {
     console.log(JSON.stringify(summary, null, 2));
   } else {
     console.log(
-      `[SQL-SETTINGS] migrations=${summary.migrationCount}, tables=${summary.tableCount}, rpcs=${summary.rpcCount}, protected=${summary.protectedTableCount}, header0006=${summary.hasUntouchableHeaderIn0006}`
+      `[SQL-SETTINGS] migrations=${summary.migrationCount} (0001~0013+), tables=${summary.tableCount}, rpcs=${summary.rpcCount}, protected=${summary.protectedTableCount}, header0006=${summary.hasUntouchableHeaderIn0006}`
     );
     console.log(
-      `[SQL-SETTINGS] nonIdempotent=${summary.nonIdempotentDdlCount}, missingSearchPath=${summary.missingSearchPathCount}, protectedViolations=${summary.protectedViolationCount}, pass1Errors=${summary.pass1Errors}, pass2Errors=${summary.pass2Errors}`
+      `[SQL-SETTINGS] nonIdempotent=${summary.nonIdempotentDdlCount}, missingSearchPath=${summary.missingSearchPathCount}, protectedViolations=${summary.protectedViolationCount}, securityWarnings=${result.securityWarningCount}, pass1Errors=${summary.pass1Errors}, pass2Errors=${summary.pass2Errors}`
     );
     for (const v of result.nonIdempotentDdl) {
       console.error(`  [NON-IDEMPOTENT] ${v.file}:${v.line} (${v.rule}) -> ${v.statement}`);
@@ -1369,6 +1417,9 @@ export function runVerifySqlSettingsCli(argv = process.argv.slice(2), env = proc
     }
     for (const v of result.protectedViolations) {
       console.error(`  [PROTECTED-TABLE-VIOLATION] ${v.file}:${v.line} (${v.table}) -> ${v.statement}`);
+    }
+    for (const v of result.securityWarnings) {
+      console.error(`  [SECURITY-WARNING] ${v.file}:${v.line} (${v.rule}) -> ${v.statement}`);
     }
     console.log(passed ? 'PASSED: SQL settings verification succeeded.' : 'FAILED: SQL settings verification failed.');
   }

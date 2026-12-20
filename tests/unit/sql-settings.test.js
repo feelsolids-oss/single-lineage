@@ -73,12 +73,13 @@ describe('[P73-1] SQL 설정 고정 — 0001~0012 무결성(5건) 및 합성 위
     expect(tokens[1].sql).toContain('return jsonb_build_object');
   });
 
-  // 2) 실제 마이그레이션 검증 2: 0001~0012 전체 DDL 멱등성 정적 감사
-  it('2) 실제 0001~0012 마이그레이션 12개 파일은 비멱등 DDL이 0건이어야 한다', () => {
+  // 2) 실제 마이그레이션 검증 2: 0001~0013 전체 DDL 멱등성 정적 감사
+  it('2) 실제 0001~0013 마이그레이션 전체 파일은 비멱등 DDL이 0건이어야 한다', () => {
     const res = simulateTwoPassExecution(MIGRATIONS_DIR);
-    expect(res.migrationCount).toBe(12);
+    expect(res.migrationCount).toBe(13);
     expect(res.nonIdempotentDdlCount).toBe(0);
     expect(res.nonIdempotentDdl).toEqual([]);
+    expect(res.securityWarningCount).toBe(0);
   });
 
   // 3) 실제 마이그레이션 검증 3: 0001~0012 모든 SECURITY DEFINER 함수의 search_path 고정
@@ -118,7 +119,7 @@ describe('[P73-1] SQL 설정 고정 — 0001~0012 무결성(5건) 및 합성 위
 
     const parsedJson = JSON.parse(logs.join('\n'));
     expect(parsedJson).toEqual({
-      migrationCount: 12,
+      migrationCount: 13,
       tableCount: 16,
       rpcCount: 41,
       protectedTableCount: 8,

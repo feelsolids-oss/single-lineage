@@ -363,6 +363,41 @@ html, body {
   color: var(--gold-glow);
 }
 
+.room-full-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 8px 0 6px;
+  padding: 8px 10px;
+  background: rgba(42, 29, 36, 0.92);
+  border: 1px solid #d14b3c;
+  border-radius: 5px;
+  font-size: 11.5px;
+  color: #fff6dc;
+}
+.room-full-banner.hidden {
+  display: none;
+}
+.room-full-banner-text {
+  flex: 1;
+  line-height: 1.35;
+}
+.btn-room-full-retry {
+  flex-shrink: 0;
+  padding: 5px 10px;
+  background: #3b2d20;
+  border: 1px solid #cfa863;
+  border-radius: 4px;
+  color: #fde047;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.btn-room-full-retry:hover {
+  background: #5c4632;
+}
+
 .login-error-msg {
   min-height: 18px;
   margin: 7px 0 4px;
@@ -2133,7 +2168,13 @@ html, body {
   color: #fca5a5;
 }
 
-/* 랭킹 테이블 */
+/* 랭킹 테이블 (최대 20위 스크롤 지원) */
+.ranking-table-wrap {
+  max-height: 360px;
+  overflow-y: auto;
+  border: 1px solid rgba(143, 111, 59, 0.25);
+  border-radius: 4px;
+}
 .ranking-table {
   width: 100%;
   border-collapse: collapse;
