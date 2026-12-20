@@ -10,6 +10,7 @@ import { WIZARD_BASIC_SPLASH_HALF_TILES } from '../core/rules.js';
 import { PowerSaveManager } from '../core/powerSave.js';
 import { VALTRA_PALETTE_BY_KEY } from '../ui/palette.js';
 import { SpriteAtlas, resolveDropAtlasSpriteId } from '../ui/spriteAtlas.js';
+import { resolveCharacterSpriteState } from '../ui/classSprites.js';
 
 export const TILE_W = 84;
 export const TILE_H = 42;
@@ -71,6 +72,13 @@ export function createRendererDomain(ctx = {}) {
   if (!state.hudInsets) {
     state.hudInsets = { top: 0, bottom: 0 };
   }
+
+  let prevPlayerRenderTrack = {
+    mapId: '',
+    x: NaN,
+    y: NaN,
+    facing: 'right'
+  };
 
   function worldToIso(wx, wy) {
     return {
@@ -880,79 +888,236 @@ export function createRendererDomain(ctx = {}) {
     drawNameTag(sx, barY - 6, mobLabel, mobColor, castSubLabel, !mob.tpl.isBoss);
   }
 
+  function drawHeadlessCharacterFallback(gCtx, visual, snapX, snapY) {
+    if (!gCtx || typeof gCtx.fillRect !== 'function') return;
+    const bodyCol = visual.isPolymorphed
+      ? VALTRA_PALETTE_BY_KEY.gold_antique
+      : visual.classId === 'elf'
+        ? VALTRA_PALETTE_BY_KEY.flora_pine
+        : visual.classId === 'wizard'
+          ? VALTRA_PALETTE_BY_KEY.cloth_indigo
+          : visual.classId === 'dark'
+            ? VALTRA_PALETTE_BY_KEY.shadow_obsidian
+            : VALTRA_PALETTE_BY_KEY.steel_blade;
+    const accentCol = visual.isPolymorphed
+      ? VALTRA_PALETTE_BY_KEY.arcane_violet
+      : visual.classId === 'elf'
+        ? VALTRA_PALETTE_BY_KEY.gold_legend
+        : visual.classId === 'wizard'
+          ? VALTRA_PALETTE_BY_KEY.arcane_violet
+          : visual.classId === 'dark'
+            ? VALTRA_PALETTE_BY_KEY.blood_scarlet
+            : VALTRA_PALETTE_BY_KEY.blood_crimson;
+    const boxW = visual.isPolymorphed ? 28 : 22;
+    const boxH = visual.isPolymorphed ? 62 : 52;
+
+    gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.abyss_void;
+    gCtx.fillRect(snapX - Math.floor(boxW * 0.5) - 2, snapY - boxH - 2, boxW + 4, boxH + 2);
+    gCtx.fillStyle = bodyCol;
+    gCtx.fillRect(snapX - Math.floor(boxW * 0.5), snapY - boxH, boxW, boxH - 2);
+    gCtx.fillStyle = accentCol;
+    gCtx.fillRect(snapX + visual.facing * 4 - 3, snapY - boxH + 10, 6, 6);
+  }
+
   function drawPlayerEntity(sx, sy) {
     const gCtx = state.ctx;
     const player = state.player;
-    const derivedStats = state.derivedStats;
-    const actorState = state.actorState;
+    if (!gCtx || !player) return false;
 
-    let spriteKey = player.classId;
-    if (player.polymorph?.activeId && player.polymorph.remainSec > 0) {
-      spriteKey = `poly_${player.polymorph.activeId}`;
-    }
+    const derivedStats = state.derivedStats || {
+      atkSpeedMult: 1,
+      moveSpeedMult: 1,
+      weaponEnchant: 0,
+      maxHp: Math.max(1, Number(player.hp) || 100)
+    };
+    const actorState = state.actorState || {
+      pose: 'idle',
+      animTimer: 0,
+      facing: 1,
+      hitFlashTimer: 0
+    };
 
-    const spr = SpriteBank.getActorSprite(spriteKey);
-    const frames = spr.frames[actorState.pose] || spr.frames.idle;
-    const animSpd =
-      actorState.pose === 'attack'
-        ? 11 * derivedStats.atkSpeedMult
-        : actorState.pose === 'walk'
-        ? 8.5 * derivedStats.moveSpeedMult
-        : 2.5;
-    const fIdx = Math.abs(Math.floor(actorState.animTimer * animSpd)) % frames.length;
-    const img = frames[fIdx];
+    const currentMapId = String(player.mapId || '');
+    const prevPos =
+      prevPlayerRenderTrack.mapId === currentMapId &&
+      Number.isFinite(prevPlayerRenderTrack.x) &&
+      Number.isFinite(prevPlayerRenderTrack.y)
+        ? { x: prevPlayerRenderTrack.x, y: prevPlayerRenderTrack.y }
+        : null;
 
-    const w = spr.w * spr.scale;
-    const h = spr.h * spr.scale;
+    const visual = resolveCharacterSpriteState({
+      player,
+      actorState,
+      derivedStats,
+      prevPos,
+      prevFacing: prevPlayerRenderTrack.facing,
+      isoSpace: true,
+      registry: SpriteAtlas
+    });
 
-    drawShadowEllipse(sx, sy, 18, 8.5, 0.52);
+    prevPlayerRenderTrack = {
+      mapId: currentMapId,
+      x: Number(player.x),
+      y: Number(player.y),
+      facing: visual.direction
+    };
 
-    if (player.buffs.hasteRemainSec > 0) {
+    const snapX = Math.round(Number(sx) || 0);
+    const snapY = Math.round(Number(sy) || 0);
+    const meta = visual.meta;
+
+    // 1) 발밑 그림자 타원 및 가속·변신 발판 링 ([P5-1] 보스 예고 장판은 지면 레이어에서 선행 렌더링됨)
+    drawShadowEllipse(snapX, snapY, meta.shadowRx, meta.shadowRy, 0.52);
+
+    if (player.buffs?.hasteRemainSec > 0) {
       gCtx.save();
       gCtx.strokeStyle = 'rgba(74, 222, 128, 0.45)';
       gCtx.lineWidth = 1.8;
       gCtx.beginPath();
-      gCtx.ellipse(sx, sy, 20, 10, 0, 0, Math.PI * 2);
+      gCtx.ellipse(snapX, snapY, meta.shadowRx + 2, meta.shadowRy + 1.5, 0, 0, Math.PI * 2);
       gCtx.stroke();
       gCtx.restore();
     }
 
-    const wpEnchant = derivedStats.weaponEnchant || 0;
-    if (wpEnchant >= 7) {
+    if (visual.isPolymorphed) {
+      const polyPulse = 1 + Math.sin((state.worldTime || 0) * 6) * 1.5;
+      gCtx.save();
+      gCtx.strokeStyle = 'rgba(242, 201, 76, 0.52)';
+      gCtx.lineWidth = 2;
+      gCtx.beginPath();
+      gCtx.ellipse(
+        snapX,
+        snapY,
+        meta.shadowRx + 3 + polyPulse,
+        meta.shadowRy + 1.8 + polyPulse * 0.5,
+        0,
+        0,
+        Math.PI * 2
+      );
+      gCtx.stroke();
+      gCtx.restore();
+    }
+
+    // 2) 캐릭터 16비트 픽셀 스프라이트 (imageSmoothingEnabled = false, 발밑 중앙 정수 스냅)
+    applyCrispPixelContext(gCtx);
+    const drawnByAtlas = visual.sheetId
+      ? drawAtlasSprite(visual.sheetId, visual.state, visual.frameIndex, snapX, snapY, {
+          direction: visual.direction
+        })
+      : false;
+
+    let legacySpr = null;
+    let legacyFrameIdx = 0;
+    if (!drawnByAtlas) {
+      if (canUseOffscreenDomCanvas()) {
+        const legacyKey = visual.isPolymorphed
+          ? `poly_${player.polymorph?.activeId || 'oblivion_knight'}`
+          : visual.classId;
+        legacySpr = SpriteBank.getActorSprite(legacyKey);
+        const frames = legacySpr.frames[visual.state] || legacySpr.frames.idle;
+        legacyFrameIdx = visual.frameIndex % frames.length;
+        const img = frames[legacyFrameIdx];
+        const w = Math.round(legacySpr.w * legacySpr.scale);
+        const h = Math.round(legacySpr.h * legacySpr.scale);
+        gCtx.save();
+        applyCrispPixelContext(gCtx);
+        gCtx.translate(snapX, snapY + 10);
+        if (visual.facing < 0) gCtx.scale(-1, 1);
+        gCtx.drawImage(img, Math.round(-w * 0.5), -h, w, h);
+        gCtx.restore();
+      } else {
+        drawHeadlessCharacterFallback(gCtx, visual, snapX, snapY);
+      }
+    }
+
+    // 3) 고강화 무기/변신 오라 및 피격 플래시 연출
+    if (visual.isPolymorphed && typeof gCtx.createRadialGradient === 'function') {
+      const auraY = snapY - Math.round(meta.hudOffsetY * 0.52);
+      gCtx.save();
+      const polyGlow = gCtx.createRadialGradient(snapX, auraY, 4, snapX, auraY, 34);
+      polyGlow.addColorStop(0, 'rgba(124, 58, 237, 0.20)');
+      polyGlow.addColorStop(0.6, 'rgba(242, 201, 76, 0.12)');
+      polyGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      gCtx.fillStyle = polyGlow;
+      gCtx.beginPath();
+      gCtx.arc(snapX, auraY, 34, 0, Math.PI * 2);
+      gCtx.fill();
+      gCtx.restore();
+    }
+
+    const wpEnchant = Number(derivedStats.weaponEnchant) || 0;
+    if (wpEnchant >= 7 && typeof gCtx.createRadialGradient === 'function') {
       const auraCol =
         wpEnchant >= 10 ? 'rgba(216, 180, 254, 0.45)' :
         wpEnchant === 9 ? 'rgba(250, 204, 21, 0.44)' :
         wpEnchant === 8 ? 'rgba(248, 113, 113, 0.40)' :
         'rgba(125, 211, 252, 0.38)';
-      const wepX = sx + actorState.facing * 18;
-      const wepY = sy - 38;
+      const wepX = snapX + visual.facing * meta.weaponAuraOffsetX;
+      const wepY = snapY - meta.weaponAuraOffsetY;
       gCtx.save();
-      const grad = gCtx.createRadialGradient(wepX, wepY, 3, wepX, wepY, 26 + Math.sin(state.worldTime * 10) * 4);
-      grad.addColorStop(0, '#ffffff');
+      const grad = gCtx.createRadialGradient(
+        wepX,
+        wepY,
+        3,
+        wepX,
+        wepY,
+        24 + Math.sin((state.worldTime || 0) * 10) * 4
+      );
+      grad.addColorStop(0, VALTRA_PALETTE_BY_KEY.holy_ivory);
       grad.addColorStop(0.35, auraCol);
       grad.addColorStop(1, 'rgba(0,0,0,0)');
       gCtx.fillStyle = grad;
       gCtx.beginPath();
-      gCtx.arc(wepX, wepY, 30, 0, Math.PI * 2);
+      gCtx.arc(wepX, wepY, 28, 0, Math.PI * 2);
       gCtx.fill();
       gCtx.restore();
     }
 
-    gCtx.save();
-    gCtx.translate(Math.round(sx), Math.round(sy + 10));
-    if (actorState.facing < 0) gCtx.scale(-1, 1);
-    gCtx.drawImage(img, Math.round(-w * 0.5), Math.round(-h), Math.round(w), Math.round(h));
-    if (actorState.hitFlashTimer > 0) {
-      const whiteImg = spr.white[actorState.pose]?.[fIdx] || spr.white.idle[0];
-      gCtx.globalAlpha = 0.7;
-      gCtx.drawImage(whiteImg, Math.round(-w * 0.5), Math.round(-h), Math.round(w), Math.round(h));
+    if (visual.hitFlashing) {
+      if (drawnByAtlas) {
+        drawAtlasSprite(visual.sheetId, visual.state, visual.frameIndex, snapX, snapY, {
+          direction: visual.direction,
+          silhouetteColor: VALTRA_PALETTE_BY_KEY.holy_ivory,
+          alpha: 0.68
+        });
+      } else if (legacySpr) {
+        const whiteImg =
+          legacySpr.white[visual.state]?.[legacyFrameIdx] || legacySpr.white.idle[0];
+        const w = Math.round(legacySpr.w * legacySpr.scale);
+        const h = Math.round(legacySpr.h * legacySpr.scale);
+        gCtx.save();
+        gCtx.translate(snapX, snapY + 10);
+        if (visual.facing < 0) gCtx.scale(-1, 1);
+        gCtx.globalAlpha = 0.7;
+        gCtx.drawImage(whiteImg, Math.round(-w * 0.5), -h, w, h);
+        gCtx.restore();
+      }
     }
-    gCtx.restore();
+
+    // 4) 캐릭터 머리 위 체력바·이름표 (스프라이트 높이에 맞춰 겹치지 않게 오프셋 정렬)
+    const maxHp = Math.max(1, Number(derivedStats.maxHp ?? player.maxHp ?? player.hp) || 1);
+    const curHp = Math.max(0, Math.min(maxHp, Number(player.hp) || 0));
+    const hpRatio = curHp / maxHp;
+    const barW = visual.hpBarWidth;
+    const barY = snapY - visual.hudOffsetY;
+
+    gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.abyss_void;
+    gCtx.fillRect(Math.round(snapX - barW * 0.5 - 1), barY - 1, barW + 2, 6);
+    gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.shadow_umbral;
+    gCtx.fillRect(Math.round(snapX - barW * 0.5), barY, barW, 4);
+    gCtx.fillStyle =
+      hpRatio <= 0.3
+        ? VALTRA_PALETTE_BY_KEY.blood_scarlet
+        : visual.isPolymorphed
+          ? VALTRA_PALETTE_BY_KEY.gold_legend
+          : VALTRA_PALETTE_BY_KEY.venom_emerald;
+    gCtx.fillRect(Math.round(snapX - barW * 0.5), barY, Math.round(barW * hpRatio), 4);
 
     const alignVal = player.alignment ?? 500;
     const nameCol = alignVal >= 600 ? '#93c5fd' : alignVal < 400 ? '#f87171' : '#f8fafc';
     const titlePrefix = wpEnchant >= 7 ? `[+${wpEnchant}] ` : '';
-    drawNameTag(sx, sy - h + 4, `${titlePrefix}${player.nickname}`, nameCol, null);
+    drawNameTag(snapX, barY - 6, `${titlePrefix}${player.nickname || '모험가'}`, nameCol, null);
+    return drawnByAtlas;
   }
 
   function drawNameTag(sx, sy, text, color, subText = null, compact = false) {
@@ -1216,6 +1381,7 @@ export function createRendererDomain(ctx = {}) {
     ensureDisplayReady,
     updateCamera,
     drawAtlasSprite,
+    drawPlayerEntity,
     renderBossTelegraphs,
     renderWorld,
     renderMinimap

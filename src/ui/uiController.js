@@ -8,6 +8,7 @@ import { SocialService } from '../net/social.js';
 import { SoundEngine } from '../audio/soundEngine.js';
 import { GameData } from '../data/gameData.js';
 import { SpriteBank } from '../render/spriteBank.js';
+import { SpriteAtlas } from './spriteAtlas.js';
 import { GameEngine } from '../core/gameEngine.js';
 import { PowerSaveManager } from '../core/powerSave.js';
 import { createTalentPanelController, syncTalentHudBadge } from './talentPanel.js';
@@ -190,6 +191,27 @@ export function initUI() {
   // ==========================================================================
   // 1. 로그인 성문 및 직업 선택 카드 초기화
   // ==========================================================================
+  function drawAtlasPortraitOrFallback(canvasEl, atlasSheetId, fallbackKey) {
+    const pCtx = canvasEl?.getContext?.('2d');
+    if (pCtx && SpriteAtlas.hasSpriteSheet(atlasSheetId)) {
+      pCtx.clearRect(0, 0, canvasEl.width, canvasEl.height);
+      pCtx.imageSmoothingEnabled = false;
+      const stats = SpriteAtlas.getSheetStats(atlasSheetId);
+      const fitScale = stats && stats.frameHeight > 36 ? 1.2 : 1.3;
+      const ok = SpriteAtlas.drawSpriteFrame(
+        pCtx,
+        atlasSheetId,
+        'idle',
+        0,
+        Math.round(canvasEl.width * 0.5),
+        Math.round(canvasEl.height - 3),
+        { scale: fitScale }
+      );
+      if (ok) return;
+    }
+    SpriteBank.drawActorPortrait(canvasEl, fallbackKey);
+  }
+
   function initLoginScreen() {
     SpriteBank.init();
     renderClassSelectionCards();
@@ -249,7 +271,7 @@ export function initUI() {
       const cvs = document.createElement('canvas');
       cvs.width = 44;
       cvs.height = 44;
-      SpriteBank.drawActorPortrait(cvs, cls.id);
+      drawAtlasPortraitOrFallback(cvs, cls.id, cls.id);
 
       const title = document.createElement('div');
       title.className = 'cc-name';
@@ -2017,7 +2039,7 @@ export function initUI() {
       const cvs = document.createElement('canvas');
       cvs.width = 56;
       cvs.height = 56;
-      SpriteBank.drawActorPortrait(cvs, `poly_${poly.id}`);
+      drawAtlasPortraitOrFallback(cvs, 'polymorph', `poly_${poly.id}`);
 
       const info = document.createElement('div');
       info.innerHTML = `

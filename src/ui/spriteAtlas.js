@@ -10,6 +10,18 @@ import {
   VALTRA_PALETTE_INDEX,
   getPaletteIndex
 } from './palette.js';
+import {
+  CHARACTER_SPRITE_IDS,
+  CHARACTER_SPRITE_META,
+  CLASS_SPRITE_DEFS,
+  PLAYER_CLASS_IDS,
+  POLYMORPH_ARCHETYPE_ID,
+  POLYMORPH_SPRITE_ID,
+  isPolymorphBuffActive,
+  registerClassSprites,
+  resolveCharacterSheetId,
+  resolveCharacterSpriteState
+} from './classSprites.js';
 
 const LEFT_LIKE_DIRS = new Set(['left', 'sw', 'nw']);
 const ALL_NORMALIZED_DIRS = Object.freeze([
@@ -359,7 +371,7 @@ function defaultCreateCanvas(width, height) {
   return null;
 }
 
-function bakeStripsOntoContext(ctx, strips, frameWidth, frameHeight) {
+function bakeStripsOntoContext(ctx, strips, frameWidth, frameHeight, overrideColor = null) {
   ctx.imageSmoothingEnabled = false;
   if (typeof ctx.clearRect === 'function') {
     ctx.clearRect(0, 0, ctx.canvas?.width || 0, ctx.canvas?.height || 0);
@@ -380,10 +392,10 @@ function bakeStripsOntoContext(ctx, strips, frameWidth, frameHeight) {
             continue;
           }
           let runEnd = x + 1;
-          while (runEnd < frameWidth && row[runEnd] === paletteIdx) {
+          while (runEnd < frameWidth && (overrideColor ? row[runEnd] !== 0 : row[runEnd] === paletteIdx)) {
             runEnd += 1;
           }
-          ctx.fillStyle = VALTRA_PALETTE_INDEX[paletteIdx];
+          ctx.fillStyle = overrideColor || VALTRA_PALETTE_INDEX[paletteIdx];
           ctx.fillRect(ox + x, oy + y, runEnd - x, 1);
           x = runEnd;
         }
@@ -595,6 +607,7 @@ export function createSpriteAtlasRegistry(options = {}) {
       stateTable: Object.freeze(stateTable),
       strips,
       surface: null,
+      silhouetteSurfaces: new Map(),
       baked: false,
       bakeCount: 0
     };
@@ -715,6 +728,7 @@ export function createSpriteAtlasRegistry(options = {}) {
       stateTable: Object.freeze(stateTable),
       strips: null,
       surface: ready ? imageSource : null,
+      silhouetteSurfaces: null,
       baked: ready,
       bakeCount: ready ? 1 : 0
     };
@@ -795,10 +809,36 @@ export function createSpriteAtlasRegistry(options = {}) {
     return { totalSheets: sheets.size, bakedSheets };
   }
 
+  function bakeSilhouetteEntry(entry, silhouetteColor) {
+    if (!entry || entry.kind !== 'pixel-matrix' || typeof silhouetteColor !== 'string') {
+      return null;
+    }
+    const colorKey = silhouetteColor.trim().toLowerCase();
+    if (!colorKey) return null;
+    if (
+      usesDefaultCanvas &&
+      typeof document === 'undefined' &&
+      typeof OffscreenCanvas === 'undefined'
+    ) {
+      return null;
+    }
+    if (entry.silhouetteSurfaces?.has(colorKey)) {
+      return entry.silhouetteSurfaces.get(colorKey);
+    }
+    const target = createCanvasFn(entry.sheetWidth, entry.sheetHeight);
+    if (!target || !target.surface || !target.ctx) {
+      return null;
+    }
+    bakeStripsOntoContext(target.ctx, entry.strips, entry.frameWidth, entry.frameHeight, colorKey);
+    entry.silhouetteSurfaces?.set(colorKey, target.surface);
+    return target.surface;
+  }
+
   function clearBakedSurfaces() {
     for (const entry of sheets.values()) {
       if (entry.kind === 'pixel-matrix') {
         entry.surface = null;
+        entry.silhouetteSurfaces?.clear();
         entry.baked = false;
       }
     }
@@ -880,7 +920,9 @@ export function createSpriteAtlasRegistry(options = {}) {
     const entry = sheets.get(id);
     if (!entry) return false;
 
-    const surface = bakeSheetEntry(entry);
+    const surface = drawOptions.silhouetteColor
+      ? bakeSilhouetteEntry(entry, drawOptions.silhouetteColor)
+      : bakeSheetEntry(entry);
     if (!surface) return false;
 
     const frame = getSpriteFrame(id, state, frameIndex, drawOptions.direction);
@@ -897,10 +939,15 @@ export function createSpriteAtlasRegistry(options = {}) {
     const ay = Math.round((frame.anchorY / frame.sh) * dh);
     const snapX = Math.round(Number(dx) || 0);
     const snapY = Math.round(Number(dy) || 0);
+    const customAlpha =
+      Number.isFinite(Number(drawOptions.alpha)) && Number(drawOptions.alpha) < 1
+        ? Math.max(0, Number(drawOptions.alpha))
+        : null;
 
     if (frame.flipX) {
       if (typeof ctx.save === 'function' && typeof ctx.translate === 'function' && typeof ctx.scale === 'function') {
         ctx.save();
+        if (customAlpha !== null) ctx.globalAlpha = customAlpha;
         ctx.imageSmoothingEnabled = false;
         ctx.translate(snapX, snapY);
         ctx.scale(-1, 1);
@@ -909,6 +956,12 @@ export function createSpriteAtlasRegistry(options = {}) {
       } else {
         ctx.drawImage(surface, frame.sx, frame.sy, frame.sw, frame.sh, snapX - anchorPxX, snapY - ay, dw, dh);
       }
+    } else if (customAlpha !== null && typeof ctx.save === 'function' && typeof ctx.restore === 'function') {
+      ctx.save();
+      ctx.globalAlpha = customAlpha;
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(surface, frame.sx, frame.sy, frame.sw, frame.sh, snapX - ax, snapY - ay, dw, dh);
+      ctx.restore();
     } else {
       ctx.drawImage(surface, frame.sx, frame.sy, frame.sw, frame.sh, snapX - ax, snapY - ay, dw, dh);
     }
@@ -1532,8 +1585,22 @@ export function resolveDropAtlasSpriteId(drop, registry = SpriteAtlas) {
 export const SpriteAtlas = (() => {
   const registry = createSpriteAtlasRegistry();
   registerPilotDropSprites(registry);
+  registerClassSprites(registry);
   return registry;
 })();
+
+export {
+  CHARACTER_SPRITE_IDS,
+  CHARACTER_SPRITE_META,
+  CLASS_SPRITE_DEFS,
+  PLAYER_CLASS_IDS,
+  POLYMORPH_ARCHETYPE_ID,
+  POLYMORPH_SPRITE_ID,
+  isPolymorphBuffActive,
+  registerClassSprites,
+  resolveCharacterSheetId,
+  resolveCharacterSpriteState
+};
 
 export const registerSpriteSheet = (id, def, opts) =>
   SpriteAtlas.registerSpriteSheet(id, def, opts);

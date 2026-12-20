@@ -5,6 +5,9 @@
 
 import { createInterpBuffer } from '../net/interp.js';
 import { SpriteBank } from '../render/spriteBank.js';
+import { VALTRA_PALETTE_BY_KEY } from '../ui/palette.js';
+import { SpriteAtlas } from '../ui/spriteAtlas.js';
+import { resolveCharacterSpriteState } from '../ui/classSprites.js';
 
 export const CLASS_NAME_COLORS = Object.freeze({
   knight: '#fbbf24', // 철갑기사 - 호박금
@@ -150,59 +153,139 @@ export const RemotePlayers = (() => {
     }
   }
 
+  function canUseDomOffscreenCanvas() {
+    if (typeof document === 'undefined' || typeof document?.createElement !== 'function') {
+      return false;
+    }
+    try {
+      const probe = document.createElement('canvas');
+      const pCtx = probe && typeof probe.getContext === 'function' ? probe.getContext('2d') : null;
+      return Boolean(pCtx && typeof pCtx.fillRect === 'function');
+    } catch (_) {
+      return false;
+    }
+  }
+
   function drawRemoteActor(ctx, peer, sample, sx, sy) {
-    const polyId = sample.polyId ?? peer.polyId;
+    if (!ctx) return false;
+    ctx.imageSmoothingEnabled = false;
+
+    const polyId = sample.polyId ?? peer.polyId ?? null;
     const classId = sample.classId || peer.classId || 'knight';
-    const spriteKey = polyId ? `poly_${polyId}` : classId;
-    const spr = SpriteBank.getActorSprite(spriteKey);
+    const prevPos =
+      Number.isFinite(peer.lastRenderX) && Number.isFinite(peer.lastRenderY)
+        ? { x: peer.lastRenderX, y: peer.lastRenderY }
+        : null;
 
-    const pose = sample.anim || peer.anim || 'idle';
-    const frames = spr.frames[pose] || spr.frames.idle;
-    const animSpd = pose === 'attack' ? 11 : pose === 'walk' ? 8.5 : 2.5;
-    const fIdx = Math.abs(Math.floor(peer.animTimer * animSpd)) % frames.length;
-    const img = frames[fIdx];
+    const visual = resolveCharacterSpriteState({
+      player: {
+        classId,
+        polyId,
+        x: Number(sample.x),
+        y: Number(sample.y)
+      },
+      actorState: {
+        pose: sample.anim || peer.anim || 'idle',
+        animTimer: peer.animTimer || 0,
+        facing: sample.dir ?? peer.dir
+      },
+      prevPos,
+      prevFacing: peer.lastRenderFacing || 'right',
+      isoSpace: true,
+      registry: SpriteAtlas
+    });
 
-    const w = spr.w * spr.scale;
-    const h = spr.h * spr.scale;
-    const dir = (sample.dir ?? peer.dir ?? 1) < 0 ? -1 : 1;
+    peer.lastRenderX = Number(sample.x);
+    peer.lastRenderY = Number(sample.y);
+    peer.lastRenderFacing = visual.direction;
+
+    const snapX = Math.round(Number(sx) || 0);
+    const snapY = Math.round(Number(sy) || 0);
+    const meta = visual.meta;
 
     // 발밑 타원 그림자 및 은은한 청록 동맹 발판 링
     ctx.save();
     ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
     ctx.beginPath();
-    ctx.ellipse(sx + 3, sy + 2, 17, 8, 0, 0, Math.PI * 2);
+    ctx.ellipse(snapX + 3, snapY + 2, meta.shadowRx - 1, meta.shadowRy - 0.5, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.strokeStyle = 'rgba(52, 211, 153, 0.38)';
+    ctx.strokeStyle = visual.isPolymorphed
+      ? 'rgba(242, 201, 76, 0.46)'
+      : 'rgba(52, 211, 153, 0.38)';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.ellipse(sx, sy, 18, 9, 0, 0, Math.PI * 2);
+    ctx.ellipse(snapX, snapY, meta.shadowRx, meta.shadowRy + 0.5, 0, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
 
-    // 도트 캐릭터 스프라이트
-    ctx.save();
-    ctx.translate(Math.round(sx), Math.round(sy + 10));
-    if (dir < 0) ctx.scale(-1, 1);
-    ctx.drawImage(img, Math.round(-w * 0.5), Math.round(-h), Math.round(w), Math.round(h));
-    ctx.restore();
+    // 16비트 픽셀 아틀라스 캐릭터 스프라이트 (폴백 포함)
+    const drawnByAtlas = visual.sheetId
+      ? SpriteAtlas.drawSpriteFrame(
+          ctx,
+          visual.sheetId,
+          visual.state,
+          visual.frameIndex,
+          snapX,
+          snapY,
+          { direction: visual.direction }
+        )
+      : false;
 
-    // 머리 위 직업별 색상 이름표
+    if (!drawnByAtlas) {
+      if (canUseDomOffscreenCanvas()) {
+        const spriteKey = polyId ? `poly_${polyId}` : visual.classId;
+        const spr = SpriteBank.getActorSprite(spriteKey);
+        const frames = spr.frames[visual.state] || spr.frames.idle;
+        const img = frames[visual.frameIndex % frames.length];
+        const w = Math.round(spr.w * spr.scale);
+        const h = Math.round(spr.h * spr.scale);
+        ctx.save();
+        ctx.imageSmoothingEnabled = false;
+        ctx.translate(snapX, snapY + 10);
+        if (visual.facing < 0) ctx.scale(-1, 1);
+        ctx.drawImage(img, Math.round(-w * 0.5), -h, w, h);
+        ctx.restore();
+      } else if (typeof ctx.fillRect === 'function') {
+        const boxW = visual.isPolymorphed ? 26 : 20;
+        const boxH = visual.isPolymorphed ? 60 : 50;
+        ctx.fillStyle = VALTRA_PALETTE_BY_KEY.abyss_void;
+        ctx.fillRect(snapX - Math.floor(boxW * 0.5) - 1, snapY - boxH - 1, boxW + 2, boxH + 1);
+        ctx.fillStyle = VALTRA_PALETTE_BY_KEY.cloth_indigo;
+        ctx.fillRect(snapX - Math.floor(boxW * 0.5), snapY - boxH, boxW, boxH - 1);
+      }
+    }
+
+    // 머리 위 체력바(선택적) 및 직업별 색상 이름표 (스프라이트 높이에 맞춰 오프셋 정렬)
+    const hasRemoteHp =
+      Number.isFinite(Number(sample.hp)) &&
+      Number.isFinite(Number(sample.maxHp)) &&
+      Number(sample.maxHp) > 0;
+    let tagY = snapY - visual.hudOffsetY;
+    if (hasRemoteHp) {
+      const ratio = Math.max(0, Math.min(1, Number(sample.hp) / Number(sample.maxHp)));
+      const barW = visual.hpBarWidth;
+      ctx.fillStyle = VALTRA_PALETTE_BY_KEY.abyss_void;
+      ctx.fillRect(Math.round(snapX - barW * 0.5 - 1), tagY - 1, barW + 2, 6);
+      ctx.fillStyle = VALTRA_PALETTE_BY_KEY.venom_emerald;
+      ctx.fillRect(Math.round(snapX - barW * 0.5), tagY, Math.round(barW * ratio), 4);
+      tagY -= 6;
+    }
+
     const levelVal = Number(sample.level || peer.level || 1);
     const displayName = `Lv.${levelVal} ${sample.name || peer.name || '영웅'}`;
-    const nameColor = CLASS_NAME_COLORS[classId] || '#e2e8f0';
-    const tagX = Math.round(sx);
-    const tagY = Math.round(sy - h + 4);
+    const nameColor = CLASS_NAME_COLORS[visual.classId] || '#e2e8f0';
 
     ctx.save();
     ctx.font = 'bold 12px "Malgun Gothic", sans-serif';
     ctx.textAlign = 'center';
     ctx.lineWidth = 3;
     ctx.strokeStyle = 'rgba(0, 0, 0, 0.9)';
-    ctx.strokeText(displayName, tagX, tagY);
+    ctx.strokeText(displayName, snapX, tagY);
     ctx.fillStyle = nameColor;
-    ctx.fillText(displayName, tagX, tagY);
+    ctx.fillText(displayName, snapX, tagY);
     ctx.restore();
+    return drawnByAtlas;
   }
 
   function collectRenderables(currentMapId, worldToScreenFn, ctx, nowMs = Date.now()) {

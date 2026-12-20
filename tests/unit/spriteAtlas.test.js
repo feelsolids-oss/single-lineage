@@ -14,13 +14,23 @@ import {
 } from '../../src/ui/palette.js';
 import {
   SpriteAtlas,
+  CHARACTER_SPRITE_IDS,
+  CHARACTER_SPRITE_META,
+  CLASS_SPRITE_DEFS,
   PILOT_DROP_SPRITE_DEFS,
   PILOT_DROP_SPRITE_IDS,
+  PLAYER_CLASS_IDS,
+  POLYMORPH_ARCHETYPE_ID,
+  POLYMORPH_SPRITE_ID,
   createSpriteAtlasRegistry,
+  registerClassSprites,
+  resolveCharacterSheetId,
+  resolveCharacterSpriteState,
   resolveDropAtlasSpriteId,
   validatePaletteCompliance
 } from '../../src/ui/spriteAtlas.js';
 import { createRendererDomain } from '../../src/game/renderer.js';
+import { RemotePlayers } from '../../src/game/remotePlayers.js';
 import { GameData } from '../../src/data/gameData.js';
 import { PowerSaveManager } from '../../src/core/powerSave.js';
 
@@ -500,5 +510,376 @@ describe('[P6-1] 16비트 다크 판타지 32색 고정 팔레트 및 픽셀 스
     // D. 완전 헤드리스(document 미정의) 상태에서도 drawAtlasSprite가 예외 없이 false를 반환하는지 검증
     await PowerSaveManager.exitPowerSave();
     expect(renderer.drawAtlasSprite('drop_gold_pile', 'idle', 0, 100, 100)).toBe(false);
+  });
+});
+
+describe('[P6-2] 4직업 캐릭터 및 변신(심연의 집행자) 16비트 픽셀 스프라이트 아틀라스·애니메이션', () => {
+  afterEach(async () => {
+    SpriteAtlas.clearBakedSurfaces();
+    RemotePlayers.clear();
+    await PowerSaveManager.exitPowerSave();
+    vi.restoreAllMocks();
+  });
+
+  it('1) 4직업(knight, elf, wizard, dark) 및 변신(polymorph) 시트가 레지스트리에 정상 등록되고 필수 애니메이션 프레임 규격을 충족해야 한다', () => {
+    expect(PLAYER_CLASS_IDS).toEqual(['knight', 'elf', 'wizard', 'dark']);
+    expect(POLYMORPH_SPRITE_ID).toBe('polymorph');
+    expect(POLYMORPH_ARCHETYPE_ID).toBe('valtra_archon');
+    expect(CHARACTER_SPRITE_IDS).toEqual(['knight', 'elf', 'wizard', 'dark', 'polymorph']);
+
+    const isolatedRegistry = createSpriteAtlasRegistry();
+    expect(registerClassSprites(isolatedRegistry)).toEqual(CHARACTER_SPRITE_IDS);
+
+    for (const sheetId of CHARACTER_SPRITE_IDS) {
+      expect(SpriteAtlas.hasSpriteSheet(sheetId)).toBe(true);
+      expect(isolatedRegistry.hasSpriteSheet(sheetId)).toBe(true);
+
+      const meta = CHARACTER_SPRITE_META[sheetId];
+      const stats = SpriteAtlas.getSheetStats(sheetId);
+      expect(stats.frameWidth).toBe(meta.frameWidth);
+      expect(stats.frameHeight).toBe(meta.frameHeight);
+      expect(stats.states).toEqual(expect.arrayContaining(['idle', 'walk', 'attack', 'hurt', 'cast']));
+
+      const idleF0 = SpriteAtlas.getSpriteFrame(sheetId, 'idle', 0, 'right');
+      const walkF0 = SpriteAtlas.getSpriteFrame(sheetId, 'walk', 0, 'right');
+      const atkF0 = SpriteAtlas.getSpriteFrame(sheetId, 'attack', 0, 'right');
+      const hurtF0 = SpriteAtlas.getSpriteFrame(sheetId, 'hurt', 0, 'right');
+      const leftF0 = SpriteAtlas.getSpriteFrame(sheetId, 'attack', 1, 'left');
+
+      expect(idleF0.frameCount).toBeGreaterThanOrEqual(2);
+      expect(walkF0.frameCount).toBeGreaterThanOrEqual(4);
+      expect(atkF0.frameCount).toBeGreaterThanOrEqual(3);
+      expect(hurtF0.frameCount).toBeGreaterThanOrEqual(1);
+
+      // 발밑 중앙 정렬 앵커 (anchorX = sw / 2, anchorY = sh) 및 좌측 수평 반전 확인
+      expect(idleF0.anchorX).toBe(meta.frameWidth * 0.5);
+      expect(idleF0.anchorY).toBe(meta.frameHeight);
+      expect(idleF0.flipX).toBe(false);
+      expect(leftF0.flipX).toBe(true);
+      expect(leftF0.direction).toBe('left');
+    }
+  });
+
+  it('2) 모든 직업·변신 스프라이트 프레임이 VALTRA_PALETTE_32 규격을 위반 없이 통과하고 머리 위 HUD 오프셋이 픽셀 상단과 겹치지 않아야 한다', () => {
+    for (const sheetId of CHARACTER_SPRITE_IDS) {
+      const def = CLASS_SPRITE_DEFS[sheetId];
+      const meta = CHARACTER_SPRITE_META[sheetId];
+      const report = SpriteAtlas.validatePaletteCompliance(sheetId);
+
+      expect(report.valid).toBe(true);
+      expect(report.ok).toBe(true);
+      expect(report.violations).toHaveLength(0);
+      expect(report.usedIndices.length).toBeGreaterThanOrEqual(8);
+      for (const paletteIdx of report.usedIndices) {
+        expect(paletteIdx).toBeGreaterThanOrEqual(1);
+        expect(paletteIdx).toBeLessThanOrEqual(32);
+      }
+
+      // 각 상태 내 연속 프레임들이 실제로 서로 다른 픽셀 모션을 가지는지 및 상단 HUD 간섭이 없는지 검증
+      let minIdleWalkTopRow = meta.frameHeight;
+      let maxBootBottomRow = -1;
+      for (const [stateName, frames] of Object.entries(def.states)) {
+        if (frames.length >= 2) {
+          expect(frames[0].join('\n')).not.toBe(frames[1].join('\n'));
+        }
+        for (const frameRows of frames) {
+          frameRows.forEach((rowStr, y) => {
+            if (/[^.]/.test(rowStr)) {
+              if ((stateName === 'idle' || stateName === 'walk') && y < minIdleWalkTopRow) {
+                minIdleWalkTopRow = y;
+              }
+              if (y > maxBootBottomRow) {
+                maxBootBottomRow = y;
+              }
+            }
+          });
+        }
+      }
+
+      // 발밑 접지(최하단 행 anchorY - 1) 및 머리 위 체력바 하단(hudOffsetY - 5) 비간섭 확인
+      expect(maxBootBottomRow).toBe(meta.anchorY - 1);
+      const spriteTopScreenOffset = (meta.anchorY - minIdleWalkTopRow) * meta.scale;
+      expect(meta.hudOffsetY - 5).toBeGreaterThanOrEqual(spriteTopScreenOffset);
+    }
+  });
+
+  it('3) 플레이어 상태(대기·이동·공격·피격), 변신 버프 활성/비활성, 이동·타겟 상대 X좌표에 따른 좌·우 방향 및 프레임이 정확히 선택되어야 한다', () => {
+    const wiz = GameData.createNewCharacter('별빛마도사', 'wizard');
+    wiz.x = 10;
+    wiz.y = 10;
+
+    // A. 평시 대기 (idle, 우측 기본 방향)
+    const idleVis = resolveCharacterSpriteState({
+      player: wiz,
+      actorState: { pose: 'idle', animTimer: 0.5, facing: 1, hitFlashTimer: 0 },
+      registry: SpriteAtlas
+    });
+    expect(idleVis).toMatchObject({
+      sheetId: 'wizard',
+      state: 'idle',
+      direction: 'right',
+      facing: 1,
+      flipX: false,
+      frameIndex: 1,
+      isPolymorphed: false
+    });
+
+    // B. 좌측 이동 변위 발생 시 walk + left 전환, 이후 정지 시 직전 left 방향 유지
+    wiz.x = 8.8;
+    const walkLeftVis = resolveCharacterSpriteState({
+      player: wiz,
+      actorState: { pose: 'idle', animTimer: 0.3, hitFlashTimer: 0 },
+      prevPos: { x: 10, y: 10 },
+      prevFacing: 'right',
+      registry: SpriteAtlas
+    });
+    expect(walkLeftVis).toMatchObject({
+      sheetId: 'wizard',
+      state: 'walk',
+      direction: 'left',
+      facing: -1,
+      flipX: true
+    });
+
+    const stopKeepLeft = resolveCharacterSpriteState({
+      player: wiz,
+      actorState: { pose: 'idle', animTimer: 0.0, hitFlashTimer: 0 },
+      prevPos: { x: 8.8, y: 10 },
+      prevFacing: walkLeftVis.direction,
+      registry: SpriteAtlas
+    });
+    expect(stopKeepLeft).toMatchObject({
+      sheetId: 'wizard',
+      state: 'idle',
+      direction: 'left',
+      flipX: true
+    });
+
+    // C. 공격 타겟 상대 X좌표(target.x - player.x)에 따른 좌·우 조준 방향 전환
+    const attackRightVis = resolveCharacterSpriteState({
+      player: wiz,
+      actorState: { pose: 'attack', animTimer: 0.1, attackAnimTimer: 0.2 },
+      target: { x: 12.5, y: 10, hp: 50 },
+      prevFacing: 'left',
+      registry: SpriteAtlas
+    });
+    expect(attackRightVis).toMatchObject({
+      sheetId: 'wizard',
+      state: 'attack',
+      direction: 'right',
+      facing: 1,
+      flipX: false,
+      frameIndex: 1
+    });
+
+    const attackLeftVis = resolveCharacterSpriteState({
+      player: wiz,
+      actorState: { pose: 'attack', animTimer: 0.2, attackAnimTimer: 0.2 },
+      target: { x: 5.0, y: 10, hp: 50 },
+      prevFacing: 'right',
+      registry: SpriteAtlas
+    });
+    expect(attackLeftVis).toMatchObject({
+      sheetId: 'wizard',
+      state: 'attack',
+      direction: 'left',
+      facing: -1,
+      flipX: true,
+      frameIndex: 2
+    });
+
+    // D. 피격 반동 (hitFlashTimer > 0 또는 pose === 'hurt') 최우선 전환
+    const hurtVis = resolveCharacterSpriteState({
+      player: wiz,
+      actorState: { pose: 'walk', animTimer: 0.2, hitFlashTimer: 0.11, facing: -1 },
+      registry: SpriteAtlas
+    });
+    expect(hurtVis).toMatchObject({
+      sheetId: 'wizard',
+      state: 'hurt',
+      direction: 'left',
+      hitFlashing: true,
+      frameIndex: 0
+    });
+
+    // E. 변신 주문서 버프 활성화 중 polymorph 시트 대체 및 만료(remainSec=0) 시 본래 직업 복귀
+    const darkHero = GameData.createNewCharacter('그림자칼날', 'dark');
+    expect(resolveCharacterSheetId(darkHero, SpriteAtlas)).toBe('dark');
+
+    darkHero.polymorph = { activeId: 'oblivion_knight', remainSec: 300 };
+    const polyVis = resolveCharacterSpriteState({
+      player: darkHero,
+      actorState: { pose: 'attack', animTimer: 0.1 },
+      derivedStats: { atkSpeedMult: 1.6, moveSpeedMult: 1.25 },
+      registry: SpriteAtlas
+    });
+    expect(polyVis).toMatchObject({
+      sheetId: 'polymorph',
+      classId: 'dark',
+      isPolymorphed: true,
+      state: 'attack',
+      hudOffsetY: CHARACTER_SPRITE_META.polymorph.hudOffsetY
+    });
+
+    darkHero.polymorph.remainSec = 0;
+    const expiredPolyVis = resolveCharacterSpriteState({
+      player: darkHero,
+      actorState: { pose: 'idle', animTimer: 0 },
+      registry: SpriteAtlas
+    });
+    expect(expiredPolyVis).toMatchObject({
+      sheetId: 'dark',
+      isPolymorphed: false,
+      hudOffsetY: CHARACTER_SPRITE_META.dark.hudOffsetY
+    });
+  });
+
+  it('4) 오프스크린 베이킹 환경(플레이어·변신·피격 플래시·원격 유저)과 헤드리스 환경 폴백이 모두 예외 없이 동작해야 한다', () => {
+    const mainCanvas = createMock2DCanvas(800, 600);
+    const elfHero = GameData.createNewCharacter('숲의추적자', 'elf');
+    elfHero.mapId = 'whisper_isle';
+    elfHero.x = 14;
+    elfHero.y = 14;
+
+    const state = {
+      canvas: mainCanvas,
+      ctx: mainCanvas.ctx,
+      worldTime: 0.8,
+      player: elfHero,
+      derivedStats: { maxHp: 120, atkSpeedMult: 1, moveSpeedMult: 1, weaponEnchant: 8 },
+      actorState: { pose: 'walk', animTimer: 0.25, facing: -1, hitFlashTimer: 0.12 },
+      monsters: [],
+      groundEffects: [],
+      activeTelegraphs: [],
+      groundDrops: []
+    };
+    const renderer = createRendererDomain({ state, actions: {} });
+    const camIso = renderer.worldToIso(elfHero.x, elfHero.y);
+    state.camera.isoX = camIso.ix;
+    state.camera.isoY = camIso.iy;
+
+    // A. 완전 헤드리스(document 미정의) 환경에서 캐릭터 렌더 헬퍼 및 원격 유저 렌더링 안전 폴백 검증
+    const prevDoc = globalThis.document;
+    delete globalThis.document;
+    try {
+      expect(() => renderer.drawPlayerEntity(400, 320)).not.toThrow();
+      expect(renderer.drawPlayerEntity(400, 320)).toBe(false);
+
+      const syncTs = Date.now();
+      RemotePlayers.syncFromPresence(
+        [
+          {
+            character_id: 'peer_knight',
+            name: '원격기사',
+            classId: 'knight',
+            level: 12,
+            map: 'whisper_isle',
+            x: 14.5,
+            y: 14.2,
+            dir: -1,
+            anim: 'walk'
+          }
+        ],
+        'self_elf'
+      );
+      const headlessPeers = RemotePlayers.collectRenderables(
+        'whisper_isle',
+        renderer.worldToScreen,
+        mainCanvas.ctx,
+        syncTs + 200
+      );
+      expect(headlessPeers).toHaveLength(1);
+      expect(() => headlessPeers[0].draw()).not.toThrow();
+    } finally {
+      if (prevDoc !== undefined) globalThis.document = prevDoc;
+    }
+
+    // B. 브라우저 오프스크린 캔버스 활성 환경: 4직업·피격 실루엣·변신·원격 플레이어 아틀라스 렌더링 검증
+    const savedDoc = globalThis.document;
+    globalThis.document = {
+      hidden: false,
+      createElement: (tag) => (tag === 'canvas' ? createMock2DCanvas(160, 240) : {})
+    };
+    try {
+      renderer.ensureDisplayReady();
+      for (const id of CHARACTER_SPRITE_IDS) {
+        expect(SpriteAtlas.getSheetStats(id).baked).toBe(true);
+      }
+
+      mainCanvas.drawCalls.length = 0;
+      // 1) 엘프 캐릭터 좌측 이동 중 피격(hitFlashTimer=0.12) -> 본체 32x32->64x64 + 피격 실루엣 32x32->64x64
+      expect(renderer.drawPlayerEntity(400.4, 320.6)).toBe(true);
+      const elfCalls = mainCanvas.drawCalls.filter(
+        (c) => c.args.length === 9 && c.args[3] === 32 && c.args[4] === 32
+      );
+      expect(elfCalls).toHaveLength(2);
+      expect(elfCalls[0].smoothing).toBe(false);
+      expect(elfCalls[0].args.slice(7, 9)).toEqual([64, 64]);
+
+      // 2) 변신 활성화 -> polymorph(40x44 -> 80x88) 아틀라스 드로잉 전환
+      mainCanvas.drawCalls.length = 0;
+      state.actorState.hitFlashTimer = 0;
+      state.actorState.pose = 'attack';
+      elfHero.polymorph = { activeId: 'red_knight', remainSec: 180 };
+      expect(renderer.drawPlayerEntity(400, 320)).toBe(true);
+      const polyCalls = mainCanvas.drawCalls.filter(
+        (c) => c.args.length === 9 && c.args[3] === 40 && c.args[4] === 44
+      );
+      expect(polyCalls).toHaveLength(1);
+      expect(polyCalls[0].args.slice(7, 9)).toEqual([80, 88]);
+
+      // 3) 원격 유저(기본 직업 및 변신 유저) 아틀라스 렌더링 연동 확인
+      RemotePlayers.clear();
+      const baseTs = Date.now();
+      RemotePlayers.syncFromPresence(
+        [
+          {
+            character_id: 'peer_wiz',
+            name: '원격법사',
+            classId: 'wizard',
+            polyId: null,
+            level: 9,
+            map: 'whisper_isle',
+            x: 13.5,
+            y: 14.0,
+            dir: 1,
+            anim: 'attack'
+          },
+          {
+            character_id: 'peer_poly',
+            name: '원격집행자',
+            classId: 'knight',
+            polyId: 'oblivion_knight',
+            level: 18,
+            map: 'whisper_isle',
+            x: 14.8,
+            y: 14.4,
+            dir: -1,
+            anim: 'walk'
+          }
+        ],
+        'self_elf'
+      );
+      mainCanvas.drawCalls.length = 0;
+      const peerRenderables = RemotePlayers.collectRenderables(
+        'whisper_isle',
+        renderer.worldToScreen,
+        mainCanvas.ctx,
+        baseTs + 200
+      );
+      expect(peerRenderables).toHaveLength(2);
+      for (const item of peerRenderables) {
+        expect(item.draw()).toBe(true);
+      }
+      expect(
+        mainCanvas.drawCalls.some((c) => c.args.length === 9 && c.args[3] === 32 && c.args[4] === 32)
+      ).toBe(true);
+      expect(
+        mainCanvas.drawCalls.some((c) => c.args.length === 9 && c.args[3] === 40 && c.args[4] === 44)
+      ).toBe(true);
+    } finally {
+      if (savedDoc === undefined) delete globalThis.document;
+      else globalThis.document = savedDoc;
+    }
   });
 });
