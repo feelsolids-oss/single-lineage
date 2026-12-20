@@ -9,6 +9,21 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     assetsDir: 'assets',
-    sourcemap: false
+    sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const norm = id.replace(/\\/g, '/');
+          if (
+            norm.includes('/src/render/') ||
+            norm.includes('/src/ui/palette.js') ||
+            norm.includes('/src/ui/spriteAtlas.js')
+          ) {
+            return 'gfx';
+          }
+          return undefined;
+        }
+      }
+    }
   }
 });

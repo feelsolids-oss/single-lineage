@@ -8,6 +8,8 @@ import { SpriteBank } from '../render/spriteBank.js';
 import { RemotePlayers } from './remotePlayers.js';
 import { WIZARD_BASIC_SPLASH_HALF_TILES } from '../core/rules.js';
 import { PowerSaveManager } from '../core/powerSave.js';
+import { VALTRA_PALETTE_BY_KEY } from '../ui/palette.js';
+import { SpriteAtlas, resolveDropAtlasSpriteId } from '../ui/spriteAtlas.js';
 
 export const TILE_W = 84;
 export const TILE_H = 42;
@@ -113,6 +115,46 @@ export function createRendererDomain(ctx = {}) {
     state.camera.flashAlpha = alpha;
   }
 
+  function applyCrispPixelContext(targetCtx) {
+    if (!targetCtx) return;
+    targetCtx.imageSmoothingEnabled = false;
+    if ('webkitImageSmoothingEnabled' in targetCtx) {
+      targetCtx.webkitImageSmoothingEnabled = false;
+    }
+    if ('mozImageSmoothingEnabled' in targetCtx) {
+      targetCtx.mozImageSmoothingEnabled = false;
+    }
+  }
+
+  function canUseOffscreenDomCanvas() {
+    if (typeof document === 'undefined' || typeof document?.createElement !== 'function') {
+      return false;
+    }
+    try {
+      const probe = document.createElement('canvas');
+      const pCtx = probe && typeof probe.getContext === 'function' ? probe.getContext('2d') : null;
+      return Boolean(pCtx && typeof pCtx.fillRect === 'function');
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function drawAtlasSprite(spriteId, animState = 'idle', frameIndex = 0, sx = 0, sy = 0, options = {}) {
+    const gCtx = state.ctx;
+    if (!gCtx || !spriteId) return false;
+    applyCrispPixelContext(gCtx);
+    const atlas = options.atlas || SpriteAtlas;
+    return atlas.drawSpriteFrame(
+      gCtx,
+      spriteId,
+      animState,
+      frameIndex,
+      Math.round(sx),
+      Math.round(sy),
+      options
+    );
+  }
+
   function initCanvas() {
     if (typeof document === 'undefined') return;
     const canvasEl = document.getElementById?.('gameCanvas');
@@ -121,6 +163,8 @@ export function createRendererDomain(ctx = {}) {
     state.ctx = canvasEl.getContext('2d');
     state.minimapCanvas = document.getElementById?.('minimapCanvas') || null;
     state.minimapCtx = state.minimapCanvas ? state.minimapCanvas.getContext('2d') : null;
+    applyCrispPixelContext(state.ctx);
+    applyCrispPixelContext(state.minimapCtx);
 
     const resize = () => {
       if (!state.canvas || !state.ctx || typeof window === 'undefined') return;
@@ -134,7 +178,7 @@ export function createRendererDomain(ctx = {}) {
       state.canvas.height = layout.canvasHeight;
       state.camera.zoom = layout.zoom;
       state.camera.centerOffsetY = layout.centerOffsetY;
-      state.ctx.imageSmoothingEnabled = false;
+      applyCrispPixelContext(state.ctx);
     };
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
       window.addEventListener('resize', resize);
@@ -162,7 +206,10 @@ export function createRendererDomain(ctx = {}) {
   function ensureDisplayReady() {
     if (typeof document === 'undefined') return;
     if (typeof document.createElement === 'function') {
-      SpriteBank.init();
+      if (canUseOffscreenDomCanvas()) {
+        SpriteBank.init();
+      }
+      SpriteAtlas.prebakeAll();
     }
     if (!state.canvas) {
       initCanvas();
@@ -207,10 +254,10 @@ export function createRendererDomain(ctx = {}) {
     const map = GameData.MAPS[player.mapId];
     if (!map) return;
 
-    // 배경 심연색 클리어
-    gCtx.fillStyle = '#090b08';
+    // 배경 심연색 클리어 (VALTRA_PALETTE_32 1번 abyss_void)
+    gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.abyss_void;
     gCtx.fillRect(0, 0, W, H);
-    gCtx.imageSmoothingEnabled = false;
+    applyCrispPixelContext(gCtx);
 
     // 1. 화면 가시 영역 내 아이소메트릭 바닥 타일 렌더링
     for (let ty = 0; ty < map.size; ty++) {
@@ -669,10 +716,41 @@ export function createRendererDomain(ctx = {}) {
     drawNameTag(sx, sy - 72, `🌀 ${portal.name}`, '#93c5fd', portal.subLabel);
   }
 
+  function drawHeadlessDropFallback(gCtx, drop, snapX, snapBobY) {
+    if (!gCtx || typeof gCtx.fillRect !== 'function') return;
+    const fillCol =
+      drop.rarity === 'legend'
+        ? VALTRA_PALETTE_BY_KEY.gold_legend
+        : drop.rarity === 'hero'
+          ? VALTRA_PALETTE_BY_KEY.arcane_violet
+          : drop.rarity === 'rare'
+            ? VALTRA_PALETTE_BY_KEY.arcane_azure
+            : drop.kind === 'gold'
+              ? VALTRA_PALETTE_BY_KEY.gold_antique
+              : drop.iconType === 'potion_red'
+                ? VALTRA_PALETTE_BY_KEY.blood_scarlet
+                : drop.iconType === 'potion_orange'
+                  ? VALTRA_PALETTE_BY_KEY.flame_amber
+                  : drop.iconType === 'potion_green'
+                    ? VALTRA_PALETTE_BY_KEY.venom_emerald
+                    : VALTRA_PALETTE_BY_KEY.earth_ochre;
+
+    gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.abyss_void;
+    gCtx.fillRect(snapX - 10, snapBobY - 20, 20, 18);
+    gCtx.fillStyle = fillCol;
+    gCtx.fillRect(snapX - 8, snapBobY - 18, 16, 14);
+    gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.holy_ivory;
+    gCtx.fillRect(snapX - 4, snapBobY - 16, 4, 4);
+  }
+
   function drawGroundDrop(drop, sx, sy) {
     const gCtx = state.ctx;
-    const bob = Math.sin(state.worldTime * 5 + drop.age * 2) * 3;
-    drawShadowEllipse(sx, sy, 11, 5, 0.45);
+    const age = Number(drop.age) || 0;
+    const bob = Math.sin(state.worldTime * 5 + age * 2) * 3;
+    const snapX = Math.round(sx);
+    const snapY = Math.round(sy);
+    const snapBobY = Math.round(sy + bob);
+    drawShadowEllipse(snapX, snapY, 11, 5, 0.45);
 
     if (drop.rarity === 'legend' || drop.rarity === 'hero' || drop.rarity === 'rare') {
       gCtx.save();
@@ -681,23 +759,37 @@ export function createRendererDomain(ctx = {}) {
         drop.rarity === 'hero' ? 'rgba(192, 132, 252, 0.35)' :
         'rgba(96, 165, 250, 0.28)';
       const beamH = drop.rarity === 'legend' ? 74 : 44;
-      const grad = gCtx.createLinearGradient(sx, sy, sx, sy - beamH);
+      const grad = gCtx.createLinearGradient(snapX, snapY, snapX, snapY - beamH);
       grad.addColorStop(0, beamCol);
       grad.addColorStop(1, 'rgba(0,0,0,0)');
       gCtx.fillStyle = grad;
-      gCtx.fillRect(sx - 10, sy - beamH, 20, beamH);
+      gCtx.fillRect(snapX - 10, snapY - beamH, 20, beamH);
       gCtx.restore();
     }
 
-    const icon = SpriteBank.getIconCanvas(drop.iconType);
-    gCtx.drawImage(icon, Math.round(sx - 13), Math.round(sy - 24 + bob), 26, 26);
+    const atlasSpriteId = resolveDropAtlasSpriteId(drop, SpriteAtlas);
+    const shimmerFrame = Math.abs(Math.floor(state.worldTime * 2.5 + age * 1.5)) % 2;
+    const drawnByAtlas = atlasSpriteId
+      ? drawAtlasSprite(atlasSpriteId, 'idle', shimmerFrame, snapX, snapBobY + 2)
+      : false;
+
+    if (!drawnByAtlas) {
+      if (canUseOffscreenDomCanvas()) {
+        applyCrispPixelContext(gCtx);
+        const icon = SpriteBank.getIconCanvas(drop.iconType);
+        gCtx.drawImage(icon, snapX - 13, snapBobY - 24, 26, 26);
+      } else {
+        drawHeadlessDropFallback(gCtx, drop, snapX, snapBobY);
+      }
+    }
 
     const nameColor =
       drop.rarity === 'legend' ? '#fbbf24' :
       drop.rarity === 'hero' ? '#d8b4fe' :
       drop.rarity === 'rare' ? '#93c5fd' :
+      drop.rarity === 'uncommon' ? '#86efac' :
       drop.kind === 'gold' ? '#fde047' : '#e5e7eb';
-    drawNameTag(sx, sy - 28 + bob, drop.name, nameColor, null, true);
+    drawNameTag(snapX, snapBobY - 28, drop.name, nameColor, null, true);
   }
 
   function drawNpcEntity(npc, sx, sy) {
@@ -1123,6 +1215,7 @@ export function createRendererDomain(ctx = {}) {
     initCanvas,
     ensureDisplayReady,
     updateCamera,
+    drawAtlasSprite,
     renderBossTelegraphs,
     renderWorld,
     renderMinimap
