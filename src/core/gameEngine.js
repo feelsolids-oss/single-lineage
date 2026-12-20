@@ -352,7 +352,7 @@ export const GameEngine = (() => {
         emitLegendaryCooldownEvent();
         callbacks.onInventoryChanged();
         callbacks.onHudUpdate();
-        await saveCurrentCharacter(true);
+        await saveCurrentCharacter(true, { force: true });
         return res;
       }
 
@@ -3461,15 +3461,16 @@ export const GameEngine = (() => {
 
   async function distributePartyKillExp(mobTpl) {
     if (!player || !mobTpl) return null;
-    socialMutationLockCount += 1;
     try {
       const distRes = await SocialService.distributePartyExp({
         baseExp: mobTpl.exp,
         monsterId: mobTpl.id
       });
       if (distRes?.ok) {
-        await reloadAuthoritativeCharacter({ preserveLocalPosition: true });
         const share = Number(distRes.exp_per_member || 0);
+        if (share > 0) {
+          grantExp(share, mobTpl.name);
+        }
         log(
           `🤝 [파티 협동 ${distRes.member_count}인 · ${distRes.bonus_pct}%] ${mobTpl.name} 처치 경험치 +${share.toLocaleString()} EXP 분배!`,
           'exp'
@@ -3478,15 +3479,16 @@ export const GameEngine = (() => {
           type: 'social_sync',
           domain: 'party_exp',
           fromId: activeCharacterId,
-          reloadChar: true,
+          reloadChar: false,
           ts: Date.now()
         });
         return distRes;
       }
       grantExp(mobTpl.exp, mobTpl.name);
       return distRes;
-    } finally {
-      socialMutationLockCount = Math.max(0, socialMutationLockCount - 1);
+    } catch (_) {
+      grantExp(mobTpl.exp, mobTpl.name);
+      return null;
     }
   }
 
