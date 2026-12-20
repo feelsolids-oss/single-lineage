@@ -590,6 +590,19 @@ export function createCombatDomain(ctx = {}) {
     }
   }
 
+  // 시전·공격 거부 피드백: 상태·네트워크 변경 없이 로그 1줄만 출력하며, 동일 사유는 0.6초(월드 시간) 내 중복 억제
+  const CAST_FEEDBACK_DEDUPE_SEC = 0.6;
+  function emitCastFeedback(code, text, level = 'info') {
+    if (!state.castFeedbackAt) state.castFeedbackAt = {};
+    const now = Number(state.worldTime) || 0;
+    const feedbackKey = `${code}:${text}`;
+    const prev = state.castFeedbackAt[feedbackKey];
+    if (prev !== undefined && now - prev < CAST_FEEDBACK_DEDUPE_SEC && now >= prev) return false;
+    state.castFeedbackAt[feedbackKey] = now;
+    actions.log?.(text, level);
+    return true;
+  }
+
   function tryAutoCastSkills() {
     const player = state.player;
     const derivedStats = state.derivedStats;
@@ -618,6 +631,12 @@ export function createCombatDomain(ctx = {}) {
     const cls = GameData.CLASSES[player.classId];
     const swingPowerMult = Number(derivedStats.swingPowerMult) || 1.0;
     const delivery = derivedStats.attackDelivery || cls.attackType;
+
+    // 평타 주기 우회(공속 초과 DPS) 가드: 사망·대상 무효·공격 주기 미경과·시전 선딜레이 중에는 어떠한 상태 변경도 없이 거부
+    if (!(player.hp > 0)) return { ok: false, code: 'CASTER_DEAD' };
+    if (!mob || !(mob.hp > 0)) return { ok: false, code: 'NO_TARGET' };
+    if ((actorState.attackCooldown || 0) > 0) return { ok: false, code: 'ATTACK_COOLDOWN' };
+    if ((actorState.castLockTimer || 0) > 0) return { ok: false, code: 'CAST_LOCKED' };
 
     actorState.attackCooldown = derivedStats.attackInterval;
     const nextPose = triggerMotionAction(actorState, MOTION_STATES.ATTACK, {
@@ -658,6 +677,7 @@ export function createCombatDomain(ctx = {}) {
     } else {
       resolvePlayerHitOnMonster(mob, swingPowerMult, {});
     }
+    return { ok: true, code: 'OK' };
   }
 
   function resolvePlayerHitOnMonster(mob, damageMult = 1.0, opts = {}) {
@@ -766,13 +786,9 @@ export function createCombatDomain(ctx = {}) {
     const inSafeZone = Boolean(GameData.MAPS[player.mapId]?.isSafeZone);
     const monsters = state.monsters || [];
     let target = actorState.targetMonster;
-    if (
-      !inSafeZone &&
-      (actorState.primarySkillCd || 0) <= 0 &&
-      (actorState.skillGcdTimer || 0) <= 0 &&
-      player.mp >= sk.mpCost &&
-      (!target || !monsters.includes(target) || target.hp <= 0)
-    ) {
+    // 대상 자동 선택은 지역 변수로만 수행하고, 시전이 확정된 경우에만 actorState에 반영(실패 시 상태 변경 0건)
+    let pickedNearest = false;
+    if (!target || !monsters.includes(target) || target.hp <= 0) {
       let nearest = null;
       let minD = (derivedStats.attackRange || cls.attackRange) + 3.0;
       monsters.forEach((m) => {
@@ -785,7 +801,7 @@ export function createCombatDomain(ctx = {}) {
       });
       if (nearest) {
         target = nearest;
-        actorState.targetMonster = target;
+        pickedNearest = true;
       }
     }
 
@@ -802,30 +818,36 @@ export function createCombatDomain(ctx = {}) {
     });
 
     if (!castCheck.allowed) {
-      if (castCheck.code === CAST_REJECT_CODES.SAFE_ZONE_BLOCKED) {
-        actions.log?.('안전지대에서는 공격 스킬을 사용할 수 없습니다.', 'info');
-      } else if (castCheck.code === CAST_REJECT_CODES.CASTER_STUNNED) {
-        actions.log?.('행동 불능 상태에서는 스킬을 시전할 수 없습니다.', 'warn');
-      } else if (castCheck.code === CAST_REJECT_CODES.GCD_ACTIVE) {
-        actions.log?.('직전 시전 동작이 끝나지 않았습니다.', 'info');
-      } else if (castCheck.code === CAST_REJECT_CODES.COOLDOWN_ACTIVE) {
-        actions.log?.(
-          `[${sk.name}] 재사용 대기시간이 ${actorState.primarySkillCd.toFixed(1)}초 남았습니다.`,
-          'info'
+      const c = castCheck.code;
+      if (c === CAST_REJECT_CODES.SAFE_ZONE_BLOCKED) {
+        emitCastFeedback(c, '안전지대에서는 공격 스킬을 사용할 수 없습니다.');
+      } else if (c === CAST_REJECT_CODES.CASTER_STUNNED) {
+        emitCastFeedback(c, '행동 불능 상태에서는 스킬을 시전할 수 없습니다.', 'warn');
+      } else if (c === CAST_REJECT_CODES.GCD_ACTIVE) {
+        emitCastFeedback(c, '직전 시전 동작이 끝나지 않았습니다.');
+      } else if (c === CAST_REJECT_CODES.COOLDOWN_ACTIVE) {
+        emitCastFeedback(
+          c,
+          `[${sk.name}] 재사용 대기시간이 ${actorState.primarySkillCd.toFixed(1)}초 남았습니다.`
         );
-      } else if (castCheck.code === CAST_REJECT_CODES.INSUFFICIENT_MP) {
-        actions.log?.(`MP가 부족하여 [${sk.name}] 스킬을 사용할 수 없습니다.`, 'warn');
-      } else if (castCheck.code === CAST_REJECT_CODES.NO_TARGET) {
-        actions.log?.('주변에 공격할 대상 몬스터가 없습니다.', 'info');
-      } else if (castCheck.code === CAST_REJECT_CODES.OUT_OF_RANGE) {
-        actions.log?.('대상이 사거리 밖에 있어 접근합니다.', 'info');
+      } else if (c === CAST_REJECT_CODES.INSUFFICIENT_MP) {
+        emitCastFeedback(c, `MP가 부족하여 [${sk.name}] 스킬을 사용할 수 없습니다.`, 'warn');
+      } else if (c === CAST_REJECT_CODES.NO_TARGET) {
+        emitCastFeedback(c, '주변에 공격할 대상 몬스터가 없습니다.');
+      } else if (c === CAST_REJECT_CODES.OUT_OF_RANGE) {
+        emitCastFeedback(c, '대상이 사거리 밖에 있어 접근합니다.');
       }
       return { ok: false, ...castCheck };
     }
 
     const spec = castCheck.spec;
+    if (pickedNearest) actorState.targetMonster = validTarget;
     player.mp -= spec.mpCost;
     actorState.primarySkillCd = spec.cooldownSec;
+    if (spec.motionFamily === MOTION_STATES.CAST) {
+      // 마법 시전 동작 중에는 평타 주기도 함께 점유되어 시전+평타 동시 타격(초과 DPS)을 차단
+      actorState.attackCooldown = Math.max(actorState.attackCooldown || 0, spec.animDurationSec);
+    }
     const nextPose = triggerMotionAction(actorState, spec.motionFamily, {
       durationSec: spec.animDurationSec,
       lockSec: spec.cancelLockSec,
@@ -978,17 +1000,18 @@ export function createCombatDomain(ctx = {}) {
     });
 
     if (!castCheck.allowed) {
-      if (castCheck.code === CAST_REJECT_CODES.CASTER_STUNNED) {
-        actions.log?.('행동 불능 상태에서는 주문을 시전할 수 없습니다.', 'warn');
-      } else if (castCheck.code === CAST_REJECT_CODES.GCD_ACTIVE) {
-        actions.log?.('직전 시전 동작이 끝나지 않았습니다.', 'info');
-      } else if (castCheck.code === CAST_REJECT_CODES.COOLDOWN_ACTIVE) {
-        actions.log?.(
-          `[${sk.name}] 대기시간이 ${actorState.secondarySkillCd.toFixed(1)}초 남았습니다.`,
-          'info'
+      const c = castCheck.code;
+      if (c === CAST_REJECT_CODES.CASTER_STUNNED) {
+        emitCastFeedback(c, '행동 불능 상태에서는 주문을 시전할 수 없습니다.', 'warn');
+      } else if (c === CAST_REJECT_CODES.GCD_ACTIVE) {
+        emitCastFeedback(c, '직전 시전 동작이 끝나지 않았습니다.');
+      } else if (c === CAST_REJECT_CODES.COOLDOWN_ACTIVE) {
+        emitCastFeedback(
+          c,
+          `[${sk.name}] 대기시간이 ${actorState.secondarySkillCd.toFixed(1)}초 남았습니다.`
         );
-      } else if (castCheck.code === CAST_REJECT_CODES.INSUFFICIENT_MP) {
-        actions.log?.(`MP가 부족하여 [${sk.name}]을(를) 시전할 수 없습니다.`, 'warn');
+      } else if (c === CAST_REJECT_CODES.INSUFFICIENT_MP) {
+        emitCastFeedback(c, `MP가 부족하여 [${sk.name}]을(를) 시전할 수 없습니다.`, 'warn');
       }
       return { ok: false, ...castCheck };
     }
@@ -996,6 +1019,7 @@ export function createCombatDomain(ctx = {}) {
     const spec = castCheck.spec;
     player.mp -= spec.mpCost;
     actorState.secondarySkillCd = spec.cooldownSec;
+    actorState.attackCooldown = Math.max(actorState.attackCooldown || 0, spec.animDurationSec);
     const nextPose = triggerMotionAction(actorState, spec.motionFamily, {
       durationSec: spec.animDurationSec,
       lockSec: spec.cancelLockSec,

@@ -1435,7 +1435,8 @@ export function initUI() {
     const cls = GameData.CLASSES[p.classId];
     const skCdEl = document.getElementById('qsCd_8');
     if (skCdEl && cls?.primarySkill) {
-      const ratio = a.primarySkillCd > 0 ? (a.primarySkillCd / cls.primarySkill.cooldown) * 100 : 0;
+      const cdRatio = a.primarySkillCd > 0 ? (a.primarySkillCd / cls.primarySkill.cooldown) * 100 : 0;
+      // \uae00\ub85c\ubc8c \ucfe8\ub2e4\uc6b4(GCD) \uc911\uc5d0\ub3c4 \uc2ac\ub86f \uc624\ubc84\ub808\uc774\uac00 \uc9e7\uac8c \ud45c\uc2dc\ub418\ub3c4\ub85d \ubc18\uc601 (\uae30\ubcf8 0.3s \uae30\uc900)\n      const gcdRatio = a.skillGcdTimer > 0 ? (a.skillGcdTimer / 0.3) * 100 : 0;\n      const ratio = Math.max(cdRatio, gcdRatio);
       skCdEl.style.height = `${Math.min(100, ratio)}%`;
     }
   }

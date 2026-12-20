@@ -170,11 +170,7 @@ export function createInputDomain(ctx = {}) {
 
         if (k >= '1' && k <= '8') {
           e.preventDefault();
-          actions.useQuickslot?.(Number(k));
-        } else if (k === 'q') {
-          e.preventDefault();
-          actions.useSecondarySkill?.();
-        } else if (k === 'f') {
+          // \ud0a4 \uc790\ub3d9\ubc18\ubcf5(e.repeat)\uc73c\ub85c \uc778\ud55c \uc2a4\ud0ac \uc5f0\ud0c0 \uc785\ub825 \ucc28\ub2e8 (\ubb3c\uc57d \ub4f1 \uc18c\ube44 \uc2ac\ub86f\uc740 \uae30\uc874 \ub3d9\uc791 \uc720\uc9c0)\n          if (!(e.repeat && k === '8')) actions.useQuickslot?.(Number(k));\n        } else if (k === 'q') {\n          e.preventDefault();\n          if (!e.repeat) actions.useSecondarySkill?.();\n        } else if (k === 'f') {
           e.preventDefault();
           actions.pickupNearestOrInteract?.();
         } else if (k === ' ') {
