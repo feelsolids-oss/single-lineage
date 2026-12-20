@@ -4,6 +4,7 @@ import {
   DEFENSE_CONSTANT,
   LEGENDARY_COOLDOWN_SECONDS,
   LEGENDARY_COOLDOWN_MS,
+  SALVAGE_STAR_IRON_YIELD,
   WIZARD_BASIC_SPLASH_HALF_TILES,
   WIZARD_BASIC_PRIMARY_MULT,
   WIZARD_BASIC_SPLASH_MULT,
@@ -14,6 +15,8 @@ import {
   calcMeleeDamage,
   selectWizardSplashTargets,
   calcWizardSplashDamage,
+  canSalvageDuplicateLegendary,
+  salvageDuplicateLegendary,
   getEnchantChance,
   getEnchantBonus,
   rollEnchantStep,
@@ -341,5 +344,90 @@ describe('Hotfix 3: 전설 드랍 10초 쿨다운 & 마법사 3x3 미니 파이�
     expect(calcWizardSplashDamage({ atk: 100, targetDef: 65, isPrimary: false })).toBe(23);
     // 초고방어에서도 최소 피해 1 보장
     expect(calcWizardSplashDamage({ atk: 5, targetDef: 9999, isPrimary: false })).toBe(1);
+  });
+});
+
+describe('PH-1: 전설 10초 쿨다운 유지 및 중복 전설 별철(+2) 분해 순환', () => {
+  const allItemsById = { ...GameData.CONSUMABLES, ...GameData.EQUIP_TEMPLATES };
+
+  it('전설 드랍 쿨다운은 10초로 고정되고 분해 보상은 별철 2개여야 한다', () => {
+    expect(LEGENDARY_COOLDOWN_SECONDS).toBe(10);
+    expect(SALVAGE_STAR_IRON_YIELD).toBe(2);
+    expect(allItemsById.star_iron?.name).toBe('별철');
+  });
+
+  it('동일 전설을 2개 이상 보유(장착+가방 또는 가방 2개) 시 미장착 1개 분해로 별철 +2를 지급해야 한다', () => {
+    const ch = GameData.createNewCharacter('분해검증', 'knight');
+    const eq1 = GameData.instantiateEquip('sword_judgment', 7);
+    const eq2 = GameData.instantiateEquip('sword_judgment', 0);
+    ch.equipment.weapon = eq1;
+    ch.bagEquips = [eq2];
+    ch.consumables.star_iron = 3;
+
+    const check = canSalvageDuplicateLegendary(ch, 0, allItemsById);
+    expect(check.ok).toBe(true);
+    expect(check.materialId).toBe('star_iron');
+    expect(check.addedQty).toBe(2);
+
+    const res = salvageDuplicateLegendary(ch, 0, allItemsById);
+    expect(res).toMatchObject({
+      ok: true,
+      itemId: 'sword_judgment',
+      materialId: 'star_iron',
+      addedQty: 2,
+      remainingOwned: 1,
+      newMaterialQty: 5
+    });
+    expect(ch.bagEquips).toHaveLength(0);
+    expect(ch.equipment.weapon).toBe(eq1);
+    expect(ch.consumables.star_iron).toBe(5);
+  });
+
+  it('동일 전설을 1개만 단일 보유한 경우 NOT_DUPLICATE로 분해를 거부하고 상태를 변경하지 않아야 한다', () => {
+    const ch = GameData.createNewCharacter('단일전설', 'knight');
+    const onlyLegend = GameData.instantiateEquip('sword_hellfire', 0);
+    ch.bagEquips = [onlyLegend];
+    ch.consumables.star_iron = 1;
+
+    const check = canSalvageDuplicateLegendary(ch, 0, allItemsById);
+    expect(check.ok).toBe(false);
+    expect(check.code).toBe('NOT_DUPLICATE');
+
+    const res = salvageDuplicateLegendary(ch, 0, allItemsById);
+    expect(res.ok).toBe(false);
+    expect(res.code).toBe('NOT_DUPLICATE');
+    expect(ch.bagEquips).toHaveLength(1);
+    expect(ch.consumables.star_iron).toBe(1);
+  });
+
+  it('장착 중인 전설과 일반/희귀/영웅(비전설) 중복 장비는 분해를 거부해야 한다', () => {
+    const ch = GameData.createNewCharacter('거부검증', 'knight');
+    const equippedLeg = GameData.instantiateEquip('helm_tomblord', 5);
+    const nonLeg1 = GameData.instantiateEquip('sword_oath', 0); // unique(hero)
+    const nonLeg2 = GameData.instantiateEquip('sword_oath', 0);
+    const common1 = GameData.instantiateEquip('wp_knight_1', 0);
+    const common2 = GameData.instantiateEquip('wp_knight_1', 0);
+
+    ch.equipment.helm = equippedLeg;
+    ch.bagEquips = [equippedLeg, nonLeg1, nonLeg2, common1, common2];
+    ch.consumables.star_iron = 0;
+
+    // 장착 중 전설 참조 거부
+    const eqRes = salvageDuplicateLegendary(ch, 0, allItemsById);
+    expect(eqRes.ok).toBe(false);
+    expect(eqRes.code).toBe('ITEM_EQUIPPED');
+
+    // 영웅 등급(unique) 중복 거부
+    const heroRes = salvageDuplicateLegendary(ch, 1, allItemsById);
+    expect(heroRes.ok).toBe(false);
+    expect(heroRes.code).toBe('NOT_LEGENDARY');
+
+    // 일반 등급(common) 중복 거부
+    const comRes = salvageDuplicateLegendary(ch, 3, allItemsById);
+    expect(comRes.ok).toBe(false);
+    expect(comRes.code).toBe('NOT_LEGENDARY');
+
+    expect(ch.bagEquips).toHaveLength(5);
+    expect(ch.consumables.star_iron).toBe(0);
   });
 });

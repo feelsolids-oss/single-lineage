@@ -15,7 +15,10 @@ import {
   getEnchantChance,
   calcEnchantFee,
   clampAlignment,
-  getAlignmentTier
+  getAlignmentTier,
+  SALVAGE_STAR_IRON_YIELD,
+  canSalvageDuplicateLegendary,
+  salvageDuplicateLegendary
 } from '../core/rules.js';
 
 let uiInitialized = false;
@@ -1431,6 +1434,63 @@ export function initUI() {
             renderInventoryModal(GameEngine.getState());
           };
           actWrap.appendChild(btnBless);
+        }
+
+        // 미장착 중복 전설 분해 (별철 +2) 버튼
+        const isLegendItem =
+          item.rarity === 'legend' ||
+          item.grade === 'legendary' ||
+          tpl.rarity === 'legend' ||
+          tpl.grade === 'legendary';
+        if (isLegendItem) {
+          const itemsById = { ...GameData.CONSUMABLES, ...GameData.EQUIP_TEMPLATES };
+          const bagIdx = isEquipped ? -1 : p.bagEquips.findIndex((eq) => eq.uid === item.uid);
+          const salvageCheck = isEquipped
+            ? { ok: false, code: 'ITEM_EQUIPPED' }
+            : canSalvageDuplicateLegendary(p, bagIdx, itemsById);
+
+          const btnSalvage = document.createElement('button');
+          btnSalvage.id = 'btnSalvageLegendary';
+          btnSalvage.className = 'btn-classic danger';
+          btnSalvage.disabled = !salvageCheck.ok;
+          btnSalvage.textContent = salvageCheck.ok
+            ? `⚒ 분해 (별철 +${SALVAGE_STAR_IRON_YIELD})`
+            : salvageCheck.code === 'ITEM_EQUIPPED'
+              ? '⚒ 분해 불가 (장착 중)'
+              : '⚒ 분해 불가 (단일 보유)';
+          btnSalvage.onclick = () => {
+            const liveState = GameEngine.getState();
+            const livePlayer = liveState.player;
+            if (!livePlayer) return;
+            const liveIdx = livePlayer.bagEquips.findIndex((eq) => eq.uid === item.uid);
+            const liveItems = { ...GameData.CONSUMABLES, ...GameData.EQUIP_TEMPLATES };
+            const sRes = salvageDuplicateLegendary(livePlayer, liveIdx, liveItems);
+            if (!sRes.ok) {
+              const reasonText =
+                sRes.code === 'NOT_DUPLICATE'
+                  ? '동일 전설을 2개 이상 보유해야 분해할 수 있습니다.'
+                  : sRes.code === 'ITEM_EQUIPPED'
+                    ? '장착 중인 전설 장비는 분해할 수 없습니다.'
+                    : '분해할 수 없는 아이템입니다.';
+              lastEnchantFeedback = { vaporized: false, text: `⚠ ${reasonText}` };
+            } else {
+              selectedInvUid = null;
+              SoundEngine.playGoldDrop();
+              const matName = GameData.CONSUMABLES[sRes.materialId]?.name || '별철';
+              lastEnchantFeedback = {
+                vaporized: false,
+                text: `⚒ 중복 전설 [${enchPrefix}${item.name}] 분해 완료! ${matName} +${sRes.addedQty}개 획득 (보유 ${sRes.newMaterialQty}개)`
+              };
+              GameEngine.log(
+                `⚒ [전설 분해] [${enchPrefix}${item.name}] → ${matName} +${sRes.addedQty}개 획득!`,
+                'drop'
+              );
+              GameEngine.saveCurrentCharacter(false);
+            }
+            updateHud();
+            renderInventoryModal(GameEngine.getState());
+          };
+          actWrap.appendChild(btnSalvage);
         }
       }
     }

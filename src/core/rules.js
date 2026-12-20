@@ -11,6 +11,9 @@ export const DEFENSE_CONSTANT = 65;
 export const LEGENDARY_COOLDOWN_SECONDS = 10; // previous: 86400 (1 day UTC daily cap)
 export const LEGENDARY_COOLDOWN_MS = LEGENDARY_COOLDOWN_SECONDS * 1000;
 
+// 중복 전설 분해 보상 (별철 +2)
+export const SALVAGE_STAR_IRON_YIELD = 2;
+
 // 마법사(wizard) 기본공격 3x3 광역 미니 파이어볼 상수
 export const WIZARD_BASIC_SPLASH_HALF_TILES = 1.5; // 주 타겟 중심 3x3 타일 영역 (|dx| <= 1.5, |dy| <= 1.5)
 export const WIZARD_BASIC_PRIMARY_MULT = 1.0; // 주 타겟 100%
@@ -136,6 +139,132 @@ export function calcWizardSplashDamage({
     isCrit,
     isDouble: false
   });
+}
+
+function resolveStarIronMaterialId(itemsById) {
+  if (itemsById && typeof itemsById === 'object') {
+    for (const [id, tpl] of Object.entries(itemsById)) {
+      if (tpl && tpl.name === '별철') {
+        return tpl.id || id;
+      }
+    }
+    if (itemsById.star_iron) return itemsById.star_iron.id || 'star_iron';
+  }
+  return 'star_iron';
+}
+
+function getSalvageBagList(characterState) {
+  if (!characterState || typeof characterState !== 'object') return null;
+  if (Array.isArray(characterState.bagEquips)) return characterState.bagEquips;
+  if (Array.isArray(characterState.inventory)) return characterState.inventory;
+  return null;
+}
+
+function extractItemId(entry) {
+  if (!entry || typeof entry !== 'object') return '';
+  return String(entry.templateId || entry.itemId || entry.item_id || entry.id || '').trim();
+}
+
+function isLegendaryGrade(entry, tpl) {
+  const grade = String(tpl?.grade || entry?.grade || '').toLowerCase();
+  const rarity = String(tpl?.rarity || entry?.rarity || '').toLowerCase();
+  return (
+    grade === 'legendary' ||
+    grade === 'legend' ||
+    rarity === 'legendary' ||
+    rarity === 'legend'
+  );
+}
+
+export function canSalvageDuplicateLegendary(characterState, invIndex, itemsById = {}) {
+  const bagList = getSalvageBagList(characterState);
+  if (!bagList) {
+    return { ok: false, code: 'INVALID_CHARACTER' };
+  }
+  const idx = Number(invIndex);
+  if (!Number.isInteger(idx) || idx < 0 || idx >= bagList.length) {
+    return { ok: false, code: 'INVALID_SLOT' };
+  }
+
+  const entry = bagList[idx];
+  const itemId = extractItemId(entry);
+  if (!entry || !itemId) {
+    return { ok: false, code: 'INVALID_ITEM' };
+  }
+
+  const equippedValues = Object.values(characterState.equipment || {}).filter(Boolean);
+  if (
+    entry.equipped === true ||
+    entry.isEquipped === true ||
+    equippedValues.includes(entry)
+  ) {
+    return { ok: false, code: 'ITEM_EQUIPPED' };
+  }
+
+  const tpl = itemsById?.[itemId] || null;
+  if (!isLegendaryGrade(entry, tpl)) {
+    return { ok: false, code: 'NOT_LEGENDARY' };
+  }
+
+  let totalOwned = 0;
+  for (const eq of equippedValues) {
+    if (extractItemId(eq) === itemId) totalOwned += 1;
+  }
+  for (const bagItem of bagList) {
+    if (extractItemId(bagItem) === itemId) {
+      totalOwned += Math.max(1, Math.floor(Number(bagItem.qty ?? bagItem.count ?? 1)));
+    }
+  }
+
+  if (totalOwned < 2) {
+    return { ok: false, code: 'NOT_DUPLICATE', totalOwned };
+  }
+
+  const materialId = resolveStarIronMaterialId(itemsById);
+  return {
+    ok: true,
+    code: 'OK',
+    itemId,
+    totalOwned,
+    materialId,
+    addedQty: SALVAGE_STAR_IRON_YIELD
+  };
+}
+
+export function salvageDuplicateLegendary(characterState, invIndex, itemsById = {}) {
+  const check = canSalvageDuplicateLegendary(characterState, invIndex, itemsById);
+  if (!check.ok) {
+    return check;
+  }
+
+  const bagList = getSalvageBagList(characterState);
+  const entry = bagList[invIndex];
+  const entryQty = Math.max(1, Math.floor(Number(entry.qty ?? entry.count ?? 1)));
+  if (entryQty > 1) {
+    if (entry.qty !== undefined) entry.qty = entryQty - 1;
+    else entry.count = entryQty - 1;
+  } else {
+    bagList.splice(invIndex, 1);
+  }
+
+  if (!characterState.consumables || typeof characterState.consumables !== 'object') {
+    characterState.consumables = {};
+  }
+  const prevMatQty = Math.max(
+    0,
+    Math.floor(Number(characterState.consumables[check.materialId] || 0))
+  );
+  const newMaterialQty = prevMatQty + SALVAGE_STAR_IRON_YIELD;
+  characterState.consumables[check.materialId] = newMaterialQty;
+
+  return {
+    ok: true,
+    itemId: check.itemId,
+    materialId: check.materialId,
+    addedQty: SALVAGE_STAR_IRON_YIELD,
+    remainingOwned: check.totalOwned - 1,
+    newMaterialQty
+  };
 }
 
 export function getEnchantChance(

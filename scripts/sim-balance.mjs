@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   MAX_LEVEL,
+  LEGENDARY_COOLDOWN_SECONDS,
   calcExpNeeded,
   calcMeleeDamage,
   getEnchantBonus,
@@ -400,6 +401,59 @@ function simulateSampleKills(cls, level, stats, mob, dropEntries, itemsById, rng
   };
 }
 
+export function calcLegendariesPerHour(simContext = {}) {
+  const {
+    bossMonster = null,
+    dropTables = {},
+    itemsById = {},
+    mapsList = [],
+    avgFieldCycleSecPerKill = 12,
+    bossTtkSec = 80,
+    cooldownSeconds = LEGENDARY_COOLDOWN_SECONDS,
+    bossFallbackChance = 0.75
+  } = simContext;
+
+  const huntingMaps = (mapsList || []).filter((m) => m && !m.safe && Number(m.killsForBoss) > 0);
+  const killsForBoss =
+    huntingMaps.length > 0
+      ? huntingMaps.reduce((acc, m) => acc + Number(m.killsForBoss || 18), 0) / huntingMaps.length
+      : 18;
+
+  const bossDropTable = bossMonster ? dropTables[bossMonster.dropTable] || [] : [];
+  let missProb = 1.0;
+  for (const entry of bossDropTable) {
+    const tpl = itemsById[entry.itemId];
+    if (!tpl) continue;
+    const isLeg =
+      String(tpl.grade || '').toLowerCase() === 'legendary' ||
+      String(tpl.rarity || '').toLowerCase() === 'legend';
+    if (!isLeg) continue;
+    const p = Math.max(0, Math.min(1, Number(entry.chance) || 0));
+    missProb *= 1 - p;
+  }
+
+  const pFromTable = 1 - missProb;
+  const pEffective = 1 - (1 - pFromTable) * (1 - Math.max(0, Math.min(1, bossFallbackChance)));
+  const bossCycleSec = Math.max(
+    1,
+    killsForBoss * Math.max(1, avgFieldCycleSecPerKill) + Math.max(1, bossTtkSec)
+  );
+  const rawBossKillsPerHour = 3600 / bossCycleSec;
+  const rawLegendariesPerHour = rawBossKillsPerHour * pEffective;
+  const cooldownCapPerHour = cooldownSeconds > 0 ? 3600 / cooldownSeconds : Infinity;
+  const legendariesPerHour = Number(Math.min(rawLegendariesPerHour, cooldownCapPerHour).toFixed(2));
+
+  return {
+    killsForBoss: Number(killsForBoss.toFixed(2)),
+    cooldownSeconds,
+    pFromTable: Number(pFromTable.toFixed(4)),
+    pEffective: Number(pEffective.toFixed(4)),
+    bossCycleSec: Number(bossCycleSec.toFixed(2)),
+    bossKillsPerHour: Number(rawBossKillsPerHour.toFixed(2)),
+    legendariesPerHour
+  };
+}
+
 export function runBalanceSimulation(options = {}) {
   const seed = options.seed ?? DEFAULT_SEED;
   const dataDir = options.dataDir ? path.resolve(options.dataDir) : DEFAULT_DATA_DIR;
@@ -429,6 +483,7 @@ export function runBalanceSimulation(options = {}) {
   const teleportScroll = itemsById.teleport_scroll || { price: 70 };
 
   const classReports = [];
+  const lv25FieldCycles = [];
 
   for (const classId of CLASS_ORDER) {
     const cls = classesById[classId];
@@ -470,6 +525,9 @@ export function runBalanceSimulation(options = {}) {
       const expNeeded = calcExpNeeded(lv);
       const killsNeeded = Math.ceil(expNeeded / Math.max(1, targetMob.exp));
       const cycleSecPerKill = (sample.avgKillTimeSec + ROAM_OVERHEAD_SEC) * TOWN_RETURN_MULT;
+      if (lv === 25) {
+        lv25FieldCycles.push(cycleSecPerKill);
+      }
       const levelSec = killsNeeded * cycleSecPerKill;
 
       const potion = lv <= 14 ? redPotion : concPotion;
@@ -550,12 +608,26 @@ export function runBalanceSimulation(options = {}) {
     if (!pass) allPassed = false;
   }
 
+  const avgFieldCycleSecPerKill =
+    lv25FieldCycles.length > 0 ? avg(lv25FieldCycles) : 12;
+
+  const legendarySupply = calcLegendariesPerHour({
+    bossMonster,
+    dropTables,
+    itemsById,
+    mapsList: docs.maps?.maps || [],
+    avgFieldCycleSecPerKill,
+    bossTtkSec: boss4pTtkSec,
+    cooldownSeconds: LEGENDARY_COOLDOWN_SECONDS
+  });
+
   return {
     seed,
     allPassed,
     metrics,
     checks,
     classReports,
+    legendarySupply,
     bossSummary: bossMonster
       ? {
           id: bossMonster.id,
@@ -595,6 +667,12 @@ function formatReport(result, checkMode) {
       : `${info.value.toFixed(2)}`;
     const bandText = `[${info.min} ~ ${info.max}]`;
     lines.push(`  * ${key.padEnd(20, ' ')}: ${valText.padEnd(18, ' ')} 목표=${bandText.padEnd(15, ' ')} -> ${info.status}`);
+  }
+
+  if (result.legendarySupply) {
+    lines.push(
+      `[H1-Metric] legendariesPerHour=${result.legendarySupply.legendariesPerHour.toFixed(2)} (cooldown=${result.legendarySupply.cooldownSeconds}s, killsForBoss=${result.legendarySupply.killsForBoss}, bossCycle=${result.legendarySupply.bossCycleSec}s, pLegend=${(result.legendarySupply.pEffective * 100).toFixed(2)}%)`
+    );
   }
 
   return lines.join('\n');
