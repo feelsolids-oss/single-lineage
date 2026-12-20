@@ -6,6 +6,7 @@
 
 import { StorageService } from './storage.js';
 import { GameData } from '../data/gameData.js';
+import { normalizeAutoSettings } from '../core/rules.js';
 import { SUPABASE_URL, SUPABASE_ANON_KEY, NET_CONFIG } from './netConfig.js';
 
 const SESSION_STORAGE_KEY = 'valtra_session_v2';
@@ -154,12 +155,7 @@ function hydrateRestoredCharacter(rpcPayload) {
       cur: whCurVal,
       equips: warehouseEquips
     },
-    autoSettings: prefs.autoSettings || {
-      autoPotionPct: 70,
-      autoReturnPct: 25,
-      autoUseSkill: true,
-      autoLoot: true
-    },
+    autoSettings: normalizeAutoSettings(prefs.autoSettings),
     polymorph: prefs.polymorph || {
       activeId: null,
       remainSec: 0
@@ -353,12 +349,7 @@ function flushPositionKeepalive(player, roomCode) {
       mp: typeof player.mp === 'number' ? Math.round(player.mp) : undefined,
       expPct: typeof player.expPct === 'number' ? player.expPct : 0,
       className: player.className || CLASS_LABELS[player.classId] || '철갑기사',
-      autoSettings: player.autoSettings || {
-        autoPotionPct: 70,
-        autoReturnPct: 25,
-        autoUseSkill: true,
-        autoLoot: true
-      },
+      autoSettings: normalizeAutoSettings(player.autoSettings),
       polymorph: player.polymorph || { activeId: null, remainSec: 0 },
       buffs: player.buffs || { hasteRemainSec: 0 },
       stats: player.stats || { kills: 0, bossKills: 0, maxEnchantReached: 0 }

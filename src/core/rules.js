@@ -14,6 +14,68 @@ export const LEGENDARY_COOLDOWN_MS = LEGENDARY_COOLDOWN_SECONDS * 1000;
 // 중복 전설 분해 보상 (별철 +2)
 export const SALVAGE_STAR_IRON_YIELD = 2;
 
+// 자동사냥·자동버프 기본 설정 및 하위 호환 정규화
+export const DEFAULT_AUTO_SETTINGS = Object.freeze({
+  autoPotionPct: 70,
+  autoReturnPct: 25,
+  autoUseSkill: true,
+  autoLoot: true,
+  autoGreenPotion: false,
+  autoPolymorph: false
+});
+
+export function normalizeAutoSettings(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const potNum = Number(src.autoPotionPct);
+  const retNum = Number(src.autoReturnPct);
+  const normalized = {
+    autoPotionPct: Number.isFinite(potNum) ? potNum : DEFAULT_AUTO_SETTINGS.autoPotionPct,
+    autoReturnPct: Number.isFinite(retNum) ? retNum : DEFAULT_AUTO_SETTINGS.autoReturnPct,
+    autoUseSkill:
+      src.autoUseSkill !== undefined
+        ? Boolean(src.autoUseSkill)
+        : DEFAULT_AUTO_SETTINGS.autoUseSkill,
+    autoLoot:
+      src.autoLoot !== undefined
+        ? Boolean(src.autoLoot)
+        : DEFAULT_AUTO_SETTINGS.autoLoot,
+    autoGreenPotion: Boolean(src.autoGreenPotion),
+    autoPolymorph: Boolean(src.autoPolymorph)
+  };
+  if (typeof src.autoPolymorphId === 'string' && src.autoPolymorphId.trim().length > 0) {
+    normalized.autoPolymorphId = src.autoPolymorphId.trim();
+  }
+  return normalized;
+}
+
+export function evaluateAutoBuffTrigger({
+  toggleOn = false,
+  hp = 0,
+  isDead = false,
+  remainSec = 0,
+  stock = 0,
+  autoHunt = false,
+  inCombat = false
+} = {}) {
+  if (!toggleOn) {
+    return { shouldConsume: false, reason: 'TOGGLE_OFF', waitingForStock: false };
+  }
+  if (isDead || !(Number(hp) > 0)) {
+    return { shouldConsume: false, reason: 'PLAYER_DEAD', waitingForStock: false };
+  }
+  if (!(Boolean(autoHunt) || Boolean(inCombat))) {
+    return { shouldConsume: false, reason: 'IDLE_NON_COMBAT', waitingForStock: false };
+  }
+  if (Number(remainSec) > 0) {
+    return { shouldConsume: false, reason: 'BUFF_ACTIVE', waitingForStock: false };
+  }
+  const cleanStock = Math.floor(Number(stock) || 0);
+  if (cleanStock < 1) {
+    return { shouldConsume: false, reason: 'OUT_OF_STOCK', waitingForStock: true };
+  }
+  return { shouldConsume: true, reason: 'READY', waitingForStock: false };
+}
+
 // 마법사(wizard) 기본공격 3x3 광역 미니 파이어볼 상수
 export const WIZARD_BASIC_SPLASH_HALF_TILES = 1.5; // 주 타겟 중심 3x3 타일 영역 (|dx| <= 1.5, |dy| <= 1.5)
 export const WIZARD_BASIC_PRIMARY_MULT = 1.0; // 주 타겟 100%

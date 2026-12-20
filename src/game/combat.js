@@ -20,6 +20,8 @@ import {
   getAlignmentTier,
   canEngagePvp,
   calcMonsterAlignmentRecovery,
+  normalizeAutoSettings,
+  evaluateAutoBuffTrigger,
   WIZARD_BASIC_SPLASH_HALF_TILES,
   WIZARD_BASIC_PRIMARY_MULT,
   WIZARD_BASIC_SPLASH_MULT,
@@ -49,6 +51,9 @@ export function createCombatDomain(ctx = {}) {
   const actions = ctx.actions || {};
 
   if (state.legendaryClaimInFlight === undefined) state.legendaryClaimInFlight = false;
+  if (!state.autoBuffWaitLogged) {
+    state.autoBuffWaitLogged = { haste_potion: false, poly_scroll: false };
+  }
   if (!state.legendaryCooldownState) {
     state.legendaryCooldownState = {
       loaded: false,
@@ -393,6 +398,123 @@ export function createCombatDomain(ctx = {}) {
       } else if ((player.consumables.conc_potion || 0) > 0) {
         useConsumableItem('conc_potion', true);
       }
+    }
+
+    updateAutoBuffs();
+  }
+
+  function isPlayerInActualCombat() {
+    const player = state.player;
+    const actorState = state.actorState;
+    if (!player || !(player.hp > 0) || !actorState) return false;
+    const curMap = GameData.MAPS[player.mapId];
+    if (!curMap || curMap.isSafeZone || curMap.safe) return false;
+
+    if (actorState.targetMonster && actorState.targetMonster.hp > 0) {
+      return true;
+    }
+    if ((actorState.attackAnimTimer || 0) > 0 || (actorState.hitFlashTimer || 0) > 0) {
+      return true;
+    }
+
+    const monsters = state.monsters || [];
+    const inSafePad = Boolean(actions.isPointInSafePad?.(curMap, player.x, player.y));
+    if (!inSafePad) {
+      for (let i = 0; i < monsters.length; i++) {
+        const m = monsters[i];
+        if (
+          m &&
+          m.hp > 0 &&
+          (m.aiState === 'chase' || m.aiState === 'attack' || m.provoked)
+        ) {
+          return true;
+        }
+      }
+    }
+
+    const projectiles = state.projectiles || [];
+    if (projectiles.length > 0) {
+      return true;
+    }
+    return false;
+  }
+
+  function resolveAutoPolymorphId(player) {
+    const candidates = [
+      player?.autoSettings?.autoPolymorphId,
+      player?.polymorph?.lastId,
+      player?.polymorph?.activeId
+    ];
+    for (const id of candidates) {
+      if (id && GameData.POLYMORPHS.some((p) => p.id === id)) {
+        return id;
+      }
+    }
+    const list = GameData.POLYMORPHS;
+    return list[list.length - 1]?.id || 'oblivion_knight';
+  }
+
+  function updateAutoBuffs() {
+    const player = state.player;
+    const derivedStats = state.derivedStats;
+    const actorState = state.actorState;
+    if (!player || !derivedStats || !actorState) return;
+    if (!player.autoSettings || typeof player.autoSettings !== 'object') {
+      player.autoSettings = normalizeAutoSettings(null);
+    }
+    if (!player.buffs) player.buffs = { hasteRemainSec: 0 };
+    if (!player.polymorph) player.polymorph = { activeId: null, remainSec: 0 };
+
+    const hasteStock = Math.max(0, Math.floor(Number(player.consumables?.haste_potion || 0)));
+    const polyStock = Math.max(0, Math.floor(Number(player.consumables?.poly_scroll || 0)));
+
+    if (hasteStock >= 1 || !player.autoSettings.autoGreenPotion) {
+      state.autoBuffWaitLogged.haste_potion = false;
+    }
+    if (polyStock >= 1 || !player.autoSettings.autoPolymorph) {
+      state.autoBuffWaitLogged.poly_scroll = false;
+    }
+
+    const autoHunt = Boolean(actorState.autoHunt);
+    const inCombat = autoHunt ? false : isPlayerInActualCombat();
+
+    const hasteCheck = evaluateAutoBuffTrigger({
+      toggleOn: Boolean(player.autoSettings.autoGreenPotion),
+      hp: player.hp,
+      remainSec: Number(player.buffs.hasteRemainSec || 0),
+      stock: hasteStock,
+      autoHunt,
+      inCombat
+    });
+    if (hasteCheck.shouldConsume) {
+      state.autoBuffWaitLogged.haste_potion = false;
+      useConsumableItem('haste_potion', true);
+    } else if (hasteCheck.waitingForStock && !state.autoBuffWaitLogged.haste_potion) {
+      state.autoBuffWaitLogged.haste_potion = true;
+      actions.log?.(
+        '[자동 버프] 속도 향상 물약이 소진되어 재보충 시까지 대기합니다. (AUTO 유지)',
+        'warn'
+      );
+    }
+
+    const polyRemain = Number(player.polymorph.remainSec || 0);
+    const polyCheck = evaluateAutoBuffTrigger({
+      toggleOn: Boolean(player.autoSettings.autoPolymorph),
+      hp: player.hp,
+      remainSec: polyRemain,
+      stock: polyStock,
+      autoHunt,
+      inCombat
+    });
+    if (polyCheck.shouldConsume) {
+      state.autoBuffWaitLogged.poly_scroll = false;
+      applyPolymorph(resolveAutoPolymorphId(player), true);
+    } else if (polyCheck.waitingForStock && !state.autoBuffWaitLogged.poly_scroll) {
+      state.autoBuffWaitLogged.poly_scroll = true;
+      actions.log?.(
+        '[자동 버프] 변신 두루마리가 소진되어 재보충 시까지 대기합니다. (AUTO 유지)',
+        'warn'
+      );
     }
   }
 
@@ -1182,8 +1304,15 @@ export function createCombatDomain(ctx = {}) {
       player.buffs.hasteRemainSec = tpl.duration;
       recalcStats();
       SoundEngine.playPotionDrink();
-      actions.spawnBurstParticles?.(player.x, player.y, '#4ade80', 16);
-      actions.log?.('[속도 향상 물약] 몸이 가벼워지며 공격속도와 이동속도가 빨라집니다! (300초)', 'drop');
+      if (!isAuto) {
+        actions.spawnBurstParticles?.(player.x, player.y, '#4ade80', 16);
+      }
+      actions.log?.(
+        isAuto
+          ? `[자동 버프] 속도 향상 물약을 자동 사용하여 가속 효과를 갱신했습니다! (${tpl.duration}초)`
+          : `[속도 향상 물약] 몸이 가벼워지며 공격속도와 이동속도가 빨라집니다! (${tpl.duration}초)`,
+        'drop'
+      );
     } else if (itemId === 'teleport_scroll') {
       player.consumables[itemId] -= 1;
       const map = GameData.MAPS[player.mapId];
@@ -1425,8 +1554,9 @@ export function createCombatDomain(ctx = {}) {
     state.callbacks?.onInventoryChanged?.();
   }
 
-  function applyPolymorph(polyId) {
+  function applyPolymorph(polyId, isAuto = false) {
     const player = state.player;
+    if (!player) return { ok: false, msg: '접속 중인 캐릭터가 없습니다.' };
     if (!polyId) {
       player.polymorph.activeId = null;
       player.polymorph.remainSec = 0;
@@ -1449,19 +1579,29 @@ export function createCombatDomain(ctx = {}) {
     player.consumables.poly_scroll -= 1;
     player.polymorph.activeId = poly.id;
     player.polymorph.remainSec = poly.duration;
+    player.polymorph.lastId = poly.id;
+    if (player.autoSettings && typeof player.autoSettings === 'object') {
+      player.autoSettings.autoPolymorphId = poly.id;
+    }
     recalcStats();
 
     SoundEngine.playTeleport();
-    actions.triggerScreenFlash?.('rgba(192, 132, 252, 1)', 0.28);
-    actions.spawnBurstParticles?.(player.x, player.y, '#c084fc', 26);
+    if (!isAuto) {
+      actions.triggerScreenFlash?.('rgba(192, 132, 252, 1)', 0.28);
+      actions.spawnBurstParticles?.(player.x, player.y, '#c084fc', 26);
+    }
     actions.log?.(
-      `💀 [${poly.name}] 변신 성공! 공격속도 ${poly.atkSpeedMult}배, 이동속도 ${poly.moveSpeedMult}배 증가!`,
+      isAuto
+        ? `💀 [자동 변신] [${poly.name}] 변신을 자동 갱신했습니다! (${poly.duration}초)`
+        : `💀 [${poly.name}] 변신 성공! 공격속도 ${poly.atkSpeedMult}배, 이동속도 ${poly.moveSpeedMult}배 증가!`,
       'enchant-ok'
     );
     if (state.activeCharacterId) {
       state.net?.PresenceManager?.updateState(actions.buildPresenceProfile?.());
     }
-    actions.saveCurrentCharacter?.(true);
+    if (!isAuto) {
+      actions.saveCurrentCharacter?.(true);
+    }
     state.callbacks?.onInventoryChanged?.();
     return { ok: true };
   }
@@ -1987,6 +2127,9 @@ export function createCombatDomain(ctx = {}) {
     tryClaimLegendaryDrop,
     recalcStats,
     updateAutoPotionAndReturn,
+    updateAutoBuffs,
+    isPlayerInActualCombat,
+    resolveAutoPolymorphId,
     tryAutoCastSkills,
     performNormalAttack,
     resolvePlayerHitOnMonster,

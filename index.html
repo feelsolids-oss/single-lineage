@@ -244,27 +244,41 @@
       <div class="log-messages" id="systemLogList"></div>
     </div>
 
-    <!-- 우하단: AUTO(자동사냥) & 보조 액션 버튼 -->
+    <!-- 우하단: AUTO(자동사냥) · 자동버프 토글 & 보조 액션 버튼 -->
     <div class="bottom-right-actions">
-      <button type="button" id="btnSubSkill" class="action-circle-btn sub-skill hidden" title="보조 회복 스킬 (Q)">
-        <span class="ac-icon" id="subSkillIcon">✨</span>
-        <span class="ac-label" id="subSkillLabel">회복</span>
-        <span class="ac-key">Q</span>
-      </button>
-      <button type="button" id="btnPowerSaveMode" class="action-circle-btn power-save" title="블랙 절전모드 (화면 꺼짐 방지)">
-        <span class="ac-icon">🌙</span>
-        <span class="ac-label">절전</span>
-      </button>
-      <button type="button" id="btnPickupAction" class="action-circle-btn pickup" title="주변 아이템 줍기 / 상호작용 (F)">
-        <span class="ac-icon">✋</span>
-        <span class="ac-label">줍기</span>
-        <span class="ac-key">F</span>
-      </button>
-      <button type="button" id="btnAutoToggle" class="action-circle-btn auto-btn" title="자동사냥 켜기/끄기 (Space)">
-        <div class="auto-ring"></div>
-        <span class="auto-title">AUTO</span>
-        <span class="auto-sub" id="autoStateLabel">OFF</span>
-      </button>
+      <div class="auto-buff-strip" role="group" aria-label="자동 버프 토글">
+        <button type="button" id="btnAutoGreenToggle" class="auto-buff-pill haste" aria-pressed="false" title="초록물약(속도 향상) 만료 시 자동 사용 ON/OFF">
+          <span class="ab-ico">🧪</span>
+          <span class="ab-lbl">초록</span>
+          <span class="ab-state" id="autoGreenStateLabel">OFF</span>
+        </button>
+        <button type="button" id="btnAutoPolyToggle" class="auto-buff-pill poly" aria-pressed="false" title="변신 두루마리 만료 시 자동 사용 ON/OFF">
+          <span class="ab-ico">💀</span>
+          <span class="ab-lbl">변신</span>
+          <span class="ab-state" id="autoPolyStateLabel">OFF</span>
+        </button>
+      </div>
+      <div class="action-circle-row">
+        <button type="button" id="btnSubSkill" class="action-circle-btn sub-skill hidden" title="보조 회복 스킬 (Q)">
+          <span class="ac-icon" id="subSkillIcon">✨</span>
+          <span class="ac-label" id="subSkillLabel">회복</span>
+          <span class="ac-key">Q</span>
+        </button>
+        <button type="button" id="btnPowerSaveMode" class="action-circle-btn power-save" title="블랙 절전모드 (화면 꺼짐 방지)">
+          <span class="ac-icon">🌙</span>
+          <span class="ac-label">절전</span>
+        </button>
+        <button type="button" id="btnPickupAction" class="action-circle-btn pickup" title="주변 아이템 줍기 / 상호작용 (F)">
+          <span class="ac-icon">✋</span>
+          <span class="ac-label">줍기</span>
+          <span class="ac-key">F</span>
+        </button>
+        <button type="button" id="btnAutoToggle" class="action-circle-btn auto-btn" title="자동사냥 켜기/끄기 (Space)">
+          <div class="auto-ring"></div>
+          <span class="auto-title">AUTO</span>
+          <span class="auto-sub" id="autoStateLabel">OFF</span>
+        </button>
+      </div>
     </div>
 
     <!-- 하단 중앙: 묵직한 석재/금속 질감 클래식 HUD -->

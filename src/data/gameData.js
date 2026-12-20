@@ -10,7 +10,8 @@ import {
   getEnchantBonus,
   calcMeleeDamage,
   rollDrops,
-  rollCurrencyDrop
+  rollCurrencyDrop,
+  normalizeAutoSettings
 } from '../core/rules.js';
 
 export const GameData = (() => {
@@ -253,12 +254,7 @@ export const GameData = (() => {
         gold: 0,
         equips: []
       },
-      autoSettings: {
-        autoPotionPct: 70,
-        autoReturnPct: 25,
-        autoUseSkill: true,
-        autoLoot: true
-      },
+      autoSettings: normalizeAutoSettings(),
       polymorph: {
         activeId: null,
         remainSec: 0

@@ -126,6 +126,10 @@ export function initUI() {
     btnPickupAction: document.getElementById('btnPickupAction'),
     btnAutoToggle: document.getElementById('btnAutoToggle'),
     autoStateLabel: document.getElementById('autoStateLabel'),
+    btnAutoGreenToggle: document.getElementById('btnAutoGreenToggle'),
+    autoGreenStateLabel: document.getElementById('autoGreenStateLabel'),
+    btnAutoPolyToggle: document.getElementById('btnAutoPolyToggle'),
+    autoPolyStateLabel: document.getElementById('autoPolyStateLabel'),
 
     powerSaveOverlay: document.getElementById('powerSaveOverlay'),
     powerSaveShiftBox: document.getElementById('powerSaveShiftBox'),
@@ -850,6 +854,14 @@ export function initUI() {
       div.appendChild(countSpan);
       div.appendChild(cdOverlay);
 
+      if (slot.id === 'haste_potion') {
+        const autoTag = document.createElement('span');
+        autoTag.className = 'qs-auto-badge hidden';
+        autoTag.id = 'qsAuto_7';
+        autoTag.textContent = 'AUTO';
+        div.appendChild(autoTag);
+      }
+
       div.addEventListener('click', () => {
         SoundEngine.unlock();
         div.classList.add('pressed');
@@ -1014,9 +1026,50 @@ export function initUI() {
       els.targetHudBar.classList.add('hidden');
     }
 
-    // AUTO 버튼 상태
+    // AUTO 버튼 및 자동버프(초록물약·변신서) 컴팩트 토글 상태 동기화
     els.btnAutoToggle.classList.toggle('active', a.autoHunt);
     els.autoStateLabel.textContent = a.autoHunt ? 'ON' : 'OFF';
+
+    const autoGreenOn = Boolean(p.autoSettings?.autoGreenPotion);
+    const autoPolyOn = Boolean(p.autoSettings?.autoPolymorph);
+    const greenStock = Math.max(0, Math.floor(Number(p.consumables?.haste_potion || 0)));
+    const polyStock = Math.max(0, Math.floor(Number(p.consumables?.poly_scroll || 0)));
+
+    if (els.btnAutoGreenToggle) {
+      const greenWaiting = autoGreenOn && greenStock <= 0 && !(p.buffs?.hasteRemainSec > 0);
+      els.btnAutoGreenToggle.classList.toggle('active', autoGreenOn);
+      els.btnAutoGreenToggle.classList.toggle('waiting', greenWaiting);
+      els.btnAutoGreenToggle.setAttribute('aria-pressed', autoGreenOn ? 'true' : 'false');
+      if (els.autoGreenStateLabel) {
+        els.autoGreenStateLabel.textContent = !autoGreenOn ? 'OFF' : greenWaiting ? '0대기' : 'AUTO';
+      }
+      els.btnAutoGreenToggle.title = `초록물약 자동사용 ${autoGreenOn ? 'ON' : 'OFF'} (보유 ${greenStock}개)`;
+    }
+
+    if (els.btnAutoPolyToggle) {
+      const polyWaiting = autoPolyOn && polyStock <= 0 && !(p.polymorph?.remainSec > 0);
+      const prefPolyId =
+        p.autoSettings?.autoPolymorphId || p.polymorph?.lastId || p.polymorph?.activeId || 'oblivion_knight';
+      const prefPoly = GameData.POLYMORPHS.find((x) => x.id === prefPolyId) || GameData.POLYMORPHS[GameData.POLYMORPHS.length - 1];
+      els.btnAutoPolyToggle.classList.toggle('active', autoPolyOn);
+      els.btnAutoPolyToggle.classList.toggle('waiting', polyWaiting);
+      els.btnAutoPolyToggle.setAttribute('aria-pressed', autoPolyOn ? 'true' : 'false');
+      if (els.autoPolyStateLabel) {
+        els.autoPolyStateLabel.textContent = !autoPolyOn ? 'OFF' : polyWaiting ? '0대기' : 'AUTO';
+      }
+      els.btnAutoPolyToggle.title = `변신주문서 자동사용 ${autoPolyOn ? `ON (${prefPoly?.name || '망각의 기사'})` : 'OFF'} (보유 ${polyStock}장)`;
+    }
+
+    const qs7El = els.quickslotsBar?.querySelector('.quickslot[data-item-id="haste_potion"]');
+    const qs7AutoTag = document.getElementById('qsAuto_7');
+    if (qs7El) {
+      const greenWait = autoGreenOn && greenStock <= 0 && !(p.buffs?.hasteRemainSec > 0);
+      qs7El.classList.toggle('auto-buff-on', autoGreenOn);
+      qs7El.classList.toggle('waiting', greenWait);
+    }
+    if (qs7AutoTag) {
+      qs7AutoTag.classList.toggle('hidden', !autoGreenOn);
+    }
 
     // 퀵슬롯 1~8 수량 & 쿨타임 갱신
     const slotIds = ['red_potion', 'conc_potion', 'teleport_scroll', 'return_scroll', 'weapon_scroll', 'armor_scroll', 'haste_potion'];
@@ -1822,15 +1875,29 @@ export function initUI() {
     const body = els.modalBodyContent;
     const scrollCnt = p.consumables.poly_scroll || 0;
 
+    const autoPolyOn = Boolean(p.autoSettings?.autoPolymorph);
     body.innerHTML = `
       <div class="inv-gold-bar">
         <span>보유 변신 두루마리: <strong>${scrollCnt}장</strong></span>
-        ${p.polymorph.activeId
-          ? `<button class="btn-classic danger" id="btnCancelPoly" style="padding:4px 10px;">변신 해제</button>`
-          : '<span style="font-size:11.5px; color:#a99b84;">변신 시 외형과 공격/이동 속도가 비약적으로 상승합니다!</span>'}
+        <div style="display:flex; align-items:center; gap:6px;">
+          <button type="button" class="btn-classic ${autoPolyOn ? 'gold' : ''}" id="btnModalAutoPolyToggle" style="padding:4px 10px;">
+            자동 변신: ${autoPolyOn ? 'ON' : 'OFF'}
+          </button>
+          ${p.polymorph.activeId
+            ? `<button class="btn-classic danger" id="btnCancelPoly" style="padding:4px 10px;">변신 해제</button>`
+            : ''}
+        </div>
       </div>
       <div class="poly-grid" id="polyCardsGrid"></div>
     `;
+
+    const modalAutoPolyBtn = body.querySelector('#btnModalAutoPolyToggle');
+    if (modalAutoPolyBtn) {
+      modalAutoPolyBtn.onclick = () => {
+        toggleAutoBuffSetting('poly');
+        renderPolymorphModal(GameEngine.getState());
+      };
+    }
 
     const cancelBtn = body.querySelector('#btnCancelPoly');
     if (cancelBtn) {
@@ -2212,6 +2279,13 @@ export function initUI() {
     const cfg = p.autoSettings;
     const body = els.modalBodyContent;
 
+    const curPolyId =
+      cfg.autoPolymorphId || p.polymorph?.lastId || p.polymorph?.activeId || 'oblivion_knight';
+    const polyOptionsHtml = GameData.POLYMORPHS.map(
+      (poly) =>
+        `<option value="${poly.id}" ${poly.id === curPolyId ? 'selected' : ''}>${poly.name} (공속 ${poly.atkSpeedMult.toFixed(2)}x)</option>`
+    ).join('');
+
     body.innerHTML = `
       <div class="setting-group">
         <div style="font-size:13px; font-weight:800; color:#ffd86b; margin-bottom:6px;">🧪 자동 생존 설정</div>
@@ -2222,6 +2296,22 @@ export function initUI() {
         <div class="setting-row">
           <span>귀환 두루마리 긴급 사용 HP 기준: <strong id="lblAutoRet" style="color:#f87171;">${cfg.autoReturnPct}%</strong> 이하</span>
           <input type="range" id="rngAutoRet" min="0" max="50" step="5" value="${cfg.autoReturnPct}" />
+        </div>
+      </div>
+
+      <div class="setting-group">
+        <div style="font-size:13px; font-weight:800; color:#ffd86b; margin-bottom:6px;">⚡ 자동 버프 유지 (자동사냥 · 교전 중 만료 시)</div>
+        <div class="setting-row">
+          <span>초록물약(속도 향상) 자동 재사용 (보유: ${p.consumables.haste_potion || 0}개)</span>
+          <input type="checkbox" id="chkAutoGreenPotion" ${cfg.autoGreenPotion ? 'checked' : ''} />
+        </div>
+        <div class="setting-row">
+          <span>변신 두루마리 자동 재변신 (보유: ${p.consumables.poly_scroll || 0}장)</span>
+          <input type="checkbox" id="chkAutoPolymorph" ${cfg.autoPolymorph ? 'checked' : ''} />
+        </div>
+        <div class="setting-row">
+          <span>자동 변신 외형 선택</span>
+          <select id="selAutoPolymorphForm" class="social-select">${polyOptionsHtml}</select>
         </div>
       </div>
 
@@ -2261,11 +2351,29 @@ export function initUI() {
       lblRet.textContent = `${cfg.autoReturnPct}%`;
     };
 
+    body.querySelector('#chkAutoGreenPotion').onchange = (e) => {
+      cfg.autoGreenPotion = Boolean(e.target.checked);
+      updateHud();
+      GameEngine.saveCurrentCharacter(true);
+    };
+    body.querySelector('#chkAutoPolymorph').onchange = (e) => {
+      cfg.autoPolymorph = Boolean(e.target.checked);
+      updateHud();
+      GameEngine.saveCurrentCharacter(true);
+    };
+    body.querySelector('#selAutoPolymorphForm').onchange = (e) => {
+      cfg.autoPolymorphId = e.target.value;
+      if (p.polymorph) p.polymorph.lastId = e.target.value;
+      updateHud();
+      GameEngine.saveCurrentCharacter(true);
+    };
     body.querySelector('#chkAutoSkill').onchange = (e) => {
       cfg.autoUseSkill = e.target.checked;
+      GameEngine.saveCurrentCharacter(true);
     };
     body.querySelector('#chkAutoLoot').onchange = (e) => {
       cfg.autoLoot = e.target.checked;
+      GameEngine.saveCurrentCharacter(true);
     };
 
     body.querySelector('#btnQuickPortal').onclick = () => {
@@ -2933,6 +3041,49 @@ export function initUI() {
   // ==========================================================================
   // 5. 상단/우하단 버튼 이벤트 바인딩
   // ==========================================================================
+  function toggleAutoBuffSetting(kind) {
+    const st = GameEngine.getState();
+    const p = st?.player;
+    if (!p) return;
+    if (!p.autoSettings || typeof p.autoSettings !== 'object') {
+      p.autoSettings = {
+        autoPotionPct: 70,
+        autoReturnPct: 25,
+        autoUseSkill: true,
+        autoLoot: true,
+        autoGreenPotion: false,
+        autoPolymorph: false
+      };
+    }
+    if (kind === 'haste') {
+      p.autoSettings.autoGreenPotion = !p.autoSettings.autoGreenPotion;
+      GameEngine.log(
+        p.autoSettings.autoGreenPotion
+          ? '[자동 버프] 초록물약 자동사용 ON (자동사냥·교전 중 만료 시 자동 갱신)'
+          : '[자동 버프] 초록물약 자동사용 OFF',
+        p.autoSettings.autoGreenPotion ? 'drop' : 'info'
+      );
+    } else if (kind === 'poly') {
+      p.autoSettings.autoPolymorph = !p.autoSettings.autoPolymorph;
+      const prefId =
+        p.autoSettings.autoPolymorphId || p.polymorph?.lastId || p.polymorph?.activeId || 'oblivion_knight';
+      const prefPoly =
+        GameData.POLYMORPHS.find((x) => x.id === prefId) ||
+        GameData.POLYMORPHS[GameData.POLYMORPHS.length - 1];
+      GameEngine.log(
+        p.autoSettings.autoPolymorph
+          ? `[자동 버프] 변신주문서 자동사용 ON (${prefPoly?.name || '망각의 기사'})`
+          : '[자동 버프] 변신주문서 자동사용 OFF',
+        p.autoSettings.autoPolymorph ? 'enchant-ok' : 'info'
+      );
+    }
+    updateHud();
+    if (activeModalType === 'autosetting' || activeModalType === 'polymorph') {
+      renderActiveModal();
+    }
+    GameEngine.saveCurrentCharacter(true);
+  }
+
   function bindHudButtons() {
     if (els.saveAlertBanner) {
       const dismissBtn = els.saveAlertBanner.querySelector('.banner-dismiss-btn');
@@ -3005,6 +3156,22 @@ export function initUI() {
       const nextCollapsed = !els.systemLogBox.classList.contains('collapsed');
       applySysLogCollapsed(nextCollapsed, true);
     });
+
+    if (els.btnAutoGreenToggle) {
+      els.btnAutoGreenToggle.addEventListener('click', (e) => {
+        e.stopPropagation();
+        SoundEngine.unlock();
+        toggleAutoBuffSetting('haste');
+      });
+    }
+
+    if (els.btnAutoPolyToggle) {
+      els.btnAutoPolyToggle.addEventListener('click', (e) => {
+        e.stopPropagation();
+        SoundEngine.unlock();
+        toggleAutoBuffSetting('poly');
+      });
+    }
 
     els.btnAutoToggle.addEventListener('click', () => {
       SoundEngine.unlock();

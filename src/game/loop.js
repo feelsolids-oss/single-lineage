@@ -13,7 +13,8 @@ import {
   isMaxLevel,
   calcExpNeeded,
   clampAlignment,
-  getAlignmentTier
+  getAlignmentTier,
+  normalizeAutoSettings
 } from '../core/rules.js';
 
 export const MAX_FRAME_DT = 0.05;
@@ -127,6 +128,7 @@ export function createLoopDomain(ctx = {}) {
         updateTimersAndBuffs(dt);
         actions.updateAutoPotionAndReturn?.();
         actions.updatePlayerControlAndAI?.(dt);
+        actions.updateAutoBuffs?.();
         actions.updateMonsters?.(dt);
         actions.updateProjectiles?.(dt);
         actions.updateDropsAndParticles?.(dt);
@@ -389,12 +391,18 @@ export function createLoopDomain(ctx = {}) {
     player.alignment = Math.max(0, Math.min(1000, Math.round(player.alignment ?? 500)));
     player.mapId = actions.normalizeMapId ? actions.normalizeMapId(player.mapId) : (player.mapId || 'whisper_isle');
 
-    if (!player.autoSettings) {
-      player.autoSettings = { autoPotionPct: 70, autoReturnPct: 25, autoUseSkill: true, autoLoot: true };
+    player.autoSettings = normalizeAutoSettings(player.autoSettings);
+    if (!player.polymorph || typeof player.polymorph !== 'object') {
+      player.polymorph = { activeId: null, remainSec: 0 };
+    } else if (!player.polymorph.activeId) {
+      player.polymorph.remainSec = 0;
     }
-    if (!player.polymorph) player.polymorph = { activeId: null, remainSec: 0 };
     if (!player.buffs) player.buffs = { hasteRemainSec: 0 };
     if (!player.stats) player.stats = { kills: 0, bossKills: 0, maxEnchantReached: 0 };
+    if (state.autoBuffWaitLogged) {
+      state.autoBuffWaitLogged.haste_potion = false;
+      state.autoBuffWaitLogged.poly_scroll = false;
+    }
 
     state.groundDropsByMap?.clear?.();
     actions.recalcStats?.();

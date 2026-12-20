@@ -1049,10 +1049,95 @@ html, body {
   right: max(6px, env(safe-area-inset-right, 0px));
   bottom: calc(var(--hud-bottom-h, 64px) + 6px + env(safe-area-inset-bottom, 0px));
   display: flex;
+  flex-direction: column;
   align-items: flex-end;
-  gap: 5px;
+  gap: 4px;
   z-index: 24;
   pointer-events: none;
+}
+
+.action-circle-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 5px;
+  pointer-events: none;
+}
+
+.auto-buff-strip {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.auto-buff-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: clamp(20px, 5.2vw, 22px);
+  padding: 0 6px;
+  border-radius: 11px;
+  background: rgba(18, 15, 12, 0.86);
+  border: 1px solid rgba(143, 111, 59, 0.68);
+  box-shadow: 0 2px 7px rgba(0, 0, 0, 0.78);
+  color: #cfc1a8;
+  font-size: clamp(8.5px, 2.2vw, 9.5px);
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.14s, box-shadow 0.14s, transform 0.08s;
+}
+.auto-buff-pill:active {
+  transform: scale(0.95);
+}
+.auto-buff-pill .ab-ico {
+  font-size: 10px;
+  line-height: 1;
+}
+.auto-buff-pill .ab-lbl {
+  letter-spacing: -0.2px;
+}
+.auto-buff-pill .ab-state {
+  padding: 1px 3px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.45);
+  color: #9ca3af;
+  font-size: 8px;
+  font-weight: 900;
+}
+
+.auto-buff-pill.haste.active {
+  background: linear-gradient(180deg, rgba(20, 68, 38, 0.92), rgba(11, 36, 20, 0.94));
+  border-color: #4ade80;
+  color: #dcfce7;
+  box-shadow: 0 0 10px rgba(74, 222, 128, 0.42), 0 2px 7px rgba(0, 0, 0, 0.8);
+}
+.auto-buff-pill.haste.active .ab-state {
+  background: rgba(34, 197, 94, 0.28);
+  color: #86efac;
+}
+
+.auto-buff-pill.poly.active {
+  background: linear-gradient(180deg, rgba(64, 28, 96, 0.92), rgba(32, 14, 52, 0.94));
+  border-color: #c084fc;
+  color: #f3e8ff;
+  box-shadow: 0 0 10px rgba(192, 132, 252, 0.44), 0 2px 7px rgba(0, 0, 0, 0.8);
+}
+.auto-buff-pill.poly.active .ab-state {
+  background: rgba(168, 85, 247, 0.3);
+  color: #e9d5ff;
+}
+
+.auto-buff-pill.active.waiting {
+  border-style: dashed;
+  border-color: #fbbf24;
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.32), 0 2px 7px rgba(0, 0, 0, 0.8);
+}
+.auto-buff-pill.active.waiting .ab-state {
+  background: rgba(120, 53, 15, 0.55);
+  color: #fde047;
 }
 
 .action-circle-btn {
@@ -1358,6 +1443,35 @@ html, body {
   bottom: 0;
   background: rgba(0, 0, 0, 0.68);
   pointer-events: none;
+}
+
+.quickslot.auto-buff-on {
+  border-color: #4ade80;
+  box-shadow: inset 0 0 7px rgba(74, 222, 128, 0.32), 0 0 6px rgba(74, 222, 128, 0.24);
+}
+.quickslot.auto-buff-on.waiting {
+  border-color: #fbbf24;
+  border-style: dashed;
+}
+
+.qs-auto-badge {
+  position: absolute;
+  bottom: 1px;
+  right: 2px;
+  padding: 0 3px;
+  border-radius: 2px;
+  background: rgba(20, 83, 45, 0.92);
+  border: 1px solid #4ade80;
+  color: #86efac;
+  font-size: 7px;
+  font-weight: 900;
+  line-height: 1.15;
+  pointer-events: none;
+}
+.quickslot.waiting .qs-auto-badge {
+  background: rgba(92, 45, 12, 0.92);
+  border-color: #fbbf24;
+  color: #fde047;
 }
 
 /* 하단 얇은 EXP(%) 바 */
@@ -2064,7 +2178,13 @@ html, body {
 
   .bottom-right-actions {
     right: max(5px, env(safe-area-inset-right, 0px));
+    gap: 3px;
+  }
+  .action-circle-row {
     gap: 4px;
+  }
+  .auto-buff-strip {
+    gap: 3px;
   }
 
   .class-cards {
@@ -2232,6 +2352,11 @@ html, body {
   .action-circle-btn.auto-btn {
     width: 42px;
     height: 42px;
+  }
+  .auto-buff-pill {
+    height: 18px;
+    padding: 0 5px;
+    font-size: 8px;
   }
 
   .classic-modal {

@@ -1,10 +1,14 @@
-import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, it, expect, vi } from 'vitest';
 import {
   MAX_LEVEL,
   DEFENSE_CONSTANT,
   LEGENDARY_COOLDOWN_SECONDS,
   LEGENDARY_COOLDOWN_MS,
   SALVAGE_STAR_IRON_YIELD,
+  DEFAULT_AUTO_SETTINGS,
   WIZARD_BASIC_SPLASH_HALF_TILES,
   WIZARD_BASIC_PRIMARY_MULT,
   WIZARD_BASIC_SPLASH_MULT,
@@ -17,6 +21,8 @@ import {
   calcWizardSplashDamage,
   canSalvageDuplicateLegendary,
   salvageDuplicateLegendary,
+  normalizeAutoSettings,
+  evaluateAutoBuffTrigger,
   getEnchantChance,
   getEnchantBonus,
   rollEnchantStep,
@@ -25,6 +31,14 @@ import {
   rollCurrencyDrop
 } from '../../src/core/rules.js';
 import { GameData } from '../../src/data/gameData.js';
+import { SoundEngine } from '../../src/audio/soundEngine.js';
+import { PowerSaveManager } from '../../src/core/powerSave.js';
+import { StorageService } from '../../src/net/storage.js';
+import { createCombatDomain } from '../../src/game/combat.js';
+import { createEntitiesDomain } from '../../src/game/entities.js';
+import { createRendererDomain } from '../../src/game/renderer.js';
+import { createInputDomain } from '../../src/game/input.js';
+import { createLoopDomain } from '../../src/game/loop.js';
 
 describe('MAX_LEVEL & calcExpNeeded (Lv.1~40 성장 곡선)', () => {
   it('MAX_LEVEL은 40이며 isMaxLevel이 경계값을 정확히 판정해야 한다', () => {
@@ -429,5 +443,378 @@ describe('PH-1: 전설 10초 쿨다운 유지 및 중복 전설 별철(+2) 분�
 
     expect(ch.bagEquips).toHaveLength(5);
     expect(ch.consumables.star_iron).toBe(0);
+  });
+});
+
+describe('[FEAT-1] 초록물약·변신주문서 자동사용(Auto-Buff) 결정론적 틱 처리 및 세이브 호환성', () => {
+  function createAutoBuffHarness(classId = 'knight') {
+    if (!SoundEngine.isMuted()) SoundEngine.toggleMute();
+    const logs = [];
+    const state = {
+      net: {
+        RealtimeClient: {
+          on: () => () => {},
+          connectRoom: async () => ({ ok: false }),
+          disconnectRoom: async () => {},
+          sendMove: () => false,
+          sendFx: () => false,
+          sendState: () => false,
+          getMetrics: () => ({ status: 'IDLE', txPerSec: 0, rxPerSec: 0, p50Ms: 0, p95Ms: 0 })
+        },
+        PresenceManager: {
+          attach: () => {},
+          detach: () => {},
+          updateState: () => {},
+          onChange: () => () => {},
+          getOnlineList: () => [],
+          getOnlineCount: () => 1
+        },
+        ready: Promise.resolve()
+      },
+      callbacks: {
+        onLog: (msg, cat) => logs.push({ msg, cat }),
+        onHudUpdate: () => {},
+        onOpenModal: () => {},
+        onInventoryChanged: () => {}
+      }
+    };
+    const actions = {
+      setCallbacks: (cb) => {
+        state.callbacks = { ...state.callbacks, ...cb };
+      },
+      log: (msg, cat = 'info') => state.callbacks.onLog(msg, cat)
+    };
+    const ctx = { state, actions };
+    const renderer = Object.assign(actions, createRendererDomain(ctx));
+    const entities = Object.assign(actions, createEntitiesDomain(ctx));
+    const combat = Object.assign(actions, createCombatDomain(ctx));
+    const input = Object.assign(actions, createInputDomain(ctx));
+    const loop = Object.assign(actions, createLoopDomain(ctx));
+
+    const player = GameData.createNewCharacter('오토버프검증', classId);
+    state.player = player;
+    combat.recalcStats();
+    player.hp = state.derivedStats.maxHp;
+    player.mp = state.derivedStats.maxMp;
+    entities.enterMap('ash_forest', 20, 20, true);
+    state.monsters = [];
+    logs.length = 0;
+
+    return { state, actions, renderer, entities, combat, input, loop, player, logs };
+  }
+
+  it('1) 토글 ON + 자동사냥(또는 실제 교전/블랙 절전모드) + 버프 만료(0) + 수량 보유 시 각각 정확히 1개 소모 및 버프가 적용되어야 한다', async () => {
+    const h = createAutoBuffHarness('knight');
+    const { player, state, loop, combat } = h;
+    const baseAtkSpeed = state.derivedStats.atkSpeedMult;
+    const baseMoveSpeed = state.derivedStats.moveSpeedMult;
+
+    player.consumables.haste_potion = 3;
+    player.consumables.poly_scroll = 4;
+    player.buffs.hasteRemainSec = 0;
+    player.polymorph = { activeId: null, remainSec: 0 };
+
+    // (a) 초록물약만 ON + 자동사냥 활성
+    player.autoSettings.autoGreenPotion = true;
+    player.autoSettings.autoPolymorph = false;
+    state.actorState.autoHunt = true;
+
+    const randSpy = vi.spyOn(Math, 'random');
+    loop.stepTick(0.05, 1000, 1000);
+    expect(randSpy).not.toHaveBeenCalled();
+    expect(player.consumables.haste_potion).toBe(2);
+    expect(player.buffs.hasteRemainSec).toBe(GameData.CONSUMABLES.haste_potion.duration);
+    expect(state.derivedStats.atkSpeedMult).toBeCloseTo(baseAtkSpeed * 1.2, 5);
+    expect(state.derivedStats.moveSpeedMult).toBeCloseTo(baseMoveSpeed * 1.15, 5);
+    expect(player.consumables.poly_scroll).toBe(4);
+    expect(player.polymorph.activeId).toBeNull();
+
+    // (b) 자동사냥 OFF여도 실제 교전 중(targetMonster 지정)이면 변신주문서 ON 시 1개 소비 발동
+    state.actorState.autoHunt = false;
+    player.autoSettings.autoPolymorph = true;
+    player.autoSettings.autoPolymorphId = 'red_knight';
+    const dummyTarget = { uid: 'mob_1', tpl: GameData.MONSTERS.orc_warrior, x: 25, y: 20, hp: 200, maxHp: 200 };
+    state.monsters.push(dummyTarget);
+    state.actorState.targetMonster = dummyTarget;
+
+    combat.updateAutoBuffs();
+    expect(randSpy).not.toHaveBeenCalled();
+    expect(player.consumables.poly_scroll).toBe(3);
+    expect(player.polymorph.activeId).toBe('red_knight');
+    expect(player.polymorph.remainSec).toBe(600);
+    expect(state.derivedStats.activePoly?.id).toBe('red_knight');
+
+    // (c) 블랙 절전 모드 활성 중 버프 만료 시에도 끊김 없이 즉시 재갱신되어야 한다
+    state.monsters = [];
+    state.actorState.targetMonster = null;
+    state.actorState.autoHunt = true;
+    player.buffs.hasteRemainSec = 0.02;
+    player.polymorph.remainSec = 0.02;
+
+    await PowerSaveManager.enterPowerSave(2000);
+    try {
+      loop.stepTick(0.05, 2050, 2050);
+      expect(player.consumables.haste_potion).toBe(1);
+      expect(player.consumables.poly_scroll).toBe(2);
+      expect(player.buffs.hasteRemainSec).toBe(300);
+      expect(player.polymorph.activeId).toBe('red_knight');
+      expect(player.polymorph.remainSec).toBe(600);
+    } finally {
+      await PowerSaveManager.exitPowerSave();
+      randSpy.mockRestore();
+    }
+  });
+
+  it('2) 버프 지속시간이 남아 있을 때(> 0) 연속 틱이 진행되어도 중복 소모하지 않아야 한다', () => {
+    const h = createAutoBuffHarness('elf');
+    const { player, state, loop } = h;
+
+    player.consumables.haste_potion = 5;
+    player.consumables.poly_scroll = 5;
+    player.autoSettings.autoGreenPotion = true;
+    player.autoSettings.autoPolymorph = true;
+    state.actorState.autoHunt = true;
+
+    // 첫 틱: 만료(0) 상태이므로 각각 1개씩 소모 (5 -> 4)
+    loop.stepTick(0.05, 1000, 1000);
+    expect(player.consumables.haste_potion).toBe(4);
+    expect(player.consumables.poly_scroll).toBe(4);
+    expect(player.buffs.hasteRemainSec).toBe(300);
+    expect(player.polymorph.remainSec).toBe(600);
+
+    // 이후 40틱(2초) 연속 실행 중에는 버프가 남아 있으므로 추가 소모 0회
+    for (let i = 1; i <= 40; i += 1) {
+      loop.stepTick(0.05, 1000 + i * 50, 1000 + i * 50);
+    }
+    expect(player.consumables.haste_potion).toBe(4);
+    expect(player.consumables.poly_scroll).toBe(4);
+    expect(player.buffs.hasteRemainSec).toBeCloseTo(298.0, 4);
+    expect(player.polymorph.remainSec).toBeCloseTo(598.0, 4);
+  });
+
+  it('3) 토글 OFF, 비전투 잠수 대기(자동사냥 OFF & 비교전), 또는 사망(hp <= 0) 상태에서는 소모하지 않아야 한다', () => {
+    const h = createAutoBuffHarness('wizard');
+    const { player, state, entities, combat, loop } = h;
+
+    player.consumables.haste_potion = 3;
+    player.consumables.poly_scroll = 3;
+
+    // (a) 토글 OFF + 자동사냥 ON -> 소모 안 함
+    player.autoSettings.autoGreenPotion = false;
+    player.autoSettings.autoPolymorph = false;
+    state.actorState.autoHunt = true;
+    loop.stepTick(0.05, 1000, 1000);
+    expect(player.consumables.haste_potion).toBe(3);
+    expect(player.consumables.poly_scroll).toBe(3);
+
+    // (b) 토글 ON + 자동사냥 OFF + 사냥터(ash_forest) 내 비전투 잠수 대기 -> 소모 안 함
+    player.autoSettings.autoGreenPotion = true;
+    player.autoSettings.autoPolymorph = true;
+    state.actorState.autoHunt = false;
+    state.actorState.targetMonster = null;
+    state.monsters = [
+      { uid: 'idle_mob', tpl: GameData.MONSTERS.orc_warrior, x: 32, y: 32, hp: 150, maxHp: 150, aiState: 'idle', provoked: false }
+    ];
+    loop.stepTick(0.05, 1050, 1050);
+    expect(player.consumables.haste_potion).toBe(3);
+    expect(player.consumables.poly_scroll).toBe(3);
+
+    // (c) 토글 ON + 자동사냥 OFF + 마을(whisper_isle) 대기 -> 소모 안 함
+    entities.enterMap('whisper_isle', undefined, undefined, true);
+    loop.stepTick(0.05, 1100, 1100);
+    expect(player.consumables.haste_potion).toBe(3);
+    expect(player.consumables.poly_scroll).toBe(3);
+
+    // (d) 토글 ON + 자동사냥 ON + 사망 상태(hp <= 0) -> 소모 안 함
+    entities.enterMap('ash_forest', 20, 20, true);
+    state.monsters = [];
+    state.actorState.autoHunt = true;
+    player.hp = 0;
+    combat.updateAutoPotionAndReturn();
+    combat.updateAutoBuffs();
+    expect(player.consumables.haste_potion).toBe(3);
+    expect(player.consumables.poly_scroll).toBe(3);
+    expect(
+      evaluateAutoBuffTrigger({
+        toggleOn: true,
+        hp: 0,
+        remainSec: 0,
+        stock: 3,
+        autoHunt: true,
+        inCombat: true
+      }).reason
+    ).toBe('PLAYER_DEAD');
+  });
+
+  it('4) 수량 0개일 때 크래시·로그 도배 없이 토글 ON을 유지하며 대기하다가 재보충 시 즉시 자동 발동해야 한다', () => {
+    const h = createAutoBuffHarness('dark');
+    const { player, state, entities, loop, logs } = h;
+
+    player.consumables.haste_potion = 0;
+    player.consumables.poly_scroll = 0;
+    player.autoSettings.autoGreenPotion = true;
+    player.autoSettings.autoPolymorph = true;
+    state.actorState.autoHunt = true;
+
+    // 50틱 동안 수량 0 상태 유지 -> 크래시 없음, 토글 ON 유지, 안내 로그 각 최대 1회(도배 없음)
+    for (let i = 0; i < 50; i += 1) {
+      loop.stepTick(0.05, 1000 + i * 50, 1000 + i * 50);
+    }
+    expect(player.autoSettings.autoGreenPotion).toBe(true);
+    expect(player.autoSettings.autoPolymorph).toBe(true);
+    const waitLogs = logs.filter((l) => l.msg.includes('소진되어 재보충 시까지 대기'));
+    expect(waitLogs.length).toBe(2); // 초록물약 1회 + 변신서 1회만 기록
+
+    // 상점 구매로 초록물약 2개 보충 + 바닥 드롭으로 변신 두루마리 1장 획득 시 즉시 자동 재개
+    player.consumables.haste_potion = 2;
+    entities.spawnGroundDrop(
+      {
+        kind: 'consumable',
+        itemId: 'poly_scroll',
+        amount: 1,
+        count: 1,
+        name: '변신 두루마리',
+        iconType: 'scroll_poly',
+        rarity: 'rare',
+        x: player.x,
+        y: player.y
+      },
+      player.mapId
+    );
+
+    loop.stepTick(0.05, 4000, 4000);
+    expect(player.consumables.haste_potion).toBe(1);
+    expect(player.buffs.hasteRemainSec).toBe(300);
+    expect(player.consumables.poly_scroll).toBe(0);
+    expect(player.polymorph.remainSec).toBe(600);
+    expect(player.polymorph.activeId).toBe('oblivion_knight');
+  });
+
+  it('5) 세이브/로드 직렬화 시 토글 상태가 보존되고, 구버전 세이브는 에러 없이 기본값(false)으로 폴백되어야 한다', () => {
+    // 신규 캐릭터 기본값 확인
+    const fresh = GameData.createNewCharacter('신규기본값', 'knight');
+    expect(fresh.autoSettings).toEqual(DEFAULT_AUTO_SETTINGS);
+    expect(fresh.autoSettings.autoGreenPotion).toBe(false);
+    expect(fresh.autoSettings.autoPolymorph).toBe(false);
+
+    // 토글 ON 및 선호 변신 ID 직렬화 -> 역직렬화 왕복 보존 확인
+    fresh.autoSettings.autoGreenPotion = true;
+    fresh.autoSettings.autoPolymorph = true;
+    fresh.autoSettings.autoPolymorphId = 'orc';
+    const patch = StorageService.buildProgressPatch(fresh);
+    expect(patch.client_prefs.autoSettings).toMatchObject({
+      autoGreenPotion: true,
+      autoPolymorph: true,
+      autoPolymorphId: 'orc'
+    });
+
+    const hydrated = StorageService.hydrateCharacter({
+      character: {
+        id: 'char_v2_1',
+        name: '신규기본값',
+        class_id: 'knight',
+        level: 12,
+        exp: 450,
+        cur: 5000,
+        last_map: 'ash_forest',
+        client_prefs: patch.client_prefs
+      },
+      items: []
+    });
+    expect(hydrated.autoSettings).toMatchObject({
+      autoPotionPct: 70,
+      autoReturnPct: 25,
+      autoUseSkill: true,
+      autoLoot: true,
+      autoGreenPotion: true,
+      autoPolymorph: true,
+      autoPolymorphId: 'orc'
+    });
+
+    // 구버전 세이브(autoGreenPotion, autoPolymorph 키 누락 또는 client_prefs 누락) 하위 호환 폴백 확인
+    const legacyHydrated = StorageService.hydrateCharacter({
+      character: {
+        id: 'char_legacy_1',
+        name: '구버전영웅',
+        class_id: 'elf',
+        level: 18,
+        exp: 1200,
+        cur: 9000,
+        client_prefs: {
+          autoSettings: {
+            autoPotionPct: 60,
+            autoReturnPct: 20,
+            autoUseSkill: false,
+            autoLoot: true
+          }
+        }
+      },
+      items: []
+    });
+    expect(legacyHydrated.autoSettings).toEqual({
+      autoPotionPct: 60,
+      autoReturnPct: 20,
+      autoUseSkill: false,
+      autoLoot: true,
+      autoGreenPotion: false,
+      autoPolymorph: false
+    });
+
+    expect(normalizeAutoSettings(null)).toEqual(DEFAULT_AUTO_SETTINGS);
+    expect(normalizeAutoSettings(undefined)).toEqual(DEFAULT_AUTO_SETTINGS);
+
+    // startSession에 구버전 부분 객체가 전달되어도 안전하게 false 기본값이 채워져야 함
+    const h = createAutoBuffHarness('knight');
+    const legacyChar = {
+      ...GameData.createNewCharacter('세션폴백', 'knight'),
+      autoSettings: { autoPotionPct: 55, autoReturnPct: 15 }
+    };
+    vi.spyOn(StorageService, 'getLegendaryCooldown').mockResolvedValue({
+      ok: true,
+      can_claim: true,
+      claimed_today: false,
+      remaining_seconds: 0
+    });
+    h.loop.startSession('1234', legacyChar.nickname, '1111', legacyChar);
+    h.loop.stopLoop();
+    expect(h.state.player.autoSettings).toEqual({
+      autoPotionPct: 55,
+      autoReturnPct: 15,
+      autoUseSkill: true,
+      autoLoot: true,
+      autoGreenPotion: false,
+      autoPolymorph: false
+    });
+    vi.restoreAllMocks();
+  });
+
+  it('6) 컴팩트 HUD UI 통합: 기존 전투 시야·셀렉터를 보존하고 여백 포인터 통과(pointer-events: none)를 유지해야 한다', () => {
+    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+    const html = fs.readFileSync(path.join(repoRoot, 'index.html'), 'utf8');
+    const css = fs.readFileSync(path.join(repoRoot, 'src/ui/style.css'), 'utf8');
+
+    // 신규 개별 AUTO 토글 2종 존재 및 aria-pressed 기본값 false 확인
+    expect(html).toContain('id="btnAutoGreenToggle"');
+    expect(html).toContain('id="btnAutoPolyToggle"');
+    expect(html).toContain('aria-pressed="false"');
+
+    // 기존 UI/절전모드 셀렉터 보존 확인
+    for (const sel of [
+      'id="btnAutoToggle"',
+      'id="autoStateLabel"',
+      'id="btnPowerSaveMode"',
+      'id="btnPickupAction"',
+      'id="quickslotsBar"',
+      'id="powerSaveOverlay"',
+      'class="bottom-classic-hud"',
+      'class="top-left-profile stone-panel"'
+    ]) {
+      expect(html).toContain(sel);
+    }
+
+    // 래퍼 컨테이너(.auto-buff-strip, .action-circle-row)는 pointer-events: none으로 바닥 클릭 이동과 간섭하지 않아야 함
+    expect(css).toMatch(/\.auto-buff-strip\s*\{[^}]*pointer-events:\s*none/s);
+    expect(css).toMatch(/\.action-circle-row\s*\{[^}]*pointer-events:\s*none/s);
+    expect(css).toMatch(/\.qs-auto-badge\s*\{[^}]*pointer-events:\s*none/s);
   });
 });

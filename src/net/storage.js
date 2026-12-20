@@ -7,7 +7,7 @@
 
 import { GameData } from '../data/gameData.js';
 
-import { LEGENDARY_COOLDOWN_SECONDS } from '../core/rules.js';
+import { LEGENDARY_COOLDOWN_SECONDS, normalizeAutoSettings } from '../core/rules.js';
 
 export const StorageService = (() => {
   const SUPABASE_URL = 'https://jlxsngavjjsflsmuzryk.supabase.co';
@@ -305,12 +305,7 @@ export const StorageService = (() => {
         mp: typeof d.mp === 'number' ? Math.round(d.mp) : undefined,
         expPct: typeof d.expPct === 'number' ? d.expPct : 0,
         className: d.className || CLASS_LABELS[d.classId] || '철갑기사',
-        autoSettings: d.autoSettings || {
-          autoPotionPct: 70,
-          autoReturnPct: 25,
-          autoUseSkill: true,
-          autoLoot: true
-        },
+        autoSettings: normalizeAutoSettings(d.autoSettings),
         polymorph: d.polymorph || { activeId: null, remainSec: 0 },
         buffs: d.buffs || { hasteRemainSec: 0 },
         stats: d.stats || { kills: 0, bossKills: 0, maxEnchantReached: 0 }
@@ -424,12 +419,7 @@ export const StorageService = (() => {
         cur: whCurVal,
         equips: warehouseEquips
       },
-      autoSettings: prefs.autoSettings || {
-        autoPotionPct: 70,
-        autoReturnPct: 25,
-        autoUseSkill: true,
-        autoLoot: true
-      },
+      autoSettings: normalizeAutoSettings(prefs.autoSettings),
       polymorph: prefs.polymorph || {
         activeId: null,
         remainSec: 0
@@ -1080,6 +1070,8 @@ export const StorageService = (() => {
     peekCharacterAsync,
     loadGame,
     saveGame,
+    buildProgressPatch,
+    hydrateCharacter,
     pushGlobalNotice,
     getGlobalNotices,
     getRankings,
