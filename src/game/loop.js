@@ -1,0 +1,508 @@
+/* ==========================================================================
+   loop.js - requestAnimationFrame 틱 스케줄러, dt 보정 및 세션/루프 생명주기 모듈
+   - 고정 상한(0.05s) 가변 dt 보정, 시작·정지·일시정지·재개 제어, 멀티플레이/자동저장 연동
+   ========================================================================== */
+
+import { GameData } from '../data/gameData.js';
+import { StorageService } from '../net/storage.js';
+import { SessionManager } from '../net/session.js';
+import { RemotePlayers } from './remotePlayers.js';
+import {
+  MAX_LEVEL,
+  isMaxLevel,
+  calcExpNeeded,
+  clampAlignment,
+  getAlignmentTier
+} from '../core/rules.js';
+
+export const MAX_FRAME_DT = 0.05;
+
+export function createLoopDomain(ctx = {}) {
+  const state = ctx.state || {};
+  const actions = ctx.actions || {};
+
+  if (state.running === undefined) state.running = false;
+  if (state.paused === undefined) state.paused = false;
+  if (state.rafId === undefined) state.rafId = null;
+  if (state.lastTime === undefined) state.lastTime = 0;
+  if (state.worldTime === undefined) state.worldTime = 0;
+  if (state.autoSaveTimer === undefined) state.autoSaveTimer = 0;
+  if (!state.session) {
+    state.session = {
+      secretCode: '1234',
+      nickname: '',
+      pin: ''
+    };
+  }
+  if (!state.netUnsubs) state.netUnsubs = [];
+  if (state.presenceHeartbeatTimer === undefined) state.presenceHeartbeatTimer = null;
+  if (state.socialPollTimer === undefined) state.socialPollTimer = null;
+  if (state.activeCharacterId === undefined) state.activeCharacterId = '';
+  if (state.mpConnectSeq === undefined) state.mpConnectSeq = 0;
+  if (state.lastSnapshotX === undefined) state.lastSnapshotX = NaN;
+  if (state.lastSnapshotY === undefined) state.lastSnapshotY = NaN;
+  if (state.lastSnapshotMap === undefined) state.lastSnapshotMap = '';
+  if (!state.frameTimestamps) state.frameTimestamps = [];
+  if (state.currentFps === undefined) state.currentFps = 60;
+
+  function getRealtime() {
+    return state.net?.RealtimeClient;
+  }
+
+  function getPresence() {
+    return state.net?.PresenceManager;
+  }
+
+  function computeClampedDt(now, prevTime = state.lastTime) {
+    return Math.max(0, Math.min(MAX_FRAME_DT, (now - prevTime) / 1000));
+  }
+
+  function updateTimersAndBuffs(dt) {
+    const player = state.player;
+    const derivedStats = state.derivedStats;
+    const actorState = state.actorState;
+    if (!player || !derivedStats || !actorState) return;
+
+    if (actorState.attackCooldown > 0) actorState.attackCooldown -= dt;
+    if (actorState.attackAnimTimer > 0) actorState.attackAnimTimer -= dt;
+    if (actorState.primarySkillCd > 0) actorState.primarySkillCd -= dt;
+    if (actorState.secondarySkillCd > 0) actorState.secondarySkillCd -= dt;
+    if (actorState.potionCd > 0) actorState.potionCd -= dt;
+    if (actorState.portalCd > 0) actorState.portalCd -= dt;
+    if (actorState.hitFlashTimer > 0) actorState.hitFlashTimer -= dt;
+
+    let buffExpired = false;
+    if (player.buffs.hasteRemainSec > 0) {
+      player.buffs.hasteRemainSec = Math.max(0, player.buffs.hasteRemainSec - dt);
+      if (player.buffs.hasteRemainSec === 0) {
+        actions.log?.('속도 향상 물약의 가속 효과가 종료되었습니다.', 'info');
+        buffExpired = true;
+      }
+    }
+
+    if (player.polymorph.activeId && player.polymorph.remainSec > 0) {
+      player.polymorph.remainSec = Math.max(0, player.polymorph.remainSec - dt);
+      if (player.polymorph.remainSec === 0) {
+        player.polymorph.activeId = null;
+        actions.log?.('변신 시간이 종료되어 본래의 모습으로 돌아왔습니다.', 'info');
+        buffExpired = true;
+      }
+    }
+
+    if (buffExpired) actions.recalcStats?.();
+
+    const map = GameData.MAPS[player.mapId];
+    const hpRegen = map.isSafeZone ? state.derivedStats.maxHp * 0.10 : state.derivedStats.maxHp * 0.008;
+    const mpRegen = map.isSafeZone
+      ? state.derivedStats.maxMp * 0.14
+      : (player.classId === 'wizard' ? 3.2 : 1.4);
+
+    player.hp = Math.min(state.derivedStats.maxHp, player.hp + hpRegen * dt);
+    player.mp = Math.min(state.derivedStats.maxMp, player.mp + mpRegen * dt);
+
+    state.autoSaveTimer += dt;
+    if (state.autoSaveTimer >= 15) {
+      state.autoSaveTimer = 0;
+      saveCurrentCharacter(true);
+    }
+
+    actions.updateRespawnQueue?.(map, dt);
+  }
+
+  function stepTick(dtRaw, wallNow = Date.now(), perfNow = wallNow) {
+    const dt = Math.max(0, Math.min(MAX_FRAME_DT, Number(dtRaw) || 0));
+    state.worldTime += dt;
+
+    state.frameTimestamps.push(perfNow);
+    const fpsCutoff = perfNow - 1000;
+    while (state.frameTimestamps.length > 0 && state.frameTimestamps[0] < fpsCutoff) {
+      state.frameTimestamps.shift();
+    }
+    state.currentFps = state.frameTimestamps.length;
+
+    try {
+      const player = state.player;
+      if (player) {
+        updateTimersAndBuffs(dt);
+        actions.updateAutoPotionAndReturn?.();
+        actions.updatePlayerControlAndAI?.(dt);
+        actions.updateMonsters?.(dt);
+        actions.updateProjectiles?.(dt);
+        actions.updateDropsAndParticles?.(dt);
+
+        getRealtime()?.sendMove(actions.buildPresenceProfile?.(), wallNow);
+        if (
+          player.mapId !== state.lastSnapshotMap ||
+          Math.abs(player.x - state.lastSnapshotX) > 0.02 ||
+          Math.abs(player.y - state.lastSnapshotY) > 0.02
+        ) {
+          SessionManager.recordPositionSnapshot(player, state.session.secretCode);
+          state.lastSnapshotX = player.x;
+          state.lastSnapshotY = player.y;
+          state.lastSnapshotMap = player.mapId;
+        }
+        RemotePlayers.update(dt, wallNow);
+        actions.updateCamera?.(dt);
+        actions.renderWorld?.();
+        actions.renderMinimap?.();
+        state.callbacks?.onHudUpdate?.();
+      }
+    } catch (err) {
+      console.error('Frame error:', err);
+    }
+  }
+
+  function gameLoop(now) {
+    if (!state.running) return;
+    const dt = computeClampedDt(now, state.lastTime);
+    state.lastTime = now;
+
+    if (!state.paused) {
+      stepTick(dt, Date.now(), now);
+    }
+
+    if (typeof requestAnimationFrame === 'function') {
+      state.rafId = requestAnimationFrame(gameLoop);
+    }
+  }
+
+  function startLoop() {
+    if (state.running) {
+      state.paused = false;
+      return;
+    }
+    state.running = true;
+    state.paused = false;
+    state.lastTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (typeof requestAnimationFrame === 'function') {
+      state.rafId = requestAnimationFrame(gameLoop);
+    }
+  }
+
+  function stopLoop() {
+    state.running = false;
+    state.paused = false;
+    if (state.rafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(state.rafId);
+    }
+    state.rafId = null;
+  }
+
+  function pauseLoop() {
+    if (!state.running) return;
+    state.paused = true;
+  }
+
+  function resumeLoop() {
+    if (!state.running) return;
+    state.paused = false;
+    state.lastTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  }
+
+  function isRunning() {
+    return Boolean(state.running);
+  }
+
+  function isPaused() {
+    return Boolean(state.paused);
+  }
+
+  async function disconnectMultiplayer() {
+    state.mpConnectSeq += 1;
+    if (state.presenceHeartbeatTimer) {
+      clearInterval(state.presenceHeartbeatTimer);
+      state.presenceHeartbeatTimer = null;
+    }
+    if (state.socialPollTimer) {
+      clearInterval(state.socialPollTimer);
+      state.socialPollTimer = null;
+    }
+    for (const off of state.netUnsubs) {
+      try {
+        off();
+      } catch (_) {}
+    }
+    state.netUnsubs = [];
+    state.activeCharacterId = '';
+    if (state.net?.ready) await state.net.ready;
+    getPresence()?.detach();
+    RemotePlayers.clear();
+    await getRealtime()?.disconnectRoom();
+  }
+
+  async function connectMultiplayer() {
+    const seq = ++state.mpConnectSeq;
+    if (state.presenceHeartbeatTimer) {
+      clearInterval(state.presenceHeartbeatTimer);
+      state.presenceHeartbeatTimer = null;
+    }
+    for (const off of state.netUnsubs) {
+      try {
+        off();
+      } catch (_) {}
+    }
+    state.netUnsubs = [];
+    if (state.net?.ready) await state.net.ready;
+    if (seq !== state.mpConnectSeq) return;
+    const rt = getRealtime();
+    const pr = getPresence();
+    pr?.detach();
+    RemotePlayers.clear();
+
+    const player = state.player;
+    if (!player || !rt || !pr) return;
+
+    const characterId = String(
+      player.id ||
+        SessionManager.getSession()?.characterId ||
+        StorageService.getSession()?.characterId ||
+        `${state.session.secretCode}:${state.session.nickname}`
+    );
+    state.activeCharacterId = characterId;
+
+    SessionManager.bindUnloadFlush(() =>
+      state.player ? { player: state.player, roomCode: state.session.secretCode, session: state.session } : null
+    );
+    SessionManager.recordPositionSnapshot(player, state.session.secretCode);
+    state.lastSnapshotX = player.x;
+    state.lastSnapshotY = player.y;
+    state.lastSnapshotMap = player.mapId;
+
+    state.netUnsubs.push(
+      rt.on('move', (pkt) => {
+        RemotePlayers.onMovePacket(pkt, characterId);
+      }),
+      rt.on('fx', (pkt) => {
+        if (
+          state.player &&
+          pkt &&
+          String(pkt.id || '') !== characterId &&
+          actions.normalizeMapId?.(pkt.map) === state.player.mapId &&
+          Number.isFinite(Number(pkt.x)) &&
+          Number.isFinite(Number(pkt.y))
+        ) {
+          actions.spawnBurstParticles?.(Number(pkt.x), Number(pkt.y), pkt.color || '#fde047', 12);
+        }
+      }),
+      pr.onChange((list) => {
+        RemotePlayers.syncFromPresence(list, characterId);
+        state.callbacks?.onHudUpdate?.();
+        actions.emitSocialStateEvent?.();
+      }),
+      rt.on('state', (pkt) => {
+        if (!state.player || !pkt || typeof pkt !== 'object' || String(pkt.fromId || pkt.attackerId || '') === characterId) return;
+        if (pkt.type === 'social_sync') {
+          if (!pkt.targetId || String(pkt.targetId) === characterId || ['party_exp', 'party', 'guild', 'trade'].includes(pkt.domain)) {
+            (pkt.reloadChar ? actions.reloadAuthoritativeCharacter({ preserveLocalPosition: true }) : Promise.resolve())
+              .then(() => actions.refreshSocialState({ silent: true }))
+              .catch(() => {});
+          }
+        } else if (pkt.type === 'pvp_sync' && String(pkt.targetId || '') === characterId) {
+          const dead = Boolean(pkt.killed);
+          const who = String(pkt.attackerName || '상대 모험가');
+          const dmg = Math.max(1, Math.floor(Number(pkt.damage || 1)));
+          actions.reloadAuthoritativeCharacter({ preserveLocalPosition: !dead })
+            .then(() => {
+              if (dead) {
+                const msg = `💀 [PvP 피격 후송] ${who}의 공격(${dmg} 피해)으로 [속삭임 섬]에 후송되었습니다.`;
+                actions.log?.(msg, 'warn');
+                if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+                  window.dispatchEvent(new CustomEvent('valtra-player-death', {
+                    detail: {
+                      level: state.player?.level || 1,
+                      newbieProtected: false,
+                      lostExp: Number(pkt.expLost || 0),
+                      remainExp: state.player?.exp || 0,
+                      message: msg
+                    }
+                  }));
+                }
+              } else {
+                state.actorState.hitFlashTimer = 0.12;
+                actions.addFloatingText?.(state.player.x, state.player.y, `-${dmg}`, 'player_hit');
+                actions.log?.(`⚔ [PvP 피격] ${who}에게 ${dmg} 피해!`, 'warn');
+              }
+              return actions.refreshSocialState({ silent: true });
+            })
+            .catch(() => {});
+        }
+      })
+    );
+
+    const initialProfile = actions.buildPresenceProfile?.();
+    const connRes = await rt.connectRoom({
+      roomCode: state.session.secretCode,
+      characterId,
+      profile: initialProfile
+    });
+
+    if (seq !== state.mpConnectSeq || !state.player) return;
+
+    if (connRes?.ok) {
+      pr.attach({
+        roomCode: state.session.secretCode,
+        characterId,
+        initialProfile: actions.buildPresenceProfile?.() || initialProfile
+      });
+      RemotePlayers.syncFromPresence(pr.getOnlineList(), characterId);
+      state.callbacks?.onHudUpdate?.();
+
+      state.presenceHeartbeatTimer = setInterval(() => {
+        if (state.player) {
+          pr.updateState(actions.buildPresenceProfile?.());
+        }
+      }, 15000);
+    }
+  }
+
+  function startSession(secretCode, nickname, pin, characterData) {
+    actions.ensureDisplayReady?.();
+
+    state.session = { secretCode, nickname, pin };
+    state.player = characterData;
+    const player = state.player;
+
+    player.level = Math.max(1, Math.min(MAX_LEVEL, Math.floor(Number(player.level) || 1)));
+    player.exp = isMaxLevel(player.level)
+      ? 0
+      : Math.max(0, Math.floor(Number(player.exp) || 0));
+    player.expPct = isMaxLevel(player.level)
+      ? 100
+      : Number(
+          Math.min(100, (player.exp / Math.max(1, calcExpNeeded(player.level))) * 100).toFixed(2)
+        );
+    if (!player.warehouse) player.warehouse = { cur: 0, gold: 0, equips: [] };
+    player.cur = Math.max(0, Math.floor(player.cur ?? player.gold ?? 0));
+    player.gold = player.cur;
+    player.warehouse.cur = Math.max(0, Math.floor(player.warehouse.cur ?? player.warehouse.gold ?? 0));
+    player.warehouse.gold = player.warehouse.cur;
+    player.alignment = Math.max(0, Math.min(1000, Math.round(player.alignment ?? 500)));
+    player.mapId = actions.normalizeMapId ? actions.normalizeMapId(player.mapId) : (player.mapId || 'whisper_isle');
+
+    if (!player.autoSettings) {
+      player.autoSettings = { autoPotionPct: 70, autoReturnPct: 25, autoUseSkill: true, autoLoot: true };
+    }
+    if (!player.polymorph) player.polymorph = { activeId: null, remainSec: 0 };
+    if (!player.buffs) player.buffs = { hasteRemainSec: 0 };
+    if (!player.stats) player.stats = { kills: 0, bossKills: 0, maxEnchantReached: 0 };
+
+    state.groundDropsByMap?.clear?.();
+    actions.recalcStats?.();
+    actions.enterMap?.(player.mapId, player.x, player.y, true);
+
+    if (actions.worldToIso && state.camera) {
+      const { ix, iy } = actions.worldToIso(player.x, player.y);
+      state.camera.isoX = ix;
+      state.camera.isoY = iy;
+    }
+
+    startLoop();
+
+    actions.log?.(`[발트라 대륙] ${player.nickname}(${player.className}, Lv.${player.level})님 환영합니다!`, 'enchant-ok');
+    actions.log?.('조작: 바닥/몬스터 클릭 또는 WASD 이동 | 우하단 [AUTO] 자동사냥', 'info');
+    state.legendaryClaimInFlight = false;
+    state.socialMutationLockCount = 0;
+    state.lastTrackedActiveTradeId = null;
+    if (state.socialState) {
+      state.socialState = {
+        ...state.socialState,
+        loaded: false,
+        mutationInFlight: false,
+        alignmentScore: clampAlignment(player.alignment ?? 500),
+        alignmentTier: getAlignmentTier(player.alignment ?? 500)
+      };
+    }
+    actions.refreshLegendaryCooldown?.().catch(() => {});
+    actions.refreshSocialState?.({ silent: true }).catch(() => {});
+    if (state.socialPollTimer) clearInterval(state.socialPollTimer);
+    state.socialPollTimer = setInterval(() => {
+      if (state.player && state.running) {
+        actions.refreshSocialState?.({ silent: true }).catch(() => {});
+      }
+    }, 10000);
+    state.callbacks?.onHudUpdate?.();
+    connectMultiplayer().catch(() => {});
+  }
+
+  async function saveCurrentCharacter(silent = false, { force = false } = {}) {
+    if (!state.player || !state.session?.nickname) return;
+    if (!force && state.socialMutationLockCount > 0) {
+      return { ok: true, skipped: 'SOCIAL_MUTATION_IN_FLIGHT' };
+    }
+    const res = await StorageService.saveGame(
+      state.session.secretCode,
+      state.session.nickname,
+      state.session.pin,
+      state.player
+    );
+    if (!res || !res.ok) {
+      actions.log?.('⚠ 서버 저장에 실패했습니다. 상단 경고 배너와 네트워크 상태를 확인해주세요.', 'warn');
+    } else {
+      state.autoSaveTimer = 0;
+      if (!silent) {
+        actions.log?.('💾 캐릭터 상태가 안전하게 저장되었습니다.', 'exp');
+      }
+    }
+    return res;
+  }
+
+  function getNetMetrics() {
+    const mapId = state.player?.mapId || '';
+    const rtMetrics = getRealtime()?.getMetrics?.() || {
+      status: 'IDLE',
+      txPerSec: 0,
+      rxPerSec: 0,
+      p50Ms: 0,
+      p95Ms: 0
+    };
+    const onlineCount = Math.max(1, getPresence()?.getOnlineCount?.() || 0);
+    const monsters = state.monsters || [];
+    return {
+      ...rtMetrics,
+      onlineCount,
+      remoteTotalCount: RemotePlayers.getCount(),
+      remoteOnMapCount: RemotePlayers.getVisibleCount(mapId),
+      activeMonsterCount: monsters.filter((m) => m.hp > 0).length,
+      fps: state.currentFps
+    };
+  }
+
+  function getState() {
+    const mapId = state.player?.mapId || '';
+    const monsters = state.monsters || [];
+    const onlineCount = Math.max(1, getPresence()?.getOnlineCount?.() || 0);
+    return {
+      session: state.session,
+      player: state.player,
+      derivedStats: state.derivedStats,
+      actorState: state.actorState,
+      monsters,
+      activeMonsterCount: monsters.filter((m) => m.hp > 0).length,
+      forestBossKillGauge: state.forestBossKillGauge,
+      bossAlive: monsters.some((m) => m.tpl.isBoss),
+      onlineCount,
+      remoteOnMapCount: RemotePlayers.getVisibleCount(mapId),
+      legendaryCooldown: actions.getLiveLegendaryCooldown ? actions.getLiveLegendaryCooldown() : null,
+      social: actions.getSocialState ? actions.getSocialState() : null
+    };
+  }
+
+  return {
+    computeClampedDt,
+    updateTimersAndBuffs,
+    stepTick,
+    gameLoop,
+    startLoop,
+    stopLoop,
+    pauseLoop,
+    resumeLoop,
+    isRunning,
+    isPaused,
+    connectMultiplayer,
+    disconnectMultiplayer,
+    startSession,
+    saveCurrentCharacter,
+    getNetMetrics,
+    getState
+  };
+}

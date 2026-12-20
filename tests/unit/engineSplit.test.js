@@ -1,0 +1,199 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { GameData } from '../../src/data/gameData.js';
+import { SoundEngine } from '../../src/audio/soundEngine.js';
+import { StorageService } from '../../src/net/storage.js';
+import {
+  calcExpNeeded,
+  salvageDuplicateLegendary,
+  LEGENDARY_COOLDOWN_SECONDS
+} from '../../src/core/rules.js';
+import { createSeededRng, runBalanceSimulation } from '../../scripts/sim-balance.mjs';
+import { GameEngine } from '../../src/core/gameEngine.js';
+import { createCombatDomain } from '../../src/game/combat.js';
+import { createEntitiesDomain } from '../../src/game/entities.js';
+import { createRendererDomain } from '../../src/game/renderer.js';
+import { createInputDomain } from '../../src/game/input.js';
+import { createLoopDomain } from '../../src/game/loop.js';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+
+function createHeadlessHarness() {
+  const noopClient = {
+    on: () => () => {}, connectRoom: async () => ({ ok: false }), disconnectRoom: async () => {},
+    sendMove: () => false, sendFx: () => false, sendState: () => false,
+    getMetrics: () => ({ status: 'IDLE', txPerSec: 0, rxPerSec: 0, p50Ms: 0, p95Ms: 0 })
+  };
+  const noopPresence = {
+    attach: () => {}, detach: () => {}, updateState: () => {},
+    onChange: () => () => {}, getOnlineList: () => [], getOnlineCount: () => 0
+  };
+  const state = {
+    net: { RealtimeClient: noopClient, PresenceManager: noopPresence, ready: Promise.resolve() },
+    callbacks: { onLog: () => {}, onHudUpdate: () => {}, onOpenModal: () => {}, onInventoryChanged: () => {} }
+  };
+  const actions = {
+    setCallbacks: (cb) => { state.callbacks = { ...state.callbacks, ...cb }; },
+    log: (m, c = 'info') => state.callbacks.onLog(m, c)
+  };
+  const ctx = { state, actions };
+  const renderer = Object.assign(actions, createRendererDomain(ctx));
+  const entities = Object.assign(actions, createEntitiesDomain(ctx));
+  const combat = Object.assign(actions, createCombatDomain(ctx));
+  const input = Object.assign(actions, createInputDomain(ctx));
+  const loop = Object.assign(actions, createLoopDomain(ctx));
+  return { state, actions, renderer, entities, combat, input, loop };
+}
+
+function calcCumulativeExp(level, exp) {
+  let sum = Math.max(0, Math.floor(Number(exp) || 0));
+  for (let lv = 1; lv < level; lv += 1) sum += calcExpNeeded(lv);
+  return sum;
+}
+
+describe('[PH-2] gameEngine.js 5모듈 분할 및 런타임 동등성 검증', () => {
+  beforeEach(() => {
+    if (!SoundEngine.isMuted()) SoundEngine.toggleMute();
+    vi.spyOn(StorageService, 'saveGame').mockResolvedValue({ ok: true, remote: false });
+    vi.spyOn(StorageService, 'getLegendaryCooldown').mockResolvedValue({
+      ok: true, can_claim: true, claimed_today: false, remaining_seconds: 0
+    });
+    vi.spyOn(StorageService, 'pushGlobalNotice').mockResolvedValue({ ok: true });
+  });
+
+  afterEach(async () => {
+    await GameEngine.disconnectMultiplayer();
+    vi.restoreAllMocks();
+  });
+
+  it('1) 모듈 경계·라인 수: gameEngine.js <= 200줄 및 src/game 5개 도메인 개별 로드·비순환 확인', () => {
+    const engineLines = fs.readFileSync(path.join(REPO_ROOT, 'src/core/gameEngine.js'), 'utf8').split(/\r?\n/);
+    expect(engineLines.length).toBeLessThanOrEqual(200);
+    expect(Math.max(...engineLines.map((l) => l.length))).toBeLessThanOrEqual(120);
+
+    const domainFiles = ['combat.js', 'entities.js', 'renderer.js', 'input.js', 'loop.js'];
+    for (const file of domainFiles) {
+      const src = fs.readFileSync(path.join(REPO_ROOT, 'src/game', file), 'utf8');
+      expect(src).not.toMatch(/from\s+['"]\.\.\/core\/gameEngine\.js['"]/);
+      for (const peer of domainFiles) if (peer !== file) expect(src).not.toContain(`./${peer}`);
+    }
+    for (const fn of [createCombatDomain, createEntitiesDomain, createRendererDomain, createInputDomain, createLoopDomain]) {
+      expect(typeof fn()).toBe('object');
+    }
+  });
+
+  it('2) 공개 API 시그니처 불변성: export 키 및 32개 메서드 이름·인자 길이 보존 확인', async () => {
+    const mod = await import('../../src/core/gameEngine.js');
+    expect(Object.keys(mod)).toEqual(['GameEngine']);
+    const expectedArity = {
+      setCallbacks: 1, startSession: 4, disconnectMultiplayer: 0, getNetMetrics: 0,
+      getGroundDropCount: 0, getLegendaryCooldownState: 0, refreshLegendaryCooldown: 0,
+      tryClaimLegendaryDrop: 1, getSocialState: 0, refreshSocialState: 0,
+      reloadAuthoritativeCharacter: 0, runSocialAssetMutation: 1, getOnlinePeers: 0,
+      attackPlayerTarget: 1, applyDamageToPlayer: 1, recalcStats: 0, getState: 0,
+      useQuickslot: 1, useConsumableItem: 1, usePrimarySkill: 0, useSecondarySkill: 0,
+      performEnchant: 2, equipItemFromBag: 1, unequipSlot: 1, applyPolymorph: 1,
+      pickupNearestOrInteract: 0, toggleAutoHunt: 0, saveCurrentCharacter: 0,
+      enterMap: 3, ensurePlayerUnstuck: 0, resetMovementInputs: 0, log: 1
+    };
+    expect(Object.keys(GameEngine).sort()).toEqual(Object.keys(expectedArity).sort());
+    for (const [fnName, arity] of Object.entries(expectedArity)) {
+      expect(typeof GameEngine[fnName]).toBe('function');
+      expect(GameEngine[fnName].length).toBe(arity);
+    }
+  });
+
+  it('3-A) 스모크 3종: 초기화·스폰, 이동·전투 틱, 아이템 획득/중복 전설 분해/직렬화 연동', async () => {
+    const hero = GameData.createNewCharacter('스모크기사', 'knight');
+    GameEngine.startSession('1234', hero.nickname, '1111', hero);
+    GameEngine.enterMap('ash_forest');
+    const st1 = GameEngine.getState();
+    expect(st1.player.mapId).toBe('ash_forest');
+    expect(st1.monsters).toHaveLength(GameData.MAPS.ash_forest.spawnZones.reduce((s, z) => s + z.count, 0));
+
+    const h = createHeadlessHarness();
+    const runner = GameData.createNewCharacter('틱검증', 'knight');
+    h.loop.startSession('1234', runner.nickname, '1111', runner);
+    h.entities.enterMap('ash_forest', 12, 12, true);
+    const [sx, sy] = [h.state.player.x, h.state.player.y];
+    h.state.keysHeld.d = true;
+    h.loop.stepTick(0.05, 1000, 1000);
+    h.input.resetMovementInputs({ clearTargets: true });
+    expect(Math.hypot(h.state.player.x - sx, h.state.player.y - sy)).toBeGreaterThan(0.05);
+
+    const targetMob = Object.assign(h.state.monsters[0], { x: h.state.player.x + 0.8, y: h.state.player.y, hp: 1 });
+    vi.spyOn(Math, 'random').mockReturnValue(0.1);
+    h.combat.performNormalAttack(targetMob);
+    expect(h.state.player.stats.kills).toBe(1);
+    expect(h.entities.getGroundDropCount('ash_forest')).toBeGreaterThan(0);
+
+    const prevCur = h.state.player.cur;
+    for (const d of h.state.groundDrops) Object.assign(d, { x: h.state.player.x, y: h.state.player.y });
+    while (h.state.groundDrops.length > 0) h.entities.pickupNearestOrInteract();
+    expect(h.state.player.cur).toBeGreaterThan(prevCur);
+
+    const [leg1, leg2] = [GameData.instantiateEquip('sword_judgment', 3), GameData.instantiateEquip('sword_judgment', 0)];
+    h.state.player.bagEquips.push(leg1, leg2);
+    expect(h.combat.equipItemFromBag(leg1.uid).ok).toBe(true);
+    const salv = salvageDuplicateLegendary(
+      h.state.player,
+      h.state.player.bagEquips.findIndex((e) => e.uid === leg2.uid),
+      { ...GameData.CONSUMABLES, ...GameData.EQUIP_TEMPLATES }
+    );
+    expect(salv).toMatchObject({ ok: true, materialId: 'star_iron', addedQty: 2 });
+
+    let saved = null;
+    StorageService.saveGame.mockImplementationOnce(async (_c, _n, _p, snap) => { saved = JSON.parse(JSON.stringify(snap)); return { ok: true }; });
+    await h.loop.saveCurrentCharacter(true);
+    expect(saved.equipment.weapon.templateId).toBe('sword_judgment');
+    expect(saved.consumables.star_iron).toBe(2);
+    await h.loop.disconnectMultiplayer();
+  });
+
+  it('3-B) 10분(600초) 사냥 시뮬레이션 결정론 일치 및 기준선 대비 오차 ±2% 이내 동등성', async () => {
+    const BASELINE_08A1E8D = { kills: 39, totalExp: 1476, totalGold: 1861 };
+    const runTenMinHunt = async (seed) => {
+      const randSpy = vi.spyOn(Math, 'random').mockImplementation(createSeededRng(seed));
+      let simClockMs = 1_700_000_000_000;
+      let nextLegendAvailMs = 0;
+      const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => simClockMs);
+      vi.spyOn(StorageService, 'claimLegendaryDrop').mockImplementation(async ({ itemId }) => {
+        if (simClockMs < nextLegendAvailMs) return { ok: true, allowed: false, reason: 'DAILY_CAP_REACHED', remaining_seconds: 5 };
+        nextLegendAvailMs = simClockMs + LEGENDARY_COOLDOWN_SECONDS * 1000;
+        return { ok: true, allowed: true, item_id: itemId, next_reset_at: new Date(nextLegendAvailMs).toISOString(), remaining_seconds: LEGENDARY_COOLDOWN_SECONDS };
+      });
+      const h = createHeadlessHarness();
+      const ch = Object.assign(GameData.createNewCharacter('시뮬기사', 'knight'), { level: 26, cur: 0, gold: 0 });
+      ch.equipment.weapon = GameData.instantiateEquip('sword_oath', 6);
+      ch.equipment.armor = GameData.instantiateEquip('armor_warden', 4);
+      ch.consumables.conc_potion = 200;
+      h.loop.startSession('1234', ch.nickname, '1111', ch);
+      h.combat.recalcStats();
+      Object.assign(ch, { hp: h.state.derivedStats.maxHp, mp: h.state.derivedStats.maxMp });
+      h.entities.enterMap('ash_forest', 22, 22, true);
+      h.entities.toggleAutoHunt();
+      for (let tick = 0; tick < 12000; tick += 1) { simClockMs += 50; h.loop.stepTick(0.05, simClockMs, simClockMs); }
+      for (let i = h.state.groundDrops.length - 1; i >= 0; i -= 1) h.entities.collectDrop(i);
+      const summary = {
+        kills: ch.stats.kills,
+        totalExp: calcCumulativeExp(ch.level, ch.exp) - calcCumulativeExp(26, 0),
+        totalGold: ch.cur
+      };
+      await h.loop.disconnectMultiplayer();
+      nowSpy.mockRestore();
+      randSpy.mockRestore();
+      return summary;
+    };
+
+    const [runA, runB] = [await runTenMinHunt(20260301), await runTenMinHunt(20260301)];
+    expect(runA).toEqual(runB);
+    for (const k of ['kills', 'totalExp', 'totalGold']) {
+      expect(Math.abs(runA[k] - BASELINE_08A1E8D[k]) / BASELINE_08A1E8D[k]).toBeLessThanOrEqual(0.02);
+    }
+    const bal = runBalanceSimulation({ seed: 20260301 });
+    expect(bal.allPassed).toBe(true);
+    expect(Math.abs(bal.legendarySupply.legendariesPerHour - 9.11) / 9.11).toBeLessThanOrEqual(0.02);
+  });
+});

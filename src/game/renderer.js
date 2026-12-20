@@ -1,0 +1,876 @@
+/* ==========================================================================
+   renderer.js - 2.5D 아이소메트릭 캔버스 렌더링 파이프라인 및 미니맵/카메라 모듈
+   - 좌표 투영(월드 <-> 아이소메트릭/스크린), 화면 흔들림·플래시, Y-깊이정렬 드로잉
+   ========================================================================== */
+
+import { GameData } from '../data/gameData.js';
+import { SpriteBank } from '../render/spriteBank.js';
+import { RemotePlayers } from './remotePlayers.js';
+import { WIZARD_BASIC_SPLASH_HALF_TILES } from '../core/rules.js';
+
+export const TILE_W = 84;
+export const TILE_H = 42;
+
+export function createRendererDomain(ctx = {}) {
+  const state = ctx.state || {};
+  const actions = ctx.actions || {};
+
+  if (state.canvas === undefined) state.canvas = null;
+  if (state.ctx === undefined) state.ctx = null;
+  if (state.minimapCanvas === undefined) state.minimapCanvas = null;
+  if (state.minimapCtx === undefined) state.minimapCtx = null;
+  if (state.worldTime === undefined) state.worldTime = 0;
+  if (!state.camera) {
+    state.camera = {
+      isoX: 0,
+      isoY: 0,
+      shakeTime: 0,
+      shakeDuration: 0,
+      shakeIntensity: 0,
+      offsetX: 0,
+      offsetY: 0,
+      flashColor: null,
+      flashAlpha: 0
+    };
+  }
+
+  function worldToIso(wx, wy) {
+    return {
+      ix: (wx - wy) * (TILE_W * 0.5),
+      iy: (wx + wy) * (TILE_H * 0.5)
+    };
+  }
+
+  function worldToScreen(wx, wy) {
+    const { ix, iy } = worldToIso(wx, wy);
+    const cw = state.canvas ? state.canvas.width : 1280;
+    const ch = state.canvas ? state.canvas.height : 720;
+    return {
+      sx: cw * 0.5 + (ix - state.camera.isoX) + state.camera.offsetX,
+      sy: ch * 0.5 + (iy - state.camera.isoY) + state.camera.offsetY,
+      iy
+    };
+  }
+
+  function screenToWorld(sx, sy) {
+    const cw = state.canvas ? state.canvas.width : 1280;
+    const ch = state.canvas ? state.canvas.height : 720;
+    const relX = sx - cw * 0.5 + state.camera.isoX;
+    const relY = sy - ch * 0.5 + state.camera.isoY;
+    const halfW = TILE_W * 0.5;
+    const halfH = TILE_H * 0.5;
+    const wx = (relY / halfH + relX / halfW) * 0.5;
+    const wy = (relY / halfH - relX / halfW) * 0.5;
+    return { wx, wy };
+  }
+
+  function triggerShake(intensity = 6, duration = 0.18) {
+    state.camera.shakeIntensity = Math.max(state.camera.shakeIntensity, intensity);
+    state.camera.shakeDuration = Math.max(state.camera.shakeDuration, duration);
+    state.camera.shakeTime = state.camera.shakeDuration;
+  }
+
+  function triggerScreenFlash(color = 'rgba(255, 215, 90, 1)', alpha = 0.32) {
+    state.camera.flashColor = color;
+    state.camera.flashAlpha = alpha;
+  }
+
+  function initCanvas() {
+    if (typeof document === 'undefined') return;
+    const canvasEl = document.getElementById?.('gameCanvas');
+    if (!canvasEl) return;
+    state.canvas = canvasEl;
+    state.ctx = canvasEl.getContext('2d');
+    state.minimapCanvas = document.getElementById?.('minimapCanvas') || null;
+    state.minimapCtx = state.minimapCanvas ? state.minimapCanvas.getContext('2d') : null;
+
+    const resize = () => {
+      if (!state.canvas || !state.ctx || typeof window === 'undefined') return;
+      state.canvas.width = window.innerWidth;
+      state.canvas.height = window.innerHeight;
+      state.ctx.imageSmoothingEnabled = false;
+    };
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('resize', resize);
+    }
+    resize();
+
+    actions.bindInputEvents?.();
+  }
+
+  function ensureDisplayReady() {
+    if (typeof document === 'undefined') return;
+    if (typeof document.createElement === 'function') {
+      SpriteBank.init();
+    }
+    if (!state.canvas) {
+      initCanvas();
+    }
+  }
+
+  function updateCamera(dt) {
+    const player = state.player;
+    if (!player) return;
+    const camera = state.camera;
+    const targetIso = worldToIso(player.x, player.y);
+    const lerp = Math.min(1, dt * 8.5);
+    camera.isoX += (targetIso.ix - camera.isoX) * lerp;
+    camera.isoY += (targetIso.iy - camera.isoY) * lerp;
+
+    if (camera.shakeTime > 0) {
+      camera.shakeTime = Math.max(0, camera.shakeTime - dt);
+      const ratio = camera.shakeTime / (camera.shakeDuration || 0.1);
+      const mag = camera.shakeIntensity * ratio;
+      camera.offsetX = (Math.random() * 2 - 1) * mag;
+      camera.offsetY = (Math.random() * 2 - 1) * mag;
+      if (camera.shakeTime === 0) camera.shakeIntensity = 0;
+    } else {
+      camera.offsetX = 0;
+      camera.offsetY = 0;
+    }
+
+    if (camera.flashAlpha > 0) {
+      camera.flashAlpha = Math.max(0, camera.flashAlpha - dt * 1.1);
+    }
+  }
+
+  function renderWorld() {
+    const canvas = state.canvas;
+    const gCtx = state.ctx;
+    const player = state.player;
+    if (!canvas || !gCtx || !player) return;
+
+    const W = canvas.width;
+    const H = canvas.height;
+    const map = GameData.MAPS[player.mapId];
+    if (!map) return;
+
+    // 배경 심연색 클리어
+    gCtx.fillStyle = '#090b08';
+    gCtx.fillRect(0, 0, W, H);
+    gCtx.imageSmoothingEnabled = false;
+
+    // 1. 화면 가시 영역 내 아이소메트릭 바닥 타일 렌더링
+    for (let ty = 0; ty < map.size; ty++) {
+      for (let tx = 0; tx < map.size; tx++) {
+        const { sx, sy } = worldToScreen(tx + 0.5, ty + 0.5);
+        if (sx < -TILE_W || sx > W + TILE_W || sy < -TILE_H || sy > H + TILE_H) continue;
+        const tileImg = SpriteBank.getTileSprite(map.tiles[ty][tx], tx, ty);
+        gCtx.drawImage(tileImg, Math.round(sx - TILE_W * 0.5), Math.round(sy - TILE_H * 0.5), TILE_W, TILE_H);
+      }
+    }
+
+    // 2. 바닥 마커, 포탈 마법진, 타겟 링, 스킬 폭발 범위 렌더링
+    renderGroundIndicators();
+
+    // 3. Y좌표 기준 깊이 정렬 (Depth Sorting / Z-index) 큐 구성
+    const renderList = [];
+
+    // 3-1) 맵 오브젝트 (나무, 건물, 바위, 묘비, 횃불)
+    map.props.forEach((p, idx) => {
+      const pos = worldToScreen(p.x, p.y);
+      if (pos.sx < -220 || pos.sx > W + 220 || pos.sy < -220 || pos.sy > H + 260) return;
+      renderList.push({
+        depthY: pos.iy,
+        draw: () => drawMapProp(p, pos.sx, pos.sy, idx)
+      });
+    });
+
+    // 3-2) 포탈 기둥
+    map.portals.forEach((portal) => {
+      const pos = worldToScreen(portal.x, portal.y);
+      renderList.push({
+        depthY: pos.iy,
+        draw: () => drawPortalColumn(portal, pos.sx, pos.sy)
+      });
+    });
+
+    // 3-3) 바닥 드롭 아이템
+    (state.groundDrops || []).forEach((drop) => {
+      const pos = worldToScreen(drop.x, drop.y);
+      renderList.push({
+        depthY: pos.iy - 1,
+        draw: () => drawGroundDrop(drop, pos.sx, pos.sy)
+      });
+    });
+
+    // 3-4) 마을 NPC
+    map.npcs.forEach((npc) => {
+      const pos = worldToScreen(npc.x, npc.y);
+      renderList.push({
+        depthY: pos.iy,
+        draw: () => drawNpcEntity(npc, pos.sx, pos.sy)
+      });
+    });
+
+    // 3-5) 몬스터 및 필드 보스
+    (state.monsters || []).forEach((mob) => {
+      if (mob.hp <= 0) return;
+      const pos = worldToScreen(mob.x, mob.y);
+      if (pos.sx < -180 || pos.sx > W + 180 || pos.sy < -180 || pos.sy > H + 180) return;
+      renderList.push({
+        depthY: pos.iy,
+        draw: () => drawMonsterEntity(mob, pos.sx, pos.sy)
+      });
+    });
+
+    // 3-6) 동일 맵 원격 플레이어 캐릭터 (120ms 보간 + Y-깊이정렬)
+    renderList.push(...RemotePlayers.collectRenderables(player.mapId, worldToScreen, gCtx, Date.now()));
+
+    // 3-7) 내 플레이어 캐릭터
+    const playerPos = worldToScreen(player.x, player.y);
+    renderList.push({
+      depthY: playerPos.iy,
+      draw: () => drawPlayerEntity(playerPos.sx, playerPos.sy)
+    });
+
+    // 바닥 발끝 Y좌표 오름차순 정렬
+    renderList.sort((a, b) => a.depthY - b.depthY);
+    for (let i = 0; i < renderList.length; i++) {
+      renderList[i].draw();
+    }
+
+    // 4. 투사체(화살, 마법탄) & 유성 낙하 이펙트
+    renderProjectilesAndMeteors();
+
+    // 5. 횃불 온기 조명 & 다크 판타지 야간 비네팅 연출
+    renderTorchLightingAndVignette(map);
+
+    // 6. 타격 파티클 & 데미지 숫자 팝업
+    renderParticlesAndDamagePopups();
+
+    // 7. 화면 플래시 효과
+    if (state.camera.flashAlpha > 0 && state.camera.flashColor) {
+      gCtx.save();
+      gCtx.globalAlpha = state.camera.flashAlpha;
+      gCtx.fillStyle = state.camera.flashColor;
+      gCtx.fillRect(0, 0, W, H);
+      gCtx.restore();
+    }
+  }
+
+  function drawShadowEllipse(sx, sy, rx, ry, alpha = 0.46) {
+    const gCtx = state.ctx;
+    gCtx.save();
+    gCtx.fillStyle = `rgba(0, 0, 0, ${alpha})`;
+    gCtx.beginPath();
+    gCtx.ellipse(sx + 3, sy + 2, rx, ry, 0, 0, Math.PI * 2);
+    gCtx.fill();
+    gCtx.restore();
+  }
+
+  function renderGroundIndicators() {
+    const gCtx = state.ctx;
+    const actorState = state.actorState;
+
+    (state.groundEffects || []).forEach((ef) => {
+      const { sx, sy } = worldToScreen(ef.x, ef.y);
+      const t = 1 - ef.life / ef.maxLife;
+      gCtx.save();
+
+      if (ef.type === 'move_marker') {
+        const pulseR = 16 - t * 6;
+        gCtx.strokeStyle = `rgba(74, 222, 128, ${1 - t * 0.7})`;
+        gCtx.lineWidth = 2.2;
+        gCtx.beginPath();
+        gCtx.ellipse(sx, sy, pulseR, pulseR * 0.5, 0, 0, Math.PI * 2);
+        gCtx.stroke();
+
+        gCtx.fillStyle = `rgba(134, 239, 172, ${1 - t * 0.6})`;
+        gCtx.beginPath();
+        gCtx.moveTo(sx, sy + 1);
+        gCtx.lineTo(sx - 5, sy - 9 + t * 4);
+        gCtx.lineTo(sx + 5, sy - 9 + t * 4);
+        gCtx.closePath();
+        gCtx.fill();
+      } else if (ef.type === 'mini_fireball_burst') {
+        const half = Number(ef.radius || WIZARD_BASIC_SPLASH_HALF_TILES) * (0.55 + t * 0.45);
+        const cTop = worldToScreen(ef.x - half, ef.y - half);
+        const cRight = worldToScreen(ef.x + half, ef.y - half);
+        const cBottom = worldToScreen(ef.x + half, ef.y + half);
+        const cLeft = worldToScreen(ef.x - half, ef.y + half);
+        const fade = Math.max(0, 1 - t);
+
+        gCtx.fillStyle = `rgba(249, 115, 22, ${0.22 * fade})`;
+        gCtx.strokeStyle = `rgba(253, 224, 71, ${0.78 * fade})`;
+        gCtx.lineWidth = 1.8;
+        gCtx.beginPath();
+        gCtx.moveTo(cTop.sx, cTop.sy);
+        gCtx.lineTo(cRight.sx, cRight.sy);
+        gCtx.lineTo(cBottom.sx, cBottom.sy);
+        gCtx.lineTo(cLeft.sx, cLeft.sy);
+        gCtx.closePath();
+        gCtx.fill();
+        gCtx.stroke();
+
+        const coreR = Math.max(4, 15 * (0.45 + t * 0.55));
+        const glow = gCtx.createRadialGradient(sx, sy - 8, 1, sx, sy - 8, coreR);
+        glow.addColorStop(0, `rgba(254, 240, 138, ${0.75 * fade})`);
+        glow.addColorStop(0.55, `rgba(234, 88, 12, ${0.42 * fade})`);
+        glow.addColorStop(1, 'rgba(234, 88, 12, 0)');
+        gCtx.fillStyle = glow;
+        gCtx.beginPath();
+        gCtx.arc(sx, sy - 8, coreR, 0, Math.PI * 2);
+        gCtx.fill();
+      } else if (ef.type === 'meteor_ring' || ef.type === 'stun_wave') {
+        const pxR = ef.radius * (TILE_W * 0.5) * (0.4 + t * 0.65);
+        gCtx.strokeStyle = ef.type === 'stun_wave' ? '#fde047' : (ef.color || '#f97316');
+        gCtx.globalAlpha = 1 - t;
+        gCtx.lineWidth = 4;
+        gCtx.beginPath();
+        gCtx.ellipse(sx, sy, pxR, pxR * 0.5, 0, 0, Math.PI * 2);
+        gCtx.stroke();
+      } else if (ef.type === 'cross_slash') {
+        gCtx.strokeStyle = `rgba(248, 113, 113, ${1 - t})`;
+        gCtx.lineWidth = 3;
+        gCtx.beginPath();
+        gCtx.moveTo(sx - 24, sy - 42);
+        gCtx.lineTo(sx + 24, sy - 6);
+        gCtx.moveTo(sx + 24, sy - 42);
+        gCtx.lineTo(sx - 24, sy - 6);
+        gCtx.stroke();
+      }
+      gCtx.restore();
+    });
+
+    if (actorState?.moveTarget) {
+      const { sx, sy } = worldToScreen(actorState.moveTarget.x, actorState.moveTarget.y);
+      const pulse = 12 + Math.sin(state.worldTime * 8) * 2.5;
+      gCtx.save();
+      gCtx.strokeStyle = 'rgba(34, 197, 94, 0.85)';
+      gCtx.lineWidth = 2;
+      gCtx.beginPath();
+      gCtx.ellipse(sx, sy, pulse, pulse * 0.5, 0, 0, Math.PI * 2);
+      gCtx.stroke();
+      gCtx.restore();
+    }
+
+    if (actorState?.targetMonster && actorState.targetMonster.hp > 0) {
+      const m = actorState.targetMonster;
+      const { sx, sy } = worldToScreen(m.x, m.y);
+      const r = m.tpl.isBoss ? 34 : 22;
+      gCtx.save();
+      gCtx.strokeStyle = m.tpl.isBoss ? '#facc15' : '#ef4444';
+      gCtx.lineWidth = 2.2;
+      gCtx.beginPath();
+      gCtx.ellipse(sx, sy, r, r * 0.5, 0, 0, Math.PI * 2);
+      gCtx.stroke();
+      gCtx.restore();
+    }
+  }
+
+  function drawMapProp(p, sx, sy, idx) {
+    const gCtx = state.ctx;
+    const player = state.player;
+    if (p.type === 'torch') {
+      drawShadowEllipse(sx, sy, 10, 5, 0.4);
+      const frames = SpriteBank.getPropSprite('torch');
+      const fIdx = Math.abs(Math.floor(state.worldTime * 9 + idx)) % frames.length;
+      const img = frames[fIdx];
+      const w = img.width * 2;
+      const h = img.height * 2;
+      gCtx.drawImage(img, Math.round(sx - w * 0.5), Math.round(sy - h + 6), w, h);
+      return;
+    }
+
+    const spr = SpriteBank.getPropSprite(p.type);
+    if (!spr) return;
+    const w = spr.canvas.width * spr.scale;
+    const h = spr.canvas.height * spr.scale;
+    const shadowRx = p.type.startsWith('building_') ? 72 : p.type.startsWith('tree_') ? 34 : 20;
+    drawShadowEllipse(sx, sy, shadowRx, shadowRx * 0.46, 0.48);
+
+    const playerBehind =
+      (p.type.startsWith('tree_') || p.type.startsWith('building_')) &&
+      (player.x + player.y) < (p.x + p.y) &&
+      Math.hypot(player.x - p.x, player.y - p.y) < (p.type.startsWith('building_') ? 3.2 : 2.1);
+
+    gCtx.save();
+    if (playerBehind) gCtx.globalAlpha = 0.84;
+    gCtx.drawImage(
+      spr.canvas,
+      Math.round(sx - w * 0.5),
+      Math.round(sy - spr.anchorY * spr.scale),
+      Math.round(w),
+      Math.round(h)
+    );
+    gCtx.restore();
+
+    if (p.label) {
+      drawNameTag(sx, sy - h + 14, p.label, '#d6c39d', null);
+    }
+  }
+
+  function drawPortalColumn(portal, sx, sy) {
+    const gCtx = state.ctx;
+    const pulse = Math.sin(state.worldTime * 4) * 3;
+    gCtx.save();
+    gCtx.strokeStyle = '#60a5fa';
+    gCtx.lineWidth = 2.5;
+    gCtx.beginPath();
+    gCtx.ellipse(sx, sy, 28 + pulse, 14 + pulse * 0.5, 0, 0, Math.PI * 2);
+    gCtx.stroke();
+
+    const grad = gCtx.createLinearGradient(sx, sy, sx, sy - 76);
+    grad.addColorStop(0, 'rgba(59, 130, 246, 0.52)');
+    grad.addColorStop(0.5, 'rgba(168, 85, 247, 0.26)');
+    grad.addColorStop(1, 'rgba(59, 130, 246, 0)');
+    gCtx.fillStyle = grad;
+    gCtx.fillRect(sx - 22, sy - 76, 44, 76);
+    gCtx.restore();
+
+    drawNameTag(sx, sy - 72, `🌀 ${portal.name}`, '#93c5fd', portal.subLabel);
+  }
+
+  function drawGroundDrop(drop, sx, sy) {
+    const gCtx = state.ctx;
+    const bob = Math.sin(state.worldTime * 5 + drop.age * 2) * 3;
+    drawShadowEllipse(sx, sy, 11, 5, 0.45);
+
+    if (drop.rarity === 'legend' || drop.rarity === 'hero' || drop.rarity === 'rare') {
+      gCtx.save();
+      const beamCol =
+        drop.rarity === 'legend' ? 'rgba(250, 204, 21, 0.45)' :
+        drop.rarity === 'hero' ? 'rgba(192, 132, 252, 0.35)' :
+        'rgba(96, 165, 250, 0.28)';
+      const beamH = drop.rarity === 'legend' ? 74 : 44;
+      const grad = gCtx.createLinearGradient(sx, sy, sx, sy - beamH);
+      grad.addColorStop(0, beamCol);
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      gCtx.fillStyle = grad;
+      gCtx.fillRect(sx - 10, sy - beamH, 20, beamH);
+      gCtx.restore();
+    }
+
+    const icon = SpriteBank.getIconCanvas(drop.iconType);
+    gCtx.drawImage(icon, Math.round(sx - 13), Math.round(sy - 24 + bob), 26, 26);
+
+    const nameColor =
+      drop.rarity === 'legend' ? '#fbbf24' :
+      drop.rarity === 'hero' ? '#d8b4fe' :
+      drop.rarity === 'rare' ? '#93c5fd' :
+      drop.kind === 'gold' ? '#fde047' : '#e5e7eb';
+    drawNameTag(sx, sy - 28 + bob, drop.name, nameColor, null, true);
+  }
+
+  function drawNpcEntity(npc, sx, sy) {
+    const gCtx = state.ctx;
+    drawShadowEllipse(sx, sy, 17, 8, 0.48);
+    const spr = SpriteBank.getActorSprite(npc.spriteId);
+    const frameIdx = Math.abs(Math.floor(state.worldTime * 2)) % spr.frames.idle.length;
+    const img = spr.frames.idle[frameIdx];
+    const w = spr.w * spr.scale;
+    const h = spr.h * spr.scale;
+
+    gCtx.drawImage(img, Math.round(sx - w * 0.5), Math.round(sy - h + 10), Math.round(w), Math.round(h));
+    drawNameTag(sx, sy - h + 6, npc.name, '#4ade80', npc.roleTitle);
+  }
+
+  function drawMonsterEntity(mob, sx, sy) {
+    const gCtx = state.ctx;
+    const spr = SpriteBank.getActorSprite(mob.tpl?.sprite || mob.monsterId);
+    const frames = spr.frames[mob.pose] || spr.frames.idle;
+    const speed = mob.pose === 'walk' ? 7 : mob.pose === 'attack' ? 10 : 2.5;
+    const fIdx = Math.abs(Math.floor(mob.animTimer * speed)) % frames.length;
+    const img = frames[fIdx];
+
+    const w = spr.w * spr.scale;
+    const h = spr.h * spr.scale;
+    drawShadowEllipse(sx, sy, mob.tpl.isBoss ? 28 : 18, mob.tpl.isBoss ? 13 : 8.5, 0.5);
+
+    if (mob.tpl.isBoss) {
+      gCtx.save();
+      const grad = gCtx.createRadialGradient(sx, sy - 34, 6, sx, sy - 34, 58);
+      grad.addColorStop(0, 'rgba(239, 68, 68, 0.32)');
+      grad.addColorStop(1, 'rgba(239, 68, 68, 0)');
+      gCtx.fillStyle = grad;
+      gCtx.beginPath();
+      gCtx.arc(sx, sy - 34, 58, 0, Math.PI * 2);
+      gCtx.fill();
+      gCtx.restore();
+    }
+
+    gCtx.save();
+    gCtx.translate(Math.round(sx), Math.round(sy + 10));
+    if (mob.facing < 0) gCtx.scale(-1, 1);
+    gCtx.drawImage(img, Math.round(-w * 0.5), Math.round(-h), Math.round(w), Math.round(h));
+
+    if (mob.hitFlashTimer > 0) {
+      const whiteImg = spr.white[mob.pose]?.[fIdx] || spr.white.idle[0];
+      gCtx.globalAlpha = 0.88;
+      gCtx.drawImage(whiteImg, Math.round(-w * 0.5), Math.round(-h), Math.round(w), Math.round(h));
+    }
+    gCtx.restore();
+
+    if (mob.stunTimer > 0) {
+      for (let s = 0; s < 3; s++) {
+        const ang = state.worldTime * 7 + (s * Math.PI * 2) / 3;
+        const starX = sx + Math.cos(ang) * 16;
+        const starY = sy - h + 6 + Math.sin(ang) * 5;
+        gCtx.fillStyle = '#fde047';
+        gCtx.fillRect(Math.round(starX - 2), Math.round(starY - 2), 5, 5);
+      }
+    }
+
+    const hpRatio = Math.max(0, mob.hp / mob.maxHp);
+    const barW = mob.tpl.isBoss ? 72 : 42;
+    const barY = sy - h + (mob.tpl.isBoss ? 0 : 8);
+    if (mob.hp < mob.maxHp || mob.tpl.isBoss || state.actorState?.targetMonster === mob) {
+      gCtx.fillStyle = 'rgba(0,0,0,0.8)';
+      gCtx.fillRect(Math.round(sx - barW * 0.5 - 1), Math.round(barY - 1), barW + 2, 6);
+      gCtx.fillStyle = mob.tpl.isBoss ? '#f59e0b' : '#ef4444';
+      gCtx.fillRect(Math.round(sx - barW * 0.5), Math.round(barY), Math.round(barW * hpRatio), 4);
+    }
+
+    const mobLabel = mob.tpl.isBoss
+      ? `☠ ${mob.tpl.name} (보스)`
+      : mob.isSummonedMinion
+        ? `[소환] Lv.${mob.tpl.level} ${mob.tpl.name}`
+        : `Lv.${mob.tpl.level} ${mob.tpl.name}`;
+    const mobColor = mob.tpl.isBoss
+      ? '#fbbf24'
+      : mob.isSummonedMinion
+        ? '#d8b4fe'
+        : '#fca5a5';
+
+    drawNameTag(sx, barY - 6, mobLabel, mobColor, null, !mob.tpl.isBoss);
+  }
+
+  function drawPlayerEntity(sx, sy) {
+    const gCtx = state.ctx;
+    const player = state.player;
+    const derivedStats = state.derivedStats;
+    const actorState = state.actorState;
+
+    let spriteKey = player.classId;
+    if (player.polymorph?.activeId && player.polymorph.remainSec > 0) {
+      spriteKey = `poly_${player.polymorph.activeId}`;
+    }
+
+    const spr = SpriteBank.getActorSprite(spriteKey);
+    const frames = spr.frames[actorState.pose] || spr.frames.idle;
+    const animSpd =
+      actorState.pose === 'attack'
+        ? 11 * derivedStats.atkSpeedMult
+        : actorState.pose === 'walk'
+        ? 8.5 * derivedStats.moveSpeedMult
+        : 2.5;
+    const fIdx = Math.abs(Math.floor(actorState.animTimer * animSpd)) % frames.length;
+    const img = frames[fIdx];
+
+    const w = spr.w * spr.scale;
+    const h = spr.h * spr.scale;
+
+    drawShadowEllipse(sx, sy, 18, 8.5, 0.52);
+
+    if (player.buffs.hasteRemainSec > 0) {
+      gCtx.save();
+      gCtx.strokeStyle = 'rgba(74, 222, 128, 0.45)';
+      gCtx.lineWidth = 1.8;
+      gCtx.beginPath();
+      gCtx.ellipse(sx, sy, 20, 10, 0, 0, Math.PI * 2);
+      gCtx.stroke();
+      gCtx.restore();
+    }
+
+    const wpEnchant = derivedStats.weaponEnchant || 0;
+    if (wpEnchant >= 7) {
+      const auraCol =
+        wpEnchant >= 10 ? 'rgba(216, 180, 254, 0.45)' :
+        wpEnchant === 9 ? 'rgba(250, 204, 21, 0.44)' :
+        wpEnchant === 8 ? 'rgba(248, 113, 113, 0.40)' :
+        'rgba(125, 211, 252, 0.38)';
+      const wepX = sx + actorState.facing * 18;
+      const wepY = sy - 38;
+      gCtx.save();
+      const grad = gCtx.createRadialGradient(wepX, wepY, 3, wepX, wepY, 26 + Math.sin(state.worldTime * 10) * 4);
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.35, auraCol);
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      gCtx.fillStyle = grad;
+      gCtx.beginPath();
+      gCtx.arc(wepX, wepY, 30, 0, Math.PI * 2);
+      gCtx.fill();
+      gCtx.restore();
+    }
+
+    gCtx.save();
+    gCtx.translate(Math.round(sx), Math.round(sy + 10));
+    if (actorState.facing < 0) gCtx.scale(-1, 1);
+    gCtx.drawImage(img, Math.round(-w * 0.5), Math.round(-h), Math.round(w), Math.round(h));
+    if (actorState.hitFlashTimer > 0) {
+      const whiteImg = spr.white[actorState.pose]?.[fIdx] || spr.white.idle[0];
+      gCtx.globalAlpha = 0.7;
+      gCtx.drawImage(whiteImg, Math.round(-w * 0.5), Math.round(-h), Math.round(w), Math.round(h));
+    }
+    gCtx.restore();
+
+    const alignVal = player.alignment ?? 500;
+    const nameCol = alignVal >= 600 ? '#93c5fd' : alignVal < 400 ? '#f87171' : '#f8fafc';
+    const titlePrefix = wpEnchant >= 7 ? `[+${wpEnchant}] ` : '';
+    drawNameTag(sx, sy - h + 4, `${titlePrefix}${player.nickname}`, nameCol, null);
+  }
+
+  function drawNameTag(sx, sy, text, color, subText = null, compact = false) {
+    const gCtx = state.ctx;
+    gCtx.save();
+    gCtx.font = compact ? 'bold 11px "Malgun Gothic", sans-serif' : 'bold 12px "Malgun Gothic", sans-serif';
+    gCtx.textAlign = 'center';
+    gCtx.fillStyle = 'rgba(0, 0, 0, 0.85)';
+    gCtx.fillText(text, Math.round(sx + 1), Math.round(sy + 1));
+    gCtx.fillStyle = color;
+    gCtx.fillText(text, Math.round(sx), Math.round(sy));
+
+    if (subText) {
+      gCtx.font = 'bold 10px "Malgun Gothic", sans-serif';
+      gCtx.fillStyle = '#000';
+      gCtx.fillText(subText, Math.round(sx + 1), Math.round(sy - 13));
+      gCtx.fillStyle = '#fde047';
+      gCtx.fillText(subText, Math.round(sx), Math.round(sy - 14));
+    }
+    gCtx.restore();
+  }
+
+  function renderProjectilesAndMeteors() {
+    const gCtx = state.ctx;
+    const player = state.player;
+
+    (state.projectiles || []).forEach((p) => {
+      const { sx, sy } = worldToScreen(p.x, p.y);
+      const py = sy - 24;
+      gCtx.save();
+      if (p.kind === 'arrow' || p.kind === 'triple_arrow' || p.kind === 'bone_arrow') {
+        const targetPos = p.fromPlayer && p.target
+          ? worldToScreen(p.target.x, p.target.y)
+          : worldToScreen(player.x, player.y);
+        const ang = Math.atan2((targetPos.sy - 24) - py, targetPos.sx - sx);
+        gCtx.translate(sx, py);
+        gCtx.rotate(ang);
+        gCtx.fillStyle = p.color;
+        gCtx.fillRect(-10, -1.5, 20, 3);
+        gCtx.fillStyle = '#ffffff';
+        gCtx.fillRect(8, -2.5, 4, 5);
+      } else if (p.kind === 'mini_fireball') {
+        const targetPos = worldToScreen(
+          p.target && p.target.hp > 0 ? p.target.x : (p.targetX ?? p.x),
+          p.target && p.target.hp > 0 ? p.target.y : (p.targetY ?? p.y)
+        );
+        const ang = Math.atan2((targetPos.sy - 24) - py, targetPos.sx - sx);
+        gCtx.translate(sx, py);
+        gCtx.rotate(ang);
+        gCtx.strokeStyle = 'rgba(249, 115, 22, 0.55)';
+        gCtx.lineWidth = 4;
+        gCtx.beginPath();
+        gCtx.moveTo(-10, 0);
+        gCtx.lineTo(0, 0);
+        gCtx.stroke();
+        const fGrad = gCtx.createRadialGradient(0, 0, 1, 0, 0, 7.5);
+        fGrad.addColorStop(0, '#fef9c3');
+        fGrad.addColorStop(0.45, '#f97316');
+        fGrad.addColorStop(1, 'rgba(234, 88, 12, 0)');
+        gCtx.fillStyle = fGrad;
+        gCtx.beginPath();
+        gCtx.arc(0, 0, 7.5, 0, Math.PI * 2);
+        gCtx.fill();
+      } else {
+        const grad = gCtx.createRadialGradient(sx, py, 2, sx, py, 11);
+        grad.addColorStop(0, '#ffffff');
+        grad.addColorStop(0.45, p.color);
+        grad.addColorStop(1, 'rgba(168, 85, 247, 0)');
+        gCtx.fillStyle = grad;
+        gCtx.beginPath();
+        gCtx.arc(sx, py, 11, 0, Math.PI * 2);
+        gCtx.fill();
+      }
+      gCtx.restore();
+    });
+
+    (state.groundEffects || []).forEach((ef) => {
+      if (ef.type !== 'meteor_fall') return;
+      const { sx, sy } = worldToScreen(ef.x, ef.y);
+      const progress = 1 - ef.life / ef.maxLife;
+      const mx = sx + (1 - progress) * 140;
+      const my = sy - (1 - progress) * 260;
+
+      gCtx.save();
+      gCtx.strokeStyle = 'rgba(249, 115, 22, 0.75)';
+      gCtx.lineWidth = 14;
+      gCtx.beginPath();
+      gCtx.moveTo(mx, my);
+      gCtx.lineTo(mx + 45, my - 85);
+      gCtx.stroke();
+
+      gCtx.fillStyle = '#ea580c';
+      gCtx.beginPath();
+      gCtx.arc(mx, my, 18, 0, Math.PI * 2);
+      gCtx.fill();
+      gCtx.fillStyle = '#fef08a';
+      gCtx.beginPath();
+      gCtx.arc(mx, my, 10, 0, Math.PI * 2);
+      gCtx.fill();
+      gCtx.restore();
+    });
+  }
+
+  function renderTorchLightingAndVignette(map) {
+    const gCtx = state.ctx;
+    const W = state.canvas.width;
+    const H = state.canvas.height;
+
+    gCtx.save();
+    gCtx.globalCompositeOperation = 'lighter';
+    map.props.forEach((p, idx) => {
+      if (p.type !== 'torch') return;
+      const { sx, sy } = worldToScreen(p.x, p.y);
+      if (sx < -200 || sx > W + 200 || sy < -200 || sy > H + 200) return;
+
+      const flicker = 115 + Math.sin(state.worldTime * 11 + idx * 1.7) * 12;
+      const grad = gCtx.createRadialGradient(sx, sy - 26, 6, sx, sy - 16, flicker);
+      grad.addColorStop(0, 'rgba(255, 168, 52, 0.24)');
+      grad.addColorStop(0.5, 'rgba(234, 88, 12, 0.09)');
+      grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      gCtx.fillStyle = grad;
+      gCtx.beginPath();
+      gCtx.arc(sx, sy - 16, flicker, 0, Math.PI * 2);
+      gCtx.fill();
+    });
+    gCtx.restore();
+
+    gCtx.save();
+    const outerR = Math.max(W, H) * 0.72;
+    const innerR = Math.min(W, H) * (map.isSafeZone ? 0.34 : 0.26);
+    const vig = gCtx.createRadialGradient(W * 0.5, H * 0.5, innerR, W * 0.5, H * 0.5, outerR);
+    vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    vig.addColorStop(1, map.isSafeZone ? 'rgba(6, 5, 4, 0.52)' : 'rgba(5, 7, 5, 0.68)');
+    gCtx.fillStyle = vig;
+    gCtx.fillRect(0, 0, W, H);
+    gCtx.restore();
+  }
+
+  function renderParticlesAndDamagePopups() {
+    const gCtx = state.ctx;
+
+    (state.particles || []).forEach((pt) => {
+      const { sx, sy } = worldToScreen(pt.wx, pt.wy);
+      gCtx.save();
+      gCtx.globalAlpha = Math.max(0, 1 - pt.age / pt.life);
+      gCtx.fillStyle = pt.color;
+      gCtx.fillRect(Math.round(sx + pt.ox), Math.round(sy + pt.oy), pt.size, pt.size);
+      gCtx.restore();
+    });
+
+    (state.floatingTexts || []).forEach((ft) => {
+      const { sx, sy } = worldToScreen(ft.wx, ft.wy);
+      const t = ft.age / ft.life;
+      const liftY = sy - 54 - t * 36;
+      const pxX = sx + ft.driftX * t;
+
+      gCtx.save();
+      gCtx.globalAlpha = t > 0.7 ? Math.max(0, (1 - t) / 0.3) : 1;
+      gCtx.textAlign = 'center';
+
+      let fontSize = 15;
+      let color = '#ffffff';
+      if (ft.style === 'crit') {
+        const popScale = t < 0.18 ? 1 + (0.18 - t) * 2.2 : 1;
+        fontSize = Math.round(23 * popScale);
+        color = '#fde047';
+      } else if (ft.style === 'miss') {
+        fontSize = 13;
+        color = '#9ca3af';
+      } else if (ft.style === 'heal') {
+        fontSize = 16;
+        color = '#4ade80';
+      } else if (ft.style === 'player_hit') {
+        fontSize = 15;
+        color = '#f87171';
+      }
+
+      gCtx.font = `900 ${fontSize}px "Malgun Gothic", sans-serif`;
+      gCtx.lineWidth = 3.5;
+      gCtx.strokeStyle = 'rgba(0, 0, 0, 0.92)';
+      gCtx.strokeText(ft.text, Math.round(pxX), Math.round(liftY));
+      gCtx.fillStyle = color;
+      gCtx.fillText(ft.text, Math.round(pxX), Math.round(liftY));
+      gCtx.restore();
+    });
+  }
+
+  function renderMinimap() {
+    const minimapCtx = state.minimapCtx;
+    const minimapCanvas = state.minimapCanvas;
+    const player = state.player;
+    if (!minimapCtx || !minimapCanvas || !player) return;
+
+    const map = GameData.MAPS[player.mapId];
+    if (!map) return;
+    const W = minimapCanvas.width;
+    const H = minimapCanvas.height;
+
+    minimapCtx.fillStyle = map.isSafeZone ? '#111613' : '#0d130d';
+    minimapCtx.fillRect(0, 0, W, H);
+
+    const scaleX = W / map.size;
+    const scaleY = H / map.size;
+
+    for (let y = 0; y < map.size; y += 1) {
+      for (let x = 0; x < map.size; x += 1) {
+        const code = map.tiles[y][x];
+        if (code === 1) minimapCtx.fillStyle = '#3f4448';
+        else if (code === 2) minimapCtx.fillStyle = '#3b2e21';
+        else if (code === 3) minimapCtx.fillStyle = '#451f2b';
+        else continue;
+        minimapCtx.fillRect(x * scaleX, y * scaleY, Math.ceil(scaleX), Math.ceil(scaleY));
+      }
+    }
+
+    map.portals.forEach((pt) => {
+      minimapCtx.fillStyle = '#c084fc';
+      minimapCtx.beginPath();
+      minimapCtx.arc(pt.x * scaleX, pt.y * scaleY, 4, 0, Math.PI * 2);
+      minimapCtx.fill();
+    });
+
+    map.npcs.forEach((npc) => {
+      minimapCtx.fillStyle = '#38bdf8';
+      minimapCtx.fillRect(npc.x * scaleX - 2, npc.y * scaleY - 2, 4, 4);
+    });
+
+    (state.monsters || []).forEach((m) => {
+      if (m.hp <= 0) return;
+      if (m.tpl.isBoss) {
+        const r = 4.5 + Math.sin(state.worldTime * 8) * 1.5;
+        minimapCtx.fillStyle = '#facc15';
+        minimapCtx.beginPath();
+        minimapCtx.arc(m.x * scaleX, m.y * scaleY, r, 0, Math.PI * 2);
+        minimapCtx.fill();
+        minimapCtx.strokeStyle = '#ef4444';
+        minimapCtx.lineWidth = 1.5;
+        minimapCtx.stroke();
+      } else {
+        minimapCtx.fillStyle = '#ef4444';
+        minimapCtx.fillRect(m.x * scaleX - 1.5, m.y * scaleY - 1.5, 3, 3);
+      }
+    });
+
+    RemotePlayers.drawMinimapDots(minimapCtx, player.mapId, scaleX, scaleY, Date.now());
+
+    minimapCtx.fillStyle = '#ffffff';
+    minimapCtx.beginPath();
+    minimapCtx.arc(player.x * scaleX, player.y * scaleY, 3.5, 0, Math.PI * 2);
+    minimapCtx.fill();
+  }
+
+  return {
+    worldToIso,
+    worldToScreen,
+    screenToWorld,
+    triggerShake,
+    triggerScreenFlash,
+    initCanvas,
+    ensureDisplayReady,
+    updateCamera,
+    renderWorld,
+    renderMinimap
+  };
+}
