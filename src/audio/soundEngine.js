@@ -1,25 +1,142 @@
-/* ==========================================================================
-   SoundEngine - 외부 파일 없는 순수 Web Audio API 프로시저럴 사운드 엔진
-   ========================================================================== */
+/**
+ * @fileoverview SoundEngine — 100% Procedural Web Audio API Synthesizer
+ *
+ * License & Asset Integrity Notice:
+ * - All BGM loops (town, field, boss) and SFX presets (4 class attacks, boss alert,
+ *   combat, potion, enchant, loot, level-up) in this module are 100% procedurally
+ *   synthesized at runtime using the standard browser Web Audio API.
+ * - Zero external binary audio assets (.mp3, .wav, .ogg) or third-party audio
+ *   libraries are bundled or referenced.
+ * - Original procedural synthesis code authored for this project.
+ */
+
+const STORAGE_MUTE_KEY = 'valtra_sound_muted';
+const MAX_MASTER_GAIN = 0.8;
+const DEFAULT_MASTER_GAIN = 0.72;
+const MAX_ACTIVE_SFX = 8;
+const SFX_THROTTLE_MS = 50;
+
+const VALID_BGM_THEMES = new Set(['town', 'field', 'boss']);
+const VALID_CLASSES = new Set(['knight', 'elf', 'wizard', 'dark']);
+
+const BGM_PATTERNS = {
+  town: {
+    stepMs: 620,
+    wave: 'triangle',
+    bassWave: 'sine',
+    gain: 0.055,
+    bassGain: 0.045,
+    melody: [261.63, 329.63, 392.0, 329.63, 293.66, 349.23, 440.0, 392.0],
+    bass: [130.81, 130.81, 146.83, 146.83, 110.0, 110.0, 98.0, 98.0]
+  },
+  field: {
+    stepMs: 420,
+    wave: 'sawtooth',
+    bassWave: 'triangle',
+    gain: 0.045,
+    bassGain: 0.06,
+    melody: [220.0, 261.63, 246.94, 196.0, 220.0, 293.66, 261.63, 246.94],
+    bass: [110.0, 110.0, 98.0, 98.0, 87.31, 87.31, 82.41, 98.0]
+  },
+  boss: {
+    stepMs: 240,
+    wave: 'sawtooth',
+    bassWave: 'sawtooth',
+    gain: 0.055,
+    bassGain: 0.08,
+    melody: [146.83, 174.61, 164.81, 146.83, 196.0, 174.61, 164.81, 138.59],
+    bass: [73.42, 73.42, 87.31, 73.42, 65.41, 65.41, 82.41, 73.42]
+  }
+};
+
+function readStoredMute() {
+  try {
+    if (typeof localStorage === 'undefined') return false;
+    return localStorage.getItem(STORAGE_MUTE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeStoredMute(value) {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(STORAGE_MUTE_KEY, value ? '1' : '0');
+  } catch {
+    // Ignore storage errors in restricted/headless environments
+  }
+}
+
+function getAudioContextCtor() {
+  if (typeof globalThis === 'undefined') return null;
+  return globalThis.AudioContext || globalThis.webkitAudioContext || null;
+}
 
 export const SoundEngine = (() => {
   let ctx = null;
-  let muted = false;
+  let masterGain = null;
   let noiseBuffer = null;
 
-  function ensureContext() {
-    if (muted) return null;
+  let userMuted = readStoredMute();
+  let powerSaveMuted = false;
+  let backgroundMuted = false;
+  let masterVolume = DEFAULT_MASTER_GAIN;
+  let activeClassId = 'knight';
+
+  let activeSfxCount = 0;
+  const lastPlayedAt = new Map();
+
+  let currentBgmTheme = null;
+  let bgmTimer = null;
+  let bgmStep = 0;
+  const activeBgmNodes = new Set();
+
+  function isEffectivelyMuted() {
+    return userMuted || powerSaveMuted || backgroundMuted;
+  }
+
+  function applyMasterGain() {
+    if (!masterGain || !ctx) return;
+    const target = isEffectivelyMuted() ? 0 : Math.min(MAX_MASTER_GAIN, Math.max(0, masterVolume));
+    try {
+      if (typeof masterGain.gain.setValueAtTime === 'function') {
+        masterGain.gain.setValueAtTime(target, ctx.currentTime || 0);
+      } else {
+        masterGain.gain.value = target;
+      }
+    } catch {
+      masterGain.gain.value = target;
+    }
+  }
+
+  function ensureContext(allowWhenMuted = false) {
+    if (!allowWhenMuted && isEffectivelyMuted()) return null;
     if (!ctx) {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      const AudioCtx = getAudioContextCtor();
       if (!AudioCtx) return null;
-      ctx = new AudioCtx();
+      try {
+        ctx = new AudioCtx();
+      } catch {
+        return null;
+      }
     }
-    if (ctx.state === 'suspended') {
-      ctx.resume().catch(() => {});
+    if (!masterGain && ctx) {
+      masterGain = ctx.createGain();
+      masterGain.connect(ctx.destination);
+      applyMasterGain();
     }
-    if (!noiseBuffer && ctx) {
-      const length = ctx.sampleRate * 1.2;
-      noiseBuffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+      try {
+        const res = ctx.resume();
+        if (res && typeof res.catch === 'function') res.catch(() => {});
+      } catch {
+        // Autoplay policy guard
+      }
+    }
+    if (!noiseBuffer && ctx && typeof ctx.createBuffer === 'function') {
+      const sampleRate = ctx.sampleRate || 44100;
+      const length = Math.max(1, Math.floor(sampleRate * 1.2));
+      noiseBuffer = ctx.createBuffer(1, length, sampleRate);
       const output = noiseBuffer.getChannelData(0);
       for (let i = 0; i < length; i++) {
         output[i] = Math.random() * 2 - 1;
@@ -28,22 +145,99 @@ export const SoundEngine = (() => {
     return ctx;
   }
 
+  function safeDisconnect(node) {
+    if (!node || typeof node.disconnect !== 'function') return;
+    try {
+      node.disconnect();
+    } catch {
+      // Already disconnected
+    }
+  }
+
+  function canPlaySfx(key, nowMs = Date.now()) {
+    if (isEffectivelyMuted()) return false;
+    if (activeSfxCount >= MAX_ACTIVE_SFX) return false;
+    if (key) {
+      const prev = lastPlayedAt.get(key);
+      if (prev !== undefined && nowMs - prev < SFX_THROTTLE_MS) {
+        return false;
+      }
+      lastPlayedAt.set(key, nowMs);
+    }
+    return true;
+  }
+
+  function trackSfxNode(sourceNode, extraNodes = []) {
+    activeSfxCount += 1;
+    let released = false;
+    const cleanup = () => {
+      if (released) return;
+      released = true;
+      activeSfxCount = Math.max(0, activeSfxCount - 1);
+      safeDisconnect(sourceNode);
+      for (let i = 0; i < extraNodes.length; i++) {
+        safeDisconnect(extraNodes[i]);
+      }
+    };
+    sourceNode.onended = cleanup;
+    return cleanup;
+  }
+
   function unlock() {
-    ensureContext();
+    ensureContext(true);
+    if (currentBgmTheme && !bgmTimer && !isEffectivelyMuted()) {
+      startBgmLoop(currentBgmTheme);
+    }
+  }
+
+  function setMasterVolume(vol) {
+    const num = Number(vol);
+    if (!Number.isFinite(num)) return masterVolume;
+    masterVolume = Math.min(MAX_MASTER_GAIN, Math.max(0, num));
+    applyMasterGain();
+    return masterVolume;
   }
 
   function toggleMute() {
-    muted = !muted;
-    return muted;
+    userMuted = !userMuted;
+    writeStoredMute(userMuted);
+    applyMasterGain();
+    return userMuted;
+  }
+
+  function setMuted(value) {
+    userMuted = Boolean(value);
+    writeStoredMute(userMuted);
+    applyMasterGain();
+    return userMuted;
   }
 
   function isMuted() {
-    return muted;
+    return userMuted;
   }
 
-  function createNoise(ac, duration, filterType, freq, q, gainVal, startOffset = 0) {
-    if (!noiseBuffer) return;
-    const now = ac.currentTime + startOffset;
+  function setPowerSaveMute(isMutedFlag) {
+    powerSaveMuted = Boolean(isMutedFlag);
+    applyMasterGain();
+    return isEffectivelyMuted();
+  }
+
+  function setBackgroundMute(isHiddenFlag) {
+    backgroundMuted = Boolean(isHiddenFlag);
+    applyMasterGain();
+    return isEffectivelyMuted();
+  }
+
+  function setPlayerClass(classId) {
+    if (VALID_CLASSES.has(classId)) {
+      activeClassId = classId;
+    }
+    return activeClassId;
+  }
+
+  function createNoise(ac, duration, filterType, freq, q, gainVal, startOffset = 0, trackChannel = false) {
+    if (!noiseBuffer || !masterGain) return null;
+    const now = (ac.currentTime || 0) + startOffset;
     const src = ac.createBufferSource();
     src.buffer = noiseBuffer;
 
@@ -58,405 +252,599 @@ export const SoundEngine = (() => {
 
     src.connect(filter);
     filter.connect(gain);
-    gain.connect(ac.destination);
+    gain.connect(masterGain);
+
+    if (trackChannel) {
+      trackSfxNode(src, [filter, gain]);
+    } else {
+      src.onended = () => {
+        safeDisconnect(src);
+        safeDisconnect(filter);
+        safeDisconnect(gain);
+      };
+    }
 
     src.start(now);
     src.stop(now + duration + 0.02);
-    return { filter, gain };
+    return { src, filter, gain };
   }
 
-  // 1. 검 베는 소리 (날카로운 쇠 마찰 + 허공 가르는 풍압)
-  function playSwordSlash(isCritical = false) {
-    const ac = ensureContext();
-    if (!ac) return;
-    const now = ac.currentTime;
+  function playTone(ac, { type = 'sine', freq, endFreq = null, startOffset = 0, duration = 0.15, gainVal = 0.15, trackChannel = false, filterType = null, filterFreq = null }) {
+    if (!masterGain) return null;
+    const now = (ac.currentTime || 0) + startOffset;
+    const osc = ac.createOscillator();
+    const gain = ac.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    if (endFreq !== null) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(1, endFreq), now + duration);
+    }
 
-    // 허공 풍압 노이즈
-    const n = createNoise(ac, isCritical ? 0.19 : 0.13, 'bandpass', isCritical ? 1900 : 1450, 1.8, isCritical ? 0.28 : 0.18);
+    gain.gain.setValueAtTime(gainVal, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    const extraNodes = [gain];
+    if (filterType && filterFreq) {
+      const filter = ac.createBiquadFilter();
+      filter.type = filterType;
+      filter.frequency.setValueAtTime(filterFreq, now);
+      osc.connect(filter);
+      filter.connect(gain);
+      extraNodes.push(filter);
+    } else {
+      osc.connect(gain);
+    }
+    gain.connect(masterGain);
+
+    if (trackChannel) {
+      trackSfxNode(osc, extraNodes);
+    } else {
+      osc.onended = () => {
+        safeDisconnect(osc);
+        for (let i = 0; i < extraNodes.length; i++) safeDisconnect(extraNodes[i]);
+      };
+    }
+
+    osc.start(now);
+    osc.stop(now + duration + 0.02);
+    return { osc, gain };
+  }
+
+  // 4대 직업별 공격 사운드 프리셋
+  function playClassAttack(classId = activeClassId, isCritical = false) {
+    const resolved = VALID_CLASSES.has(classId) ? classId : 'default';
+    const key = `attack_${resolved}`;
+    if (!canPlaySfx(key)) return false;
+    const ac = ensureContext();
+    if (!ac) return false;
+    const now = ac.currentTime || 0;
+
+    if (resolved === 'knight') {
+      // 철갑기사: 중저음 금속성 타격 + 짧은 피치 드롭
+      playTone(ac, {
+        type: isCritical ? 'sawtooth' : 'triangle',
+        freq: isCritical ? 460 : 340,
+        endFreq: 95,
+        duration: isCritical ? 0.17 : 0.13,
+        gainVal: isCritical ? 0.24 : 0.18,
+        trackChannel: true
+      });
+      playTone(ac, {
+        type: 'square',
+        freq: isCritical ? 1120 : 880,
+        endFreq: 420,
+        duration: 0.075,
+        gainVal: 0.09,
+        filterType: 'bandpass',
+        filterFreq: 950
+      });
+      createNoise(ac, 0.11, 'bandpass', 1100, 2.2, isCritical ? 0.2 : 0.14);
+      return true;
+    }
+
+    if (resolved === 'elf') {
+      // 숲의 엘프: 고주파 밴드패스/하이패스 스윕 기반의 날카로운 시위·화살음
+      playTone(ac, {
+        type: 'triangle',
+        freq: isCritical ? 360 : 290,
+        endFreq: 120,
+        duration: 0.11,
+        gainVal: 0.17,
+        trackChannel: true
+      });
+      const n = createNoise(ac, 0.11, 'highpass', isCritical ? 3800 : 3200, 2.8, isCritical ? 0.18 : 0.13, 0.01);
+      if (n) {
+        n.filter.frequency.exponentialRampToValueAtTime(1600, now + 0.11);
+      }
+      return true;
+    }
+
+    if (resolved === 'wizard') {
+      // 흑마법사: 저주파 공명 + 노이즈 엔벨로프 기반의 화염 마력 폭발음
+      playTone(ac, {
+        type: 'sawtooth',
+        freq: isCritical ? 185 : 150,
+        endFreq: 46,
+        duration: isCritical ? 0.24 : 0.19,
+        gainVal: isCritical ? 0.22 : 0.16,
+        filterType: 'lowpass',
+        filterFreq: 680,
+        trackChannel: true
+      });
+      const n = createNoise(ac, isCritical ? 0.22 : 0.17, 'lowpass', 1350, 1.1, isCritical ? 0.24 : 0.18);
+      if (n) {
+        n.filter.frequency.exponentialRampToValueAtTime(240, now + 0.18);
+      }
+      return true;
+    }
+
+    if (resolved === 'dark') {
+      // 그림자 암살자: 어택이 매우 짧은 고속 하이패스 쌍검 슬래시음
+      const n1 = createNoise(ac, 0.065, 'highpass', 3600, 2.4, isCritical ? 0.22 : 0.16, 0, true);
+      if (n1) {
+        n1.filter.frequency.exponentialRampToValueAtTime(1400, now + 0.06);
+      }
+      playTone(ac, {
+        type: 'sawtooth',
+        freq: isCritical ? 1480 : 1220,
+        endFreq: 380,
+        duration: 0.06,
+        gainVal: 0.13,
+        filterType: 'highpass',
+        filterFreq: 900
+      });
+      // 쌍검 두 번째 빠른 슬래시
+      createNoise(ac, 0.055, 'highpass', 4100, 2.6, isCritical ? 0.18 : 0.12, 0.045);
+      return true;
+    }
+
+    // 기본 타격음 폴백
+    const n = createNoise(ac, isCritical ? 0.19 : 0.13, 'bandpass', isCritical ? 1900 : 1450, 1.8, isCritical ? 0.25 : 0.17, 0, true);
     if (n) {
       n.filter.frequency.exponentialRampToValueAtTime(420, now + 0.13);
     }
+    playTone(ac, {
+      type: isCritical ? 'sawtooth' : 'triangle',
+      freq: isCritical ? 960 : 680,
+      endFreq: 140,
+      duration: isCritical ? 0.17 : 0.11,
+      gainVal: isCritical ? 0.2 : 0.13
+    });
+    return true;
+  }
 
-    // 금속 칼날 고음 스윕
-    const osc = ac.createOscillator();
-    const gain = ac.createGain();
-    osc.type = isCritical ? 'sawtooth' : 'triangle';
-    osc.frequency.setValueAtTime(isCritical ? 960 : 680, now);
-    osc.frequency.exponentialRampToValueAtTime(140, now + (isCritical ? 0.17 : 0.11));
-
-    gain.gain.setValueAtTime(isCritical ? 0.22 : 0.13, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + (isCritical ? 0.17 : 0.11));
-
-    osc.connect(gain);
-    gain.connect(ac.destination);
-    osc.start(now);
-    osc.stop(now + 0.19);
+  // 1. 검 베는 소리 (하위 호환 + 직업 ID 선택 인자 지원)
+  function playSwordSlash(isCritical = false, classId = activeClassId) {
+    return playClassAttack(classId, isCritical);
   }
 
   // 충격 스턴 / 강타 타격음
   function playStunSlam() {
+    if (!canPlaySfx('stun_slam')) return false;
     const ac = ensureContext();
-    if (!ac) return;
-    const now = ac.currentTime;
+    if (!ac) return false;
 
-    createNoise(ac, 0.28, 'lowpass', 920, 1.2, 0.34);
-
-    // 묵직한 모루 충격음 + 금속 공명
+    createNoise(ac, 0.28, 'lowpass', 920, 1.2, 0.3, 0, true);
     [150, 620, 930].forEach((freq, idx) => {
-      const osc = ac.createOscillator();
-      const gain = ac.createGain();
-      osc.type = idx === 0 ? 'sawtooth' : 'sine';
-      osc.frequency.setValueAtTime(freq, now);
-      osc.frequency.exponentialRampToValueAtTime(idx === 0 ? 48 : freq * 0.78, now + 0.32);
-
-      gain.gain.setValueAtTime(idx === 0 ? 0.26 : 0.11, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
-
-      osc.connect(gain);
-      gain.connect(ac.destination);
-      osc.start(now);
-      osc.stop(now + 0.36);
+      playTone(ac, {
+        type: idx === 0 ? 'sawtooth' : 'sine',
+        freq,
+        endFreq: idx === 0 ? 48 : freq * 0.78,
+        duration: 0.32,
+        gainVal: idx === 0 ? 0.24 : 0.1
+      });
     });
+    return true;
   }
 
-  // 2. 활 시위 소리 (팽팽한 현 튕김 + 화살 비행음)
+  // 2. 활 시위 소리
   function playBowShoot() {
-    const ac = ensureContext();
-    if (!ac) return;
-    const now = ac.currentTime;
-
-    // 활시위 탄성 진동
-    const osc = ac.createOscillator();
-    const gain = ac.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(270, now);
-    osc.frequency.exponentialRampToValueAtTime(105, now + 0.12);
-
-    gain.gain.setValueAtTime(0.2, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
-
-    osc.connect(gain);
-    gain.connect(ac.destination);
-    osc.start(now);
-    osc.stop(now + 0.14);
-
-    // 화살 바람 가르는 고음 노이즈
-    const n = createNoise(ac, 0.1, 'bandpass', 3200, 3.2, 0.12, 0.015);
-    if (n) {
-      n.filter.frequency.exponentialRampToValueAtTime(1500, now + 0.11);
-    }
+    return playClassAttack('elf', false);
   }
 
   // 일반 마법 탄환 발사음
   function playMagicBolt() {
-    const ac = ensureContext();
-    if (!ac) return;
-    const now = ac.currentTime;
-
-    const osc = ac.createOscillator();
-    const gain = ac.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(520, now);
-    osc.frequency.exponentialRampToValueAtTime(1180, now + 0.08);
-    osc.frequency.exponentialRampToValueAtTime(320, now + 0.18);
-
-    gain.gain.setValueAtTime(0.15, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
-
-    osc.connect(gain);
-    gain.connect(ac.destination);
-    osc.start(now);
-    osc.stop(now + 0.2);
+    return playClassAttack('wizard', false);
   }
 
-  // 3. 마법 폭발음 (유성 낙하 광역 폭발 - 묵직한 저음 폭발 + 화염 파열)
+  // 3. 마법 폭발음 (유성 낙하 광역 폭발)
   function playMagicExplosion() {
+    if (!canPlaySfx('magic_explosion')) return false;
     const ac = ensureContext();
-    if (!ac) return;
-    const now = ac.currentTime;
+    if (!ac) return false;
+    const now = ac.currentTime || 0;
 
-    // 저역 폭발 붐
-    const sub = ac.createOscillator();
-    const subGain = ac.createGain();
-    sub.type = 'sawtooth';
-    sub.frequency.setValueAtTime(135, now);
-    sub.frequency.exponentialRampToValueAtTime(28, now + 0.52);
-
-    subGain.gain.setValueAtTime(0.35, now);
-    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
-
-    sub.connect(subGain);
-    subGain.connect(ac.destination);
-    sub.start(now);
-    sub.stop(now + 0.56);
-
-    // 화염 파열 노이즈
-    const n = createNoise(ac, 0.48, 'lowpass', 1400, 0.9, 0.36);
+    playTone(ac, {
+      type: 'sawtooth',
+      freq: 135,
+      endFreq: 28,
+      duration: 0.52,
+      gainVal: 0.3,
+      trackChannel: true
+    });
+    const n = createNoise(ac, 0.48, 'lowpass', 1400, 0.9, 0.32);
     if (n) {
       n.filter.frequency.exponentialRampToValueAtTime(180, now + 0.48);
     }
+    return true;
   }
 
-  // 4. 물약 마시는 소리 (꿀꺽 기포음 + 청량한 회복 벨)
+  // 4. 물약 마시는 소리
   function playPotionDrink() {
+    if (!canPlaySfx('potion_drink')) return false;
     const ac = ensureContext();
-    if (!ac) return;
-    const now = ac.currentTime;
+    if (!ac) return false;
 
-    // 두 번의 짧은 물방울 기포음
     [0, 0.08].forEach((offset, idx) => {
-      const osc = ac.createOscillator();
-      const gain = ac.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(280 + idx * 60, now + offset);
-      osc.frequency.exponentialRampToValueAtTime(580 + idx * 80, now + offset + 0.065);
-
-      gain.gain.setValueAtTime(0.16, now + offset);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.07);
-
-      osc.connect(gain);
-      gain.connect(ac.destination);
-      osc.start(now + offset);
-      osc.stop(now + offset + 0.08);
+      playTone(ac, {
+        type: 'sine',
+        freq: 280 + idx * 60,
+        endFreq: 580 + idx * 80,
+        startOffset: offset,
+        duration: 0.065,
+        gainVal: 0.15,
+        trackChannel: idx === 0
+      });
     });
-
-    // 회복 반짝임 차임
-    const chime = ac.createOscillator();
-    const cGain = ac.createGain();
-    chime.type = 'triangle';
-    chime.frequency.setValueAtTime(880, now + 0.14);
-    chime.frequency.exponentialRampToValueAtTime(1320, now + 0.28);
-
-    cGain.gain.setValueAtTime(0.11, now + 0.14);
-    cGain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
-
-    chime.connect(cGain);
-    cGain.connect(ac.destination);
-    chime.start(now + 0.14);
-    chime.stop(now + 0.31);
+    playTone(ac, {
+      type: 'triangle',
+      freq: 880,
+      endFreq: 1320,
+      startOffset: 0.14,
+      duration: 0.16,
+      gainVal: 0.11
+    });
+    return true;
   }
 
   // 치유 마법 효과음
   function playHeal() {
+    if (!canPlaySfx('heal')) return false;
     const ac = ensureContext();
-    if (!ac) return;
-    const now = ac.currentTime;
+    if (!ac) return false;
     const notes = [523.25, 659.25, 783.99, 1046.5];
     notes.forEach((freq, i) => {
-      const osc = ac.createOscillator();
-      const gain = ac.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, now + i * 0.055);
-      gain.gain.setValueAtTime(0.13, now + i * 0.055);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.055 + 0.32);
-      osc.connect(gain);
-      gain.connect(ac.destination);
-      osc.start(now + i * 0.055);
-      osc.stop(now + i * 0.055 + 0.34);
+      playTone(ac, {
+        type: 'sine',
+        freq,
+        startOffset: i * 0.055,
+        duration: 0.32,
+        gainVal: 0.12,
+        trackChannel: i === 0
+      });
     });
+    return true;
   }
 
   // 순간이동 / 귀환 번개 워프음
   function playTeleport() {
+    if (!canPlaySfx('teleport')) return false;
     const ac = ensureContext();
-    if (!ac) return;
-    const now = ac.currentTime;
+    if (!ac) return false;
 
-    createNoise(ac, 0.26, 'bandpass', 2200, 1.5, 0.24);
-
-    const osc = ac.createOscillator();
-    const gain = ac.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(1400, now);
-    osc.frequency.exponentialRampToValueAtTime(220, now + 0.24);
-
-    gain.gain.setValueAtTime(0.18, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
-    osc.connect(gain);
-    gain.connect(ac.destination);
-    osc.start(now);
-    osc.stop(now + 0.28);
+    createNoise(ac, 0.26, 'bandpass', 2200, 1.5, 0.22, 0, true);
+    playTone(ac, {
+      type: 'sawtooth',
+      freq: 1400,
+      endFreq: 220,
+      duration: 0.24,
+      gainVal: 0.17
+    });
+    return true;
   }
 
-  // 5. 강화 성공 팡파레 (+7 이상일 때 더욱 웅장한 황금 브라스 화음)
+  // 5. 강화 성공 팡파레
   function playEnchantSuccess(enchantLevel = 1) {
+    if (!canPlaySfx('enchant_success')) return false;
     const ac = ensureContext();
-    if (!ac) return;
-    const now = ac.currentTime;
+    if (!ac) return false;
     const isHigh = enchantLevel >= 7;
-
     const melody = isHigh
       ? [523.25, 659.25, 783.99, 1046.5, 1318.5]
       : [440, 554.37, 659.25, 880];
 
     melody.forEach((freq, idx) => {
-      const t = now + idx * (isHigh ? 0.08 : 0.065);
+      const offset = idx * (isHigh ? 0.08 : 0.065);
       const dur = idx === melody.length - 1 ? (isHigh ? 0.68 : 0.38) : 0.22;
-
-      const osc = ac.createOscillator();
-      const osc2 = ac.createOscillator();
-      const gain = ac.createGain();
-
-      osc.type = 'triangle';
-      osc2.type = isHigh ? 'sawtooth' : 'sine';
-      osc.frequency.setValueAtTime(freq, t);
-      osc2.frequency.setValueAtTime(freq * 1.5, t);
-
-      gain.gain.setValueAtTime(isHigh ? 0.19 : 0.14, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
-
-      osc.connect(gain);
-      osc2.connect(gain);
-      gain.connect(ac.destination);
-
-      osc.start(t);
-      osc2.start(t);
-      osc.stop(t + dur + 0.02);
-      osc2.stop(t + dur + 0.02);
+      playTone(ac, {
+        type: 'triangle',
+        freq,
+        startOffset: offset,
+        duration: dur,
+        gainVal: isHigh ? 0.17 : 0.13,
+        trackChannel: idx === 0
+      });
+      playTone(ac, {
+        type: isHigh ? 'sawtooth' : 'sine',
+        freq: freq * 1.5,
+        startOffset: offset,
+        duration: dur,
+        gainVal: isHigh ? 0.1 : 0.08
+      });
     });
+    return true;
   }
 
-  // 6. 강화 실패 (유리 깨지는 듯한 날카로운 파열음 + 허무하게 흩어지는 증발음)
+  // 6. 강화 실패 (증발)
   function playEnchantVaporize() {
+    if (!canPlaySfx('enchant_vaporize')) return false;
     const ac = ensureContext();
-    if (!ac) return;
-    const now = ac.currentTime;
+    if (!ac) return false;
 
-    // 쨍그랑 유리 파열 고역 노이즈
-    createNoise(ac, 0.22, 'highpass', 3400, 1.4, 0.34);
-
-    // 흩어지는 유리 파편 고음 다중 펄스
+    createNoise(ac, 0.22, 'highpass', 3400, 1.4, 0.3, 0, true);
     const shards = [2950, 2420, 3680, 1980, 3120, 1640];
     shards.forEach((freq, i) => {
-      const t = now + i * 0.032;
-      const osc = ac.createOscillator();
-      const gain = ac.createGain();
-      osc.type = 'square';
-      osc.frequency.setValueAtTime(freq, t);
-      osc.frequency.exponentialRampToValueAtTime(freq * 0.65, t + 0.09);
-
-      gain.gain.setValueAtTime(0.11, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.095);
-
-      osc.connect(gain);
-      gain.connect(ac.destination);
-      osc.start(t);
-      osc.stop(t + 0.1);
+      playTone(ac, {
+        type: 'square',
+        freq,
+        endFreq: freq * 0.65,
+        startOffset: i * 0.032,
+        duration: 0.09,
+        gainVal: 0.1
+      });
     });
-
-    // 푸른 빛을 내며 증발하는 공허한 저음 하강
-    const vapor = ac.createOscillator();
-    const vGain = ac.createGain();
-    vapor.type = 'sine';
-    vapor.frequency.setValueAtTime(360, now + 0.08);
-    vapor.frequency.exponentialRampToValueAtTime(62, now + 0.65);
-
-    vGain.gain.setValueAtTime(0.24, now + 0.08);
-    vGain.gain.exponentialRampToValueAtTime(0.001, now + 0.66);
-
-    vapor.connect(vGain);
-    vGain.connect(ac.destination);
-    vapor.start(now + 0.08);
-    vapor.stop(now + 0.68);
+    playTone(ac, {
+      type: 'sine',
+      freq: 360,
+      endFreq: 62,
+      startOffset: 0.08,
+      duration: 0.58,
+      gainVal: 0.22
+    });
+    return true;
   }
 
-  // 7. 화폐(크로니아) & 아이템 드롭/획득음
+  // 7. 화폐 & 아이템 드롭/획득음
   function playGoldDrop() {
+    if (!canPlaySfx('gold_drop')) return false;
     const ac = ensureContext();
-    if (!ac) return;
-    const now = ac.currentTime;
+    if (!ac) return false;
 
     [1380, 1960].forEach((freq, i) => {
-      const t = now + i * 0.055;
-      const osc = ac.createOscillator();
-      const gain = ac.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, t);
-
-      gain.gain.setValueAtTime(0.15, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
-
-      osc.connect(gain);
-      gain.connect(ac.destination);
-      osc.start(t);
-      osc.stop(t + 0.16);
+      playTone(ac, {
+        type: 'sine',
+        freq,
+        startOffset: i * 0.055,
+        duration: 0.15,
+        gainVal: 0.14,
+        trackChannel: i === 0
+      });
     });
+    return true;
   }
 
   function playItemDrop(isLegendary = false) {
+    if (!canPlaySfx(isLegendary ? 'item_drop_legend' : 'item_drop')) return false;
     const ac = ensureContext();
-    if (!ac) return;
-    const now = ac.currentTime;
+    if (!ac) return false;
 
     const seq = isLegendary
       ? [659.25, 880, 1174.66, 1567.98]
       : [587.33, 880, 1174.66];
 
     seq.forEach((freq, i) => {
-      const t = now + i * 0.06;
-      const osc = ac.createOscillator();
-      const gain = ac.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(freq, t);
-
-      gain.gain.setValueAtTime(isLegendary ? 0.2 : 0.14, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + (isLegendary ? 0.42 : 0.22));
-
-      osc.connect(gain);
-      gain.connect(ac.destination);
-      osc.start(t);
-      osc.stop(t + 0.45);
+      playTone(ac, {
+        type: 'triangle',
+        freq,
+        startOffset: i * 0.06,
+        duration: isLegendary ? 0.42 : 0.22,
+        gainVal: isLegendary ? 0.18 : 0.13,
+        trackChannel: i === 0
+      });
     });
+    return true;
   }
 
-  // 보스 '잿불왕 무덤군주' 출현 공포 호른
-  function playBossSpawn() {
+  // 보스 출현 전용 2단 경보음
+  function playBossAlert() {
+    if (!canPlaySfx('boss_alert')) return false;
     const ac = ensureContext();
-    if (!ac) return;
-    const now = ac.currentTime;
+    if (!ac) return false;
 
-    [98, 146.83].forEach((freq) => {
-      const osc = ac.createOscillator();
-      const gain = ac.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(freq, now);
-      osc.frequency.linearRampToValueAtTime(freq * 0.92, now + 0.85);
-
-      gain.gain.setValueAtTime(0.01, now);
-      gain.gain.linearRampToValueAtTime(0.22, now + 0.18);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.95);
-
-      osc.connect(gain);
-      gain.connect(ac.destination);
-      osc.start(now);
-      osc.stop(now + 0.98);
+    // 1단 저음 경보 호른 + 2단 상승 경고 펄스
+    [0, 0.34].forEach((offset, stage) => {
+      const baseFreq = stage === 0 ? 110 : 146.83;
+      playTone(ac, {
+        type: 'sawtooth',
+        freq: baseFreq,
+        endFreq: baseFreq * 0.88,
+        startOffset: offset,
+        duration: 0.28,
+        gainVal: 0.22,
+        filterType: 'lowpass',
+        filterFreq: 760,
+        trackChannel: stage === 0
+      });
+      playTone(ac, {
+        type: 'square',
+        freq: stage === 0 ? 220 : 293.66,
+        endFreq: stage === 0 ? 196 : 261.63,
+        startOffset: offset,
+        duration: 0.26,
+        gainVal: 0.1
+      });
     });
+    return true;
+  }
+
+  // 보스 출현 공포 호른 (하위 호환: 경보음 + 보스 BGM 전환)
+  function playBossSpawn() {
+    const played = playBossAlert();
+    playBgm('boss');
+    return played;
   }
 
   // 레벨업 팡파레
   function playLevelUp() {
+    if (!canPlaySfx('level_up')) return false;
     const ac = ensureContext();
-    if (!ac) return;
-    const now = ac.currentTime;
+    if (!ac) return false;
     [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
-      const t = now + i * 0.09;
-      const osc = ac.createOscillator();
-      const gain = ac.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(freq, t);
-      gain.gain.setValueAtTime(0.18, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.36);
-      osc.connect(gain);
-      gain.connect(ac.destination);
-      osc.start(t);
-      osc.stop(t + 0.38);
+      playTone(ac, {
+        type: 'triangle',
+        freq,
+        startOffset: i * 0.09,
+        duration: 0.36,
+        gainVal: 0.16,
+        trackChannel: i === 0
+      });
     });
+    return true;
+  }
+
+  // BGM 절차적 합성 루프
+  function stopActiveBgmNodes() {
+    activeBgmNodes.forEach((node) => {
+      try {
+        if (typeof node.stop === 'function') node.stop();
+      } catch {
+        // Already stopped
+      }
+      safeDisconnect(node);
+    });
+    activeBgmNodes.clear();
+  }
+
+  function stopBgm() {
+    if (bgmTimer !== null) {
+      clearInterval(bgmTimer);
+      bgmTimer = null;
+    }
+    stopActiveBgmNodes();
+    currentBgmTheme = null;
+    bgmStep = 0;
+  }
+
+  function scheduleBgmStep(theme) {
+    if (isEffectivelyMuted()) return;
+    const ac = ensureContext();
+    if (!ac || !masterGain) return;
+    const pat = BGM_PATTERNS[theme];
+    if (!pat) return;
+
+    const idx = bgmStep % pat.melody.length;
+    bgmStep += 1;
+    const now = ac.currentTime || 0;
+    const dur = (pat.stepMs / 1000) * 0.86;
+
+    // Lead voice
+    const leadOsc = ac.createOscillator();
+    const leadFilter = ac.createBiquadFilter();
+    const leadGain = ac.createGain();
+    leadOsc.type = pat.wave;
+    leadOsc.frequency.setValueAtTime(pat.melody[idx], now);
+    leadFilter.type = 'lowpass';
+    leadFilter.frequency.setValueAtTime(theme === 'town' ? 1200 : theme === 'boss' ? 950 : 820, now);
+    leadGain.gain.setValueAtTime(pat.gain, now);
+    leadGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    leadOsc.connect(leadFilter);
+    leadFilter.connect(leadGain);
+    leadGain.connect(masterGain);
+
+    activeBgmNodes.add(leadOsc);
+    leadOsc.onended = () => {
+      activeBgmNodes.delete(leadOsc);
+      safeDisconnect(leadOsc);
+      safeDisconnect(leadFilter);
+      safeDisconnect(leadGain);
+    };
+    leadOsc.start(now);
+    leadOsc.stop(now + dur + 0.02);
+
+    // Bass voice
+    const bassOsc = ac.createOscillator();
+    const bassGain = ac.createGain();
+    bassOsc.type = pat.bassWave;
+    bassOsc.frequency.setValueAtTime(pat.bass[idx], now);
+    bassGain.gain.setValueAtTime(pat.bassGain, now);
+    bassGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    bassOsc.connect(bassGain);
+    bassGain.connect(masterGain);
+
+    activeBgmNodes.add(bassOsc);
+    bassOsc.onended = () => {
+      activeBgmNodes.delete(bassOsc);
+      safeDisconnect(bassOsc);
+      safeDisconnect(bassGain);
+    };
+    bassOsc.start(now);
+    bassOsc.stop(now + dur + 0.02);
+  }
+
+  function startBgmLoop(theme) {
+    const pat = BGM_PATTERNS[theme];
+    if (!pat) return;
+    if (bgmTimer !== null) {
+      clearInterval(bgmTimer);
+      bgmTimer = null;
+    }
+    bgmStep = 0;
+    scheduleBgmStep(theme);
+    bgmTimer = setInterval(() => {
+      if (currentBgmTheme === theme) {
+        scheduleBgmStep(theme);
+      }
+    }, pat.stepMs);
+  }
+
+  function playBgm(theme = 'field') {
+    if (!VALID_BGM_THEMES.has(theme)) return false;
+    if (currentBgmTheme === theme && bgmTimer !== null) {
+      return true;
+    }
+    stopBgm();
+    currentBgmTheme = theme;
+    startBgmLoop(theme);
+    return true;
+  }
+
+  function getCurrentBgmTheme() {
+    return currentBgmTheme;
+  }
+
+  function getState() {
+    return {
+      userMuted,
+      powerSaveMuted,
+      backgroundMuted,
+      effectivelyMuted: isEffectivelyMuted(),
+      masterVolume,
+      effectiveGain: isEffectivelyMuted() ? 0 : Math.min(MAX_MASTER_GAIN, masterVolume),
+      activeSfxCount,
+      maxActiveSfx: MAX_ACTIVE_SFX,
+      throttleMs: SFX_THROTTLE_MS,
+      currentBgmTheme,
+      hasBgmTimer: bgmTimer !== null,
+      activeClassId
+    };
+  }
+
+  function _resetForTest() {
+    stopBgm();
+    ctx = null;
+    masterGain = null;
+    noiseBuffer = null;
+    userMuted = false;
+    powerSaveMuted = false;
+    backgroundMuted = false;
+    masterVolume = DEFAULT_MASTER_GAIN;
+    activeClassId = 'knight';
+    activeSfxCount = 0;
+    lastPlayedAt.clear();
   }
 
   return {
     unlock,
+    setMasterVolume,
     toggleMute,
+    setMuted,
     isMuted,
+    setPowerSaveMute,
+    setBackgroundMute,
+    setPlayerClass,
+    playClassAttack,
     playSwordSlash,
     playStunSlam,
     playBowShoot,
@@ -469,7 +857,13 @@ export const SoundEngine = (() => {
     playEnchantVaporize,
     playGoldDrop,
     playItemDrop,
+    playBossAlert,
     playBossSpawn,
-    playLevelUp
+    playLevelUp,
+    playBgm,
+    stopBgm,
+    getCurrentBgmTheme,
+    getState,
+    _resetForTest
   };
 })();

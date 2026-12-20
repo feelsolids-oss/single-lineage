@@ -1160,6 +1160,13 @@ export function initUI() {
 
     // 미니맵 지역명 및 실시간 동접 인원 배지 표시 (보스 미존재 안전파밍 사냥터 가드 포함)
     const map = GameData.MAPS[p.mapId];
+    if (p.classId) {
+      SoundEngine.setPlayerClass?.(p.classId);
+    }
+    if (map) {
+      const nextBgmTheme = map.isSafeZone ? 'town' : st.bossAlive ? 'boss' : 'field';
+      SoundEngine.playBgm?.(nextBgmTheme);
+    }
     if (map) {
       const mapHasBoss = Boolean(
         !map.isSafeZone &&
@@ -3810,6 +3817,7 @@ export function initUI() {
     setSettingsPopoverOpen(false);
 
     PowerSaveManager.enterPowerSave();
+    SoundEngine.setPowerSaveMute?.(true);
     els.powerSaveOverlay.classList.remove('hidden');
     if (els.btnPowerSaveMode) els.btnPowerSaveMode.classList.add('active');
     if (els.psUnlockSlider) els.psUnlockSlider.value = '0';
@@ -3841,6 +3849,7 @@ export function initUI() {
     if (els.btnPowerSaveMode) els.btnPowerSaveMode.classList.remove('active');
 
     PowerSaveManager.exitPowerSave();
+    SoundEngine.setPowerSaveMute?.(false);
     updateHud();
   }
 
@@ -3957,6 +3966,12 @@ export function initUI() {
   initCompactHudStateAndObserver();
   bindHudButtons();
   bindPowerSaveOverlayControls();
+  if (typeof document !== 'undefined') {
+    SoundEngine.setBackgroundMute?.(Boolean(document.hidden));
+    document.addEventListener('visibilitychange', () => {
+      SoundEngine.setBackgroundMute?.(Boolean(document.hidden));
+    });
+  }
   initPwaInstallSupport();
   initLoginScreen();
 
