@@ -116,6 +116,48 @@ export function createRealtimeClient(customConfig = {}) {
   const rxTimestamps = [];
   const latencySamples = [];
   let lastLatencyMs = 0;
+  let activeDensityCount = 1;
+  let activeThrottleProfile = moveThrottle.getProfile();
+  let priorityFlushCount = 0;
+  let suppressedIdleCount = 0;
+
+  function setDensity(playerCount = 1) {
+    const count = Math.max(1, Math.floor(Number(playerCount) || 1));
+    activeDensityCount = count;
+    activeThrottleProfile = moveThrottle.setDensity(count);
+    return { ...activeThrottleProfile };
+  }
+
+  function syncDensityFromPresenceState() {
+    const raw = getPresenceState() || {};
+    const ids = new Set();
+    if (currentCharacterId) ids.add(String(currentCharacterId));
+    for (const [key, metas] of Object.entries(raw)) {
+      if (Array.isArray(metas) && metas.length > 0) {
+        for (const m of metas) {
+          const cid = String(m?.character_id ?? m?.id ?? key ?? '').trim();
+          if (cid) ids.add(cid);
+        }
+      }
+    }
+    if (ids.size > 0) {
+      setDensity(ids.size);
+    }
+    return activeDensityCount;
+  }
+
+  function getThrottleState() {
+    return {
+      densityCount: activeDensityCount,
+      tier: activeThrottleProfile.id,
+      moveIntervalMs: moveThrottle.getIntervalMs(),
+      moveHz: activeThrottleProfile.moveHz,
+      interpDelayMs: activeThrottleProfile.interpDelayMs,
+      idleDecayMs: activeThrottleProfile.idleDecayMs,
+      priorityFlushCount,
+      suppressedIdleCount
+    };
+  }
 
   function emit(eventName, payload) {
     const bucket = listeners.get(eventName);
@@ -563,14 +605,17 @@ export function createRealtimeClient(customConfig = {}) {
     presenceCh
       .on('presence', { event: 'sync' }, () => {
         if (!isCurrentMapGen()) return;
+        syncDensityFromPresenceState();
         emit('presence_sync', getPresenceState());
       })
       .on('presence', { event: 'join' }, (ev) => {
         if (!isCurrentMapGen()) return;
+        syncDensityFromPresenceState();
         emit('presence_join', ev);
       })
       .on('presence', { event: 'leave' }, (ev) => {
         if (!isCurrentMapGen()) return;
+        syncDensityFromPresenceState();
         emit('presence_leave', ev);
       });
 
@@ -955,7 +1000,7 @@ export function createRealtimeClient(customConfig = {}) {
     });
   }
 
-  function sendMove(sample, nowMs = Date.now()) {
+  function sendMove(sample, nowMs = Date.now(), opts = null) {
     if (!sample) return false;
     const sampleMap = normalizeMapChannelId(
       sample.map ?? sample.mapId ?? currentMapId ?? DEFAULT_MAP_ID
@@ -981,8 +1026,16 @@ export function createRealtimeClient(customConfig = {}) {
       return false;
     }
 
-    if (!moveThrottle.shouldSend({ ...sample, map: currentMapId }, nowMs)) {
+    const decision = moveThrottle.evaluateSend({ ...sample, map: currentMapId }, nowMs, opts);
+    if (!decision.send) {
+      if (decision.reason === 'idle_suppressed') {
+        suppressedIdleCount += 1;
+      }
       return false;
+    }
+
+    if (decision.priority) {
+      priorityFlushCount += 1;
     }
 
     const payload = {
@@ -996,6 +1049,9 @@ export function createRealtimeClient(customConfig = {}) {
       y: Number(sample.y),
       dir: sample.dir ?? 1,
       anim: String(sample.anim ?? sample.pose ?? 'idle'),
+      priority: Boolean(decision.priority),
+      reason: decision.reason || 'move',
+      sendIntervalMs: moveThrottle.getIntervalMs(),
       ts: Number(nowMs)
     };
 
@@ -1010,6 +1066,18 @@ export function createRealtimeClient(customConfig = {}) {
     moveThrottle.markSent({ ...sample, map: currentMapId }, nowMs);
     recordTx(nowMs);
     return true;
+  }
+
+  function flushPriorityEvent(reason = 'priority', sample = null, nowMs = Date.now()) {
+    const merged = {
+      ...(currentProfile || {}),
+      ...(sample && typeof sample === 'object' ? sample : {}),
+      map: currentMapId || sample?.map || currentProfile?.map || DEFAULT_MAP_ID
+    };
+    if (!Number.isFinite(Number(merged.x)) || !Number.isFinite(Number(merged.y))) {
+      return false;
+    }
+    return sendMove(merged, nowMs, { priority: true, reason: String(reason || 'priority') });
   }
 
   function sendFx(payload) {
@@ -1151,6 +1219,12 @@ export function createRealtimeClient(customConfig = {}) {
       roomCode: currentRoomCode,
       mapId: currentMapId,
       mapGeneration,
+      densityCount: activeDensityCount,
+      throttleTier: activeThrottleProfile.id,
+      moveIntervalMs: moveThrottle.getIntervalMs(),
+      interpDelayMs: activeThrottleProfile.interpDelayMs,
+      priorityFlushCount,
+      suppressedIdleCount,
       reconnectAttempts,
       txPerSec: txTimestamps.length,
       rxPerSec: rxTimestamps.length,
@@ -1181,6 +1255,7 @@ export function createRealtimeClient(customConfig = {}) {
     handoffState = 'DISCONNECTED';
     isReconnectCycle = false;
     moveThrottle.reset();
+    setDensity(1);
     lastSnapshotReplyByPeer.clear();
 
     if (wasMapLive && leavingId) {
@@ -1223,6 +1298,9 @@ export function createRealtimeClient(customConfig = {}) {
     switchMap,
     disconnectRoom,
     sendMove,
+    flushPriorityEvent,
+    setDensity,
+    getThrottleState,
     sendFx,
     sendCombat,
     sendChat,

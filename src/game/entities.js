@@ -241,6 +241,7 @@ export function createEntitiesDomain(ctx = {}) {
       } else {
         actions.prepareLocalMapScope?.(map.id, { sameMap: true });
         state.net?.PresenceManager?.updateState?.(nextProfile);
+        actions.flushPriorityNetState?.('map_change', nextProfile);
       }
     } else {
       actions.prepareLocalMapScope?.(map.id, { sameMap: false });
@@ -1659,6 +1660,7 @@ export function createEntitiesDomain(ctx = {}) {
       actions.log?.(`⚔ 장비 [${tpl.name}]을(를) 획득했습니다!`, 'drop');
     }
 
+    actions.flushPriorityNetState?.('pickup');
     state.callbacks?.onInventoryChanged?.();
   }
 

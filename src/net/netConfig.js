@@ -7,6 +7,68 @@ export const SUPABASE_ANON_KEY = 'sb_publishable_ngK_Vk-kiXooV5eCx5HPwQ_0Ftj6UcK
 
 export const AOI_RADIUS_TILES = 12;
 
+export const ADAPTIVE_THROTTLE_TIERS = Object.freeze([
+  Object.freeze({
+    id: 'low',
+    label: '저밀집',
+    minPlayers: 1,
+    maxPlayers: 6,
+    moveIntervalMs: 167,
+    moveHz: 6,
+    interpDelayMs: 120,
+    idleDecayMs: 450
+  }),
+  Object.freeze({
+    id: 'medium',
+    label: '중밀집',
+    minPlayers: 7,
+    maxPlayers: 12,
+    moveIntervalMs: 250,
+    moveHz: 4,
+    interpDelayMs: 200,
+    idleDecayMs: 600
+  }),
+  Object.freeze({
+    id: 'high',
+    label: '고밀집',
+    minPlayers: 13,
+    maxPlayers: 20,
+    moveIntervalMs: 350,
+    moveHz: 2.86,
+    interpDelayMs: 320,
+    idleDecayMs: 850
+  })
+]);
+
+export const PRIORITY_BYPASS_EVENTS = Object.freeze(
+  new Set([
+    'attack',
+    'skill',
+    'hit',
+    'death',
+    'pickup',
+    'item_pickup',
+    'map_change',
+    'map_enter',
+    'stop_snap'
+  ])
+);
+
+export function resolveAdaptiveThrottleProfile(playerCount = 1) {
+  const count = Math.max(1, Math.floor(Number(playerCount) || 1));
+  if (count >= 13) {
+    return { ...ADAPTIVE_THROTTLE_TIERS[2], playerCount: count };
+  }
+  if (count >= 7) {
+    return { ...ADAPTIVE_THROTTLE_TIERS[1], playerCount: count };
+  }
+  return { ...ADAPTIVE_THROTTLE_TIERS[0], playerCount: count };
+}
+
+export function isPriorityBypassEvent(reason) {
+  return typeof reason === 'string' && PRIORITY_BYPASS_EVENTS.has(reason.trim().toLowerCase());
+}
+
 export const NET_CONFIG = Object.freeze({
   MOVE_HZ: 6,
   MOVE_INTERVAL_MS: 167,
@@ -127,19 +189,40 @@ function normalizeSample(sample) {
     map: String(sample?.map ?? sample?.mapId ?? ''),
     x: Number(sample?.x ?? 0),
     y: Number(sample?.y ?? 0),
+    dir: sample?.dir ?? 1,
     anim: String(sample?.anim ?? sample?.pose ?? 'idle')
   };
 }
 
 export function createMoveThrottle(config = NET_CONFIG) {
-  const intervalMs = Number(config?.MOVE_INTERVAL_MS ?? NET_CONFIG.MOVE_INTERVAL_MS);
+  const hasExplicitInterval =
+    config !== NET_CONFIG && Number.isFinite(Number(config?.MOVE_INTERVAL_MS));
   const minMovePx = Number(config?.MIN_MOVE_PX ?? NET_CONFIG.MIN_MOVE_PX);
+
+  let currentProfile = resolveAdaptiveThrottleProfile(config?.initialPlayerCount ?? 1);
+  let intervalMs = hasExplicitInterval
+    ? Math.max(16, Number(config.MOVE_INTERVAL_MS))
+    : currentProfile.moveIntervalMs;
 
   let anchor = null;
   let lastSent = null;
   let lastSentAt = -Infinity;
   let lastObserved = null;
   let pendingStop = false;
+
+  function setDensity(playerCount = 1) {
+    currentProfile = resolveAdaptiveThrottleProfile(playerCount);
+    intervalMs = currentProfile.moveIntervalMs;
+    return currentProfile;
+  }
+
+  function getProfile() {
+    return { ...currentProfile, moveIntervalMs: intervalMs };
+  }
+
+  function getIntervalMs() {
+    return intervalMs;
+  }
 
   function reset() {
     anchor = null;
@@ -149,47 +232,73 @@ export function createMoveThrottle(config = NET_CONFIG) {
     pendingStop = false;
   }
 
-  function shouldSend(rawSample, nowMs = Date.now()) {
-    if (!rawSample) return false;
+  function evaluateSend(rawSample, nowMs = Date.now(), opts = null) {
+    if (!rawSample) return { send: false, priority: false, reason: null };
     const sample = normalizeSample(rawSample);
+    const reason = typeof opts?.reason === 'string' ? opts.reason.trim().toLowerCase() : null;
+    const explicitPriority = Boolean(
+      opts?.priority === true || rawSample?.priority === true || isPriorityBypassEvent(reason)
+    );
+
+    if (explicitPriority) {
+      if (!anchor) anchor = sample;
+      lastObserved = sample;
+      return { send: true, priority: true, reason: reason || 'priority' };
+    }
 
     if (!anchor) {
       anchor = sample;
       lastObserved = sample;
-      return false;
+      return { send: false, priority: false, reason: 'anchor_init' };
     }
 
     const prevObs = lastObserved;
     lastObserved = sample;
 
-    if (nowMs - lastSentAt < intervalMs) {
-      return false;
-    }
-
     const ref = lastSent || anchor;
+
+    // 맵 변경은 스로틀 대기 없이 즉시 송신
     if (sample.map !== ref.map) {
-      return true;
+      return { send: true, priority: true, reason: 'map_change' };
     }
 
     const movedPx = calcIsoMovePx(sample.x - ref.x, sample.y - ref.y);
-    if (movedPx >= minMovePx) {
-      return true;
+    const isIdleAnim = sample.anim === 'idle' || sample.anim === 'stop';
+
+    // 이동 -> 정지 전환 시 최종 정지 좌표 스냅 이벤트는 스로틀 대기 없이 즉시 송신 (이후 정지 시 0패킷)
+    if (lastSent && pendingStop && isIdleAnim) {
+      return { send: true, priority: true, reason: 'stop_snap' };
     }
 
-    // 이동 -> 정지 전환 시 마지막 정지 좌표 1패킷 허용 (그 이후 정지 상태에서는 0패킷)
+    // 일반 이동/방향 변경은 현재 밀집도 구간의 최소 전송 간격(intervalMs) 준수
+    if (nowMs - lastSentAt < intervalMs) {
+      return { send: false, priority: false, reason: 'throttled' };
+    }
+
+    if (movedPx >= minMovePx) {
+      return { send: true, priority: false, reason: 'move' };
+    }
+
     if (lastSent && pendingStop) {
-      const isIdleAnim = sample.anim === 'idle' || sample.anim === 'stop';
       const settledCoords =
         prevObs &&
         Math.abs(sample.x - prevObs.x) < 1e-6 &&
         Math.abs(sample.y - prevObs.y) < 1e-6 &&
         movedPx > 0.01;
-      if (isIdleAnim || settledCoords) {
-        return true;
+      if (settledCoords) {
+        return { send: true, priority: true, reason: 'stop_snap' };
       }
     }
 
-    return false;
+    if (sample.dir !== ref.dir) {
+      return { send: true, priority: false, reason: 'dir_change' };
+    }
+
+    return { send: false, priority: false, reason: 'idle_suppressed' };
+  }
+
+  function shouldSend(rawSample, nowMs = Date.now(), opts = null) {
+    return evaluateSend(rawSample, nowMs, opts).send;
   }
 
   function markSent(rawSample, nowMs = Date.now()) {
@@ -206,13 +315,18 @@ export function createMoveThrottle(config = NET_CONFIG) {
     lastSentAt = Number(nowMs);
     lastObserved = sample;
 
+    const isWalking = sample.anim === 'walk';
     const isIdleAnim = sample.anim === 'idle' || sample.anim === 'stop';
-    pendingStop = !isIdleAnim || (movedFromPrev >= minMovePx && !isIdleAnim);
+    pendingStop = isWalking || (!isIdleAnim && movedFromPrev >= minMovePx);
   }
 
   return {
     shouldSend,
+    evaluateSend,
     markSent,
+    setDensity,
+    getProfile,
+    getIntervalMs,
     reset
   };
 }

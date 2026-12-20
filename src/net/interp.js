@@ -3,15 +3,43 @@
    - DOM / 브라우저 전역 / 네트워크 의존 0건 (순수 ESM 모듈)
    ========================================================================== */
 
-import { NET_CONFIG } from './netConfig.js';
+import { NET_CONFIG, resolveAdaptiveThrottleProfile } from './netConfig.js';
 
 export function createInterpBuffer(options = {}) {
-  const interpDelayMs = Number(options.interpDelayMs ?? NET_CONFIG.INTERP_DELAY_MS);
+  let interpDelayMs = Number(options.interpDelayMs ?? NET_CONFIG.INTERP_DELAY_MS);
+  let idleDecayMs = Number(options.idleDecayMs ?? 450);
+  let densityTier = 'low';
   const snapDistanceTiles = Number(options.snapDistanceTiles ?? NET_CONFIG.SNAP_DISTANCE_TILES);
   const staleMs = Number(options.staleMs ?? NET_CONFIG.PRESENCE_STALE_MS);
   const maxSnapshots = Math.max(2, Number(options.maxSnapshots ?? 12));
 
   const entities = new Map();
+
+  function setInterpWindow({ interpDelayMs: nextDelay, idleDecayMs: nextDecay, tier } = {}) {
+    if (Number.isFinite(Number(nextDelay))) {
+      interpDelayMs = Math.max(60, Math.min(600, Number(nextDelay)));
+    }
+    if (Number.isFinite(Number(nextDecay))) {
+      idleDecayMs = Math.max(250, Math.min(1500, Number(nextDecay)));
+    }
+    if (typeof tier === 'string' && tier) {
+      densityTier = tier;
+    }
+    return { interpDelayMs, idleDecayMs, tier: densityTier };
+  }
+
+  function setDensity(playerCount = 1) {
+    const profile = resolveAdaptiveThrottleProfile(playerCount);
+    return setInterpWindow({
+      interpDelayMs: profile.interpDelayMs,
+      idleDecayMs: profile.idleDecayMs,
+      tier: profile.id
+    });
+  }
+
+  function getInterpWindow() {
+    return { interpDelayMs, idleDecayMs, tier: densityTier };
+  }
 
   function cloneOut(snap, overrides = {}) {
     const out = {
@@ -114,7 +142,7 @@ export function createInterpBuffer(options = {}) {
     }
 
     if (targetT >= last.t) {
-      const idleDecay = Number(nowMs) - last.t > 450 && last.anim === 'walk';
+      const idleDecay = Number(nowMs) - last.t > idleDecayMs && last.anim === 'walk';
       return cloneOut(last, {
         anim: idleDecay ? 'idle' : last.anim
       });
@@ -187,6 +215,9 @@ export function createInterpBuffer(options = {}) {
     pushSnapshot,
     sample,
     sampleAll,
+    setInterpWindow,
+    setDensity,
+    getInterpWindow,
     remove,
     clear,
     size,

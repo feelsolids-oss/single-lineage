@@ -591,6 +591,7 @@ export function createCombatDomain(ctx = {}) {
     actorState.attackCooldown = derivedStats.attackInterval;
     actorState.attackAnimTimer = Math.min(0.32, derivedStats.attackInterval * 0.75);
     actions.facePoint?.(mob.x, mob.y);
+    actions.flushPriorityNetState?.('attack', { anim: 'attack' });
 
     if (cls.attackType === 'bow') {
       SoundEngine.playBowShoot();
@@ -773,6 +774,7 @@ export function createCombatDomain(ctx = {}) {
     actorState.primarySkillCd = sk.cooldown;
     actorState.attackAnimTimer = 0.36;
     actions.facePoint?.(target.x, target.y);
+    actions.flushPriorityNetState?.('skill', { anim: 'attack' });
     if (state.activeCharacterId) {
       state.net?.RealtimeClient?.sendFx({
         id: state.activeCharacterId,
@@ -914,6 +916,7 @@ export function createCombatDomain(ctx = {}) {
     actorState.secondarySkillCd = sk.cooldown;
     const healAmt = Math.round(sk.healBase + player.level * sk.healPerLv);
     player.hp = Math.min(derivedStats.maxHp, player.hp + healAmt);
+    actions.flushPriorityNetState?.('skill');
 
     SoundEngine.playHeal();
     actions.spawnBurstParticles?.(player.x, player.y, '#4ade80', 18);
@@ -1004,6 +1007,8 @@ export function createCombatDomain(ctx = {}) {
 
     if (player.hp <= 0) {
       handlePlayerDeath();
+    } else {
+      actions.flushPriorityNetState?.('hit');
     }
   }
 
@@ -1075,6 +1080,8 @@ export function createCombatDomain(ctx = {}) {
 
     if (player.hp <= 0) {
       handlePlayerDeath();
+    } else {
+      actions.flushPriorityNetState?.('hit');
     }
     return { hit: true, dodged: false, damage: dmg };
   }
@@ -1115,6 +1122,7 @@ export function createCombatDomain(ctx = {}) {
     player.mp = Math.floor(derivedStats.maxMp * 0.65);
 
     SoundEngine.playTeleport();
+    actions.flushPriorityNetState?.('death');
     actions.enterMap?.('whisper_isle', undefined, undefined, true);
 
     let deathMsg = '';
@@ -1465,6 +1473,7 @@ export function createCombatDomain(ctx = {}) {
       actions.ensurePlayerUnstuck?.(map);
       actorState.moveTarget = null;
       actorState.targetMonster = null;
+      actions.flushPriorityNetState?.('map_change');
       actions.triggerScreenFlash?.('rgba(147, 197, 253, 1)', 0.22);
       actions.spawnBurstParticles?.(player.x, player.y, '#93c5fd', 18);
       actions.log?.('[순간이동 두루마리] 공간이 일그러지며 새로운 위치로 순간이동했습니다.', 'exp');

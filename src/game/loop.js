@@ -114,6 +114,31 @@ export function createLoopDomain(ctx = {}) {
     actions.updateRespawnQueue?.(map, dt);
   }
 
+  function syncAdaptiveDensity() {
+    const mapId = state.player?.mapId || '';
+    const mapOnlineCount = Math.max(1, getPresence()?.getOnlineCount?.() || 1);
+    const aoiCount = state.player
+      ? (RemotePlayers.getAoiVisibleCount?.(mapId, state.player, AOI_RADIUS_TILES) || 0) + 1
+      : 1;
+    const densityCount = Math.max(1, mapOnlineCount, aoiCount);
+    getRealtime()?.setDensity?.(densityCount);
+    RemotePlayers.setDensity?.(densityCount);
+    return densityCount;
+  }
+
+  function flushPriorityNetState(reason = 'priority', extra = null, nowMs = Date.now()) {
+    if (!state.player || !state.activeCharacterId) return false;
+    const baseProfile = actions.buildPresenceProfile?.();
+    if (!baseProfile) return false;
+    const merged = extra && typeof extra === 'object' ? { ...baseProfile, ...extra } : baseProfile;
+    const rt = getRealtime();
+    if (!rt) return false;
+    if (typeof rt.flushPriorityEvent === 'function') {
+      return rt.flushPriorityEvent(reason, merged, nowMs);
+    }
+    return Boolean(rt.sendMove?.(merged, nowMs, { priority: true, reason }));
+  }
+
   function stepTick(dtRaw, wallNow = Date.now(), perfNow = wallNow) {
     const dt = Math.max(0, Math.min(MAX_FRAME_DT, Number(dtRaw) || 0));
     state.worldTime += dt;
@@ -136,6 +161,7 @@ export function createLoopDomain(ctx = {}) {
         actions.updateProjectiles?.(dt);
         actions.updateDropsAndParticles?.(dt);
 
+        syncAdaptiveDensity();
         getRealtime()?.sendMove(actions.buildPresenceProfile?.(), wallNow);
         if (
           player.mapId !== state.lastSnapshotMap ||
@@ -373,6 +399,7 @@ export function createLoopDomain(ctx = {}) {
       }),
       pr.onChange((list) => {
         RemotePlayers.syncFromPresence(list, characterId);
+        syncAdaptiveDensity();
         state.callbacks?.onHudUpdate?.();
         actions.emitSocialStateEvent?.();
       }),
@@ -644,6 +671,8 @@ export function createLoopDomain(ctx = {}) {
     isPaused,
     prepareLocalMapScope,
     handoffMultiplayerMap,
+    syncAdaptiveDensity,
+    flushPriorityNetState,
     connectMultiplayer,
     disconnectMultiplayer,
     startSession,

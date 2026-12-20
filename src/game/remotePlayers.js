@@ -646,6 +646,14 @@ export function createRemotePlayersTracker(interpOptions = {}) {
     };
   }
 
+  function setDensity(playerCount = 1) {
+    return interp.setDensity(playerCount);
+  }
+
+  function getInterpWindow() {
+    return interp.getInterpWindow();
+  }
+
   function getInterpSample(characterId, nowMs = Date.now()) {
     return interp.sample(characterId, nowMs);
   }
@@ -653,6 +661,7 @@ export function createRemotePlayersTracker(interpOptions = {}) {
   function clear() {
     peers.clear();
     interp.clear();
+    interp.setDensity(1);
     activeMapId = '';
     aoiOrigin = null;
   }
@@ -664,6 +673,8 @@ export function createRemotePlayersTracker(interpOptions = {}) {
     setAoiOrigin,
     getAoiOrigin,
     syncAoi,
+    setDensity,
+    getInterpWindow,
     removePeer,
     syncFromPresence,
     onMovePacket,
