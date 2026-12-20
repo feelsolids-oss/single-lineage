@@ -1,6 +1,6 @@
 # 발트라 연대기 — SQL 마이그레이션 설정 표준 (P73-1)
 
-본 문서는 공유 Supabase 프로젝트(`GOWON`) 위에서 운영되는 **발트라 연대기**의 현행 마이그레이션(`0001_schema_v2.sql` ~ `0012_legendary_cooldown_10s.sql`, 총 12개)과 향후 추가될 `0013+` 마이그레이션이 반드시 준수해야 할 **타 앱 테이블 8종 불가침**, **멱등(Idempotent) DDL 8대 규칙**, **`SECURITY DEFINER` 함수 `search_path` 고정**, **권위·저장·전설 쿨다운 불변 계약**, **사전 `pg_dump` 의무 기록 절차**를 고정한다.
+본 문서는 공유 Supabase 프로젝트(`GOWON`) 위에서 운영되는 **발트라 연대기**의 현행 마이그레이션(`0001_schema_v2.sql` ~ `0013_capacity_20_and_ranking.sql`, 총 13개)과 향후 추가될 `0014+` 마이그레이션이 반드시 준수해야 할 **타 앱 테이블 8종 불가침**, **멱등(Idempotent) DDL 8대 규칙**, **`SECURITY DEFINER` 함수 `search_path` 고정**, **권위·저장·전설 쿨다운·20인 정원 불변 계약**, **사전 `pg_dump` 의무 기록 절차**를 고정한다.
 
 모든 규칙은 `scripts/verify-sql-settings.mjs` 정적 감사 및 2회 연속 카탈로그 실행 시뮬레이터로 자동 강제된다.
 
@@ -28,7 +28,7 @@
 - **확장·보조 물리 테이블 (3종, `0004`·`0006`·`0007`)**:
   `legacy_key_map`(식별자 매핑), `legendary_drop_claims`(전설 드롭 쿨다운 이력), `guild_warehouse_items`(결의단 공용 창고 슬롯)
   *(물리 백업 `ops/backup.md` 실행 시에는 총 19개 테이블을 `-t`로 개별 열거한다.)*
-- **공개 `api_` RPC 함수 (41종, `0002`~`0012`)**:
+- **공개 `api_` RPC 함수 (41종, `0002`~`0013`)**:
   코어 6종(`api_health`, `api_room_summary`, `api_create_character`, `api_get_character`, `api_save_progress`, `api_ranking_top`), 인증·공지 3종(`api_auth_character`, `api_notice_post`, `api_notice_list`), 채팅 2종(`api_chat_post`, `api_chat_list`), 전설 쿨다운 2종(`api_get_legendary_cooldown`, `api_claim_legendary_drop`), 파티 6종(`api_party_*`), 거래 6종(`api_trade_*`), 우편 5종(`api_mail_*`), 결의단·공용 창고 8종(`api_guild_*`), 성향·PvP 3종(`api_alignment_get`, `api_alignment_recover`, `api_pvp_attack`).
 
 ### 1-3. 신규 마이그레이션(`0013+`) 상단 머리말 주석 표준 템플릿
@@ -113,8 +113,9 @@ GRANT EXECUTE ON FUNCTION public.api_example_action(text) TO anon, authenticated
    - `api_save_progress` 코어 저장 화이트리스트 11키: `level`, `exp`, `cur`, `warehouse_cur`, `last_map`, `last_x`, `last_y`, `stat_points`, `alignment`, `items`, `client_prefs` (Stage 4 PvP 정합 보조 필드 `zone_id`, `hp`, `max_hp` 연동 포함; `power_score` 등 비인가 키는 무조건 `rejected` 배열로 거부 후 서버가 `level * 120 + 장착 강화합 * 45`로 재계산).
    - 초기 코어 저장 상한 기준선(`0002_rpc_core.sql`: 1회 저장당 `level +1`, `exp +14,400`, `cur +160,000`) 및 Stage 3 Lv.40 확장 경제 상한(`0006`·`0011`: 레벨 `1..40` 단조 비감소, 누적 `exp <= 50,000,000`, `enhance 0..15`, 아이템 최대 `150`행)을 임의로 해제하거나 약화하지 않는다.
    - 저장 실패 시 무증상 `localStorage` 자동 폴백은 금지하며 상단 경고 배너(`#saveAlertBanner`)로 즉시 알린다.
-3. **전설 드롭 10초 슬라이딩 쿨다운 및 스키마 버전 유지 계약 (R9)**:
-   - `0012_legendary_cooldown_10s.sql`에 정의된 **`interval '10 seconds'` 슬라이딩 쿨다운 + `pg_advisory_xact_lock` 원자성 보장**과 `api_health()`의 `schema_version = '0012_legendary_cooldown_10s'`를 현행 운영 표준으로 유지한다.
+3. **전설 드롭 10초 슬라이딩 쿨다운 및 Stage 9 20인 정원·랭킹 20위 계약 (`0012`·`0013`)**:
+   - `0012_legendary_cooldown_10s.sql`에 정의된 **`interval '10 seconds'` 슬라이딩 쿨다운 + `pg_advisory_xact_lock` 원자성 보장**을 유지한다.
+   - `0013_capacity_20_and_ranking.sql`에 정의된 **월드 동시접속 정원 20인 상한(`last_seen_at >= now() - interval '90 seconds'`, 21번째 신규 진입 시 `ROOM_FULL`, 기존 활성 세션 재접속 허용)**, **랭킹 조회 `api_ranking_top` 기본·최대 20위 클램프(`1..20`)**, 그리고 `api_health()`의 `schema_version = '0013_capacity_20_and_ranking'` (`max_players = 20`, `active_session_ttl_sec = 90`, `ranking_max_limit = 20`)를 현행 운영 표준으로 유지한다.
    - 기존 UTC 1일 1회 상한 복구 SQL이나 20인 비공개 서버 정책에서 폐기된 강제 시즌 초기화 SQL은 추가하지 않는다.
 
 ---
@@ -129,29 +130,32 @@ GRANT EXECUTE ON FUNCTION public.api_example_action(text) TO anon, authenticated
 3. **마이그레이션 PR 및 완료 검증 리포트에 실행한 백업 파일명, 파일 크기(bytes), SHA-256 해시를 의무적으로 기재**한다. 백업 기록이 없는 원격 DDL 실행은 금지한다.
 4. `--psql-sandbox`로 실제 Postgres 엔진 대상 2회 실행 테스트를 수행할 때는 반드시 운영 `SUPABASE_URL`과 완전히 분리된 로컬·임시 샌드박스 `TEST_DATABASE_URL`만 사용한다(`scripts/verify-sql-settings.mjs`는 운영 호스트 감지 시 `exit code 2`로 즉시 차단함).
 
-### 5-2. SQL·백엔드 변경 시 표준 검증 게이트 실행 순서
+### 5-2. SQL·백엔드·Stage 9 변경 시 표준 검증 게이트 실행 순서
 
-커밋 및 배포 전 반드시 아래 7단계 순서대로 실행해 모든 수치가 통과 기준을 만족하는지 확인한다.
+커밋 및 배포 전 반드시 아래 8단계 순서대로 실행해 모든 수치가 통과 기준을 만족하는지 확인한다.
 
 ```bash
-# 1) 금지어 정적 게이트 (위반 0건)
-npm run check:names
-
-# 2) 콘텐츠 JSON 스키마·교차참조 게이트 (errors=0)
-node scripts/validate-content.mjs
-
-# 3) SQL 설정 정적 감사 및 0001~0012 2회 연속 실행 시뮬레이션 게이트
+# 1) SQL 설정 정적 감사 및 0001~0013 2회 연속 실행 시뮬레이션 게이트
 node scripts/verify-sql-settings.mjs --check --json
 
-# 4) 전체 Vitest 단위 테스트 게이트 (sql-settings 포함)
+# 2) 금지어 정적 게이트 (위반 0건)
+npm run check:names
+
+# 3) 콘텐츠 JSON 스키마·교차참조 게이트 (errors=0)
+node scripts/validate-content.mjs
+
+# 4) 전체 Vitest 단위 테스트 게이트 (sql-settings·Stage 9 통합 포함)
 npx vitest run
 
 # 5) 결정론적 성장·보스·크로니아 소각 밸런스 시뮬레이션 게이트 (4/4 PASS)
 node scripts/sim-balance.mjs --check
 
-# 6) 원격 백엔드 보안·잠금·원자성 계약 검증 (V1~V13 13/13 PASS)
+# 6) Stage 9 20인 동시접속 부하 시뮬레이션 게이트 (정원·RX/렌더 절감·누수 0건)
+node scripts/sim-load-20p.mjs --check
+
+# 7) 원격 백엔드 보안·잠금·원자성·정원 계약 검증 (V1~V13 13/13 PASS)
 npm run verify:backend
 
-# 7) 프로덕션 번들 빌드 게이트 (에러 0건, 총 번들 6MB 이하)
+# 8) 프로덕션 번들 빌드 게이트 (에러 0건, 총 번들 6MB 이하)
 npm run build
 ```

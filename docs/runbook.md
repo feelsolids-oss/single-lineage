@@ -366,6 +366,36 @@ COMMIT;
   - `GET /rest/v1/sessions?select=*` 및 `GET /rest/v1/audit_log?select=*` → 모두 **`HTTP 401`**, Postgres **`42501`** 차단 (`229.09 ms`, `79.17 ms`)
   - `node scripts/verify-backend.mjs`의 `V2_ANON_TABLE_BLOCKED`에서 `legendary_drop_claims` 및 소셜 10개 테이블(`parties`, `party_members`, `guilds`, `guild_members`, `guild_warehouse_items`, `trades`, `trade_items`, `mails`, `mail_items`, `alignments`)까지 전수 차단(`exposed_rows=0`) 통과.
 - **정식 `SECURITY DEFINER` RPC 및 `pgcrypto` 정상 동작 확인**:
-  - `POST /rest/v1/rpc/api_health` → **`HTTP 200`**, `{"ok":true,"schema_version":"0012_legendary_cooldown_10s"}` (`70.18 ms`)
+  - `POST /rest/v1/rpc/api_health` → **`HTTP 200`**, `{"ok":true,"schema_version":"0012_legendary_cooldown_10s"}` (`70.18 ms`, Stage 9 `0013` 반영 후 현행 `schema_version = "0013_capacity_20_and_ranking"`)
   - `POST /rest/v1/rpc/api_auth_character` (`crypt` PIN 해시 대조 + `digest` SHA-256 세션 토큰 발급) → **`HTTP 200`**, `ok: true`, 토큰 길이 `48자` 정상 발급 (`69.51 ms`)
   - `node scripts/verify-backend.mjs` 전체 통합 검증 **`13 passed / 0 failed`** 통과.
+
+---
+
+## Stage 9 — 20인 동시접속 수용 운영 기준 및 부하 검증 (P9-1 ~ P9-5 완료)
+
+Stage 9에서는 20인 동시접속 환경의 서버 정원·실시간 채널·렌더링·브로드캐스트 부하를 아래 5단계로 마감하고 결정론적 부하 시뮬레이션 게이트를 도입했습니다.
+
+| 단계 | 핵심 구현 내용 | 주요 모듈 / 산출물 |
+| :--- | :--- | :--- |
+| **P9-1** | 월드 동시접속 정원 **20인** 상한(`last_seen_at >= now() - interval '90 seconds'`, 21번째 신규 진입 시 `ROOM_FULL`, 기존 활성 세션 재접속 허용) 및 랭킹 **20위** 확장(`1..20` 클램프) | `supabase/migrations/0013_capacity_20_and_ranking.sql`, `src/core/rules.js`, `src/ui/uiController.js`, `tests/unit/capacity-limit.test.js` |
+| **P9-2** | 맵 단위 실시간 채널 분할(`room:{code}:map:{mapId}:{presence,move,fx,combat}` + 룸 전역 `chat`, `state`) 및 세대(generation) 가드 기반 맵 전환 핸드오프 | `src/net/netConfig.js`, `src/net/realtime.js`, `src/net/presence.js`, `tests/unit/map-channel-handoff.test.js` |
+| **P9-3** | 로컬 플레이어 기준 **12타일 반경 AOI** 원격 캐릭터·이펙트·플로팅 데미지 렌더링 컬링 및 AOI 재진입 시 원거리 슬라이딩 없는 즉시 스냅 복원 | `src/game/remotePlayers.js`, `src/gfx/renderer.js`, `src/gfx/combatFx.js`, `tests/unit/aoi-culling.test.js` |
+| **P9-4** | 맵 채널 인원 밀집도 3단계 적응형 브로드캐스트 스로틀(`low` 1~6인 `167ms`/`120ms`, `medium` 7~12인 `250ms`/`200ms`, `high` 13~20인 `350ms`/`320ms`), 정지 패킷 억제, 전투·맵이동·정지 스냅 즉시 송신(Priority Bypass) | `src/net/netConfig.js`, `src/net/realtime.js`, `src/net/interp.js`, `tests/unit/adaptive-throttle.test.js` |
+| **P9-5** | 고정 시드(`seed=20260920`) 20인 동시접속 부하 시뮬레이션 CLI 및 Stage 9 통합 회귀 테스트 마감 | `scripts/sim-load-20p.mjs`, `tests/unit/load-sim-20p.test.js` |
+
+### 20인 부하 시뮬레이션 실행 명령 및 기준선 수치
+
+```bash
+# 기준선 리포트 및 자동 합격 판정 (--check: 미달 시 non-zero 종료)
+node scripts/sim-load-20p.mjs --check
+
+# CI/자동화용 JSON 요약 출력
+node scripts/sim-load-20p.mjs --check --json
+```
+
+- **정원·랭킹 계약**: 동시 진입 `20/20`, 21번째 `ROOM_FULL`, 기존 재접속 `true`, 90초 만료 후 진입 `true`, 랭킹 `20위` 클램프.
+- **다중 맵(6개 맵 · 20인) 절감**: 무최적화 N×N 대비 초당 수신 메시지(RX) `2378.8 -> 127.0 msg/s` (**`-94.66%`**), 평균 렌더 대상 원격 유저 `19 -> 0.98명` (**`-94.84%`**).
+- **단일 맵 20인 밀집(`ash_forest`) 절감**: 고밀집 적응형 전환(`high`, `350ms` 송신 / `320ms` 보간창) + 12타일 AOI 컬링 적용으로 RX `2378.8 -> 668.8 msg/s` (**`-71.88%`**), 평균 렌더 대상 `19 -> 8.71명` (**`-54.18%`**), 원격 FX 컬링 **`55.06%`**, 우선순위 즉시 송신 **`52건`**.
+- **연속 맵 전환 스트레스(120회 · 경합 `SUPERSEDED` 56회)**: 고스트 구독 **`0건`**, 타 맵 잔류 엔티티 **`0건`**, 고스트 리스너 **`0건`**, 전원 종료 후 누수 **`0건`**.
+
