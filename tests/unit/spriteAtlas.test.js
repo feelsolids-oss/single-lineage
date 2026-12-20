@@ -807,26 +807,26 @@ describe('[P6-2] 4직업 캐릭터 및 변신(심연의 집행자) 16비트 픽�
       }
 
       mainCanvas.drawCalls.length = 0;
-      // 1) 엘프 캐릭터 좌측 이동 중 피격(hitFlashTimer=0.12) -> 본체 32x32->64x64 + 피격 실루엣 32x32->64x64
+      // 1) 엘프 캐릭터 좌측 이동 중 피격(hitFlashTimer=0.12) -> 본체 72x44->144x88 + 피격 실루엣 72x44->144x88
       expect(renderer.drawPlayerEntity(400.4, 320.6)).toBe(true);
       const elfCalls = mainCanvas.drawCalls.filter(
-        (c) => c.args.length === 9 && c.args[3] === 32 && c.args[4] === 32
+        (c) => c.args.length === 9 && c.args[3] === 72 && c.args[4] === 44
       );
       expect(elfCalls).toHaveLength(2);
       expect(elfCalls[0].smoothing).toBe(false);
-      expect(elfCalls[0].args.slice(7, 9)).toEqual([64, 64]);
+      expect(elfCalls[0].args.slice(7, 9)).toEqual([144, 88]);
 
-      // 2) 변신 활성화 -> polymorph(40x44 -> 80x88) 아틀라스 드로잉 전환
+      // 2) 변신 활성화 -> polymorph(72x48 -> 144x96) 아틀라스 드로잉 전환
       mainCanvas.drawCalls.length = 0;
       state.actorState.hitFlashTimer = 0;
       state.actorState.pose = 'attack';
       elfHero.polymorph = { activeId: 'red_knight', remainSec: 180 };
       expect(renderer.drawPlayerEntity(400, 320)).toBe(true);
       const polyCalls = mainCanvas.drawCalls.filter(
-        (c) => c.args.length === 9 && c.args[3] === 40 && c.args[4] === 44
+        (c) => c.args.length === 9 && c.args[3] === 72 && c.args[4] === 48
       );
       expect(polyCalls).toHaveLength(1);
-      expect(polyCalls[0].args.slice(7, 9)).toEqual([80, 88]);
+      expect(polyCalls[0].args.slice(7, 9)).toEqual([144, 96]);
 
       // 3) 원격 유저(기본 직업 및 변신 유저) 아틀라스 렌더링 연동 확인
       RemotePlayers.clear();
@@ -872,10 +872,10 @@ describe('[P6-2] 4직업 캐릭터 및 변신(심연의 집행자) 16비트 픽�
         expect(item.draw()).toBe(true);
       }
       expect(
-        mainCanvas.drawCalls.some((c) => c.args.length === 9 && c.args[3] === 32 && c.args[4] === 32)
+        mainCanvas.drawCalls.some((c) => c.args.length === 9 && c.args[3] === 72 && c.args[4] === 44)
       ).toBe(true);
       expect(
-        mainCanvas.drawCalls.some((c) => c.args.length === 9 && c.args[3] === 40 && c.args[4] === 44)
+        mainCanvas.drawCalls.some((c) => c.args.length === 9 && c.args[3] === 72 && c.args[4] === 48)
       ).toBe(true);
     } finally {
       if (savedDoc === undefined) delete globalThis.document;

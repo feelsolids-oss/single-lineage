@@ -196,16 +196,14 @@ export function initUI() {
     if (pCtx && SpriteAtlas.hasSpriteSheet(atlasSheetId)) {
       pCtx.clearRect(0, 0, canvasEl.width, canvasEl.height);
       pCtx.imageSmoothingEnabled = false;
-      const stats = SpriteAtlas.getSheetStats(atlasSheetId);
-      const fitScale = stats && stats.frameHeight > 36 ? 1.2 : 1.3;
       const ok = SpriteAtlas.drawSpriteFrame(
         pCtx,
         atlasSheetId,
         'idle',
         0,
         Math.round(canvasEl.width * 0.5),
-        Math.round(canvasEl.height - 3),
-        { scale: fitScale }
+        canvasEl.height - 1,
+        { scale: 1 }
       );
       if (ok) return;
     }
@@ -269,8 +267,8 @@ export function initUI() {
       card.className = `class-card ${cls.id === selectedClassId ? 'selected' : ''}`;
 
       const cvs = document.createElement('canvas');
-      cvs.width = 44;
-      cvs.height = 44;
+      cvs.width = 38;
+      cvs.height = 40;
       drawAtlasPortraitOrFallback(cvs, cls.id, cls.id);
 
       const title = document.createElement('div');
@@ -2037,8 +2035,8 @@ export function initUI() {
       card.className = `poly-card ${isActive ? 'active-poly' : ''}`;
 
       const cvs = document.createElement('canvas');
-      cvs.width = 56;
-      cvs.height = 56;
+      cvs.width = 42;
+      cvs.height = 44;
       drawAtlasPortraitOrFallback(cvs, 'polymorph', `poly_${poly.id}`);
 
       const info = document.createElement('div');

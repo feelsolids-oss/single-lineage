@@ -271,8 +271,8 @@ html, body {
   transform: translateY(-2px);
 }
 .class-card canvas {
-  width: 48px;
-  height: 48px;
+  width: 76px;
+  height: 80px;
   image-rendering: pixelated;
   display: block;
   margin: 0 auto 4px;
@@ -1904,8 +1904,8 @@ html, body {
   box-shadow: 0 0 16px rgba(255, 212, 92, 0.35);
 }
 .poly-card canvas {
-  width: 64px;
-  height: 64px;
+  width: 84px;
+  height: 88px;
   image-rendering: pixelated;
 }
 .poly-title {
