@@ -980,28 +980,50 @@ export function initUI() {
       els.hudHasteBadge.classList.add('hidden');
     }
 
-    // 미니맵 지역명 및 실시간 동접 인원 배지 표시
+    // 미니맵 지역명 및 실시간 동접 인원 배지 표시 (보스 미존재 안전파밍 사냥터 가드 포함)
     const map = GameData.MAPS[p.mapId];
-    els.minimapZoneName.textContent = map.isSafeZone ? `${map.name} [안전지대]` : `${map.name} [사냥터]`;
-    els.minimapZoneName.className = `zone-title ${map.isSafeZone ? 'safe' : 'danger'}`;
-
-    if (els.hudOnlineBadge) {
-      const onlineCnt = Math.max(1, Number(st.onlineCount || 1));
-      const sameMapPeers = Number(st.remoteOnMapCount || 0);
-      els.hudOnlineBadge.textContent =
-        sameMapPeers > 0
-          ? `🟢 접속 ${onlineCnt} / 10명 (${sameMapPeers}명 동행)`
-          : `🟢 접속 ${onlineCnt} / 10명`;
-    }
-
-    // 필드 보스 강림 게이지 (보스를 직접 타겟팅하여 상단 보스 체력바가 표시 중이면 중복 숨김)
-    const isBossTargeted = Boolean(a.targetMonster && a.targetMonster.hp > 0 && a.targetMonster.tpl?.isBoss);
-    if (!map.isSafeZone && !isBossTargeted) {
-      els.bossGaugeBar.classList.remove('hidden');
-      if (st.bossAlive) {
-        els.bossGaugeText.textContent = `🔥 필드 보스 [잿불왕 무덤군주] 출현 중!`;
+    if (map) {
+      const mapHasBoss = Boolean(
+        !map.isSafeZone &&
+          map.hasBoss !== false &&
+          map.bossMonsterId &&
+          Number(map.killsForBoss) > 0
+      );
+      if (map.isSafeZone) {
+        els.minimapZoneName.textContent = `${map.name} [안전지대]`;
+        els.minimapZoneName.className = 'zone-title safe';
+      } else if (!mapHasBoss) {
+        els.minimapZoneName.textContent = `${map.name} [안전파밍]`;
+        els.minimapZoneName.className = 'zone-title farming';
       } else {
-        els.bossGaugeText.textContent = `☠ 잿불왕 강림까지: ${st.forestBossKillGauge} / ${map.killsForBoss}`;
+        els.minimapZoneName.textContent = `${map.name} [사냥터]`;
+        els.minimapZoneName.className = 'zone-title danger';
+      }
+      els.minimapZoneName.title = '클릭하여 사냥터 · 지역 이동 창 열기';
+
+      if (els.hudOnlineBadge) {
+        const onlineCnt = Math.max(1, Number(st.onlineCount || 1));
+        const sameMapPeers = Number(st.remoteOnMapCount || 0);
+        els.hudOnlineBadge.textContent =
+          sameMapPeers > 0
+            ? `🟢 접속 ${onlineCnt} / 10명 (${sameMapPeers}명 동행)`
+            : `🟢 접속 ${onlineCnt} / 10명`;
+      }
+
+      // 필드 보스 강림 게이지 (보스 없는 안전파밍 사냥터 및 보스 직접 타겟팅 시 숨김)
+      const isBossTargeted = Boolean(
+        a.targetMonster && a.targetMonster.hp > 0 && a.targetMonster.tpl?.isBoss
+      );
+      if (!map.isSafeZone && mapHasBoss && !isBossTargeted) {
+        const bossName = GameData.MONSTERS[map.bossMonsterId]?.name || '잿불왕 무덤군주';
+        els.bossGaugeBar.classList.remove('hidden');
+        if (st.bossAlive) {
+          els.bossGaugeText.textContent = `🔥 필드 보스 [${bossName}] 출현 중!`;
+        } else {
+          els.bossGaugeText.textContent = `☠ ${bossName} 강림까지: ${st.forestBossKillGauge} / ${map.killsForBoss}`;
+        }
+      } else {
+        els.bossGaugeBar.classList.add('hidden');
       }
     } else {
       els.bossGaugeBar.classList.add('hidden');
@@ -1210,8 +1232,12 @@ export function initUI() {
         renderRankingModal(st);
         break;
       case 'autosetting':
-        els.modalTitleText.textContent = '⚙ 자동사냥 · 자동물약 · 귀환 설정';
+        els.modalTitleText.textContent = '⚙ 자동사냥 · 자동버프 · 사냥터 이동';
         renderAutoSettingModal(st);
+        break;
+      case 'worldmap':
+        els.modalTitleText.textContent = '🌀 사냥터 및 안전지대 빠른 이동';
+        renderWorldMapModal(st);
         break;
       case 'party':
         els.modalTitleText.textContent = '👥 4인 협동 파티 및 접속 동료';
@@ -2272,8 +2298,133 @@ export function initUI() {
   }
 
   // --------------------------------------------------------------------------
-  // [모달 8] 자동사냥 · 자동물약 · 자동귀환 설정 및 편의 이동
+  // [모달 8 & 9] 사냥터 빠른 이동 목록 빌더 + 자동사냥/버프 설정 모달
   // --------------------------------------------------------------------------
+  const ZONE_DISPLAY_META = Object.freeze({
+    whisper_isle: {
+      order: 0,
+      lvLabel: '전 레벨',
+      desc: '잡화 상점 · 강화 대장간 · 창고가 위치한 평화 구역 (HP/MP 고속 회복)'
+    },
+    dawn_meadow: {
+      order: 1,
+      lvLabel: 'Lv.1~8 추천',
+      isStarter: true,
+      desc: '보스 미출현 초보 안전 파밍터 · 물약 흑자 및 기초 장비/초록물약 안정 수급'
+    },
+    waveend_isle: {
+      order: 2,
+      lvLabel: 'Lv.5~14',
+      desc: '초급 해안 사냥터 · 오크 전사/해골 궁수/이리수인 및 필드 보스 출현'
+    },
+    ash_forest: {
+      order: 3,
+      lvLabel: 'Lv.6~22',
+      desc: '초·중급 삼림 사냥터 · 오크~돌 골렘 서식 및 18처치마다 잿불왕 보스 강림'
+    },
+    scale_valley: {
+      order: 4,
+      lvLabel: 'Lv.14~26',
+      desc: '중급 협곡 사냥터 · 반마족 궁수/돌 골렘 서식 및 영웅 장비·고룡의 잔해 파밍'
+    },
+    hellfire_plain: {
+      order: 5,
+      lvLabel: 'Lv.24~40',
+      desc: '상급 화염 사냥터 · 불꽃 임프/잿빛 강령술사 서식 및 고효율 성장·재화 획득'
+    }
+  });
+
+  function getOrderedZonesForTravel() {
+    const maps = Object.values(GameData.MAPS || {});
+    return [...maps].sort((a, b) => {
+      const ordA =
+        Number.isFinite(Number(a.sortOrder))
+          ? Number(a.sortOrder)
+          : (ZONE_DISPLAY_META[a.id]?.order ?? 50);
+      const ordB =
+        Number.isFinite(Number(b.sortOrder))
+          ? Number(b.sortOrder)
+          : (ZONE_DISPLAY_META[b.id]?.order ?? 50);
+      if (ordA !== ordB) return ordA - ordB;
+      return String(a.id).localeCompare(String(b.id));
+    });
+  }
+
+  function buildZoneTravelListHtml(player) {
+    const zones = getOrderedZonesForTravel();
+    const rowsHtml = zones
+      .map((z) => {
+        const meta = ZONE_DISPLAY_META[z.id] || {};
+        const isCurrent = player.mapId === z.id;
+        const hasBoss = Boolean(
+          !z.isSafeZone && z.hasBoss !== false && z.bossMonsterId && Number(z.killsForBoss) > 0
+        );
+        const isStarter = Boolean(!z.isSafeZone && (!hasBoss || meta.isStarter));
+        const lvText = z.recommendedLevel || meta.lvLabel || (z.isSafeZone ? '전 레벨' : 'Lv.1~');
+        const typeBadge = z.isSafeZone
+          ? '<span class="zone-badge town">안전지대</span>'
+          : hasBoss
+            ? '<span class="zone-badge boss">보스 출현</span>'
+            : `<span class="zone-badge noboss">${escapeHtml(z.zoneTag || '보스 없음 · 안전 파밍')}</span>`;
+
+        const mobNames = Array.from(
+          new Set(
+            (z.spawnZones || [])
+              .map((sz) => GameData.MONSTERS[sz.monsterId]?.name)
+              .filter(Boolean)
+          )
+        );
+        const fallbackDesc = z.isSafeZone
+          ? '안전 휴식 및 정비 거점'
+          : `출현: ${mobNames.join(', ') || '몬스터'}`;
+        const descText = meta.desc || fallbackDesc;
+
+        return `
+          <div class="zone-travel-row ${isStarter ? 'starter-recommended' : ''} ${isCurrent ? 'current-zone' : ''}" data-zone-row="${escapeHtml(z.id)}">
+            <div class="zone-travel-meta">
+              <div class="zone-travel-title-line">
+                <span class="zone-travel-name">${escapeHtml(z.name)}</span>
+                <span class="zone-badge lv">${escapeHtml(lvText)}</span>
+                ${typeBadge}
+              </div>
+              <div class="zone-travel-desc">${escapeHtml(descText)}</div>
+            </div>
+            <button type="button" class="btn-classic ${isStarter && !isCurrent ? 'gold' : ''} zone-travel-btn" data-enter-map="${escapeHtml(z.id)}" ${isCurrent ? 'disabled' : ''}>
+              ${isCurrent ? '현재 위치' : '이동'}
+            </button>
+          </div>
+        `;
+      })
+      .join('');
+
+    return `<div class="zone-travel-list">${rowsHtml}</div>`;
+  }
+
+  function bindZoneTravelEvents(root) {
+    root.querySelectorAll('[data-enter-map]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const targetId = btn.dataset.enterMap;
+        if (!targetId || !GameData.MAPS[targetId]) return;
+        SoundEngine.playTeleport();
+        GameEngine.enterMap(targetId);
+        closeModal();
+      });
+    });
+  }
+
+  function renderWorldMapModal(st) {
+    const p = st.player;
+    const body = els.modalBodyContent;
+    body.innerHTML = `
+      <div class="inv-gold-bar">
+        <span>현재 지역: <strong>${escapeHtml(GameData.MAPS[p.mapId]?.name || p.mapId)}</strong></span>
+        <span style="font-size:11px; color:#86efac;">💡 저레벨·절전 자동사냥은 [새벽 수련 평원]을 추천합니다.</span>
+      </div>
+      ${buildZoneTravelListHtml(p)}
+    `;
+    bindZoneTravelEvents(body);
+  }
+
   function renderAutoSettingModal(st) {
     const p = st.player;
     const cfg = p.autoSettings;
@@ -2327,9 +2478,20 @@ export function initUI() {
         </div>
       </div>
 
+      <div class="setting-group">
+        <div style="font-size:13px; font-weight:800; color:#ffd86b; margin-bottom:6px;">🌀 사냥터 선택 및 즉시 이동</div>
+        ${buildZoneTravelListHtml(p)}
+      </div>
+
       <div class="setting-group" style="display:flex; flex-wrap:wrap; gap:8px; justify-content:space-between;">
         <button class="btn-classic gold" id="btnQuickPortal">
-          🌀 ${p.mapId === 'whisper_isle' ? '잿빛 숲(사냥터) 즉시 이동' : '속삭임 섬(안전지대) 즉시 이동'}
+          🌀 ${
+            p.mapId === 'whisper_isle'
+              ? p.level <= 8 && GameData.MAPS.dawn_meadow
+                ? '새벽 수련 평원(초보 안전파밍) 즉시 이동'
+                : '잿빛 숲(사냥터) 즉시 이동'
+              : '속삭임 섬(안전지대) 즉시 이동'
+          }
         </button>
         <button class="btn-classic" id="btnSwitchChar">
           🚪 저장 후 캐릭터 변경(성문으로)
@@ -2376,10 +2538,13 @@ export function initUI() {
       GameEngine.saveCurrentCharacter(true);
     };
 
+    bindZoneTravelEvents(body);
+
     body.querySelector('#btnQuickPortal').onclick = () => {
       SoundEngine.playTeleport();
       if (p.mapId === 'whisper_isle') {
-        GameEngine.enterMap('ash_forest');
+        const dest = p.level <= 8 && GameData.MAPS.dawn_meadow ? 'dawn_meadow' : 'ash_forest';
+        GameEngine.enterMap(dest);
       } else {
         GameEngine.enterMap('whisper_isle');
       }
@@ -3123,6 +3288,14 @@ export function initUI() {
       els.btnSocialBarToggle.addEventListener('click', () => {
         const nextCollapsed = !els.hudSocialBar.classList.contains('collapsed');
         applySocialBarCollapsed(nextCollapsed, true);
+      });
+    }
+
+    if (els.minimapZoneName) {
+      els.minimapZoneName.addEventListener('click', (e) => {
+        e.stopPropagation();
+        SoundEngine.unlock();
+        openModal('worldmap');
       });
     }
 

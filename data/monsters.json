@@ -193,6 +193,48 @@
       "dropTable": "drops_ash_necromancer",
       "sprite": "ash_necromancer",
       "size": "medium"
+    },
+    {
+      "id": "meadow_hound",
+      "name": "들판 들개",
+      "level": 1,
+      "isBoss": false,
+      "ai": "melee",
+      "attackType": "melee",
+      "hp": 72,
+      "atk": 5,
+      "def": 3,
+      "exp": 12,
+      "lawGain": 8,
+      "speed": 1.95,
+      "attackRange": 1.25,
+      "attackInterval": 1.55,
+      "aggroRange": 3.8,
+      "leashRange": 9,
+      "dropTable": "drops_meadow_hound",
+      "sprite": "wolf_kin",
+      "size": "small"
+    },
+    {
+      "id": "reed_boar",
+      "name": "갈대밭 멧돼지",
+      "level": 2,
+      "isBoss": false,
+      "ai": "melee",
+      "attackType": "melee",
+      "hp": 108,
+      "atk": 8,
+      "def": 6,
+      "exp": 17,
+      "lawGain": 12,
+      "speed": 1.9,
+      "attackRange": 1.3,
+      "attackInterval": 1.45,
+      "aggroRange": 4.1,
+      "leashRange": 9.5,
+      "dropTable": "drops_reed_boar",
+      "sprite": "bear_kin",
+      "size": "medium"
     }
   ]
 }

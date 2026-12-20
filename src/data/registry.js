@@ -209,6 +209,23 @@ export function createContentRegistry({ logger = console.warn } = {}) {
           });
         }
 
+        if (
+          count('monsters') > 0 &&
+          mapDef?.bossMonsterId !== undefined &&
+          mapDef?.bossMonsterId !== null &&
+          mapDef?.bossMonsterId !== '' &&
+          !has('monsters', mapDef.bossMonsterId)
+        ) {
+          pushRefError(
+            'maps',
+            mapId,
+            'bossMonsterId',
+            'monsters',
+            String(mapDef.bossMonsterId),
+            `Map "${mapId}" bossMonsterId references missing monster "${String(mapDef.bossMonsterId)}".`
+          );
+        }
+
         if (Array.isArray(mapDef?.portals)) {
           mapDef.portals.forEach((pt, idx) => {
             if (!has('maps', pt?.toMap)) {

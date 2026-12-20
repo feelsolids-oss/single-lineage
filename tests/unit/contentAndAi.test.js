@@ -21,6 +21,10 @@ import { GameData } from '../../src/data/gameData.js';
 import { SoundEngine } from '../../src/audio/soundEngine.js';
 import { createEntitiesDomain, PLAYER_COLLISION_RADIUS } from '../../src/game/entities.js';
 import { createCombatDomain } from '../../src/game/combat.js';
+import { createLoopDomain } from '../../src/game/loop.js';
+import { createRendererDomain } from '../../src/game/renderer.js';
+import { createInputDomain } from '../../src/game/input.js';
+import { createSeededRng } from '../../scripts/sim-balance.mjs';
 
 describe('schema.js & registry.js — 콘텐츠 JSON 검증, 중복 차단, 교차참조 무결성', () => {
   it('T2-2: 필수 필드 누락 항목이 있어도 크래시 없이 파일·ID·필드명을 경고하고 정상 항목만 반환해야 한다', () => {
@@ -125,12 +129,12 @@ describe('schema.js & registry.js — 콘텐츠 JSON 검증, 중복 차단, 교�
 });
 
 describe('loader.js & mapGen.js — 실제 데이터 5종 적재 및 무코드(0줄 변경) 확장', () => {
-  it('현재 저장소의 data/*.json 5종 로드 시 에러 0건으로 맵 5종·몬스터 9종·드롭 9종·직업 4종·전체 아이템이 적재되어야 한다', () => {
+  it('현재 저장소의 data/*.json 5종 로드 시 에러 0건으로 맵 6종·몬스터 11종·드롭 11종·직업 4종·전체 아이템이 적재되어야 한다', () => {
     const content = loadAllContent(DEFAULT_CONTENT_DOCS, { logger: null });
     expect(content.errors).toEqual([]);
-    expect(content.registry.count('maps')).toBe(5);
-    expect(content.registry.count('monsters')).toBe(9);
-    expect(content.registry.count('drops')).toBe(9);
+    expect(content.registry.count('maps')).toBe(6);
+    expect(content.registry.count('monsters')).toBe(11);
+    expect(content.registry.count('drops')).toBe(11);
     expect(content.registry.count('classes')).toBe(4);
     expect(content.registry.count('items')).toBe(DEFAULT_CONTENT_DOCS.items.items.length);
     expect(Object.keys(content.MAPS)).toEqual([
@@ -138,7 +142,8 @@ describe('loader.js & mapGen.js — 실제 데이터 5종 적재 및 무코드(0
       'ash_forest',
       'waveend_isle',
       'scale_valley',
-      'hellfire_plain'
+      'hellfire_plain',
+      'dawn_meadow'
     ]);
   });
 
@@ -239,8 +244,8 @@ describe('loader.js & mapGen.js — 실제 데이터 5종 적재 및 무코드(0
 
     const expanded = loadAllContent(customDocs, { logger: null });
     expect(expanded.errors).toEqual([]);
-    expect(expanded.registry.count('maps')).toBe(6);
-    expect(expanded.registry.count('monsters')).toBe(10);
+    expect(expanded.registry.count('maps')).toBe(DEFAULT_CONTENT_DOCS.maps.maps.length + 1);
+    expect(expanded.registry.count('monsters')).toBe(DEFAULT_CONTENT_DOCS.monsters.monsters.length + 1);
     expect(expanded.MAPS.mist_hollow.tiles).toHaveLength(28);
     expect(expanded.MAPS.mist_hollow.spawnZones[0].monsterId).toBe('moss_guardian');
     expect(expanded.MONSTERS.moss_guardian.goldMin).toBe(150);
@@ -631,5 +636,226 @@ describe('[BUG-1] 맵 구조물 충돌 슬라이딩·겹침 탈출·자동사냥
     }
     expect(state.actorState.interactTarget).toBeNull();
     expect(player.cur).toBe(startCur + 100);
+  });
+});
+
+describe('[FEAT-2] 보스 없는 초보 안전 파밍 사냥터(dawn_meadow) 로드·보스 미출현·Lv.1 흑자 생존 검증', () => {
+  function createStarterZoneHarness(classId = 'knight') {
+    if (!SoundEngine.isMuted?.()) {
+      SoundEngine.toggleMute?.();
+    }
+    const logs = [];
+    const state = {
+      net: {
+        RealtimeClient: {
+          on: () => () => {},
+          connectRoom: async () => ({ ok: false }),
+          disconnectRoom: async () => {},
+          sendMove: () => false,
+          sendFx: () => false,
+          sendState: () => false,
+          getMetrics: () => ({ status: 'IDLE', txPerSec: 0, rxPerSec: 0, p50Ms: 0, p95Ms: 0 })
+        },
+        PresenceManager: {
+          attach: () => {},
+          detach: () => {},
+          updateState: () => {},
+          onChange: () => () => {},
+          getOnlineList: () => [],
+          getOnlineCount: () => 1
+        },
+        ready: Promise.resolve()
+      },
+      callbacks: {
+        onLog: (msg, cat) => logs.push({ msg, cat }),
+        onHudUpdate: () => {},
+        onOpenModal: () => {},
+        onInventoryChanged: () => {}
+      }
+    };
+    const actions = {
+      setCallbacks: (cb) => {
+        state.callbacks = { ...state.callbacks, ...cb };
+      },
+      log: (msg, cat = 'info') => state.callbacks.onLog(msg, cat)
+    };
+    const ctx = { state, actions };
+    const renderer = Object.assign(actions, createRendererDomain(ctx));
+    const entities = Object.assign(actions, createEntitiesDomain(ctx));
+    const combat = Object.assign(actions, createCombatDomain(ctx));
+    const input = Object.assign(actions, createInputDomain(ctx));
+    const loop = Object.assign(actions, createLoopDomain(ctx));
+
+    const player = GameData.createNewCharacter('초원수련생', classId);
+    state.player = player;
+    combat.recalcStats();
+    player.hp = state.derivedStats.maxHp;
+    player.mp = state.derivedStats.maxMp;
+
+    return { state, actions, renderer, entities, combat, input, loop, player, logs };
+  }
+
+  it('1) 신규 초보 사냥터(dawn_meadow) 로드·낮은 장애물 밀도·마을 1번 포탈 연결·이동 및 로그 안전성이 정상 작동해야 한다', () => {
+    const meadow = GameData.MAPS.dawn_meadow;
+    expect(meadow).toBeDefined();
+    expect(meadow.name).toBe('새벽 수련 평원');
+    expect(meadow.isSafeZone).toBe(false);
+    expect(meadow.hasBoss).toBe(false);
+    expect(meadow.bossMonsterId).toBeNull();
+    expect(meadow.killsForBoss).toBe(0);
+    expect(meadow.recommendedLevel).toBe('Lv.1~8');
+    // 쾌적한 초반 동선을 위한 낮은 장애물 밀도 확인 (기본 필드 46개 대비 14개 이하)
+    expect(meadow.props.length).toBeLessThanOrEqual(16);
+
+    // 마을(whisper_isle) 첫 번째 포탈이 초보 안전 파밍터(dawn_meadow)로 연결되어 있는지 확인
+    const town = GameData.MAPS.whisper_isle;
+    expect(town.portals[0].toMap).toBe('dawn_meadow');
+    expect(meadow.portals.map((p) => p.toMap)).toEqual(['whisper_isle', 'ash_forest']);
+
+    // 등장 몬스터 3종 모두 비보스이며 전설 등급 아이템이 드롭 테이블에 없어야 함
+    const totalConfigured = meadow.spawnZones.reduce((acc, z) => acc + z.count, 0);
+    expect(meadow.spawnZones.map((z) => z.monsterId)).toEqual([
+      'meadow_hound',
+      'reed_boar',
+      'orc_warrior'
+    ]);
+    expect(totalConfigured).toBe(15);
+    for (const sz of meadow.spawnZones) {
+      const mobTpl = GameData.MONSTERS[sz.monsterId];
+      expect(mobTpl).toBeDefined();
+      expect(mobTpl.isBoss).toBe(false);
+      for (const drop of mobTpl.drops) {
+        const eq = GameData.EQUIP_TEMPLATES[drop.id];
+        expect(eq?.grade).not.toBe('legendary');
+      }
+    }
+
+    // 실제 맵 진입 시 몬스터 스폰 및 undefined 없는 안내 로그 출력 확인
+    const h = createStarterZoneHarness('knight');
+    h.entities.enterMap('dawn_meadow', undefined, undefined, false);
+    expect(h.player.mapId).toBe('dawn_meadow');
+    expect(h.state.monsters).toHaveLength(15);
+    expect(h.logs.length).toBeGreaterThan(0);
+    expect(h.logs.every((l) => !String(l.msg).includes('undefined'))).toBe(true);
+    expect(h.logs.some((l) => l.msg.includes('보스 미출현'))).toBe(true);
+  });
+
+  it('2) 보스 출현 기준(기존 18처치)의 2.5배 이상(45처치+) 전투·리스폰 틱을 진행해도 보스가 절대 스폰되지 않고 에러가 없어야 한다', () => {
+    const randSpy = vi.spyOn(Math, 'random').mockImplementation(createSeededRng(20261220));
+    try {
+      const h = createStarterZoneHarness('knight');
+      const { state, entities, combat, loop, player } = h;
+      entities.enterMap('dawn_meadow', 13.5, 15.5, true);
+
+      // 강제로 spawnFieldBoss()를 직접 호출해도 보스가 스폰되지 않아야 함
+      entities.spawnFieldBoss();
+      expect(state.monsters.some((m) => m.tpl.isBoss)).toBe(false);
+
+      // 48마리 연속 처치 및 리스폰 틱 진행 (기존 18마리 보스 주기의 2.6배 초과)
+      const startCur = player.cur;
+      let observedGroundDropCount = 0;
+      for (let killIdx = 0; killIdx < 48; killIdx += 1) {
+        if (state.monsters.length === 0) {
+          for (let t = 0; t < 160; t += 1) {
+            loop.stepTick(0.05, 1000 + t * 50, 1000 + t * 50);
+          }
+        }
+        const victim = state.monsters[0];
+        expect(victim).toBeDefined();
+        expect(victim.tpl.isBoss).toBe(false);
+        victim.x = player.x + 0.8;
+        victim.y = player.y;
+        victim.hp = 1;
+        combat.resolvePlayerHitOnMonster(victim, 2.0, { guaranteedHit: true });
+        observedGroundDropCount += state.groundDrops.length;
+        loop.stepTick(0.05, 10000 + killIdx * 50, 10000 + killIdx * 50);
+
+        expect(state.forestBossKillGauge).toBe(0);
+        expect(state.monsters.some((m) => m.tpl.isBoss)).toBe(false);
+      }
+
+      expect(player.stats.kills).toBe(48);
+      expect(player.stats.bossKills).toBe(0);
+      expect(observedGroundDropCount).toBeGreaterThanOrEqual(48);
+      expect(player.cur).toBeGreaterThan(startCur);
+      expect(loop.getState().bossAlive).toBe(false);
+    } finally {
+      randSpy.mockRestore();
+    }
+  });
+
+  it('3) Lv.1 노강 기본 캐릭터가 새벽 수련 평원에서 3분(3,600틱) 자동사냥 시 사망 0회·레벨업·물약값 대비 확실한 흑자를 기록하고 결정론(runA === runB)을 유지해야 한다', () => {
+    const runLv1StarterFarming = (seed) => {
+      const randSpy = vi.spyOn(Math, 'random').mockImplementation(createSeededRng(seed));
+      let simNow = 1_700_500_000_000;
+      const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => simNow);
+      try {
+        const h = createStarterZoneHarness('knight');
+        const { state, entities, loop, player } = h;
+        let deathCount = 0;
+        const origLog = state.callbacks.onLog;
+        state.callbacks.onLog = (msg, cat) => {
+          if (String(msg).includes('쓰러져')) deathCount += 1;
+          origLog(msg, cat);
+        };
+
+        const initialCur = player.cur;
+        const initialRedPotions = player.consumables.red_potion || 0;
+        const initialConcPotions = player.consumables.conc_potion || 0;
+        const redPrice = GameData.CONSUMABLES.red_potion.price;
+        const concPrice = GameData.CONSUMABLES.conc_potion.price;
+
+        entities.enterMap('dawn_meadow', undefined, undefined, true);
+        entities.toggleAutoHunt();
+
+        // 3분(180초 = 3,600틱 × 0.05s) 연속 자동사냥 진행
+        for (let tick = 0; tick < 3600; tick += 1) {
+          simNow += 50;
+          loop.stepTick(0.05, simNow, simNow);
+        }
+        // 주변 잔여 드롭 회수
+        for (let i = state.groundDrops.length - 1; i >= 0; i -= 1) {
+          entities.collectDrop(i);
+        }
+
+        const earnedCur = player.cur - initialCur;
+        const redDelta = (player.consumables.red_potion || 0) - initialRedPotions;
+        const concDelta = (player.consumables.conc_potion || 0) - initialConcPotions;
+        const netPotionCost =
+          Math.max(0, -redDelta) * redPrice + Math.max(0, -concDelta) * concPrice;
+        const netProfit = earnedCur + redDelta * redPrice + concDelta * concPrice;
+
+        return {
+          deathCount,
+          stillInMeadow: player.mapId === 'dawn_meadow',
+          alive: player.hp > 0,
+          bossSpawned: state.monsters.some((m) => m.tpl.isBoss),
+          finalLevel: player.level,
+          finalExp: player.exp,
+          kills: player.stats.kills,
+          earnedCur,
+          redDelta,
+          netPotionCost,
+          netProfit
+        };
+      } finally {
+        nowSpy.mockRestore();
+        randSpy.mockRestore();
+      }
+    };
+
+    const runA = runLv1StarterFarming(20260301);
+    const runB = runLv1StarterFarming(20260301);
+
+    expect(runA).toEqual(runB);
+    expect(runA.deathCount).toBe(0);
+    expect(runA.stillInMeadow).toBe(true);
+    expect(runA.alive).toBe(true);
+    expect(runA.bossSpawned).toBe(false);
+    expect(runA.kills).toBeGreaterThanOrEqual(15);
+    expect(runA.finalLevel).toBeGreaterThanOrEqual(2);
+    // 순수 획득 크로니아만으로도 소비한 물약 상점가를 상회하며 총 순이익이 확실한 흑자여야 함
+    expect(runA.earnedCur).toBeGreaterThan(runA.netPotionCost);
+    expect(runA.netProfit).toBeGreaterThan(250);
   });
 });

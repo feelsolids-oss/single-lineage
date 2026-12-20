@@ -169,13 +169,24 @@ export function createEntitiesDomain(ctx = {}) {
       state.forestBossKillGauge = 0;
       initForestMonsters(map);
       if (!silent) {
-        const bossTpl =
-          GameData.MONSTERS[map.bossMonsterId || 'ember_tomb_lord'] ||
-          GameData.MONSTERS.ember_tomb_lord;
-        actions.log?.(
-          `[${map.name}] 전투 지역에 진입했습니다. 몬스터 처치 시 보스 '${bossTpl?.name || '잿불왕 무덤군주'}'가 출현합니다!`,
-          'warn'
+        const mapHasBoss = Boolean(
+          map.hasBoss !== false && map.bossMonsterId && Number(map.killsForBoss) > 0
         );
+        if (mapHasBoss) {
+          const bossTpl =
+            GameData.MONSTERS[map.bossMonsterId] ||
+            GameData.MONSTERS.ember_tomb_lord;
+          actions.log?.(
+            `[${map.name}] 전투 지역에 진입했습니다. 몬스터 처치 시 보스 '${bossTpl?.name || '잿불왕 무덤군주'}'가 출현합니다!`,
+            'warn'
+          );
+        } else {
+          const lvGuide = map.recommendedLevel ? `권장 ${map.recommendedLevel} · ` : '';
+          actions.log?.(
+            `[${map.name}] 안전 파밍 사냥터에 진입했습니다. (${lvGuide}보스 미출현 지역)`,
+            'exp'
+          );
+        }
       }
     } else if (!silent) {
       actions.log?.(`[${map.name}] 안전지대에 도착했습니다. 체력과 마나가 빠르게 회복됩니다.`, 'exp');
@@ -251,10 +262,11 @@ export function createEntitiesDomain(ctx = {}) {
     const player = state.player;
     const map = GameData.MAPS[player?.mapId];
     if (!map || map.isSafeZone) return;
+    if (map.hasBoss === false || !map.bossMonsterId || !(Number(map.killsForBoss) > 0)) return;
     if (state.monsters.some((m) => m.tpl.isBoss)) return;
 
-    const bossId = map.bossMonsterId || 'ember_tomb_lord';
-    const tpl = GameData.MONSTERS[bossId] || GameData.MONSTERS.ember_tomb_lord;
+    const bossId = map.bossMonsterId;
+    const tpl = GameData.MONSTERS[bossId];
     if (!tpl) return;
 
     const maxW = map.width || map.size;

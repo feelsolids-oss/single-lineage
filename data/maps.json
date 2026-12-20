@@ -83,6 +83,16 @@
       "spawns": [],
       "portals": [
         {
+          "id": "portal_to_dawn_meadow",
+          "name": "새벽 수련 평원 입구",
+          "subLabel": "[Lv.1~ 안전 파밍 · 보스 없음]",
+          "x": 19.6,
+          "y": 13.0,
+          "toMap": "dawn_meadow",
+          "toX": 6.5,
+          "toY": 16.0
+        },
+        {
           "id": "portal_to_ash_forest",
           "name": "잿빛 숲 입구",
           "subLabel": "[사냥터 이동]",
@@ -405,6 +415,74 @@
           "toMap": "whisper_isle",
           "toX": 13.0,
           "toY": 15.2
+        }
+      ]
+    },
+    {
+      "id": "dawn_meadow",
+      "name": "새벽 수련 평원",
+      "type": "field",
+      "tileset": "wave_coast",
+      "width": 32,
+      "height": 32,
+      "safe": false,
+      "hasBoss": false,
+      "bossMonsterId": null,
+      "killsForBoss": 0,
+      "recommendedLevel": "Lv.1~8",
+      "zoneTag": "보스 없음 · 안전 파밍",
+      "sortOrder": 1,
+      "propCount": 12,
+      "spawnX": 6.5,
+      "spawnY": 16.0,
+      "seed": 204812,
+      "bgm": "field_coast",
+      "ambient": "breeze",
+      "props": [
+        { "type": "torch", "x": 5.2, "y": 14.2, "radius": 0.35 },
+        { "type": "torch", "x": 5.2, "y": 17.8, "radius": 0.35 }
+      ],
+      "npcs": [],
+      "spawns": [
+        {
+          "monsterId": "meadow_hound",
+          "count": 6,
+          "respawnSec": 5.0,
+          "area": { "cx": 13.5, "cy": 15.5, "spread": 3.8 }
+        },
+        {
+          "monsterId": "reed_boar",
+          "count": 5,
+          "respawnSec": 5.5,
+          "area": { "cx": 19.5, "cy": 11.0, "spread": 3.8 }
+        },
+        {
+          "monsterId": "orc_warrior",
+          "count": 4,
+          "respawnSec": 6.0,
+          "area": { "cx": 20.5, "cy": 21.0, "spread": 3.8 }
+        }
+      ],
+      "portals": [
+        {
+          "id": "portal_dawn_to_whisper",
+          "name": "속삭임 섬 귀환진",
+          "subLabel": "[안전지대 이동]",
+          "x": 4.6,
+          "y": 16.0,
+          "toMap": "whisper_isle",
+          "toX": 17.8,
+          "toY": 13.0
+        },
+        {
+          "id": "portal_dawn_to_ash",
+          "name": "잿빛 숲 수련로",
+          "subLabel": "[Lv.6~ 보스 사냥터]",
+          "x": 27.4,
+          "y": 16.0,
+          "toMap": "ash_forest",
+          "toX": 6.8,
+          "toY": 6.8
         }
       ]
     }

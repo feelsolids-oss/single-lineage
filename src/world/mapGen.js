@@ -272,6 +272,19 @@ export function buildMapFromDefinition(mapDef = {}) {
     }
   }
 
+  const explicitNoBoss =
+    safe ||
+    mapDef.hasBoss === false ||
+    mapDef.bossMonsterId === null ||
+    mapDef.bossMonsterId === '' ||
+    (mapDef.killsForBoss !== undefined &&
+      (mapDef.killsForBoss === null || Number(mapDef.killsForBoss) <= 0));
+  const resolvedBossId = explicitNoBoss ? null : (mapDef.bossMonsterId ?? 'ember_tomb_lord');
+  const resolvedKillsForBoss = explicitNoBoss
+    ? 0
+    : Math.max(1, Number(mapDef.killsForBoss ?? 18));
+  const hasBoss = Boolean(!safe && resolvedBossId && resolvedKillsForBoss > 0);
+
   return {
     id: mapDef.id,
     name: mapDef.name,
@@ -284,10 +297,14 @@ export function buildMapFromDefinition(mapDef = {}) {
     size,
     spawnX,
     spawnY,
-    bossSpawnX,
-    bossSpawnY,
-    bossMonsterId: mapDef.bossMonsterId ?? 'ember_tomb_lord',
-    killsForBoss: Number(mapDef.killsForBoss ?? 18),
+    hasBoss,
+    bossSpawnX: hasBoss ? bossSpawnX : null,
+    bossSpawnY: hasBoss ? bossSpawnY : null,
+    bossMonsterId: resolvedBossId,
+    killsForBoss: resolvedKillsForBoss,
+    recommendedLevel: mapDef.recommendedLevel || null,
+    zoneTag: mapDef.zoneTag || null,
+    sortOrder: Number.isFinite(Number(mapDef.sortOrder)) ? Number(mapDef.sortOrder) : null,
     bgm: mapDef.bgm || null,
     ambient: mapDef.ambient || null,
     tiles,

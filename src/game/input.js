@@ -192,6 +192,8 @@ export function createInputDomain(ctx = {}) {
           state.callbacks?.onOpenModal?.('ranking');
         } else if (k === 'o') {
           state.callbacks?.onOpenModal?.('autosetting');
+        } else if (k === 'm') {
+          state.callbacks?.onOpenModal?.('worldmap');
         }
       });
 

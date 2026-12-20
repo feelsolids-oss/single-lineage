@@ -1179,11 +1179,17 @@ export function createCombatDomain(ctx = {}) {
       }
       SoundEngine.playEnchantSuccess(8);
       actions.saveCurrentCharacter?.(true);
-    } else if (curMap && !curMap.isSafeZone) {
+    } else if (
+      curMap &&
+      !curMap.isSafeZone &&
+      curMap.hasBoss !== false &&
+      curMap.bossMonsterId &&
+      Number(curMap.killsForBoss) > 0
+    ) {
       const bossAlive = monsters.some((m) => m.tpl.isBoss);
       if (!bossAlive) {
         state.forestBossKillGauge = (state.forestBossKillGauge || 0) + 1;
-        const needed = Number(curMap.killsForBoss ?? 18);
+        const needed = Number(curMap.killsForBoss);
         if (state.forestBossKillGauge >= needed) {
           state.forestBossKillGauge = 0;
           actions.spawnFieldBoss?.();
