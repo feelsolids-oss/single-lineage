@@ -16,6 +16,11 @@ import {
   getOrBakeMonsterAtlas,
   resolveMonsterArchetype
 } from '../ui/monsterSprites.js';
+import {
+  computeHitVisualOffset,
+  createCombatFxManager,
+  getOrBakeCombatFxAtlas
+} from '../gfx/combatFx.js';
 
 export const TILE_W = 84;
 export const TILE_H = 42;
@@ -87,6 +92,7 @@ export function createRendererDomain(ctx = {}) {
   let trackedMonsterMapId = '';
   const liveMonstersLastFrame = new Map();
   const dyingMonsterFades = new Map();
+  const combatFx = createCombatFxManager();
 
   function worldToIso(wx, wy) {
     return {
@@ -227,6 +233,7 @@ export function createRendererDomain(ctx = {}) {
       }
       SpriteAtlas.prebakeAll();
       getOrBakeMonsterAtlas();
+      getOrBakeCombatFxAtlas();
     }
     if (!state.canvas) {
       initCanvas();
@@ -276,7 +283,7 @@ export function createRendererDomain(ctx = {}) {
     gCtx.fillRect(0, 0, W, H);
     applyCrispPixelContext(gCtx);
 
-    // 1. 화면 가시 영역 내 아이소메트릭 바닥 타일 렌더링
+    // 1. 레이어 1 - 바닥 지형 및 월드 구조물 (타일 -> 지면 마커/장판 -> 구조물/포탈/드롭)
     for (let ty = 0; ty < map.size; ty++) {
       for (let tx = 0; tx < map.size; tx++) {
         const { sx, sy } = worldToScreen(tx + 0.5, ty + 0.5);
@@ -286,54 +293,68 @@ export function createRendererDomain(ctx = {}) {
       }
     }
 
-    // 2. 바닥 마커, 포탈 마법진, 타겟 링, 스킬 폭발 범위 렌더링
     renderGroundIndicators();
 
-    // 3. Y좌표 기준 깊이 정렬 (Depth Sorting / Z-index) 큐 구성
-    const renderList = [];
+    const structureList = [];
+    const shadowQueue = [];
+    const entityList = [];
+    const worldTopHudQueue = [];
 
-    // 3-1) 맵 오브젝트 (나무, 건물, 바위, 묘비, 횃불)
+    // 1-1) 맵 오브젝트 (나무, 건물, 바위, 묘비, 횃불)
     map.props.forEach((p, idx) => {
       const pos = worldToScreen(p.x, p.y);
       if (pos.sx < -220 || pos.sx > W + 220 || pos.sy < -220 || pos.sy > H + 260) return;
-      renderList.push({
+      structureList.push({
         depthY: pos.iy,
-        draw: () => drawMapProp(p, pos.sx, pos.sy, idx)
+        draw: () => drawMapProp(p, pos.sx, pos.sy, idx, worldTopHudQueue)
       });
     });
 
-    // 3-2) 포탈 기둥
+    // 1-2) 포탈 기둥
     map.portals.forEach((portal) => {
       const pos = worldToScreen(portal.x, portal.y);
-      renderList.push({
+      structureList.push({
         depthY: pos.iy,
-        draw: () => drawPortalColumn(portal, pos.sx, pos.sy)
+        draw: () => drawPortalColumn(portal, pos.sx, pos.sy, worldTopHudQueue)
       });
     });
 
-    // 3-3) 바닥 드롭 아이템
+    // 1-3) 바닥 드롭 아이템
     (state.groundDrops || []).forEach((drop) => {
       const pos = worldToScreen(drop.x, drop.y);
-      renderList.push({
+      structureList.push({
         depthY: pos.iy - 1,
-        draw: () => drawGroundDrop(drop, pos.sx, pos.sy)
+        draw: () => drawGroundDrop(drop, pos.sx, pos.sy, worldTopHudQueue)
       });
     });
 
-    // 3-4) 마을 NPC
+    structureList.sort((a, b) => a.depthY - b.depthY);
+    for (let i = 0; i < structureList.length; i++) {
+      structureList[i].draw();
+    }
+
+    // 2 & 3. 엔티티 그림자 패스 및 Y-깊이정렬 엔티티(NPC·몬스터·보스·플레이어 + 히트 플래시) 큐 구성
     map.npcs.forEach((npc) => {
       const pos = worldToScreen(npc.x, npc.y);
-      renderList.push({
+      const snapX = Math.round(pos.sx);
+      const snapY = Math.round(pos.sy);
+      shadowQueue.push(() => drawShadowEllipse(snapX, snapY, 17, 8, 0.48));
+      entityList.push({
         depthY: pos.iy,
-        draw: () => drawNpcEntity(npc, pos.sx, pos.sy)
+        draw: () =>
+          drawNpcEntity(npc, snapX, snapY, {
+            skipShadow: true,
+            hudQueue: worldTopHudQueue
+          })
       });
     });
 
-    // 3-5) 몬스터 및 필드 보스 (+ 사망 페이드 연출)
+    // 몬스터 및 필드 보스 (+ 사망 페이드 & 처치 픽셀 파편 연출)
     if (trackedMonsterMapId !== player.mapId) {
       trackedMonsterMapId = player.mapId;
       liveMonstersLastFrame.clear();
       dyingMonsterFades.clear();
+      combatFx.clear();
     }
     const currentAliveUids = new Set();
     const nowWorldSec = Number(state.worldTime) || 0;
@@ -342,10 +363,12 @@ export function createRendererDomain(ctx = {}) {
       if (!mob) return;
       if (mob.hp <= 0) {
         if (mob.uid && liveMonstersLastFrame.has(mob.uid)) {
+          const prevSnap = liveMonstersLastFrame.get(mob.uid);
           dyingMonsterFades.set(mob.uid, {
-            snap: liveMonstersLastFrame.get(mob.uid),
+            snap: prevSnap,
             startWorldSec: nowWorldSec
           });
+          combatFx.spawnDeathBurst(prevSnap.x, prevSnap.y, Boolean(prevSnap.tpl?.isBoss));
           liveMonstersLastFrame.delete(mob.uid);
         }
         return;
@@ -366,9 +389,17 @@ export function createRendererDomain(ctx = {}) {
       }
       const pos = worldToScreen(mob.x, mob.y);
       if (pos.sx < -180 || pos.sx > W + 180 || pos.sy < -180 || pos.sy > H + 180) return;
-      renderList.push({
+      const arch = resolveMonsterArchetype(mob);
+      const snapX = Math.round(pos.sx);
+      const snapY = Math.round(pos.sy);
+      shadowQueue.push(() => drawShadowEllipse(snapX, snapY, arch.shadowRx, arch.shadowRy, 0.5));
+      entityList.push({
         depthY: pos.iy,
-        draw: () => drawMonsterEntity(mob, pos.sx, pos.sy)
+        draw: () =>
+          drawMonsterEntity(mob, snapX, snapY, {
+            skipShadow: true,
+            hudQueue: worldTopHudQueue
+          })
       });
     });
 
@@ -378,6 +409,7 @@ export function createRendererDomain(ctx = {}) {
           snap: prevSnap,
           startWorldSec: nowWorldSec
         });
+        combatFx.spawnDeathBurst(prevSnap.x, prevSnap.y, Boolean(prevSnap.tpl?.isBoss));
         liveMonstersLastFrame.delete(uid);
       }
     }
@@ -390,42 +422,63 @@ export function createRendererDomain(ctx = {}) {
       }
       const pos = worldToScreen(fadeEntry.snap.x, fadeEntry.snap.y);
       if (pos.sx < -180 || pos.sx > W + 180 || pos.sy < -180 || pos.sy > H + 180) continue;
-      renderList.push({
+      const arch = resolveMonsterArchetype(fadeEntry.snap);
+      const snapX = Math.round(pos.sx);
+      const snapY = Math.round(pos.sy);
+      shadowQueue.push(() => drawShadowEllipse(snapX, snapY, arch.shadowRx, arch.shadowRy, 0.24));
+      entityList.push({
         depthY: pos.iy - 0.5,
         draw: () =>
-          drawMonsterEntity(fadeEntry.snap, pos.sx, pos.sy, {
+          drawMonsterEntity(fadeEntry.snap, snapX, snapY, {
             isDyingFade: true,
-            deathElapsedMs
+            deathElapsedMs,
+            skipShadow: true,
+            hudQueue: worldTopHudQueue
           })
       });
     }
 
-    // 3-6) 동일 맵 원격 플레이어 캐릭터 (120ms 보간 + Y-깊이정렬)
-    renderList.push(...RemotePlayers.collectRenderables(player.mapId, worldToScreen, gCtx, Date.now()));
+    // 동일 맵 원격 플레이어 캐릭터 (120ms 보간 + Y-깊이정렬)
+    entityList.push(...RemotePlayers.collectRenderables(player.mapId, worldToScreen, gCtx, Date.now()));
 
-    // 3-7) 내 플레이어 캐릭터
+    // 내 플레이어 캐릭터 그림자 & 엔티티
     const playerPos = worldToScreen(player.x, player.y);
-    renderList.push({
+    const playerSnapX = Math.round(playerPos.sx);
+    const playerSnapY = Math.round(playerPos.sy);
+    shadowQueue.push(() => drawPlayerShadowAndFootRings(playerSnapX, playerSnapY));
+    entityList.push({
       depthY: playerPos.iy,
-      draw: () => drawPlayerEntity(playerPos.sx, playerPos.sy)
+      draw: () =>
+        drawPlayerEntity(playerSnapX, playerSnapY, {
+          skipShadow: true,
+          hudQueue: worldTopHudQueue
+        })
     });
 
-    // 바닥 발끝 Y좌표 오름차순 정렬
-    renderList.sort((a, b) => a.depthY - b.depthY);
-    for (let i = 0; i < renderList.length; i++) {
-      renderList[i].draw();
+    // 레이어 2 - 그림자 일괄 드로잉
+    for (let i = 0; i < shadowQueue.length; i++) {
+      shadowQueue[i]();
     }
 
-    // 4. 투사체(화살, 마법탄) & 유성 낙하 이펙트
-    renderProjectilesAndMeteors();
+    // 레이어 3 - 엔티티(몬스터·보스·플레이어 + 히트 플래시) 발끝 Y좌표 오름차순 드로잉
+    applyCrispPixelContext(gCtx);
+    entityList.sort((a, b) => a.depthY - b.depthY);
+    for (let i = 0; i < entityList.length; i++) {
+      entityList[i].draw();
+    }
 
-    // 5. 횃불 온기 조명 & 다크 판타지 야간 비네팅 연출
+    // 투사체·유성 및 다크 판타지 조명 비네팅
+    renderProjectilesAndMeteors();
     renderTorchLightingAndVignette(map);
 
-    // 6. 타격 파티클 & 데미지 숫자 팝업
+    // 레이어 4 & 5 - 타격 이펙트 아틀라스 & 픽셀 파티클 풀 -> 고가시성 데미지 플로터
     renderParticlesAndDamagePopups();
 
-    // 7. 화면 플래시 효과
+    // 레이어 6 - 월드 상단 HUD/UI (체력바·상태이상·이름표 및 화면 플래시)
+    for (let i = 0; i < worldTopHudQueue.length; i++) {
+      worldTopHudQueue[i]();
+    }
+
     if (state.camera.flashAlpha > 0 && state.camera.flashColor) {
       gCtx.save();
       gCtx.globalAlpha = state.camera.flashAlpha;
@@ -437,10 +490,12 @@ export function createRendererDomain(ctx = {}) {
 
   function drawShadowEllipse(sx, sy, rx, ry, alpha = 0.46) {
     const gCtx = state.ctx;
+    const snapX = Math.round(sx);
+    const snapY = Math.round(sy);
     gCtx.save();
     gCtx.fillStyle = `rgba(0, 0, 0, ${alpha})`;
     gCtx.beginPath();
-    gCtx.ellipse(sx + 3, sy + 2, rx, ry, 0, 0, Math.PI * 2);
+    gCtx.ellipse(snapX + 3, snapY + 2, rx, ry, 0, 0, Math.PI * 2);
     gCtx.fill();
     gCtx.restore();
   }
@@ -730,17 +785,19 @@ export function createRendererDomain(ctx = {}) {
     }
   }
 
-  function drawMapProp(p, sx, sy, idx) {
+  function drawMapProp(p, sx, sy, idx, hudQueue = null) {
     const gCtx = state.ctx;
     const player = state.player;
+    const snapX = Math.round(sx);
+    const snapY = Math.round(sy);
     if (p.type === 'torch') {
-      drawShadowEllipse(sx, sy, 10, 5, 0.4);
+      drawShadowEllipse(snapX, snapY, 10, 5, 0.4);
       const frames = SpriteBank.getPropSprite('torch');
       const fIdx = Math.abs(Math.floor(state.worldTime * 9 + idx)) % frames.length;
       const img = frames[fIdx];
       const w = img.width * 2;
       const h = img.height * 2;
-      gCtx.drawImage(img, Math.round(sx - w * 0.5), Math.round(sy - h + 6), w, h);
+      gCtx.drawImage(img, Math.round(snapX - w * 0.5), Math.round(snapY - h + 6), w, h);
       return;
     }
 
@@ -749,7 +806,7 @@ export function createRendererDomain(ctx = {}) {
     const w = spr.canvas.width * spr.scale;
     const h = spr.canvas.height * spr.scale;
     const shadowRx = p.type.startsWith('building_') ? 72 : p.type.startsWith('tree_') ? 34 : 20;
-    drawShadowEllipse(sx, sy, shadowRx, shadowRx * 0.46, 0.48);
+    drawShadowEllipse(snapX, snapY, shadowRx, shadowRx * 0.46, 0.48);
 
     const playerBehind =
       (p.type.startsWith('tree_') || p.type.startsWith('building_')) &&
@@ -760,37 +817,43 @@ export function createRendererDomain(ctx = {}) {
     if (playerBehind) gCtx.globalAlpha = 0.84;
     gCtx.drawImage(
       spr.canvas,
-      Math.round(sx - w * 0.5),
-      Math.round(sy - spr.anchorY * spr.scale),
+      Math.round(snapX - w * 0.5),
+      Math.round(snapY - spr.anchorY * spr.scale),
       Math.round(w),
       Math.round(h)
     );
     gCtx.restore();
 
     if (p.label) {
-      drawNameTag(sx, sy - h + 14, p.label, '#d6c39d', null);
+      const renderLabel = () => drawNameTag(snapX, snapY - h + 14, p.label, '#d6c39d', null);
+      if (Array.isArray(hudQueue)) hudQueue.push(renderLabel);
+      else renderLabel();
     }
   }
 
-  function drawPortalColumn(portal, sx, sy) {
+  function drawPortalColumn(portal, sx, sy, hudQueue = null) {
     const gCtx = state.ctx;
+    const snapX = Math.round(sx);
+    const snapY = Math.round(sy);
     const pulse = Math.sin(state.worldTime * 4) * 3;
     gCtx.save();
     gCtx.strokeStyle = '#60a5fa';
     gCtx.lineWidth = 2.5;
     gCtx.beginPath();
-    gCtx.ellipse(sx, sy, 28 + pulse, 14 + pulse * 0.5, 0, 0, Math.PI * 2);
+    gCtx.ellipse(snapX, snapY, 28 + pulse, 14 + pulse * 0.5, 0, 0, Math.PI * 2);
     gCtx.stroke();
 
-    const grad = gCtx.createLinearGradient(sx, sy, sx, sy - 76);
+    const grad = gCtx.createLinearGradient(snapX, snapY, snapX, snapY - 76);
     grad.addColorStop(0, 'rgba(59, 130, 246, 0.52)');
     grad.addColorStop(0.5, 'rgba(168, 85, 247, 0.26)');
     grad.addColorStop(1, 'rgba(59, 130, 246, 0)');
     gCtx.fillStyle = grad;
-    gCtx.fillRect(sx - 22, sy - 76, 44, 76);
+    gCtx.fillRect(snapX - 22, snapY - 76, 44, 76);
     gCtx.restore();
 
-    drawNameTag(sx, sy - 72, `🌀 ${portal.name}`, '#93c5fd', portal.subLabel);
+    const renderPortalTag = () => drawNameTag(snapX, snapY - 72, `🌀 ${portal.name}`, '#93c5fd', portal.subLabel);
+    if (Array.isArray(hudQueue)) hudQueue.push(renderPortalTag);
+    else renderPortalTag();
   }
 
   function drawHeadlessDropFallback(gCtx, drop, snapX, snapBobY) {
@@ -820,7 +883,7 @@ export function createRendererDomain(ctx = {}) {
     gCtx.fillRect(snapX - 4, snapBobY - 16, 4, 4);
   }
 
-  function drawGroundDrop(drop, sx, sy) {
+  function drawGroundDrop(drop, sx, sy, hudQueue = null) {
     const gCtx = state.ctx;
     const age = Number(drop.age) || 0;
     const bob = Math.sin(state.worldTime * 5 + age * 2) * 3;
@@ -866,20 +929,28 @@ export function createRendererDomain(ctx = {}) {
       drop.rarity === 'rare' ? '#93c5fd' :
       drop.rarity === 'uncommon' ? '#86efac' :
       drop.kind === 'gold' ? '#fde047' : '#e5e7eb';
-    drawNameTag(snapX, snapBobY - 28, drop.name, nameColor, null, true);
+    const renderDropTag = () => drawNameTag(snapX, snapBobY - 28, drop.name, nameColor, null, true);
+    if (Array.isArray(hudQueue)) hudQueue.push(renderDropTag);
+    else renderDropTag();
   }
 
-  function drawNpcEntity(npc, sx, sy) {
+  function drawNpcEntity(npc, sx, sy, renderOpts = {}) {
     const gCtx = state.ctx;
-    drawShadowEllipse(sx, sy, 17, 8, 0.48);
+    const snapX = Math.round(sx);
+    const snapY = Math.round(sy);
+    if (!renderOpts.skipShadow) {
+      drawShadowEllipse(snapX, snapY, 17, 8, 0.48);
+    }
     const spr = SpriteBank.getActorSprite(npc.spriteId);
     const frameIdx = Math.abs(Math.floor(state.worldTime * 2)) % spr.frames.idle.length;
     const img = spr.frames.idle[frameIdx];
     const w = spr.w * spr.scale;
     const h = spr.h * spr.scale;
 
-    gCtx.drawImage(img, Math.round(sx - w * 0.5), Math.round(sy - h + 10), Math.round(w), Math.round(h));
-    drawNameTag(sx, sy - h + 6, npc.name, '#4ade80', npc.roleTitle);
+    gCtx.drawImage(img, Math.round(snapX - w * 0.5), Math.round(snapY - h + 10), Math.round(w), Math.round(h));
+    const renderNpcTag = () => drawNameTag(snapX, snapY - h + 6, npc.name, '#4ade80', npc.roleTitle);
+    if (Array.isArray(renderOpts.hudQueue)) renderOpts.hudQueue.push(renderNpcTag);
+    else renderNpcTag();
   }
 
   function drawHeadlessMonsterFallback(gCtx, arch, dir, snapX, snapY) {
@@ -916,9 +987,18 @@ export function createRendererDomain(ctx = {}) {
     const snapY = Math.round(Number(sy) || 0);
     const isDying = Boolean(renderOpts.isDyingFade || Number(mob.hp) <= 0);
     const dir = Number(mob.facing) < 0 ? 'left' : 'right';
+    const hitVisual = !isDying
+      ? computeHitVisualOffset(mob.hitFlashTimer, {
+          duration: 0.11,
+          seed: String(mob.uid || '').length
+        })
+      : { active: false, flashAlpha: 0, offsetX: 0, offsetY: 0 };
+    const drawX = snapX + hitVisual.offsetX;
+    const drawY = snapY + hitVisual.offsetY;
+
     const animState = isDying
       ? 'dead'
-      : Number(mob.hitFlashTimer) > 0
+      : hitVisual.active
         ? 'hit'
         : mob.patternState?.state === 'telegraph'
           ? 'attack'
@@ -929,20 +1009,25 @@ export function createRendererDomain(ctx = {}) {
       ? Math.max(0, Number(renderOpts.deathElapsedMs) || 0)
       : Math.max(0, (Number(mob.animTimer) || 0) * 1000);
 
-    // 1) 발밑 그림자 타원 ([P5-1] 보스 텔레그래프 장판 및 타겟 링은 지면 레이어에서 선행 렌더링되어 가려지지 않음)
-    drawShadowEllipse(snapX, snapY, arch.shadowRx, arch.shadowRy, isDying ? 0.24 : 0.5);
+    // 1) 발밑 그림자 타원 (월드 논리 좌표 정수 스냅 고정)
+    if (!renderOpts.skipShadow) {
+      drawShadowEllipse(snapX, snapY, arch.shadowRx, arch.shadowRy, isDying ? 0.24 : 0.5);
+    }
 
-    // 2) 32색 픽셀 스프라이트 아틀라스 렌더링 (발밑 중심 앵커 정렬 + 무보간 픽셀 고정)
+    // 2) 32색 픽셀 스프라이트 아틀라스 렌더링 (피격 시 시각 드로우 오프셋 + 히트 플래시 오버레이)
     applyCrispPixelContext(gCtx);
+    const atlasOpts = hitVisual.active
+      ? { ...(renderOpts.atlasOptions || {}), flashAlpha: hitVisual.flashAlpha }
+      : renderOpts.atlasOptions || {};
     const drawnByAtlas = drawMonsterSprite(
       gCtx,
       mob,
       animState,
       dir,
       elapsedMs,
-      snapX,
-      snapY,
-      renderOpts.atlasOptions || {}
+      drawX,
+      drawY,
+      atlasOpts
     );
 
     if (!drawnByAtlas) {
@@ -961,18 +1046,27 @@ export function createRendererDomain(ctx = {}) {
         if (isDying) {
           gCtx.globalAlpha = Math.max(0, 1 - elapsedMs / 280);
         }
-        gCtx.translate(snapX, snapY + 10);
+        gCtx.translate(drawX, drawY + 10);
         if (dir === 'left') gCtx.scale(-1, 1);
         gCtx.drawImage(img, Math.round(-w * 0.5), -h, w, h);
 
-        if (!isDying && Number(mob.hitFlashTimer) > 0) {
+        if (!isDying && hitVisual.active) {
           const whiteImg = spr.white[legacyPose]?.[fIdx] || spr.white.idle[0];
-          gCtx.globalAlpha = 0.88;
+          gCtx.globalAlpha = hitVisual.flashAlpha;
           gCtx.drawImage(whiteImg, Math.round(-w * 0.5), -h, w, h);
         }
         gCtx.restore();
       } else {
-        drawHeadlessMonsterFallback(gCtx, arch, dir, snapX, snapY);
+        drawHeadlessMonsterFallback(gCtx, arch, dir, drawX, drawY);
+        if (!isDying && hitVisual.active && typeof gCtx.fillRect === 'function') {
+          const boxW = arch.isBoss ? 36 : 22;
+          const boxH = arch.isBoss ? 72 : 44;
+          gCtx.save?.();
+          gCtx.globalAlpha = hitVisual.flashAlpha;
+          gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.holy_ivory;
+          gCtx.fillRect(drawX - Math.floor(boxW * 0.5), drawY - boxH, boxW, boxH - 2);
+          gCtx.restore?.();
+        }
       }
     }
 
@@ -980,51 +1074,59 @@ export function createRendererDomain(ctx = {}) {
       return drawnByAtlas;
     }
 
-    // 3) 기절 표시, HP 바 및 이름표 (아키타입 실제 픽셀 높이 기준 비간섭 오프셋 정렬)
-    if (Number(mob.stunTimer) > 0) {
-      for (let s = 0; s < 3; s++) {
-        const ang = (state.worldTime || 0) * 7 + (s * Math.PI * 2) / 3;
-        const starX = snapX + Math.cos(ang) * 16;
-        const starY = snapY - arch.hudOffsetY + 6 + Math.sin(ang) * 5;
-        gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.gold_legend;
-        gCtx.fillRect(Math.round(starX - 2), Math.round(starY - 2), 5, 5);
+    // 3) 기절 표시, HP 바 및 이름표 (월드 상단 HUD 레이어 또는 즉시 렌더링)
+    const renderMonsterHud = () => {
+      if (Number(mob.stunTimer) > 0) {
+        for (let s = 0; s < 3; s++) {
+          const ang = (state.worldTime || 0) * 7 + (s * Math.PI * 2) / 3;
+          const starX = snapX + Math.cos(ang) * 16;
+          const starY = snapY - arch.hudOffsetY + 6 + Math.sin(ang) * 5;
+          gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.gold_legend;
+          gCtx.fillRect(Math.round(starX - 2), Math.round(starY - 2), 5, 5);
+        }
       }
+
+      const maxHp = Math.max(1, Number(mob.maxHp ?? tpl?.hp) || 1);
+      const curHp = Math.max(0, Number(mob.hp) || 0);
+      const hpRatio = Math.min(1, curHp / maxHp);
+      const barW = arch.hpBarWidth;
+      const barY = snapY - arch.hudOffsetY;
+
+      if (curHp < maxHp || arch.isBoss || state.actorState?.targetMonster === mob) {
+        gCtx.fillStyle = 'rgba(0,0,0,0.82)';
+        gCtx.fillRect(Math.round(snapX - barW * 0.5 - 1), barY - 1, barW + 2, 6);
+        gCtx.fillStyle = arch.isBoss
+          ? VALTRA_PALETTE_BY_KEY.flame_amber
+          : VALTRA_PALETTE_BY_KEY.blood_scarlet;
+        gCtx.fillRect(Math.round(snapX - barW * 0.5), barY, Math.round(barW * hpRatio), 4);
+      }
+
+      const mobName = tpl?.name || arch.label;
+      const mobLevel = tpl?.level ?? 1;
+      const mobLabel = arch.isBoss
+        ? `☠ ${mobName} (보스)`
+        : mob.isSummonedMinion
+          ? `[소환] Lv.${mobLevel} ${mobName}`
+          : `Lv.${mobLevel} ${mobName}`;
+      const mobColor = arch.isBoss
+        ? VALTRA_PALETTE_BY_KEY.gold_legend
+        : mob.isSummonedMinion
+          ? '#d8b4fe'
+          : '#fca5a5';
+
+      const castSubLabel =
+        mob.patternState?.state === 'telegraph' && mob.patternState.activeTelegraph?.name
+          ? `⚠ ${mob.patternState.activeTelegraph.name}`
+          : null;
+
+      drawNameTag(snapX, barY - 6, mobLabel, mobColor, castSubLabel, !arch.isBoss);
+    };
+
+    if (Array.isArray(renderOpts.hudQueue)) {
+      renderOpts.hudQueue.push(renderMonsterHud);
+    } else {
+      renderMonsterHud();
     }
-
-    const maxHp = Math.max(1, Number(mob.maxHp ?? tpl?.hp) || 1);
-    const curHp = Math.max(0, Number(mob.hp) || 0);
-    const hpRatio = Math.min(1, curHp / maxHp);
-    const barW = arch.hpBarWidth;
-    const barY = snapY - arch.hudOffsetY;
-
-    if (curHp < maxHp || arch.isBoss || state.actorState?.targetMonster === mob) {
-      gCtx.fillStyle = 'rgba(0,0,0,0.82)';
-      gCtx.fillRect(Math.round(snapX - barW * 0.5 - 1), barY - 1, barW + 2, 6);
-      gCtx.fillStyle = arch.isBoss
-        ? VALTRA_PALETTE_BY_KEY.flame_amber
-        : VALTRA_PALETTE_BY_KEY.blood_scarlet;
-      gCtx.fillRect(Math.round(snapX - barW * 0.5), barY, Math.round(barW * hpRatio), 4);
-    }
-
-    const mobName = tpl?.name || arch.label;
-    const mobLevel = tpl?.level ?? 1;
-    const mobLabel = arch.isBoss
-      ? `☠ ${mobName} (보스)`
-      : mob.isSummonedMinion
-        ? `[소환] Lv.${mobLevel} ${mobName}`
-        : `Lv.${mobLevel} ${mobName}`;
-    const mobColor = arch.isBoss
-      ? VALTRA_PALETTE_BY_KEY.gold_legend
-      : mob.isSummonedMinion
-        ? '#d8b4fe'
-        : '#fca5a5';
-
-    const castSubLabel =
-      mob.patternState?.state === 'telegraph' && mob.patternState.activeTelegraph?.name
-        ? `⚠ ${mob.patternState.activeTelegraph.name}`
-        : null;
-
-    drawNameTag(snapX, barY - 6, mobLabel, mobColor, castSubLabel, !arch.isBoss);
     return drawnByAtlas;
   }
 
@@ -1059,7 +1161,54 @@ export function createRendererDomain(ctx = {}) {
     gCtx.fillRect(snapX + visual.facing * 4 - 3, snapY - boxH + 10, 6, 6);
   }
 
-  function drawPlayerEntity(sx, sy) {
+  function drawPlayerShadowAndFootRings(snapX, snapY) {
+    const gCtx = state.ctx;
+    const player = state.player;
+    if (!gCtx || !player) return;
+
+    const visual = resolveCharacterSpriteState({
+      player,
+      actorState: state.actorState || { pose: 'idle', animTimer: 0, facing: 1, hitFlashTimer: 0 },
+      derivedStats: state.derivedStats || { atkSpeedMult: 1, moveSpeedMult: 1 },
+      prevFacing: prevPlayerRenderTrack.facing,
+      isoSpace: true,
+      registry: SpriteAtlas
+    });
+    const meta = visual.meta;
+
+    drawShadowEllipse(snapX, snapY, meta.shadowRx, meta.shadowRy, 0.52);
+
+    if (player.buffs?.hasteRemainSec > 0) {
+      gCtx.save();
+      gCtx.strokeStyle = 'rgba(74, 222, 128, 0.45)';
+      gCtx.lineWidth = 1.8;
+      gCtx.beginPath();
+      gCtx.ellipse(snapX, snapY, meta.shadowRx + 2, meta.shadowRy + 1.5, 0, 0, Math.PI * 2);
+      gCtx.stroke();
+      gCtx.restore();
+    }
+
+    if (visual.isPolymorphed) {
+      const polyPulse = 1 + Math.sin((state.worldTime || 0) * 6) * 1.5;
+      gCtx.save();
+      gCtx.strokeStyle = 'rgba(242, 201, 76, 0.52)';
+      gCtx.lineWidth = 2;
+      gCtx.beginPath();
+      gCtx.ellipse(
+        snapX,
+        snapY,
+        meta.shadowRx + 3 + polyPulse,
+        meta.shadowRy + 1.8 + polyPulse * 0.5,
+        0,
+        0,
+        Math.PI * 2
+      );
+      gCtx.stroke();
+      gCtx.restore();
+    }
+  }
+
+  function drawPlayerEntity(sx, sy, renderOpts = {}) {
     const gCtx = state.ctx;
     const player = state.player;
     if (!gCtx || !player) return false;
@@ -1104,44 +1253,23 @@ export function createRendererDomain(ctx = {}) {
 
     const snapX = Math.round(Number(sx) || 0);
     const snapY = Math.round(Number(sy) || 0);
+    const hitVisual = computeHitVisualOffset(actorState.hitFlashTimer, {
+      duration: 0.11,
+      isPlayer: true
+    });
+    const drawX = snapX + hitVisual.offsetX;
+    const drawY = snapY + hitVisual.offsetY;
     const meta = visual.meta;
 
-    // 1) 발밑 그림자 타원 및 가속·변신 발판 링 ([P5-1] 보스 예고 장판은 지면 레이어에서 선행 렌더링됨)
-    drawShadowEllipse(snapX, snapY, meta.shadowRx, meta.shadowRy, 0.52);
-
-    if (player.buffs?.hasteRemainSec > 0) {
-      gCtx.save();
-      gCtx.strokeStyle = 'rgba(74, 222, 128, 0.45)';
-      gCtx.lineWidth = 1.8;
-      gCtx.beginPath();
-      gCtx.ellipse(snapX, snapY, meta.shadowRx + 2, meta.shadowRy + 1.5, 0, 0, Math.PI * 2);
-      gCtx.stroke();
-      gCtx.restore();
+    // 1) 발밑 그림자 타원 및 가속·변신 발판 링 (논리 좌표 고정)
+    if (!renderOpts.skipShadow) {
+      drawPlayerShadowAndFootRings(snapX, snapY);
     }
 
-    if (visual.isPolymorphed) {
-      const polyPulse = 1 + Math.sin((state.worldTime || 0) * 6) * 1.5;
-      gCtx.save();
-      gCtx.strokeStyle = 'rgba(242, 201, 76, 0.52)';
-      gCtx.lineWidth = 2;
-      gCtx.beginPath();
-      gCtx.ellipse(
-        snapX,
-        snapY,
-        meta.shadowRx + 3 + polyPulse,
-        meta.shadowRy + 1.8 + polyPulse * 0.5,
-        0,
-        0,
-        Math.PI * 2
-      );
-      gCtx.stroke();
-      gCtx.restore();
-    }
-
-    // 2) 캐릭터 16비트 픽셀 스프라이트 (imageSmoothingEnabled = false, 발밑 중앙 정수 스냅)
+    // 2) 캐릭터 16비트 픽셀 스프라이트 (imageSmoothingEnabled = false, 피격 시 시각 드로우 오프셋만 적용)
     applyCrispPixelContext(gCtx);
     const drawnByAtlas = visual.sheetId
-      ? drawAtlasSprite(visual.sheetId, visual.state, visual.frameIndex, snapX, snapY, {
+      ? drawAtlasSprite(visual.sheetId, visual.state, visual.frameIndex, drawX, drawY, {
           direction: visual.direction
         })
       : false;
@@ -1161,26 +1289,26 @@ export function createRendererDomain(ctx = {}) {
         const h = Math.round(legacySpr.h * legacySpr.scale);
         gCtx.save();
         applyCrispPixelContext(gCtx);
-        gCtx.translate(snapX, snapY + 10);
+        gCtx.translate(drawX, drawY + 10);
         if (visual.facing < 0) gCtx.scale(-1, 1);
         gCtx.drawImage(img, Math.round(-w * 0.5), -h, w, h);
         gCtx.restore();
       } else {
-        drawHeadlessCharacterFallback(gCtx, visual, snapX, snapY);
+        drawHeadlessCharacterFallback(gCtx, visual, drawX, drawY);
       }
     }
 
-    // 3) 고강화 무기/변신 오라 및 피격 플래시 연출
+    // 3) 고강화 무기/변신 오라 및 피격 히트 플래시 연출
     if (visual.isPolymorphed && typeof gCtx.createRadialGradient === 'function') {
-      const auraY = snapY - Math.round(meta.hudOffsetY * 0.52);
+      const auraY = drawY - Math.round(meta.hudOffsetY * 0.52);
       gCtx.save();
-      const polyGlow = gCtx.createRadialGradient(snapX, auraY, 4, snapX, auraY, 34);
+      const polyGlow = gCtx.createRadialGradient(drawX, auraY, 4, drawX, auraY, 34);
       polyGlow.addColorStop(0, 'rgba(124, 58, 237, 0.20)');
       polyGlow.addColorStop(0.6, 'rgba(242, 201, 76, 0.12)');
       polyGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
       gCtx.fillStyle = polyGlow;
       gCtx.beginPath();
-      gCtx.arc(snapX, auraY, 34, 0, Math.PI * 2);
+      gCtx.arc(drawX, auraY, 34, 0, Math.PI * 2);
       gCtx.fill();
       gCtx.restore();
     }
@@ -1192,8 +1320,8 @@ export function createRendererDomain(ctx = {}) {
         wpEnchant === 9 ? 'rgba(250, 204, 21, 0.44)' :
         wpEnchant === 8 ? 'rgba(248, 113, 113, 0.40)' :
         'rgba(125, 211, 252, 0.38)';
-      const wepX = snapX + visual.facing * meta.weaponAuraOffsetX;
-      const wepY = snapY - meta.weaponAuraOffsetY;
+      const wepX = drawX + visual.facing * meta.weaponAuraOffsetX;
+      const wepY = drawY - meta.weaponAuraOffsetY;
       gCtx.save();
       const grad = gCtx.createRadialGradient(
         wepX,
@@ -1213,12 +1341,13 @@ export function createRendererDomain(ctx = {}) {
       gCtx.restore();
     }
 
-    if (visual.hitFlashing) {
+    if (visual.hitFlashing || hitVisual.active) {
+      const flashAlpha = hitVisual.active ? hitVisual.flashAlpha : 0.68;
       if (drawnByAtlas) {
-        drawAtlasSprite(visual.sheetId, visual.state, visual.frameIndex, snapX, snapY, {
+        drawAtlasSprite(visual.sheetId, visual.state, visual.frameIndex, drawX, drawY, {
           direction: visual.direction,
           silhouetteColor: VALTRA_PALETTE_BY_KEY.holy_ivory,
-          alpha: 0.68
+          alpha: flashAlpha
         });
       } else if (legacySpr) {
         const whiteImg =
@@ -1226,37 +1355,53 @@ export function createRendererDomain(ctx = {}) {
         const w = Math.round(legacySpr.w * legacySpr.scale);
         const h = Math.round(legacySpr.h * legacySpr.scale);
         gCtx.save();
-        gCtx.translate(snapX, snapY + 10);
+        gCtx.translate(drawX, drawY + 10);
         if (visual.facing < 0) gCtx.scale(-1, 1);
-        gCtx.globalAlpha = 0.7;
+        gCtx.globalAlpha = flashAlpha;
         gCtx.drawImage(whiteImg, Math.round(-w * 0.5), -h, w, h);
         gCtx.restore();
+      } else if (typeof gCtx.fillRect === 'function') {
+        const boxW = visual.isPolymorphed ? 28 : 22;
+        const boxH = visual.isPolymorphed ? 62 : 52;
+        gCtx.save?.();
+        gCtx.globalAlpha = flashAlpha;
+        gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.holy_ivory;
+        gCtx.fillRect(drawX - Math.floor(boxW * 0.5), drawY - boxH, boxW, boxH - 2);
+        gCtx.restore?.();
       }
     }
 
-    // 4) 캐릭터 머리 위 체력바·이름표 (스프라이트 높이에 맞춰 겹치지 않게 오프셋 정렬)
-    const maxHp = Math.max(1, Number(derivedStats.maxHp ?? player.maxHp ?? player.hp) || 1);
-    const curHp = Math.max(0, Math.min(maxHp, Number(player.hp) || 0));
-    const hpRatio = curHp / maxHp;
-    const barW = visual.hpBarWidth;
-    const barY = snapY - visual.hudOffsetY;
+    // 4) 캐릭터 머리 위 체력바·이름표 (월드 상단 HUD 레이어 또는 즉시 렌더링)
+    const renderPlayerHud = () => {
+      const maxHp = Math.max(1, Number(derivedStats.maxHp ?? player.maxHp ?? player.hp) || 1);
+      const curHp = Math.max(0, Math.min(maxHp, Number(player.hp) || 0));
+      const hpRatio = curHp / maxHp;
+      const barW = visual.hpBarWidth;
+      const barY = snapY - visual.hudOffsetY;
 
-    gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.abyss_void;
-    gCtx.fillRect(Math.round(snapX - barW * 0.5 - 1), barY - 1, barW + 2, 6);
-    gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.shadow_umbral;
-    gCtx.fillRect(Math.round(snapX - barW * 0.5), barY, barW, 4);
-    gCtx.fillStyle =
-      hpRatio <= 0.3
-        ? VALTRA_PALETTE_BY_KEY.blood_scarlet
-        : visual.isPolymorphed
-          ? VALTRA_PALETTE_BY_KEY.gold_legend
-          : VALTRA_PALETTE_BY_KEY.venom_emerald;
-    gCtx.fillRect(Math.round(snapX - barW * 0.5), barY, Math.round(barW * hpRatio), 4);
+      gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.abyss_void;
+      gCtx.fillRect(Math.round(snapX - barW * 0.5 - 1), barY - 1, barW + 2, 6);
+      gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.shadow_umbral;
+      gCtx.fillRect(Math.round(snapX - barW * 0.5), barY, barW, 4);
+      gCtx.fillStyle =
+        hpRatio <= 0.3
+          ? VALTRA_PALETTE_BY_KEY.blood_scarlet
+          : visual.isPolymorphed
+            ? VALTRA_PALETTE_BY_KEY.gold_legend
+            : VALTRA_PALETTE_BY_KEY.venom_emerald;
+      gCtx.fillRect(Math.round(snapX - barW * 0.5), barY, Math.round(barW * hpRatio), 4);
 
-    const alignVal = player.alignment ?? 500;
-    const nameCol = alignVal >= 600 ? '#93c5fd' : alignVal < 400 ? '#f87171' : '#f8fafc';
-    const titlePrefix = wpEnchant >= 7 ? `[+${wpEnchant}] ` : '';
-    drawNameTag(snapX, barY - 6, `${titlePrefix}${player.nickname || '모험가'}`, nameCol, null);
+      const alignVal = player.alignment ?? 500;
+      const nameCol = alignVal >= 600 ? '#93c5fd' : alignVal < 400 ? '#f87171' : '#f8fafc';
+      const titlePrefix = wpEnchant >= 7 ? `[+${wpEnchant}] ` : '';
+      drawNameTag(snapX, barY - 6, `${titlePrefix}${player.nickname || '모험가'}`, nameCol, null);
+    };
+
+    if (Array.isArray(renderOpts.hudQueue)) {
+      renderOpts.hudQueue.push(renderPlayerHud);
+    } else {
+      renderPlayerHud();
+    }
     return drawnByAtlas;
   }
 
@@ -1398,13 +1543,36 @@ export function createRendererDomain(ctx = {}) {
 
   function renderParticlesAndDamagePopups() {
     const gCtx = state.ctx;
+    if (!gCtx) return;
+
+    applyCrispPixelContext(gCtx);
+    combatFx.syncFromGameState(state);
+
+    const fxAtlas = getOrBakeCombatFxAtlas();
+    const atlasReady = fxAtlas.isBaked('slash');
+
+    if (atlasReady) {
+      // 레이어 4 - 32색 오프스크린 베이킹 타격 이펙트 아틀라스 & 64 상한 픽셀 파티클 풀
+      combatFx.renderHitEffectsAndParticles(gCtx, worldToScreen, { atlas: fxAtlas });
+      // 레이어 5 - 1px 다크 아웃라인 고가시성 데미지 플로터 풀
+      combatFx.renderDamageFloaters(gCtx, worldToScreen);
+      return;
+    }
+
+    // 아틀라스 미준비(헤드리스/오프스크린 미지원) 시 즉시 도형·텍스트 안전 폴백
+    combatFx.renderHitEffectsAndParticles(gCtx, worldToScreen, { atlas: fxAtlas });
+
+    if (combatFx.getStats().activeFloaters > 0) {
+      combatFx.renderDamageFloaters(gCtx, worldToScreen);
+      return;
+    }
 
     (state.particles || []).forEach((pt) => {
       const { sx, sy } = worldToScreen(pt.wx, pt.wy);
       gCtx.save();
       gCtx.globalAlpha = Math.max(0, 1 - pt.age / pt.life);
       gCtx.fillStyle = pt.color;
-      gCtx.fillRect(Math.round(sx + pt.ox), Math.round(sy + pt.oy), pt.size, pt.size);
+      gCtx.fillRect(Math.round(sx + pt.ox), Math.round(sy + pt.oy), Math.round(pt.size), Math.round(pt.size));
       gCtx.restore();
     });
 
@@ -1419,28 +1587,32 @@ export function createRendererDomain(ctx = {}) {
       gCtx.textAlign = 'center';
 
       let fontSize = 15;
-      let color = '#ffffff';
+      let color = VALTRA_PALETTE_BY_KEY.holy_ivory;
       if (ft.style === 'crit') {
         const popScale = t < 0.18 ? 1 + (0.18 - t) * 2.2 : 1;
-        fontSize = Math.round(23 * popScale);
-        color = '#fde047';
+        fontSize = Math.round(22 * popScale);
+        color = VALTRA_PALETTE_BY_KEY.gold_legend;
       } else if (ft.style === 'miss') {
         fontSize = 13;
-        color = '#9ca3af';
+        color = VALTRA_PALETTE_BY_KEY.steel_blade;
       } else if (ft.style === 'heal') {
         fontSize = 16;
-        color = '#4ade80';
+        color = VALTRA_PALETTE_BY_KEY.venom_emerald;
       } else if (ft.style === 'player_hit') {
-        fontSize = 15;
-        color = '#f87171';
+        fontSize = 16;
+        color = VALTRA_PALETTE_BY_KEY.blood_scarlet;
       }
 
       gCtx.font = `900 ${fontSize}px "Malgun Gothic", sans-serif`;
-      gCtx.lineWidth = 3.5;
-      gCtx.strokeStyle = 'rgba(0, 0, 0, 0.92)';
-      gCtx.strokeText(ft.text, Math.round(pxX), Math.round(liftY));
+      gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.abyss_void;
+      const rx = Math.round(pxX);
+      const ry = Math.round(liftY);
+      gCtx.fillText(ft.text, rx - 1, ry);
+      gCtx.fillText(ft.text, rx + 1, ry);
+      gCtx.fillText(ft.text, rx, ry - 1);
+      gCtx.fillText(ft.text, rx, ry + 1);
       gCtx.fillStyle = color;
-      gCtx.fillText(ft.text, Math.round(pxX), Math.round(liftY));
+      gCtx.fillText(ft.text, rx, ry);
       gCtx.restore();
     });
   }
@@ -1525,6 +1697,7 @@ export function createRendererDomain(ctx = {}) {
     drawPlayerEntity,
     renderBossTelegraphs,
     renderWorld,
-    renderMinimap
+    renderMinimap,
+    combatFx
   };
 }
