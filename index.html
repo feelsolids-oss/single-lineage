@@ -152,6 +152,8 @@
         <span>💰 <strong id="hudGoldText">5,000</strong> 크로니아</span>
         <span id="hudPolyBadge" class="buff-pill hidden">변신중</span>
         <span id="hudHasteBadge" class="buff-pill haste hidden">가속</span>
+        <span id="hudCounterBadge" class="buff-pill stance hidden">반격</span>
+        <span id="hudEvasionBadge" class="buff-pill evasion hidden">회피</span>
       </div>
     </div>
 
@@ -274,9 +276,10 @@
         </button>
       </div>
       <div class="action-circle-row">
-        <button type="button" id="btnSubSkill" class="action-circle-btn sub-skill hidden" title="보조 회복 스킬 (Q)">
+        <button type="button" id="btnSubSkill" class="action-circle-btn sub-skill hidden" title="2번 고유스킬 (Q / 9)">
+          <span class="sub-skill-cd-clip"><span id="subSkillCdOverlay" class="sub-skill-cd-fill"></span></span>
           <span class="ac-icon" id="subSkillIcon">✨</span>
-          <span class="ac-label" id="subSkillLabel">회복</span>
+          <span class="ac-label" id="subSkillLabel">보조</span>
           <span class="ac-key">Q</span>
         </button>
         <button type="button" id="btnPowerSaveMode" class="action-circle-btn power-save" title="블랙 절전모드 (화면 꺼짐 방지)">

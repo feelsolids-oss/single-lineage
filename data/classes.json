@@ -5,8 +5,8 @@
       "id": "knight",
       "name": "철갑기사",
       "subTitle": "나이트",
-      "roleSummary": "근접 대검/방패 · 높은 체력과 방어",
-      "desc": "무거운 판금 갑옷과 대검·방패로 무장한 선봉장입니다. 압도적인 HP와 방어력을 지니며 <strong>[충격 스턴]</strong>으로 적을 2초간 기절시킵니다.",
+      "roleSummary": "근접 대검/방패 · 스턴 제압 & 반격 태세",
+      "desc": "무거운 판금 갑옷과 대검·방패로 무장한 선봉장입니다. <strong>[충격 스턴]</strong>으로 적을 기절시키고 <strong>[반격 태세]</strong>로 근접 피해를 경감하며 반격합니다.",
       "attackType": "melee",
       "baseHp": 240,
       "baseMp": 38,
@@ -25,7 +25,8 @@
       "hitRate": 0.9,
       "doubleHitChance": 0,
       "skills": [
-        "shock_stun"
+        "shock_stun",
+        "counter_stance"
       ],
       "primarySkill": {
         "id": "shock_stun",
@@ -36,7 +37,17 @@
         "stunDuration": 2,
         "desc": "대검으로 강타하여 225% 물리 피해와 함께 적을 2초간 기절시킵니다."
       },
-      "secondarySkill": null,
+      "secondarySkill": {
+        "id": "counter_stance",
+        "name": "반격 태세",
+        "mpCost": 16,
+        "cooldown": 14,
+        "duration": 8,
+        "meleeDamageReduction": 0.25,
+        "counterChance": 0.45,
+        "counterDamageMult": 1.15,
+        "desc": "8초간 받는 근접 물리 피해를 25% 줄이고, 근접 피격 시 45% 확률로 공격자에게 115% 반격 피해를 되돌려줍니다."
+      },
       "starterEquip": [
         "wp_knight_1",
         "ar_helm_1",
@@ -49,8 +60,8 @@
       "id": "elf",
       "name": "숲의 엘프",
       "subTitle": "레인저",
-      "roleSummary": "원거리 활 · 고명중 & 신속 기동",
-      "desc": "화살 투사체로 원거리에서 적을 제압하는 명사수입니다. 명중률과 이동속도가 뛰어나며 <strong>[삼연사]</strong>와 자가 회복기 <strong>[치유의 빛]</strong>을 사용합니다.",
+      "roleSummary": "원거리 활 · 삼연사 & 영혼 전환",
+      "desc": "화살 투사체로 원거리에서 적을 제압하는 명사수입니다. <strong>[삼연사]</strong> 연속 사격과 체력을 마나로 바꾸는 <strong>[영혼 전환]</strong>으로 화력을 이어갑니다.",
       "attackType": "bow",
       "baseHp": 178,
       "baseMp": 68,
@@ -70,7 +81,7 @@
       "doubleHitChance": 0,
       "skills": [
         "triple_arrow",
-        "light_of_heal"
+        "soul_convert"
       ],
       "primarySkill": {
         "id": "triple_arrow",
@@ -82,13 +93,15 @@
         "desc": "바람의 화살 3발을 초고속으로 연속 발사합니다 (96% × 3회 타격)."
       },
       "secondarySkill": {
-        "id": "light_of_heal",
-        "name": "치유의 빛",
-        "mpCost": 15,
-        "cooldown": 5,
-        "healBase": 75,
-        "healPerLv": 12,
-        "desc": "정령의 빛으로 자신의 체력을 즉시 회복합니다."
+        "id": "soul_convert",
+        "name": "영혼 전환",
+        "mpCost": 0,
+        "hpCost": 40,
+        "minSurviveHp": 50,
+        "cooldown": 9,
+        "mpRecoverBase": 26,
+        "mpRecoverPerLv": 1,
+        "desc": "생명력 40을 소모하여 마나를 즉시 회복합니다. 현재 HP가 최소 생존 임계치(50) 미만일 때는 발동하지 않습니다."
       },
       "starterEquip": [
         "wp_elf_1",
@@ -102,8 +115,8 @@
       "id": "wizard",
       "name": "흑마법사",
       "subTitle": "위자드",
-      "roleSummary": "원거리 마법 · 광역 폭발 & 상급 치유",
-      "desc": "강력한 비전 마력을 다루는 대마도사입니다. <strong>[유성 낙하]</strong>로 다수의 적을 한 번에 초토화하며 <strong>[상급 회복]</strong>으로 생존력을 뒷받침합니다.",
+      "roleSummary": "원거리 마법 · 광역 폭발 & 광역 치유",
+      "desc": "강력한 비전 마력을 다루는 대마도사입니다. <strong>[유성 낙하]</strong>로 다수의 적을 초토화하며 <strong>[광역 치유]</strong>로 자신과 주변 동료를 동시에 회복합니다.",
       "attackType": "magic",
       "baseHp": 156,
       "baseMp": 125,
@@ -123,7 +136,7 @@
       "doubleHitChance": 0,
       "skills": [
         "meteor_strike",
-        "greater_heal"
+        "mass_heal"
       ],
       "primarySkill": {
         "id": "meteor_strike",
@@ -135,13 +148,14 @@
         "desc": "하늘에서 거대한 유성을 소환해 대상과 반경 내 모든 적에게 265% 광역 폭발 피해를 입힙니다."
       },
       "secondarySkill": {
-        "id": "greater_heal",
-        "name": "상급 회복",
-        "mpCost": 18,
-        "cooldown": 4.5,
-        "healBase": 105,
-        "healPerLv": 16,
-        "desc": "고위 회복 마법으로 자신의 HP를 대폭 회복합니다."
+        "id": "mass_heal",
+        "name": "광역 치유",
+        "mpCost": 28,
+        "cooldown": 10,
+        "healBase": 95,
+        "healPerLv": 14,
+        "aoeRadius": 7,
+        "desc": "성스러운 파동으로 시전자 본인과 반경 7타일 내 동일 맵 아군 모험가 전원의 HP를 즉시 회복합니다."
       },
       "starterEquip": [
         "wp_wiz_1",
@@ -155,8 +169,8 @@
       "id": "dark",
       "name": "그림자 암살자",
       "subTitle": "다크",
-      "roleSummary": "초근접 쌍수/이도류 · 치명타 & 이중 타격",
-      "desc": "이도류로 적의 급소를 난도질하는 암살자입니다. 패시브 <strong>[이중 타격(28%)]</strong>과 확정 치명타 돌진기 <strong>[그림자 강타]</strong>로 폭발적인 단일 딜을 자랑합니다.",
+      "roleSummary": "초근접 쌍수/이도류 · 치명타 & 그림자 회피",
+      "desc": "이도류로 적의 급소를 난도질하는 암살자입니다. 확정 치명타 돌진기 <strong>[그림자 강타]</strong>와 근·원거리 생존기 <strong>[그림자 회피]</strong>를 구사합니다.",
       "attackType": "dual",
       "baseHp": 194,
       "baseMp": 54,
@@ -175,7 +189,8 @@
       "hitRate": 0.92,
       "doubleHitChance": 0.28,
       "skills": [
-        "shadow_strike"
+        "shadow_strike",
+        "shadow_evasion"
       ],
       "primarySkill": {
         "id": "shadow_strike",
@@ -186,7 +201,16 @@
         "guaranteedCrit": true,
         "desc": "그림자를 타고 적에게 파고들어 확정 치명타 쌍수 참격(280%)을 가합니다."
       },
-      "secondarySkill": null,
+      "secondarySkill": {
+        "id": "shadow_evasion",
+        "name": "그림자 회피",
+        "mpCost": 15,
+        "cooldown": 14,
+        "duration": 7,
+        "meleeEvasionBonus": 0.28,
+        "rangedEvasionBonus": 0.28,
+        "desc": "7초간 그림자 장막을 둘러 근·원거리 회피율을 28% 상승시킵니다."
+      },
       "starterEquip": [
         "wp_dark_1",
         "ar_mask_1",

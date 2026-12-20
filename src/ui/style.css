@@ -809,6 +809,16 @@ html, body {
   border-color: #4ade80;
   color: #bbf7d0;
 }
+.buff-pill.stance {
+  background: rgba(245, 158, 11, 0.26);
+  border-color: #fbbf24;
+  color: #fef08a;
+}
+.buff-pill.evasion {
+  background: rgba(139, 92, 246, 0.28);
+  border-color: #a78bfa;
+  color: #ede9fe;
+}
 
 /* ==========================================================================
    우상단: 컴팩트 미니맵 + 핵심 메뉴 + 보조 팝오버 + 접이식 소셜 바
@@ -1326,6 +1336,27 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: center;
+  z-index: 2;
+}
+.action-circle-btn.sub-skill.buff-active {
+  border-color: var(--gold-glow);
+  box-shadow: 0 0 10px rgba(251, 191, 36, 0.48), 0 4px 12px rgba(0, 0, 0, 0.8);
+}
+.sub-skill-cd-clip {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  overflow: hidden;
+  pointer-events: none;
+}
+.sub-skill-cd-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 0%;
+  background: rgba(0, 0, 0, 0.68);
+  pointer-events: none;
 }
 
 .action-circle-btn.auto-btn {
@@ -1513,11 +1544,11 @@ html, body {
   text-shadow: -1px 0 0 #090b08, 1px 0 0 #090b08, 0 -1px 0 #090b08, 0 1px 0 #090b08;
 }
 
-/* 우측: 1~8번 퀵슬롯 */
+/* 우측: 1~9번 퀵슬롯 (1~7 소모품 + 8 주스킬 + 9/Q 2번 고유스킬) */
 .quickslots-bar {
   flex: 1;
   display: grid;
-  grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-template-columns: repeat(9, minmax(0, 1fr));
   gap: 3px;
 }
 

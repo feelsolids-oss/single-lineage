@@ -153,4 +153,18 @@ Stage 10 1단계(`P10-1`, `src/core/combatContract.js`)에서는 기존 `scripts
 - **P10-4 (통합 회귀·20인 전투 부하 마감)**: 포탈 이동·사망·귀환·텔레포트·연결 해제 시 `cancelPendingCombatActions`로 지연 스킬 타이머(`meteor_strike`, `triple_arrow`) 및 진행 중 모션을 즉시 초기화하고, `scripts/sim-load-20p.mjs --check`에 `move`·`attack`·`cast` 혼합 부하 검증을 통합 완료했습니다.
 - **다음 단계 준비 상태**: `src/gfx/motionRenderer.js`의 `resolveActorMotionVisual` / `resolveMotionRenderState` 분기 키(`idle`, `move`, `attack`, `cast`, `progress`, `facing`)가 에셋 비의존 뼈대로 고정되어 **11단계 아틀라스 로더 뼈대**를 기존 전투/네트워크/컬링 계약 변경 없이 바로 연결할 수 있습니다.
 
+### 4.5 Stage 10 확장 (P10-5) — 4클래스 2번째 고유스킬 수치표 및 밸런스 연동 결과
+- **공통 계약**: 4클래스 전원 1번 고유스킬(`8`번 슬롯)을 유지한 채 2번 고유스킬(`Q` / `9`번 슬롯 및 우하단 보조 스킬 버튼)을 보유하며, 시전 시 `cast` 모션 분기(`triggerMotionAction(..., 'cast')`)와 GCD/쿨다운 파이프라인을 공유합니다.
+
+| 클래스 (`id`) | 1번 고유스킬 (`8`) | 2번 고유스킬 (`Q` / `9`) | 소모 자원 | 쿨다운 / 지속 | 사거리 / 반경 | 핵심 효과 및 안전 가드 |
+| --- | --- | --- | :---: | :---: | :---: | --- |
+| 철갑기사 (`knight`) | 충격 스턴 (`shock_stun`) | 반격 태세 (`counter_stance`) | `MP 16` | `14s` / `8s` | 자가 (`self`) | 받는 근접 피해 `25%` 감소 + 근접 피격 시 `45%` 확률로 공격자에게 `115%` 물리 반격 |
+| 숲의 엘프 (`elf`) | 삼연사 (`triple_arrow`) | 영혼 전환 (`soul_convert`) | `HP 40` (`MP 0`) | `9s` / 즉시 | 자가 (`self`) | `MP 26 + Lv×1` 즉시 회복 (`현재 HP < 50` 또는 `HP <= 40` 시 `INSUFFICIENT_HP` 거부로 자살 방지) |
+| 흑마법사 (`wizard`) | 유성 낙하 (`meteor_strike`) | 광역 치유 (`mass_heal`) | `MP 28` | `10s` / 즉시 | 반경 `7.0`타일 (`<= 12` AOI) | 시전자 및 동일 맵 반경 `7`타일 아군 전원 `HP 95 + Lv×14` 회복 (몬스터 제외 · 단일 `mass_heal` 1회 브로드캐스트) |
+| 그림자 암살자 (`dark`) | 그림자 강타 (`shadow_strike`) | 그림자 회피 (`shadow_evasion`) | `MP 15` | `14s` / `7s` | 자가 (`self`) | 지속 중 근·원거리 회피율 `+28%` 상승 (필드 기본 `8% -> 36%`) |
+
+- **밸런스 시뮬레이션 (`node scripts/sim-balance.mjs --check`, `seed=20260301`)**:
+  - `avgHoursToLv20 = 15.10h` (`[12 ~ 18]` PASS), `avgHoursToLv40 = 71.22h` (`[45 ~ 95]` PASS), `boss4pTtkSec = 80.43s` (`[45 ~ 120]` PASS), `avgCroniaSinkRatio = 65.42%` (`[45% ~ 85%]` PASS), `legendariesPerHour = 9.21`.
+
+
 

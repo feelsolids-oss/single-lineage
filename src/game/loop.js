@@ -85,6 +85,18 @@ export function createLoopDomain(ctx = {}) {
         buffExpired = true;
       }
     }
+    if ((player.buffs.counterStanceRemainSec || 0) > 0) {
+      player.buffs.counterStanceRemainSec = Math.max(0, player.buffs.counterStanceRemainSec - dt);
+      if (player.buffs.counterStanceRemainSec === 0) {
+        actions.log?.('[반격 태세] 지속시간이 종료되었습니다.', 'info');
+      }
+    }
+    if ((player.buffs.shadowEvasionRemainSec || 0) > 0) {
+      player.buffs.shadowEvasionRemainSec = Math.max(0, player.buffs.shadowEvasionRemainSec - dt);
+      if (player.buffs.shadowEvasionRemainSec === 0) {
+        actions.log?.('[그림자 회피] 장막 효과가 종료되었습니다.', 'info');
+      }
+    }
 
     if (player.polymorph.activeId && player.polymorph.remainSec > 0) {
       player.polymorph.remainSec = Math.max(0, player.polymorph.remainSec - dt);
@@ -125,6 +137,56 @@ export function createLoopDomain(ctx = {}) {
     getRealtime()?.setDensity?.(densityCount);
     RemotePlayers.setDensity?.(densityCount);
     return densityCount;
+  }
+
+  function getSameMapRemotePeers(mapId = state.player?.mapId) {
+    if (!mapId || typeof RemotePlayers.getPeersOnMap !== 'function') return [];
+    return RemotePlayers.getPeersOnMap(mapId);
+  }
+
+  function applyLocalHealToRemotePeers(targetIds = [], healAmount = 0) {
+    if (typeof RemotePlayers.applyHealToPeers !== 'function') return 0;
+    return RemotePlayers.applyHealToPeers(targetIds, healAmount);
+  }
+
+  function applyIncomingMassHealPacket(pkt) {
+    if (!state.player || !(state.player.hp > 0) || !state.derivedStats || !pkt || pkt.type !== 'mass_heal') {
+      return { applied: false, reason: 'INVALID_STATE' };
+    }
+    const selfId = String(state.activeCharacterId || state.player.id || '').trim();
+    const casterId = String(pkt.casterId || pkt.fromId || '').trim();
+    if (selfId && casterId && selfId === casterId) {
+      return { applied: false, reason: 'SELF_CASTER' };
+    }
+    const normMapFn = actions.normalizeMapId || ((m) => m || 'whisper_isle');
+    const pktMap = normMapFn(pkt.map ?? pkt.mapId);
+    const myMap = normMapFn(state.player.mapId);
+    if (pktMap !== myMap) {
+      return { applied: false, reason: 'MAP_MISMATCH' };
+    }
+    const radius = Math.max(0.5, Math.min(AOI_RADIUS_TILES, Number(pkt.radius || 7)));
+    const dist = Math.hypot(
+      Number(state.player.x) - Number(pkt.x),
+      Number(state.player.y) - Number(pkt.y)
+    );
+    if (!Number.isFinite(dist) || dist > radius) {
+      return { applied: false, reason: 'OUT_OF_RADIUS', distanceTiles: dist };
+    }
+    const healAmount = Math.max(1, Math.round(Number(pkt.healAmount || 0)));
+    const prevHp = state.player.hp;
+    state.player.hp = Math.min(state.derivedStats.maxHp, state.player.hp + healAmount);
+    const actualHealed = Math.max(0, Math.round(state.player.hp - prevHp));
+    actions.addFloatingText?.(state.player.x, state.player.y, `+${healAmount}`, 'heal');
+    actions.spawnBurstParticles?.(state.player.x, state.player.y, '#4ade80', 12);
+    const who = String(pkt.casterName || '동료 마도사');
+    actions.log?.(`✨ [${who}의 광역 치유] 생명력을 ${healAmount} 회복했습니다.`, 'exp');
+    state.callbacks?.onHudUpdate?.();
+    return {
+      applied: true,
+      healAmount,
+      actualHealed,
+      distanceTiles: Number(dist.toFixed(4))
+    };
   }
 
   function flushPriorityNetState(reason = 'priority', extra = null, nowMs = Date.now()) {
@@ -416,6 +478,10 @@ export function createLoopDomain(ctx = {}) {
           RemotePlayers.removePeer?.(pkt.character_id);
           return;
         }
+        if (pkt.type === 'mass_heal') {
+          applyIncomingMassHealPacket(pkt);
+          return;
+        }
         if (pkt.type === 'social_sync') {
           if (!pkt.targetId || String(pkt.targetId) === characterId || ['party_exp', 'party', 'guild', 'trade'].includes(pkt.domain)) {
             (pkt.reloadChar ? actions.reloadAuthoritativeCharacter({ preserveLocalPosition: true }) : Promise.resolve())
@@ -540,7 +606,23 @@ export function createLoopDomain(ctx = {}) {
     } else if (!player.polymorph.activeId) {
       player.polymorph.remainSec = 0;
     }
-    if (!player.buffs) player.buffs = { hasteRemainSec: 0 };
+    if (!player.buffs || typeof player.buffs !== 'object') {
+      player.buffs = {
+        hasteRemainSec: 0,
+        counterStanceRemainSec: 0,
+        shadowEvasionRemainSec: 0
+      };
+    } else {
+      player.buffs.hasteRemainSec = Math.max(0, Number(player.buffs.hasteRemainSec) || 0);
+      player.buffs.counterStanceRemainSec = Math.max(
+        0,
+        Number(player.buffs.counterStanceRemainSec) || 0
+      );
+      player.buffs.shadowEvasionRemainSec = Math.max(
+        0,
+        Number(player.buffs.shadowEvasionRemainSec) || 0
+      );
+    }
     if (!player.stats) player.stats = { kills: 0, bossKills: 0, maxEnchantReached: 0 };
     if (state.autoBuffWaitLogged) {
       state.autoBuffWaitLogged.haste_potion = false;
@@ -679,6 +761,9 @@ export function createLoopDomain(ctx = {}) {
     prepareLocalMapScope,
     handoffMultiplayerMap,
     syncAdaptiveDensity,
+    getSameMapRemotePeers,
+    applyLocalHealToRemotePeers,
+    applyIncomingMassHealPacket,
     flushPriorityNetState,
     connectMultiplayer,
     disconnectMultiplayer,

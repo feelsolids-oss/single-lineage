@@ -40,7 +40,8 @@ const MAP_LOCAL_STATE_TYPES = new Set([
   'combat',
   'combat_sync',
   'player_leave',
-  'map_enter_snapshot'
+  'map_enter_snapshot',
+  'mass_heal'
 ]);
 
 export function calcReconnectDelayMs(attempt, config = NET_CONFIG, jitterRng = Math.random) {

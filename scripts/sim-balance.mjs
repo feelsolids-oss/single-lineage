@@ -21,7 +21,8 @@ import {
   rollDrops,
   rollCurrencyDrop,
   resolveAttackSpeedProfile,
-  calcExpectedCombatDps
+  calcExpectedCombatDps,
+  estimateSecondarySkillSustainProfile
 } from '../src/core/rules.js';
 
 const SELF_PATH = path.resolve(fileURLToPath(import.meta.url));
@@ -280,6 +281,7 @@ function simulateSampleKills(cls, level, stats, mob, dropEntries, itemsById, rng
   const cd = Math.max(2.5, Number(sk?.cooldown) || 6.0);
   const isRangedPlayer = stats.attackRange >= 4.0;
   const isMeleeMob = (Number(mob.attackRange) || 1.5) < 2.5;
+  const secSustain = estimateSecondarySkillSustainProfile(cls, level, { isMeleeMob });
   const mobApproachSec =
     isRangedPlayer && isMeleeMob
       ? Math.max(0, (stats.attackRange - (Number(mob.attackRange) || 1.4)) / Math.max(1.0, Number(mob.speed) || 2.0))
@@ -303,7 +305,7 @@ function simulateSampleKills(cls, level, stats, mob, dropEntries, itemsById, rng
       skillCd -= stats.effAtkInterval;
 
       if (sk && skillCd <= 0) {
-        skillCd = cd * 1.55;
+        skillCd = cd * secSustain.primaryCdCadenceMult;
         const shots = Number(sk.shots) || 1;
         const aoeFactor = sk.aoeRadius ? 1.15 : 1.0;
         for (let s = 0; s < shots; s += 1) {
@@ -339,7 +341,8 @@ function simulateSampleKills(cls, level, stats, mob, dropEntries, itemsById, rng
       }
     }
 
-    const killTimeSec = Math.max(stats.effAtkInterval, t);
+    const killTimeSec =
+      Math.max(stats.effAtkInterval, t) / Math.max(1.0, secSustain.counterDpsBonusMult || 1.0);
     const cycleSec = (killTimeSec + ROAM_OVERHEAD_SEC) * TOWN_RETURN_MULT;
 
     const contactSec = Math.max(0, killTimeSec - mobApproachSec - Math.min(killTimeSec * 0.35, stunSavedSec));
@@ -351,8 +354,9 @@ function simulateSampleKills(cls, level, stats, mob, dropEntries, itemsById, rng
     });
     const grossHpLoss = mobSwings * mobHitDmg * 0.9;
     const naturalRegen = (2.2 + level * 0.35) * (cycleSec / 4.0);
-    const selfHealMult = cls.secondarySkill?.healBase ? 0.74 : 1.0;
-    const netHpLoss = Math.max(0, grossHpLoss - naturalRegen) * selfHealMult;
+    const netHpLoss =
+      Math.max(0, grossHpLoss * secSustain.hpLossMult - naturalRegen) +
+      secSustain.extraHpCostPerKill;
 
     let earned = 0;
     if (curDrop && rng() <= (Number(curDrop.chance) ?? 1.0)) {

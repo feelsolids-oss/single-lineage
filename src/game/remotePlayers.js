@@ -728,6 +728,47 @@ export function createRemotePlayersTracker(interpOptions = {}) {
     return interp.sample(characterId, nowMs);
   }
 
+  function getPeersOnMap(currentMapId) {
+    const normCurrent = currentMapId ? normalizeMapId(currentMapId) : '';
+    const out = [];
+    for (const peer of peers.values()) {
+      if (normCurrent && normalizeMapId(peer.map) !== normCurrent) continue;
+      if (!Number.isFinite(peer.x) || !Number.isFinite(peer.y)) continue;
+      out.push({
+        id: peer.id,
+        character_id: peer.id,
+        name: peer.name,
+        classId: peer.classId,
+        level: peer.level,
+        map: peer.map,
+        x: peer.x,
+        y: peer.y,
+        hp: peer.hp,
+        maxHp: peer.maxHp
+      });
+    }
+    return out;
+  }
+
+  function applyHealToPeers(targetIds = [], healAmount = 0) {
+    const amt = Math.max(0, Math.round(Number(healAmount) || 0));
+    if (amt <= 0 || !Array.isArray(targetIds)) return 0;
+    let updated = 0;
+    for (const rawId of targetIds) {
+      const peer = peers.get(String(rawId || '').trim());
+      if (!peer) continue;
+      if (
+        Number.isFinite(Number(peer.hp)) &&
+        Number.isFinite(Number(peer.maxHp)) &&
+        Number(peer.hp) > 0
+      ) {
+        peer.hp = Math.min(Number(peer.maxHp), Number(peer.hp) + amt);
+        updated += 1;
+      }
+    }
+    return updated;
+  }
+
   function clear() {
     peers.clear();
     interp.clear();
@@ -757,6 +798,8 @@ export function createRemotePlayersTracker(interpOptions = {}) {
     getAoiStats,
     getPeerMetadata,
     getInterpSample,
+    getPeersOnMap,
+    applyHealToPeers,
     clear
   };
 }

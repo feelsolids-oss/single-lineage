@@ -44,7 +44,11 @@ import {
   MOTION_STATES,
   resolveAttackSpeedProfile,
   evaluateSkillCast,
-  triggerMotionAction
+  triggerMotionAction,
+  resolveCounterStanceHit,
+  resolveSoulConvertEffect,
+  resolveMassHealTargets,
+  resolvePlayerEvasionChance
 } from '../core/rules.js';
 
 const NEWBIE_PROTECT_LEVEL = 10;
@@ -627,7 +631,7 @@ export function createCombatDomain(ctx = {}) {
     const actorState = state.actorState;
     if ((actorState?.skillGcdTimer || 0) > 0) return;
     const cls = GameData.CLASSES[player.classId];
-    if ((player.hp / derivedStats.maxHp) < 0.60 && cls.secondarySkill) {
+    if ((player.hp / derivedStats.maxHp) < 0.60 && Number(cls?.secondarySkill?.healBase) > 0) {
       if (actorState.secondarySkillCd <= 0 && player.mp >= cls.secondarySkill.mpCost) {
         useSecondarySkill();
         return;
@@ -1022,7 +1026,26 @@ export function createCombatDomain(ctx = {}) {
     return { ok: true, code: CAST_REJECT_CODES.OK, spec, pose: nextPose };
   }
 
-  function useSecondarySkill() {
+  function collectSameMapHealCandidates(extraCandidates = null) {
+    const out = [];
+    if (Array.isArray(extraCandidates)) {
+      out.push(...extraCandidates);
+    }
+    if (Array.isArray(state.allyPeers)) {
+      out.push(...state.allyPeers);
+    }
+    const remoteOnMap = actions.getSameMapRemotePeers?.(state.player?.mapId);
+    if (Array.isArray(remoteOnMap)) {
+      out.push(...remoteOnMap);
+    }
+    const presenceList = state.net?.PresenceManager?.getOnlineList?.();
+    if (Array.isArray(presenceList)) {
+      out.push(...presenceList);
+    }
+    return out;
+  }
+
+  function useSecondarySkill(extraOpts = null) {
     const player = state.player;
     const derivedStats = state.derivedStats;
     const actorState = state.actorState;
@@ -1054,12 +1077,26 @@ export function createCombatDomain(ctx = {}) {
         );
       } else if (c === CAST_REJECT_CODES.INSUFFICIENT_MP) {
         emitCastFeedback(c, `MP가 부족하여 [${sk.name}]을(를) 시전할 수 없습니다.`, 'warn');
+      } else if (c === CAST_REJECT_CODES.INSUFFICIENT_HP) {
+        emitCastFeedback(
+          c,
+          `HP가 최소 생존 임계치(${castCheck.minSurviveHp}) 미만이라 [${sk.name}]을(를) 시전할 수 없습니다.`,
+          'warn'
+        );
       }
       return { ok: false, ...castCheck };
     }
 
     const spec = castCheck.spec;
-    player.mp -= spec.mpCost;
+    if (!player.buffs || typeof player.buffs !== 'object') {
+      player.buffs = {
+        hasteRemainSec: 0,
+        counterStanceRemainSec: 0,
+        shadowEvasionRemainSec: 0
+      };
+    }
+
+    player.mp = Math.max(0, player.mp - spec.mpCost);
     actorState.secondarySkillCd = spec.cooldownSec;
     actorState.attackCooldown = Math.max(actorState.attackCooldown || 0, spec.animDurationSec);
     const nextPose = triggerMotionAction(actorState, spec.motionFamily, {
@@ -1067,14 +1104,169 @@ export function createCombatDomain(ctx = {}) {
       lockSec: spec.cancelLockSec,
       gcdSec: spec.gcdSec
     });
-    const healAmt = Math.round(sk.healBase + player.level * sk.healPerLv);
-    player.hp = Math.min(derivedStats.maxHp, player.hp + healAmt);
     actions.flushPriorityNetState?.(
       spec.motionFamily === MOTION_STATES.CAST ? 'cast' : 'skill',
       { anim: nextPose }
     );
 
-    SoundEngine.playHeal();
+    if (sk.id === 'counter_stance') {
+      const dur = Math.max(1, Number(sk.duration) || 8);
+      player.buffs.counterStanceRemainSec = dur;
+      SoundEngine.playStunSlam?.();
+      state.groundEffects?.push({
+        type: 'stun_wave',
+        x: player.x,
+        y: player.y,
+        radius: 1.35,
+        life: 0.38,
+        maxLife: 0.38
+      });
+      actions.spawnBurstParticles?.(player.x, player.y, '#fbbf24', 14);
+      actions.addFloatingText?.(player.x, player.y, '반격 태세!', 'crit');
+      actions.log?.(
+        `[${sk.name}] ${dur}초간 받는 근접 피해 ${Math.round((Number(sk.meleeDamageReduction) || 0.25) * 100)}% 감소 및 근접 반격 태세에 돌입합니다.`,
+        'combat'
+      );
+      return {
+        ok: true,
+        code: CAST_REJECT_CODES.OK,
+        spec,
+        pose: nextPose,
+        buffDurationSec: dur
+      };
+    }
+
+    if (sk.id === 'soul_convert') {
+      const conv = resolveSoulConvertEffect({
+        currentHp: player.hp,
+        maxHp: derivedStats.maxHp,
+        currentMp: player.mp,
+        maxMp: derivedStats.maxMp,
+        level: player.level,
+        hpCost: sk.hpCost,
+        minSurviveHp: sk.minSurviveHp,
+        mpRecoverBase: sk.mpRecoverBase,
+        mpRecoverPerLv: sk.mpRecoverPerLv
+      });
+      player.hp = conv.hpAfter;
+      player.mp = conv.mpAfter;
+      SoundEngine.playHeal?.();
+      actions.spawnBurstParticles?.(player.x, player.y, '#38bdf8', 16);
+      actions.addFloatingText?.(
+        player.x,
+        player.y,
+        `-${conv.hpSpent}HP / +${conv.mpGained}MP`,
+        'heal'
+      );
+      actions.log?.(
+        `[${sk.name}] 생명력 ${conv.hpSpent}을(를) 소모하여 마나를 ${conv.mpGained} 회복했습니다.`,
+        'exp'
+      );
+      return {
+        ok: true,
+        code: CAST_REJECT_CODES.OK,
+        spec,
+        pose: nextPose,
+        hpSpent: conv.hpSpent,
+        mpGained: conv.mpGained
+      };
+    }
+
+    if (sk.id === 'shadow_evasion') {
+      const dur = Math.max(1, Number(sk.duration) || 7);
+      player.buffs.shadowEvasionRemainSec = dur;
+      SoundEngine.playTeleport?.();
+      actions.spawnBurstParticles?.(player.x, player.y, '#c084fc', 14);
+      actions.addFloatingText?.(player.x, player.y, '그림자 회피!', 'crit');
+      actions.log?.(
+        `[${sk.name}] ${dur}초간 근·원거리 회피율이 ${Math.round((Number(sk.meleeEvasionBonus) || 0.28) * 100)}% 상승합니다.`,
+        'combat'
+      );
+      return {
+        ok: true,
+        code: CAST_REJECT_CODES.OK,
+        spec,
+        pose: nextPose,
+        buffDurationSec: dur
+      };
+    }
+
+    if (sk.id === 'mass_heal') {
+      const casterId = String(
+        state.activeCharacterId || player.id || player.nickname || 'self'
+      );
+      const candidates = collectSameMapHealCandidates(extraOpts?.candidates);
+      const massRes = resolveMassHealTargets({
+        caster: {
+          id: casterId,
+          nickname: player.nickname,
+          mapId: player.mapId,
+          x: player.x,
+          y: player.y,
+          hp: player.hp,
+          maxHp: derivedStats.maxHp,
+          level: player.level
+        },
+        candidates,
+        level: player.level,
+        healBase: sk.healBase,
+        healPerLv: sk.healPerLv,
+        radiusTiles: sk.aoeRadius ?? 7.0,
+        maxAoiRadiusTiles: AOI_RADIUS_TILES,
+        mutateTargets: Boolean(extraOpts?.mutateCandidates ?? true),
+        nowMs: Date.now()
+      });
+
+      player.hp = Math.min(derivedStats.maxHp, player.hp + massRes.healAmount);
+      if (massRes.allyIds.length > 0) {
+        actions.applyLocalHealToRemotePeers?.(massRes.allyIds, massRes.healAmount);
+      }
+
+      // 20인 채널 패킷 급증 방어: 대상별 개별 송신 없이 맵 전투 채널로 단일 광역 치유 이벤트 1회만 브로드캐스트
+      let broadcastSent = false;
+      if (state.activeCharacterId) {
+        const rt = state.net?.RealtimeClient;
+        if (typeof rt?.sendCombat === 'function') {
+          broadcastSent = Boolean(rt.sendCombat(massRes.broadcastPayload));
+        } else if (typeof rt?.sendState === 'function') {
+          broadcastSent = Boolean(rt.sendState(massRes.broadcastPayload));
+        }
+      }
+
+      SoundEngine.playHeal?.();
+      state.groundEffects?.push({
+        type: 'meteor_ring',
+        x: player.x,
+        y: player.y,
+        radius: massRes.radiusTiles,
+        life: 0.42,
+        maxLife: 0.42,
+        color: '#4ade80'
+      });
+      actions.spawnBurstParticles?.(player.x, player.y, '#4ade80', 18);
+      actions.addFloatingText?.(player.x, player.y, `+${massRes.healAmount}`, 'heal');
+      const allyNote =
+        massRes.allyCount > 0 ? ` (주변 아군 ${massRes.allyCount}명 동시 치유)` : '';
+      actions.log?.(
+        `[${sk.name}] 생명력을 ${massRes.healAmount} 회복했습니다.${allyNote}`,
+        'exp'
+      );
+      return {
+        ok: true,
+        code: CAST_REJECT_CODES.OK,
+        spec,
+        pose: nextPose,
+        healAmt: massRes.healAmount,
+        allyCount: massRes.allyCount,
+        targetIds: massRes.targetIds,
+        broadcastPayload: massRes.broadcastPayload,
+        broadcastSent
+      };
+    }
+
+    const healAmt = Math.round((Number(sk.healBase) || 0) + player.level * (Number(sk.healPerLv) || 0));
+    player.hp = Math.min(derivedStats.maxHp, player.hp + healAmt);
+    SoundEngine.playHeal?.();
     actions.spawnBurstParticles?.(player.x, player.y, '#4ade80', 18);
     actions.addFloatingText?.(player.x, player.y, `+${healAmt}`, 'heal');
     actions.log?.(`[${sk.name}] 생명력을 ${healAmt} 회복했습니다.`, 'exp');
@@ -1124,18 +1316,39 @@ export function createCombatDomain(ctx = {}) {
           color: '#ef4444'
         });
       }
-      applyDamageToPlayer(dmg, Boolean(mob.tpl.isBoss));
+      applyDamageToPlayer(dmg, Boolean(mob.tpl.isBoss), {
+        attackKind: 'melee',
+        attacker: mob
+      });
     }
   }
 
-  function applyDamageToPlayer(rawAtk, isBossHit = false) {
+  function applyDamageToPlayer(rawAtk, isBossHit = false, hitOpts = null) {
     const player = state.player;
     const derivedStats = state.derivedStats;
     if (!player || !derivedStats || GameData.MAPS[player.mapId]?.isSafeZone) return;
 
-    if (!isBossHit && Math.random() < 0.08) {
-      actions.addFloatingText?.(player.x, player.y, '회피', 'miss');
-      return;
+    const attackKind = hitOpts?.attackKind || 'melee';
+    const attacker = hitOpts?.attacker || null;
+    const shadowEvadeActive = Boolean((player.buffs?.shadowEvasionRemainSec || 0) > 0);
+    const darkSec = GameData.CLASSES.dark?.secondarySkill;
+    const evadeChance = resolvePlayerEvasionChance({
+      baseEvasion: 0.08,
+      shadowEvasionActive: shadowEvadeActive,
+      meleeEvasionBonus: Number(darkSec?.meleeEvasionBonus ?? 0.28),
+      rangedEvasionBonus: Number(darkSec?.rangedEvasionBonus ?? 0.28),
+      attackKind,
+      isBossHit
+    });
+
+    if (evadeChance > 0 && Math.random() < evadeChance) {
+      actions.addFloatingText?.(
+        player.x,
+        player.y,
+        shadowEvadeActive ? '그림자 회피!' : '회피',
+        'miss'
+      );
+      return { evaded: true, damage: 0, countered: false, counterDamage: 0 };
     }
 
     const variance = 0.90 + Math.random() * 0.20;
@@ -1154,6 +1367,26 @@ export function createCombatDomain(ctx = {}) {
       });
     }
 
+    let counterRes = null;
+    const counterActive = Boolean((player.buffs?.counterStanceRemainSec || 0) > 0);
+    if (counterActive && attackKind === 'melee') {
+      const knightSec = GameData.CLASSES.knight?.secondarySkill;
+      counterRes = resolveCounterStanceHit({
+        incomingDamage: dmg,
+        stanceActive: true,
+        attackKind: 'melee',
+        meleeDamageReduction: Number(knightSec?.meleeDamageReduction ?? 0.25),
+        counterChance: Number(knightSec?.counterChance ?? 0.45),
+        counterDamageMult: Number(knightSec?.counterDamageMult ?? 1.15),
+        defenderAtk: derivedStats.atk,
+        attackerDef: attacker ? (attacker.def ?? attacker.tpl?.def ?? 0) : 0,
+        attackerAlive: Boolean(attacker && attacker.hp > 0),
+        rng: Math.random,
+        calcDamageFn: calcMeleeDamage
+      });
+      dmg = counterRes.finalIncomingDamage;
+    }
+
     player.hp = Math.max(0, player.hp - dmg);
     state.actorState.hitFlashTimer = 0.09;
     actions.addFloatingText?.(player.x, player.y, `-${dmg}`, 'player_hit');
@@ -1164,9 +1397,34 @@ export function createCombatDomain(ctx = {}) {
 
     if (player.hp <= 0) {
       handlePlayerDeath();
-    } else {
-      actions.flushPriorityNetState?.('hit');
+      return { evaded: false, damage: dmg, countered: false, counterDamage: 0 };
     }
+
+    actions.flushPriorityNetState?.('hit');
+
+    if (counterRes?.countered && attacker && attacker.hp > 0) {
+      attacker.hp = Math.max(0, attacker.hp - counterRes.counterDamage);
+      attacker.hitFlashTimer = 0.11;
+      attacker.provoked = true;
+      SoundEngine.playSwordSlash?.(false);
+      actions.spawnBurstParticles?.(attacker.x, attacker.y, '#fbbf24', 8);
+      actions.addFloatingText?.(
+        attacker.x,
+        attacker.y - 0.2,
+        `반격 ${counterRes.counterDamage}`,
+        'crit'
+      );
+      if (attacker.hp <= 0) {
+        handleMonsterDeath(attacker);
+      }
+    }
+
+    return {
+      evaded: false,
+      damage: dmg,
+      countered: Boolean(counterRes?.countered),
+      counterDamage: counterRes?.counterDamage || 0
+    };
   }
 
   function executeBossPattern(boss, pattern, telegraph) {
@@ -1276,6 +1534,10 @@ export function createCombatDomain(ctx = {}) {
     actorState.moveTarget = null;
     actorState.interactTarget = null;
     actorState.attackCooldown = 0;
+    if (player.buffs && typeof player.buffs === 'object') {
+      player.buffs.counterStanceRemainSec = 0;
+      player.buffs.shadowEvasionRemainSec = 0;
+    }
     cancelPendingCombatActions({ resetMotion: true });
     player.hp = Math.floor(derivedStats.maxHp * 0.65);
     player.mp = Math.floor(derivedStats.maxMp * 0.65);
@@ -1567,8 +1829,10 @@ export function createCombatDomain(ctx = {}) {
     };
 
     if (slotNum === 8) {
-      usePrimarySkill();
-      return;
+      return usePrimarySkill();
+    }
+    if (slotNum === 9 || slotNum === 'q' || slotNum === 'Q') {
+      return useSecondarySkill();
     }
 
     const itemId = slotMap[slotNum];

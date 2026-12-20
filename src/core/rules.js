@@ -869,5 +869,10 @@ export {
   stepMotionTimers,
   triggerMotionAction,
   resolveEntityMotionPose,
-  buildClassWeaponDpsMatrix
+  buildClassWeaponDpsMatrix,
+  resolveCounterStanceHit,
+  resolveSoulConvertEffect,
+  resolveMassHealTargets,
+  resolvePlayerEvasionChance,
+  estimateSecondarySkillSustainProfile
 } from './combatContract.js';

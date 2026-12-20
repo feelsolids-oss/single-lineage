@@ -30,7 +30,12 @@ import {
   calcExpectedBasicDps,
   calcExpectedCombatDps,
   resolveSkillCastSpec,
-  evaluateSkillCast
+  evaluateSkillCast,
+  resolveCounterStanceHit,
+  resolveSoulConvertEffect,
+  resolveMassHealTargets,
+  resolvePlayerEvasionChance,
+  estimateSecondarySkillSustainProfile
 } from '../core/rules.js';
 
 export const GameData = (() => {
@@ -327,7 +332,9 @@ export const GameData = (() => {
         remainSec: 0
       },
       buffs: {
-        hasteRemainSec: 0
+        hasteRemainSec: 0,
+        counterStanceRemainSec: 0,
+        shadowEvasionRemainSec: 0
       },
       stats: {
         kills: 0,
@@ -362,7 +369,12 @@ export const GameData = (() => {
     calcExpectedBasicDps,
     calcExpectedCombatDps,
     resolveSkillCastSpec,
-    evaluateSkillCast
+    evaluateSkillCast,
+    resolveCounterStanceHit,
+    resolveSoulConvertEffect,
+    resolveMassHealTargets,
+    resolvePlayerEvasionChance,
+    estimateSecondarySkillSustainProfile
   };
 
   return {

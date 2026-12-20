@@ -243,6 +243,24 @@ describe('[P10-1] 10단계 전투 심화: 공속·DPS 재배분 · 마법 시전
 
     const healSpec = resolveSkillCastSpec(wizCls.secondarySkill, wizCls, { attackRange: 5.3 });
     expect(healSpec).toMatchObject({
+      skillId: 'mass_heal',
+      category: 'magic_spell',
+      motionFamily: 'cast',
+      targetType: 'aoe_ally',
+      allowInSafeZone: true,
+      mpCost: 28,
+      cooldownSec: 10,
+      aoeRadiusTiles: 7,
+      castRangeTiles: 0,
+      castLeadSec: 0.14
+    });
+
+    const legacyHealSpec = resolveSkillCastSpec(
+      { id: 'greater_heal', name: '상급 회복', mpCost: 18, cooldown: 4.5, healBase: 105, healPerLv: 16 },
+      wizCls,
+      { attackRange: 5.3 }
+    );
+    expect(legacyHealSpec).toMatchObject({
       skillId: 'greater_heal',
       category: 'magic_spell',
       motionFamily: 'cast',
@@ -299,7 +317,7 @@ describe('[P10-1] 10단계 전투 심화: 공속·DPS 재배분 · 마법 시전
         player: baseCaster,
         inSafeZone: true
       })
-    ).toMatchObject({ allowed: true, code: CAST_REJECT_CODES.OK, mpAfter: 82 });
+    ).toMatchObject({ allowed: true, code: CAST_REJECT_CODES.OK, mpAfter: 72 });
 
     // 글로벌 쿨다운(GCD) 중 거부
     expect(

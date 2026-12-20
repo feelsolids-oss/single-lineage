@@ -1152,7 +1152,11 @@ export function createEntitiesDomain(ctx = {}) {
 
     if (player.autoSettings.autoUseSkill && (player.hp / derivedStats.maxHp) < 0.62) {
       const cls = GameData.CLASSES[player.classId];
-      if (cls.secondarySkill && actorState.secondarySkillCd <= 0 && player.mp >= cls.secondarySkill.mpCost) {
+      if (
+        Number(cls?.secondarySkill?.healBase) > 0 &&
+        actorState.secondarySkillCd <= 0 &&
+        player.mp >= cls.secondarySkill.mpCost
+      ) {
         actions.useSecondarySkill?.();
       }
     }
@@ -1352,7 +1356,7 @@ export function createEntitiesDomain(ctx = {}) {
           ) {
             const cls = GameData.CLASSES[player.classId];
             if (
-              cls.secondarySkill &&
+              Number(cls?.secondarySkill?.healBase) > 0 &&
               actorState.secondarySkillCd <= 0 &&
               player.mp >= cls.secondarySkill.mpCost
             ) {
@@ -1732,7 +1736,7 @@ export function createEntitiesDomain(ctx = {}) {
             });
           }
         } else {
-          actions.applyDamageToPlayer?.(p.atk, false);
+          actions.applyDamageToPlayer?.(p.atk, false, { attackKind: 'ranged' });
         }
         state.projectiles.splice(i, 1);
       } else {

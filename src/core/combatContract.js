@@ -460,6 +460,7 @@ export const CAST_REJECT_CODES = Object.freeze({
   GCD_ACTIVE: 'GCD_ACTIVE',
   COOLDOWN_ACTIVE: 'COOLDOWN_ACTIVE',
   INSUFFICIENT_MP: 'INSUFFICIENT_MP',
+  INSUFFICIENT_HP: 'INSUFFICIENT_HP',
   NO_TARGET: 'NO_TARGET',
   OUT_OF_RANGE: 'OUT_OF_RANGE'
 });
@@ -514,6 +515,52 @@ export const SKILL_CAST_PROFILES = Object.freeze({
     cancelLockSec: 0.16,
     rangeBonusTiles: 0.9
   }),
+  counter_stance: Object.freeze({
+    skillId: 'counter_stance',
+    category: 'stance_buff',
+    motionFamily: 'cast',
+    targetType: 'self',
+    allowInSafeZone: true,
+    castLeadSec: 0.1,
+    gcdSec: 0.28,
+    animDurationSec: 0.34,
+    cancelLockSec: 0.1
+  }),
+  soul_convert: Object.freeze({
+    skillId: 'soul_convert',
+    category: 'magic_spell',
+    motionFamily: 'cast',
+    targetType: 'self',
+    allowInSafeZone: true,
+    castLeadSec: 0.12,
+    gcdSec: 0.28,
+    animDurationSec: 0.34,
+    cancelLockSec: 0.1,
+    minSurviveHp: 50
+  }),
+  mass_heal: Object.freeze({
+    skillId: 'mass_heal',
+    category: 'magic_spell',
+    motionFamily: 'cast',
+    targetType: 'aoe_ally',
+    allowInSafeZone: true,
+    castLeadSec: 0.14,
+    gcdSec: 0.3,
+    animDurationSec: 0.38,
+    cancelLockSec: 0.12,
+    aoeRadiusTiles: 7
+  }),
+  shadow_evasion: Object.freeze({
+    skillId: 'shadow_evasion',
+    category: 'stance_buff',
+    motionFamily: 'cast',
+    targetType: 'self',
+    allowInSafeZone: true,
+    castLeadSec: 0.1,
+    gcdSec: 0.28,
+    animDurationSec: 0.34,
+    cancelLockSec: 0.1
+  }),
   light_of_heal: Object.freeze({
     skillId: 'light_of_heal',
     category: 'magic_spell',
@@ -542,22 +589,30 @@ export function resolveSkillCastSpec(skill, cls = null, derivedStats = null) {
   if (!skill || typeof skill !== 'object') return null;
   const skillId = String(skill.id || '').trim();
   const preset = SKILL_CAST_PROFILES[skillId] || null;
-  const isSelfHeal = Number(skill.healBase) > 0 || skill.targetType === 'self';
+  const isSelfOrBuff =
+    Number(skill.healBase) > 0 ||
+    Number(skill.hpCost) > 0 ||
+    Number(skill.duration) > 0 ||
+    skill.targetType === 'self' ||
+    skill.targetType === 'aoe_ally';
   const isMagic =
     preset?.category === 'magic_spell' ||
     skill.isMagic === true ||
-    isSelfHeal ||
+    Number(skill.healBase) > 0 ||
+    Number(skill.hpCost) > 0 ||
     cls?.attackType === 'magic';
 
   const category = preset?.category || (isMagic ? 'magic_spell' : 'physical_skill');
-  const motionFamily = preset?.motionFamily || (category === 'magic_spell' ? 'cast' : 'attack');
-  const targetType = preset?.targetType || (isSelfHeal ? 'self' : 'enemy');
+  const motionFamily =
+    preset?.motionFamily ||
+    (category === 'magic_spell' || category === 'stance_buff' ? 'cast' : 'attack');
+  const targetType = preset?.targetType || (isSelfOrBuff ? 'self' : 'enemy');
   const allowInSafeZone =
     skill.allowInSafeZone !== undefined
       ? Boolean(skill.allowInSafeZone)
       : preset
         ? preset.allowInSafeZone
-        : targetType === 'self';
+        : targetType !== 'enemy';
 
   const baseAttackRange = Number(
     derivedStats?.attackRange ?? cls?.attackRange ?? 1.55
@@ -574,6 +629,16 @@ export function resolveSkillCastSpec(skill, cls = null, derivedStats = null) {
   }
 
   const mpCost = Math.max(0, Number(skill.mpCost) || 0);
+  const hpCost = Math.max(0, Number(skill.hpCost) || 0);
+  const minSurviveHp =
+    hpCost > 0
+      ? Math.max(hpCost + 1, Number(skill.minSurviveHp ?? preset?.minSurviveHp ?? hpCost + 1))
+      : 0;
+  const aoeRadiusTiles = Math.max(
+    0,
+    Number(skill.aoeRadius ?? preset?.aoeRadiusTiles ?? 0) || 0
+  );
+  const durationSec = Math.max(0, Number(skill.duration) || 0);
   const cooldownSec = Math.max(0, Number(skill.cooldown) || 0);
   const castLeadSec = Math.max(
     0,
@@ -604,6 +669,10 @@ export function resolveSkillCastSpec(skill, cls = null, derivedStats = null) {
     targetType,
     allowInSafeZone,
     mpCost,
+    hpCost,
+    minSurviveHp,
+    aoeRadiusTiles,
+    durationSec,
     cooldownSec,
     castRangeTiles,
     castLeadSec,
@@ -678,6 +747,19 @@ export function evaluateSkillCast({
     };
   }
 
+  const currentHp = Math.max(0, Number(player.hp) || 0);
+  if (spec.hpCost > 0 && (currentHp <= spec.hpCost || currentHp < spec.minSurviveHp)) {
+    return {
+      allowed: false,
+      code: CAST_REJECT_CODES.INSUFFICIENT_HP,
+      spec,
+      hpCost: spec.hpCost,
+      minSurviveHp: spec.minSurviveHp,
+      currentHp,
+      deficitHp: Number((spec.minSurviveHp - currentHp).toFixed(2))
+    };
+  }
+
   let resolvedDist = 0;
   if (spec.targetType === 'enemy') {
     if (!target || !(Number(target.hp ?? 0) > 0)) {
@@ -715,7 +797,8 @@ export function evaluateSkillCast({
     spec,
     distanceTiles: Number(resolvedDist.toFixed(4)),
     maxRangeTiles: spec.castRangeTiles,
-    mpAfter: Number((currentMp - spec.mpCost).toFixed(2))
+    mpAfter: Number((currentMp - spec.mpCost).toFixed(2)),
+    hpAfter: Number((currentHp - spec.hpCost).toFixed(2))
   };
 }
 
@@ -1002,4 +1085,393 @@ export function buildClassWeaponDpsMatrix({
   }
 
   return rows;
+}
+
+// ============================================================================
+// 4) Stage 10 (P10-5) 4클래스 2번째 고유스킬 순수 효과·밸런스 판정 계약
+//    - counter_stance(반격 태세), soul_convert(영혼 전환), mass_heal(광역 치유), shadow_evasion(그림자 회피)
+// ============================================================================
+
+function normalizeSkillMapKey(rawMap) {
+  const m = String(rawMap || '').trim();
+  if (m === 'village') return 'whisper_isle';
+  if (m === 'forest') return 'ash_forest';
+  return m || 'whisper_isle';
+}
+
+export function resolveCounterStanceHit({
+  incomingDamage = 0,
+  stanceActive = false,
+  attackKind = 'melee',
+  meleeDamageReduction = 0.25,
+  counterChance = 0.45,
+  counterDamageMult = 1.15,
+  defenderAtk = 0,
+  attackerDef = 0,
+  attackerAlive = true,
+  rng = Math.random,
+  calcDamageFn = null
+} = {}) {
+  const baseDmg = Math.max(0, Math.round(Number(incomingDamage) || 0));
+  const isMelee = String(attackKind || 'melee').toLowerCase() === 'melee';
+  if (!stanceActive || !isMelee) {
+    return {
+      finalIncomingDamage: baseDmg,
+      mitigatedDamage: 0,
+      countered: false,
+      counterDamage: 0
+    };
+  }
+
+  const red = clampNumber(meleeDamageReduction, 0, 0.75, 0.25);
+  const finalIncomingDamage =
+    baseDmg > 0 ? Math.max(1, Math.round(baseDmg * (1 - red))) : 0;
+  const mitigatedDamage = Math.max(0, baseDmg - finalIncomingDamage);
+
+  const chance = clampNumber(counterChance, 0, 1, 0.45);
+  const roll = typeof rng === 'function' ? Number(rng()) : 1;
+  if (!attackerAlive || !(roll < chance)) {
+    return {
+      finalIncomingDamage,
+      mitigatedDamage,
+      countered: false,
+      counterDamage: 0
+    };
+  }
+
+  const mult = Math.max(0.1, Number(counterDamageMult) || 1.15);
+  let counterDamage = 1;
+  if (typeof calcDamageFn === 'function') {
+    counterDamage = calcDamageFn({
+      atk: Math.max(0, Number(defenderAtk) || 0),
+      targetDef: Number(attackerDef) || 0,
+      damageMult: mult,
+      variance: 1.0,
+      isCrit: false,
+      isDouble: false
+    });
+  } else {
+    const def = Number(attackerDef) || 0;
+    const mitigation = def >= 0 ? 65 / (65 + def) : 2 - 65 / (65 - def);
+    counterDamage = Math.max(
+      1,
+      Math.round(Math.max(0, Number(defenderAtk) || 0) * mult * mitigation)
+    );
+  }
+
+  return {
+    finalIncomingDamage,
+    mitigatedDamage,
+    countered: true,
+    counterDamage: Math.max(1, Math.round(counterDamage))
+  };
+}
+
+export function resolveSoulConvertEffect({
+  currentHp = 0,
+  maxHp = 100,
+  currentMp = 0,
+  maxMp = 100,
+  level = 1,
+  hpCost = 40,
+  minSurviveHp = 50,
+  mpRecoverBase = 26,
+  mpRecoverPerLv = 1
+} = {}) {
+  const hpCur = Math.max(0, Number(currentHp) || 0);
+  const hpCap = Math.max(1, Number(maxHp) || Math.max(1, hpCur));
+  const mpCur = Math.max(0, Number(currentMp) || 0);
+  const mpCap = Math.max(0, Number(maxMp) || mpCur);
+  const cost = Math.max(1, Math.round(Number(hpCost) || 40));
+  const minHp = Math.max(cost + 1, Math.round(Number(minSurviveHp) || cost + 1));
+
+  if (!(hpCur > 0)) {
+    return {
+      ok: false,
+      code: CAST_REJECT_CODES.CASTER_DEAD,
+      hpBefore: hpCur,
+      hpAfter: hpCur,
+      mpBefore: mpCur,
+      mpAfter: mpCur,
+      hpSpent: 0,
+      rawMpGain: 0,
+      mpGained: 0,
+      minSurviveHp: minHp
+    };
+  }
+
+  if (hpCur <= cost || hpCur < minHp) {
+    return {
+      ok: false,
+      code: CAST_REJECT_CODES.INSUFFICIENT_HP,
+      hpBefore: hpCur,
+      hpAfter: hpCur,
+      mpBefore: mpCur,
+      mpAfter: mpCur,
+      hpSpent: 0,
+      rawMpGain: 0,
+      mpGained: 0,
+      minSurviveHp: minHp
+    };
+  }
+
+  const hpAfter = Math.min(hpCap, Math.max(1, hpCur - cost));
+  const lv = Math.max(1, Math.floor(Number(level) || 1));
+  const rawMpGain = Math.max(
+    1,
+    Math.round((Number(mpRecoverBase) || 26) + lv * (Number(mpRecoverPerLv) || 1))
+  );
+  const mpAfter = Math.min(mpCap, mpCur + rawMpGain);
+  const mpGained = Math.max(0, Number((mpAfter - mpCur).toFixed(2)));
+
+  return {
+    ok: true,
+    code: CAST_REJECT_CODES.OK,
+    hpBefore: hpCur,
+    hpAfter,
+    mpBefore: mpCur,
+    mpAfter,
+    hpSpent: cost,
+    rawMpGain,
+    mpGained,
+    minSurviveHp: minHp
+  };
+}
+
+export function resolveMassHealTargets({
+  caster = null,
+  candidates = [],
+  level = null,
+  healBase = 95,
+  healPerLv = 14,
+  radiusTiles = 7.0,
+  maxAoiRadiusTiles = 12.0,
+  mutateTargets = false,
+  nowMs = Date.now()
+} = {}) {
+  const casterId = String(
+    caster?.id ?? caster?.character_id ?? caster?.characterId ?? caster?.nickname ?? 'self'
+  ).trim() || 'self';
+  const casterName = String(caster?.nickname ?? caster?.name ?? '마도사');
+  const casterMap = normalizeSkillMapKey(caster?.mapId ?? caster?.map);
+  const cx = Number(caster?.x ?? 0);
+  const cy = Number(caster?.y ?? 0);
+  const lv = Math.max(1, Math.floor(Number(level ?? caster?.level ?? 1) || 1));
+  const effectiveRadius = clampNumber(
+    radiusTiles,
+    0.5,
+    Math.max(1, Number(maxAoiRadiusTiles) || 12),
+    7.0
+  );
+  const healAmount = Math.max(
+    1,
+    Math.round((Number(healBase) || 95) + lv * (Number(healPerLv) || 14))
+  );
+
+  const healedTargets = [];
+  const seenIds = new Set();
+
+  if (caster && Number(caster.hp ?? 1) > 0) {
+    seenIds.add(casterId);
+    const prevHp = Number(caster.hp ?? 0);
+    const capHp = Number(caster.maxHp ?? Math.max(prevHp + healAmount, 1));
+    const nextHp = Math.min(capHp, prevHp + healAmount);
+    if (mutateTargets && Number.isFinite(prevHp) && Number.isFinite(capHp)) {
+      caster.hp = nextHp;
+    }
+    healedTargets.push({
+      id: casterId,
+      name: casterName,
+      isSelf: true,
+      distanceTiles: 0,
+      hpBefore: Number.isFinite(prevHp) ? prevHp : null,
+      hpAfter: Number.isFinite(nextHp) ? nextHp : null
+    });
+  }
+
+  for (const cand of Array.isArray(candidates) ? candidates : []) {
+    if (!cand || typeof cand !== 'object' || cand === caster) continue;
+    // 몬스터·적대 엔티티 제외 (오직 동일 맵 아군 플레이어만 치유)
+    if (
+      cand.isMonster === true ||
+      cand.isHostile === true ||
+      cand.kind === 'monster' ||
+      cand.aiState !== undefined ||
+      Boolean(cand.tpl?.dropTable)
+    ) {
+      continue;
+    }
+    const peerId = String(
+      cand.id ?? cand.character_id ?? cand.characterId ?? cand.uid ?? ''
+    ).trim();
+    if (!peerId || seenIds.has(peerId)) continue;
+
+    if (cand.hp !== undefined && cand.hp !== null && !(Number(cand.hp) > 0)) {
+      continue;
+    }
+
+    const peerMap = normalizeSkillMapKey(cand.mapId ?? cand.map ?? casterMap);
+    if (peerMap !== casterMap) continue;
+
+    const px = Number(cand.x);
+    const py = Number(cand.y);
+    if (!Number.isFinite(px) || !Number.isFinite(py) || !Number.isFinite(cx) || !Number.isFinite(cy)) {
+      continue;
+    }
+
+    const dist = Math.hypot(px - cx, py - cy);
+    if (dist > effectiveRadius) continue;
+
+    seenIds.add(peerId);
+    const hasHp = Number.isFinite(Number(cand.hp));
+    const prevHp = hasHp ? Number(cand.hp) : null;
+    const capHp = Number.isFinite(Number(cand.maxHp))
+      ? Number(cand.maxHp)
+      : prevHp !== null
+        ? Math.max(prevHp, prevHp + healAmount)
+        : null;
+    const nextHp = prevHp !== null && capHp !== null ? Math.min(capHp, prevHp + healAmount) : null;
+
+    if (mutateTargets && prevHp !== null && nextHp !== null) {
+      cand.hp = nextHp;
+    }
+
+    healedTargets.push({
+      id: peerId,
+      name: String(cand.name ?? cand.nickname ?? '동료'),
+      isSelf: false,
+      distanceTiles: Number(dist.toFixed(4)),
+      hpBefore: prevHp,
+      hpAfter: nextHp
+    });
+  }
+
+  const targetIds = healedTargets.map((t) => t.id);
+  const allyIds = healedTargets.filter((t) => !t.isSelf).map((t) => t.id);
+  const broadcastPayload = {
+    type: 'mass_heal',
+    skillId: 'mass_heal',
+    casterId,
+    casterName,
+    map: casterMap,
+    x: Number((Number.isFinite(cx) ? cx : 0).toFixed(2)),
+    y: Number((Number.isFinite(cy) ? cy : 0).toFixed(2)),
+    radius: Number(effectiveRadius.toFixed(2)),
+    healAmount,
+    targetIds,
+    allyCount: allyIds.length,
+    ts: Number(nowMs)
+  };
+
+  return {
+    healAmount,
+    radiusTiles: effectiveRadius,
+    healedTargets,
+    targetIds,
+    allyIds,
+    allyCount: allyIds.length,
+    totalHealedCount: healedTargets.length,
+    broadcastPayload
+  };
+}
+
+export function resolvePlayerEvasionChance({
+  baseEvasion = 0.08,
+  shadowEvasionActive = false,
+  meleeEvasionBonus = 0.28,
+  rangedEvasionBonus = 0.28,
+  attackKind = 'melee',
+  isBossHit = false
+} = {}) {
+  const base = clampNumber(baseEvasion, 0, 0.5, 0.08);
+  if (!shadowEvasionActive) {
+    return isBossHit ? 0 : base;
+  }
+  const kind = String(attackKind || 'melee').toLowerCase();
+  const isRanged = kind === 'ranged' || kind === 'projectile' || kind === 'bow' || kind === 'magic';
+  const bonus = clampNumber(
+    isRanged ? rangedEvasionBonus : meleeEvasionBonus,
+    0,
+    0.65,
+    0.28
+  );
+  if (isBossHit) {
+    return Number(Math.min(0.35, bonus * 0.5).toFixed(4));
+  }
+  return Number(Math.min(0.75, base + bonus).toFixed(4));
+}
+
+export function estimateSecondarySkillSustainProfile(
+  cls,
+  level = 1,
+  { isMeleeMob = true } = {}
+) {
+  const sec = cls?.secondarySkill;
+  if (!sec || typeof sec !== 'object') {
+    return {
+      hpLossMult: 1.0,
+      extraHpCostPerKill: 0,
+      primaryCdCadenceMult: 1.55,
+      counterDpsBonusMult: 1.0
+    };
+  }
+
+  const cd = Math.max(3.0, Number(sec.cooldown) || 10.0);
+  const dur = Math.max(0, Number(sec.duration) || 0);
+  const uptime = dur > 0 ? Math.min(0.45, (dur / cd) * 0.65) : 0;
+
+  if (sec.id === 'counter_stance') {
+    const red = clampNumber(sec.meleeDamageReduction, 0, 0.75, 0.25);
+    const cChance = clampNumber(sec.counterChance, 0, 1, 0.45);
+    return {
+      hpLossMult: isMeleeMob ? Number((1 - uptime * red).toFixed(4)) : 1.0,
+      extraHpCostPerKill: 0,
+      primaryCdCadenceMult: 1.55,
+      counterDpsBonusMult: isMeleeMob
+        ? Number((1 + uptime * cChance * 0.06).toFixed(4))
+        : 1.0
+    };
+  }
+
+  if (sec.id === 'soul_convert') {
+    const hpCost = Math.max(0, Number(sec.hpCost) || 40);
+    // 여유 HP를 MP로 전환해 삼연사 회전율을 높이는 대신 주기적 물약 소모가 소폭 증가
+    const castsPerKill = Math.min(0.28, 2.0 / cd);
+    return {
+      hpLossMult: 1.0,
+      extraHpCostPerKill: Number((hpCost * castsPerKill * (0.72 + Math.min(20, level) * 0.008)).toFixed(2)),
+      primaryCdCadenceMult: 1.34,
+      counterDpsBonusMult: 1.0
+    };
+  }
+
+  if (sec.id === 'shadow_evasion') {
+    const evadeBonus = isMeleeMob
+      ? clampNumber(sec.meleeEvasionBonus, 0, 0.65, 0.28)
+      : clampNumber(sec.rangedEvasionBonus, 0, 0.65, 0.28);
+    return {
+      hpLossMult: Number((1 - uptime * evadeBonus).toFixed(4)),
+      extraHpCostPerKill: 0,
+      primaryCdCadenceMult: 1.55,
+      counterDpsBonusMult: 1.0
+    };
+  }
+
+  if (Number(sec.healBase) > 0) {
+    // 광역 치유(mass_heal) 등 회복기: 쿨다운이 길수록 무한 자힐이 억제되도록 반비례 반영
+    const healSave = Math.min(0.28, (0.26 * 5.5) / cd);
+    return {
+      hpLossMult: Number((1 - healSave).toFixed(4)),
+      extraHpCostPerKill: 0,
+      primaryCdCadenceMult: 1.55,
+      counterDpsBonusMult: 1.0
+    };
+  }
+
+  return {
+    hpLossMult: 1.0,
+    extraHpCostPerKill: 0,
+    primaryCdCadenceMult: 1.55,
+    counterDpsBonusMult: 1.0
+  };
 }

@@ -154,6 +154,8 @@ export function initUI() {
     hudGoldText: document.getElementById('hudGoldText'),
     hudPolyBadge: document.getElementById('hudPolyBadge'),
     hudHasteBadge: document.getElementById('hudHasteBadge'),
+    hudCounterBadge: document.getElementById('hudCounterBadge'),
+    hudEvasionBadge: document.getElementById('hudEvasionBadge'),
     hudLegendaryBadge: document.getElementById('hudLegendaryBadge'),
     deathPenaltyToast: document.getElementById('deathPenaltyToast'),
 
@@ -179,6 +181,7 @@ export function initUI() {
 
     btnSubSkill: document.getElementById('btnSubSkill'),
     subSkillLabel: document.getElementById('subSkillLabel'),
+    subSkillCdOverlay: document.getElementById('subSkillCdOverlay'),
     btnPowerSaveMode: document.getElementById('btnPowerSaveMode'),
     btnPwaInstall: document.getElementById('btnPwaInstall'),
     btnPickupAction: document.getElementById('btnPickupAction'),
@@ -1092,18 +1095,59 @@ export function initUI() {
     els.systemLogList.scrollTop = els.systemLogList.scrollHeight;
   }
 
+  const SECONDARY_SKILL_ICON_BY_ID = Object.freeze({
+    counter_stance: 'skill_counter_stance',
+    soul_convert: 'skill_soul_convert',
+    mass_heal: 'skill_mass_heal',
+    shadow_evasion: 'skill_shadow_evasion',
+    light_of_heal: 'skill_heal',
+    greater_heal: 'skill_heal'
+  });
+
+  function formatSkillCostBadge(skill) {
+    if (!skill) return 'MP0';
+    if (Number(skill.hpCost) > 0 && !(Number(skill.mpCost) > 0)) {
+      return `HP${skill.hpCost}`;
+    }
+    return `MP${skill.mpCost ?? 0}`;
+  }
+
   function buildQuickslotsUI(classId) {
     const cls = GameData.CLASSES[classId] || GameData.CLASSES.knight;
     const defs = [
-      { key: 1, id: 'red_potion', label: '붉은물약', icon: 'potion_red' },
-      { key: 2, id: 'conc_potion', label: '농축물약', icon: 'potion_orange' },
-      { key: 3, id: 'teleport_scroll', label: '순간이동', icon: 'scroll_blue' },
-      { key: 4, id: 'return_scroll', label: '귀환서', icon: 'scroll_return' },
-      { key: 5, id: 'weapon_scroll', label: '무기강화', icon: 'scroll_weapon' },
-      { key: 6, id: 'armor_scroll', label: '갑주강화', icon: 'scroll_armor' },
-      { key: 7, id: 'haste_potion', label: '초록물약', icon: 'potion_green' },
-      { key: 8, id: 'class_skill', label: cls.primarySkill.name, icon: `skill_${cls.id}`, isSkill: true }
+      { key: 1, keyBadge: '1', id: 'red_potion', label: '붉은물약', icon: 'potion_red' },
+      { key: 2, keyBadge: '2', id: 'conc_potion', label: '농축물약', icon: 'potion_orange' },
+      { key: 3, keyBadge: '3', id: 'teleport_scroll', label: '순간이동', icon: 'scroll_blue' },
+      { key: 4, keyBadge: '4', id: 'return_scroll', label: '귀환서', icon: 'scroll_return' },
+      { key: 5, keyBadge: '5', id: 'weapon_scroll', label: '무기강화', icon: 'scroll_weapon' },
+      { key: 6, keyBadge: '6', id: 'armor_scroll', label: '갑주강화', icon: 'scroll_armor' },
+      { key: 7, keyBadge: '7', id: 'haste_potion', label: '초록물약', icon: 'potion_green' },
+      {
+        key: 8,
+        keyBadge: '8',
+        id: 'class_skill',
+        label: cls.primarySkill.name,
+        icon: `skill_${cls.id}`,
+        isSkill: true,
+        costText: formatSkillCostBadge(cls.primarySkill),
+        titleText: `${cls.primarySkill.name} (${formatSkillCostBadge(cls.primarySkill)} / 단축키 8)`
+      }
     ];
+
+    if (cls.secondarySkill) {
+      const secIcon = SECONDARY_SKILL_ICON_BY_ID[cls.secondarySkill.id] || 'skill_heal';
+      const costText = formatSkillCostBadge(cls.secondarySkill);
+      defs.push({
+        key: 9,
+        keyBadge: 'Q',
+        id: 'class_sub_skill',
+        label: cls.secondarySkill.name,
+        icon: secIcon,
+        isSkill: true,
+        costText,
+        titleText: `${cls.secondarySkill.name} (${costText} / 단축키 Q · 9)`
+      });
+    }
 
     els.quickslotsBar.innerHTML = '';
     defs.forEach((slot) => {
@@ -1111,10 +1155,11 @@ export function initUI() {
       div.className = 'quickslot';
       div.dataset.slotKey = slot.key;
       div.dataset.itemId = slot.id;
+      if (slot.titleText) div.title = slot.titleText;
 
       const keySpan = document.createElement('span');
       keySpan.className = 'qs-key';
-      keySpan.textContent = slot.key;
+      keySpan.textContent = slot.keyBadge ?? slot.key;
 
       const cvs = document.createElement('canvas');
       cvs.width = 32;
@@ -1128,7 +1173,7 @@ export function initUI() {
       const countSpan = document.createElement('span');
       countSpan.className = 'qs-count';
       countSpan.id = `qsCount_${slot.key}`;
-      countSpan.textContent = slot.isSkill ? `MP${cls.primarySkill.mpCost}` : '0';
+      countSpan.textContent = slot.isSkill ? slot.costText : '0';
 
       const cdOverlay = document.createElement('div');
       cdOverlay.className = 'qs-cd-overlay';
@@ -1163,9 +1208,13 @@ export function initUI() {
   function setupSecondarySkillButton(classId) {
     const cls = GameData.CLASSES[classId];
     if (cls?.secondarySkill) {
+      const sk = cls.secondarySkill;
+      const iconKey = SECONDARY_SKILL_ICON_BY_ID[sk.id] || 'skill_heal';
+      const subSkillIco = els.btnSubSkill?.querySelector('.ac-icon');
+      if (subSkillIco) mountPixelIconInElement(subSkillIco, iconKey, 15);
       els.btnSubSkill.classList.remove('hidden');
-      els.subSkillLabel.textContent = cls.secondarySkill.name.replace(/\s+/g, '').slice(0, 4);
-      els.btnSubSkill.title = `${cls.secondarySkill.name} (MP ${cls.secondarySkill.mpCost} / 단축키 Q)`;
+      els.subSkillLabel.textContent = sk.name.replace(/\s+/g, '').slice(0, 4);
+      els.btnSubSkill.title = `${sk.name} (${formatSkillCostBadge(sk)} / 쿨타임 ${sk.cooldown}s / 단축키 Q · 9)`;
     } else {
       els.btnSubSkill.classList.add('hidden');
     }
@@ -1282,6 +1331,24 @@ export function initUI() {
       els.hudHasteBadge.textContent = `가속 ${Math.ceil(p.buffs.hasteRemainSec)}s`;
     } else {
       els.hudHasteBadge.classList.add('hidden');
+    }
+
+    if (els.hudCounterBadge) {
+      if ((p.buffs?.counterStanceRemainSec || 0) > 0) {
+        els.hudCounterBadge.classList.remove('hidden');
+        els.hudCounterBadge.textContent = `반격 ${Math.ceil(p.buffs.counterStanceRemainSec)}s`;
+      } else {
+        els.hudCounterBadge.classList.add('hidden');
+      }
+    }
+
+    if (els.hudEvasionBadge) {
+      if ((p.buffs?.shadowEvasionRemainSec || 0) > 0) {
+        els.hudEvasionBadge.classList.remove('hidden');
+        els.hudEvasionBadge.textContent = `회피 ${Math.ceil(p.buffs.shadowEvasionRemainSec)}s`;
+      } else {
+        els.hudEvasionBadge.classList.add('hidden');
+      }
     }
 
     // 미니맵 지역명 및 실시간 동접 인원 배지 표시 (보스 미존재 안전파밍 사냥터 가드 포함)
@@ -1433,11 +1500,29 @@ export function initUI() {
     });
 
     const cls = GameData.CLASSES[p.classId];
+    const gcdRatio = a.skillGcdTimer > 0 ? (a.skillGcdTimer / 0.3) * 100 : 0;
     const skCdEl = document.getElementById('qsCd_8');
     if (skCdEl && cls?.primarySkill) {
-      const cdRatio = a.primarySkillCd > 0 ? (a.primarySkillCd / cls.primarySkill.cooldown) * 100 : 0;
-      // \uae00\ub85c\ubc8c \ucfe8\ub2e4\uc6b4(GCD) \uc911\uc5d0\ub3c4 \uc2ac\ub86f \uc624\ubc84\ub808\uc774\uac00 \uc9e7\uac8c \ud45c\uc2dc\ub418\ub3c4\ub85d \ubc18\uc601 (\uae30\ubcf8 0.3s \uae30\uc900)\n      const gcdRatio = a.skillGcdTimer > 0 ? (a.skillGcdTimer / 0.3) * 100 : 0;\n      const ratio = Math.max(cdRatio, gcdRatio);
-      skCdEl.style.height = `${Math.min(100, ratio)}%`;
+      const cdRatio =
+        a.primarySkillCd > 0 ? (a.primarySkillCd / Math.max(0.1, cls.primarySkill.cooldown)) * 100 : 0;
+      const ratio = Math.min(100, Math.max(cdRatio, gcdRatio));
+      skCdEl.style.height = `${ratio}%`;
+    }
+
+    const secCdEl = document.getElementById('qsCd_9');
+    if (cls?.secondarySkill) {
+      const secCdRatio =
+        a.secondarySkillCd > 0
+          ? (a.secondarySkillCd / Math.max(0.1, cls.secondarySkill.cooldown)) * 100
+          : 0;
+      const secRatio = Math.min(100, Math.max(secCdRatio, gcdRatio));
+      if (secCdEl) secCdEl.style.height = `${secRatio}%`;
+      if (els.subSkillCdOverlay) els.subSkillCdOverlay.style.height = `${secRatio}%`;
+      const isBuffActive = Boolean(
+        (cls.secondarySkill.id === 'counter_stance' && (p.buffs?.counterStanceRemainSec || 0) > 0) ||
+          (cls.secondarySkill.id === 'shadow_evasion' && (p.buffs?.shadowEvasionRemainSec || 0) > 0)
+      );
+      els.btnSubSkill?.classList.toggle('buff-active', isBuffActive);
     }
   }
 
