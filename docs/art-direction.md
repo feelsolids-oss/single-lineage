@@ -136,3 +136,45 @@
 
 - **애니메이션 상태 프레임 수**: 전 시트 공통 `idle` (2프레임), `walk` (4프레임), `attack` (3프레임), `hurt` (2프레임), `cast` (2프레임) — 총 13프레임/시트.
 - **피격 실루엣 플래시**: `hitFlashTimer > 0` 구간에는 `hurt` 반동 프레임으로 전환됨과 동시에 `holy_ivory`(`#fff7d6`) 단색 실루엣 서피스가 1회 캐싱·오버레이되어 16비트 타격감을 표현합니다.
+
+---
+
+## 6. Stage 11 (`[P11-1]`) — 외부 PNG 아틀라스 매니페스트(12조합 + 주요 엔티티) 및 폴백 로더 규격
+
+전체 프레임워크 마감 후 실제 외부 PNG 스프라이트 시트를 지정 경로에 넣기만 하면 **코드 수정 0줄**로 즉시 매핑되도록 `src/gfx/atlasManifest.js`와 `src/gfx/atlasLoader.js`에 단일 계약을 고정했습니다.
+
+### 6.1 정적 PNG 드롭인 경로 규약 (Zero-Code Drop-in Path)
+- 정적 파일 배치 루트: `public/sprites/<category>/<atlasKey>.png`
+- 런타임 해석 URL: `${BASE_URL}sprites/<category>/<atlasKey>.png` (`resolveAtlasAssetUrl`)
+- 카테고리(`ATLAS_CATEGORIES`):
+  - `characters`: 12조합 플레이어 캐릭터 (`4클래스 × 3무장 티어: base / hero / legend`)
+  - `polymorphs`: 변신 외형 3종 (`poly_orc`, `poly_red_knight`, `poly_oblivion_knight`)
+  - `monsters`: 필드 몬스터 10종 (`mob_<monsterId>`) + 필드 보스 1종 (`boss_ember_tomb_lord`)
+  - `npcs`: 거점 마을 NPC 3종 (`npc_dora`, `npc_blacksmith`, `npc_warehouse`)
+
+### 6.2 액션 상태별 표준 프레임 규격 (`STANDARD_ACTION_FRAME_SPECS` · 4행 × 6열)
+Stage 10에서 확정한 모션 상태(`idle`, `move`, `attack`, `cast`) 및 타격·시전 타이밍(`0.36s` / `0.40s`)과 1:1 정합합니다.
+
+| 액션 키 (`action`) | 행 인덱스 (`row`) | 시작 열 (`startCol`) | 프레임 수 (`frames`) | 프레임 주기 (`frameDurationMs`) | 1사이클 시간 (`cycleDurationMs`) | 루프 (`loop`) | 핵심 키프레임 (`0-based`) |
+| :---: | :---: | :---: | :---: | :---: | :---: | :---: | --- |
+| `idle` | `0` | `0` | `4` | `320 ms` | `1280 ms` | `true` | 호흡·무기 광택 루프 |
+| `move` (`walk` 호환) | `1` | `0` | `6` | `110 ms` | `660 ms` | `true` | 발소음 키프레임 `[1, 4]` |
+| `attack` | `2` | `0` | `4` | `90 ms` | `360 ms` | `false` | **`hitKeyframe = 2`** (`180 ms` 타격 판정점) |
+| `cast` | `3` | `0` | `4` | `100 ms` | `400 ms` | `false` | **`castKeyframe = 2`** (`200 ms` 마법 발현점) |
+
+### 6.3 확정 아틀라스 조합 키 전체 목록 (총 29종: 12조합 캐릭터 + 주요 엔티티 17종)
+
+| 구분 | 아틀라스 키 (`atlasKey`) | 정적 파일 경로 (`public/` 하위) | 셀 크기 (`sw × sh`) | 전체 시트 크기 (`6열 × 4행`) | 발밑 앵커 (`anchorX, anchorY`) | 미로드 시 폴백 렌더러 |
+| :---: | --- | --- | :---: | :---: | :---: | --- |
+| 캐릭터 12조합 | `char_knight_base` / `char_knight_hero` / `char_knight_legend` | `sprites/characters/char_knight_<tier>.png` | `72 × 44` | `432 × 176` | `(36, 44)` | `SpriteAtlas('knight')` |
+| 캐릭터 12조합 | `char_elf_base` / `char_elf_hero` / `char_elf_legend` | `sprites/characters/char_elf_<tier>.png` | `72 × 44` | `432 × 176` | `(36, 44)` | `SpriteAtlas('elf')` |
+| 캐릭터 12조합 | `char_wizard_base` / `char_wizard_hero` / `char_wizard_legend` | `sprites/characters/char_wizard_<tier>.png` | `72 × 44` | `432 × 176` | `(36, 44)` | `SpriteAtlas('wizard')` |
+| 캐릭터 12조합 | `char_dark_base` / `char_dark_hero` / `char_dark_legend` | `sprites/characters/char_dark_<tier>.png` | `72 × 44` | `432 × 176` | `(36, 44)` | `SpriteAtlas('dark')` |
+| 변신 3종 | `poly_orc` / `poly_red_knight` / `poly_oblivion_knight` | `sprites/polymorphs/poly_<id>.png` | `72 × 48` | `432 × 192` | `(36, 48)` | `SpriteAtlas('polymorph')` |
+| 일반 몬스터 10종 | `mob_meadow_hound`, `mob_reed_boar`, `mob_orc_warrior`, `mob_skeleton_archer`, `mob_wolf_kin`, `mob_bear_kin`, `mob_hoof_archer`, `mob_stone_golem`, `mob_flame_imp`, `mob_ash_necromancer` | `sprites/monsters/mob_<monsterId>.png` | `48 × 64` | `288 × 256` | `(24, 64)` | `drawMonsterSprite` |
+| 필드 보스 1종 | `boss_ember_tomb_lord` | `sprites/monsters/boss_ember_tomb_lord.png` | `64 × 80` | `384 × 320` | `(32, 80)` | `drawMonsterSprite('boss_tomb_lord')` |
+| 마을 NPC 3종 | `npc_dora`, `npc_blacksmith`, `npc_warehouse` | `sprites/npcs/<npcId>.png` | `48 × 64` | `288 × 256` | `(24, 64)` | `SpriteBank` / 헤드리스 폴백 |
+
+### 6.4 비동기 캐시 로더 및 무결성 폴백 계약 (`src/gfx/atlasLoader.js`)
+- **중복 로드 방지**: 동일 `atlasKey` 동시 요청 시 인플라이트 `Promise`를 단일 합류하고, 완료(`READY`) 및 실패(`FALLBACK`) 결과를 메모리 캐시에 고정하여 404 재요청 폭주를 원천 차단합니다.
+- **무결성 폴백(Graceful Fallback)**: 외부 PNG 미투입 상태이거나 이미지 로드 실패·규격 미달·타임아웃·Node/Vitest(`Image` 미존재) 환경에서도 콘솔 에러 출력 `0건`, 렌더링 중단 `0건`으로 기존 절차적 플레이스홀더 렌더러가 즉시 동작합니다.

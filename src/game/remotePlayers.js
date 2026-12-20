@@ -18,6 +18,8 @@ import {
   resolveMotionRenderDescriptor,
   drawMotionCueOverlay
 } from '../gfx/motionRenderer.js';
+import { AtlasLoader } from '../gfx/atlasLoader.js';
+import { resolveEntityAtlasKey } from '../gfx/atlasManifest.js';
 
 export const CLASS_NAME_COLORS = Object.freeze({
   knight: '#fbbf24', // 철갑기사 - 호박금
@@ -485,18 +487,38 @@ export function createRemotePlayersTracker(interpOptions = {}) {
       drawMotionCueOverlay(ctx, motionDesc, snapX, snapY, meta);
     }
 
-    // 16비트 픽셀 아틀라스 캐릭터 스프라이트 (폴백 포함)
-    const drawnByAtlas = visual.sheetId
-      ? SpriteAtlas.drawSpriteFrame(
-          ctx,
-          visual.sheetId,
-          motionDesc.spriteState || visual.state,
-          visual.frameIndex,
-          drawX,
-          drawY,
-          { direction: visual.direction }
-        )
-      : false;
+    // Stage 11 외부 PNG 아틀라스(12조합·변신) 우선 → 미존재 시 16비트 절차적 아틀라스 즉시 폴백
+    const peerAtlasKey = resolveEntityAtlasKey({
+      classId,
+      polyId,
+      visualTier: sample.visualTier ?? peer.visualTier ?? null,
+      weaponGrade: sample.weaponGrade ?? peer.weaponGrade ?? null,
+      weaponEnchant: sample.weaponEnchant ?? peer.weaponEnchant ?? 0
+    });
+    const drawnByExternal = AtlasLoader.drawReadyEntityFrame(ctx, peerAtlasKey, {
+      action: motionDesc.actionKey,
+      elapsedMs: Math.max(0, (Number(peer.animTimer) || 0) * 1000),
+      progress:
+        motionDesc.actionKey === 'attack' || motionDesc.actionKey === 'cast'
+          ? motionDesc.progress
+          : null,
+      direction: visual.direction,
+      dx: drawX,
+      dy: drawY
+    });
+    const drawnByAtlas =
+      drawnByExternal ||
+      (visual.sheetId
+        ? SpriteAtlas.drawSpriteFrame(
+            ctx,
+            visual.sheetId,
+            motionDesc.spriteState || visual.state,
+            visual.frameIndex,
+            drawX,
+            drawY,
+            { direction: visual.direction }
+          )
+        : false);
 
     if (!drawnByAtlas) {
       if (canUseDomOffscreenCanvas()) {

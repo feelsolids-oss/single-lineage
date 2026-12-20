@@ -26,6 +26,8 @@ import {
   createCombatFxManager,
   getOrBakeCombatFxAtlas
 } from '../gfx/combatFx.js';
+import { AtlasLoader } from '../gfx/atlasLoader.js';
+import { resolveEntityAtlasKey } from '../gfx/atlasManifest.js';
 
 export const TILE_W = 84;
 export const TILE_H = 42;
@@ -289,12 +291,15 @@ export function createRendererDomain(ctx = {}) {
     applyCrispPixelContext(gCtx);
 
     // 1. 레이어 1 - 바닥 지형 및 월드 구조물 (타일 -> 지면 마커/장판 -> 구조물/포탈/드롭)
+    const hasOffscreenDom = canUseOffscreenDomCanvas();
     for (let ty = 0; ty < map.size; ty++) {
       for (let tx = 0; tx < map.size; tx++) {
         const { sx, sy } = worldToScreen(tx + 0.5, ty + 0.5);
         if (sx < -TILE_W || sx > W + TILE_W || sy < -TILE_H || sy > H + TILE_H) continue;
-        const tileImg = SpriteBank.getTileSprite(map.tiles[ty][tx], tx, ty);
-        gCtx.drawImage(tileImg, Math.round(sx - TILE_W * 0.5), Math.round(sy - TILE_H * 0.5), TILE_W, TILE_H);
+        if (hasOffscreenDom) {
+          const tileImg = SpriteBank.getTileSprite(map.tiles[ty][tx], tx, ty);
+          gCtx.drawImage(tileImg, Math.round(sx - TILE_W * 0.5), Math.round(sy - TILE_H * 0.5), TILE_W, TILE_H);
+        }
       }
     }
 
@@ -806,6 +811,7 @@ export function createRendererDomain(ctx = {}) {
   }
 
   function drawMapProp(p, sx, sy, idx, hudQueue = null) {
+    if (!canUseOffscreenDomCanvas()) return;
     const gCtx = state.ctx;
     const player = state.player;
     const snapX = Math.round(sx);
@@ -956,21 +962,51 @@ export function createRendererDomain(ctx = {}) {
 
   function drawNpcEntity(npc, sx, sy, renderOpts = {}) {
     const gCtx = state.ctx;
+    if (!gCtx || !npc) return false;
     const snapX = Math.round(sx);
     const snapY = Math.round(sy);
     if (!renderOpts.skipShadow) {
       drawShadowEllipse(snapX, snapY, 17, 8, 0.48);
     }
-    const spr = SpriteBank.getActorSprite(npc.spriteId);
-    const frameIdx = Math.abs(Math.floor(state.worldTime * 2)) % spr.frames.idle.length;
-    const img = spr.frames.idle[frameIdx];
-    const w = spr.w * spr.scale;
-    const h = spr.h * spr.scale;
+    applyCrispPixelContext(gCtx);
+    const npcAtlasKey = resolveEntityAtlasKey(npc);
+    const drawnByExternal = AtlasLoader.drawReadyEntityFrame(gCtx, npcAtlasKey, {
+      action: 'idle',
+      elapsedMs: Math.max(0, (Number(state.worldTime) || 0) * 1000),
+      direction: 'right',
+      dx: snapX,
+      dy: snapY
+    });
 
-    gCtx.drawImage(img, Math.round(snapX - w * 0.5), Math.round(snapY - h + 10), Math.round(w), Math.round(h));
-    const renderNpcTag = () => drawNameTag(snapX, snapY - h + 6, npc.name, '#4ade80', npc.roleTitle);
+    let tagBaseY = snapY - 78;
+    if (!drawnByExternal) {
+      if (canUseOffscreenDomCanvas()) {
+        const spr = SpriteBank.getActorSprite(npc.spriteId);
+        const frameIdx = Math.abs(Math.floor(state.worldTime * 2)) % spr.frames.idle.length;
+        const img = spr.frames.idle[frameIdx];
+        const w = spr.w * spr.scale;
+        const h = spr.h * spr.scale;
+        gCtx.drawImage(
+          img,
+          Math.round(snapX - w * 0.5),
+          Math.round(snapY - h + 10),
+          Math.round(w),
+          Math.round(h)
+        );
+        tagBaseY = snapY - h + 6;
+      } else if (typeof gCtx.fillRect === 'function') {
+        gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.abyss_void;
+        gCtx.fillRect(snapX - 11, snapY - 52, 22, 52);
+        gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.venom_emerald;
+        gCtx.fillRect(snapX - 10, snapY - 51, 20, 50);
+        tagBaseY = snapY - 56;
+      }
+    }
+
+    const renderNpcTag = () => drawNameTag(snapX, tagBaseY, npc.name, '#4ade80', npc.roleTitle);
     if (Array.isArray(renderOpts.hudQueue)) renderOpts.hudQueue.push(renderNpcTag);
     else renderNpcTag();
+    return drawnByExternal;
   }
 
   function drawHeadlessMonsterFallback(gCtx, arch, dir, snapX, snapY) {
@@ -1034,21 +1070,32 @@ export function createRendererDomain(ctx = {}) {
       drawShadowEllipse(snapX, snapY, arch.shadowRx, arch.shadowRy, isDying ? 0.24 : 0.5);
     }
 
-    // 2) 32색 픽셀 스프라이트 아틀라스 렌더링 (피격 시 시각 드로우 오프셋 + 히트 플래시 오버레이)
+    // 2) Stage 11 외부 PNG 아틀라스 우선 → 미존재 시 32색 절차적 픽셀 스프라이트 폴백
     applyCrispPixelContext(gCtx);
+    const mobAtlasKey = resolveEntityAtlasKey(mob);
+    const drawnByExternal = AtlasLoader.drawReadyEntityFrame(gCtx, mobAtlasKey, {
+      action: animState,
+      elapsedMs,
+      direction: dir,
+      dx: drawX,
+      dy: drawY,
+      alpha: isDying ? Math.max(0, 1 - elapsedMs / 280) : null
+    });
     const atlasOpts = hitVisual.active
       ? { ...(renderOpts.atlasOptions || {}), flashAlpha: hitVisual.flashAlpha }
       : renderOpts.atlasOptions || {};
-    const drawnByAtlas = drawMonsterSprite(
-      gCtx,
-      mob,
-      animState,
-      dir,
-      elapsedMs,
-      drawX,
-      drawY,
-      atlasOpts
-    );
+    const drawnByAtlas =
+      drawnByExternal ||
+      drawMonsterSprite(
+        gCtx,
+        mob,
+        animState,
+        dir,
+        elapsedMs,
+        drawX,
+        drawY,
+        atlasOpts
+      );
 
     if (!drawnByAtlas) {
       if (canUseOffscreenDomCanvas()) {
@@ -1300,13 +1347,41 @@ export function createRendererDomain(ctx = {}) {
       drawMotionCueOverlay(gCtx, motionDesc, snapX, snapY, meta);
     }
 
-    // 2) 캐릭터 16비트 픽셀 스프라이트 (imageSmoothingEnabled = false, 피격 시 시각 드로우 오프셋만 적용)
+    // 2) Stage 11 외부 PNG 아틀라스(12조합·변신) 우선 → 미존재 시 절차적 픽셀 스프라이트 즉시 폴백
     applyCrispPixelContext(gCtx);
-    const drawnByAtlas = visual.sheetId
-      ? drawAtlasSprite(visual.sheetId, motionDesc.spriteState || visual.state, visual.frameIndex, drawX, drawY, {
-          direction: visual.direction
-        })
-      : false;
+    const playerAtlasKey = resolveEntityAtlasKey({
+      ...player,
+      weaponEnchant: derivedStats.weaponEnchant
+    });
+    const drawnByExternal = AtlasLoader.drawReadyEntityFrame(gCtx, playerAtlasKey, {
+      action: motionDesc.actionKey,
+      elapsedMs: Math.max(0, (Number(actorState.animTimer) || 0) * 1000),
+      progress:
+        motionDesc.actionKey === 'attack' || motionDesc.actionKey === 'cast'
+          ? motionDesc.progress
+          : null,
+      speedMult:
+        motionDesc.actionKey === 'move'
+          ? Number(derivedStats.moveSpeedMult) || 1
+          : Number(derivedStats.atkSpeedMult) || 1,
+      direction: visual.direction,
+      dx: drawX,
+      dy: drawY
+    });
+    const drawnByProceduralAtlas =
+      !drawnByExternal && visual.sheetId
+        ? drawAtlasSprite(
+            visual.sheetId,
+            motionDesc.spriteState || visual.state,
+            visual.frameIndex,
+            drawX,
+            drawY,
+            {
+              direction: visual.direction
+            }
+          )
+        : false;
+    const drawnByAtlas = drawnByExternal || drawnByProceduralAtlas;
 
     let legacySpr = null;
     let legacyFrameIdx = 0;
@@ -1382,7 +1457,20 @@ export function createRendererDomain(ctx = {}) {
 
     if (visual.hitFlashing || hitVisual.active) {
       const flashAlpha = hitVisual.active ? hitVisual.flashAlpha : 0.68;
-      if (drawnByAtlas) {
+      if (drawnByExternal) {
+        AtlasLoader.drawReadyEntityFrame(gCtx, playerAtlasKey, {
+          action: motionDesc.actionKey,
+          elapsedMs: Math.max(0, (Number(actorState.animTimer) || 0) * 1000),
+          progress:
+            motionDesc.actionKey === 'attack' || motionDesc.actionKey === 'cast'
+              ? motionDesc.progress
+              : null,
+          direction: visual.direction,
+          dx: drawX,
+          dy: drawY,
+          alpha: Math.min(0.45, flashAlpha * 0.5)
+        });
+      } else if (drawnByProceduralAtlas) {
         drawAtlasSprite(visual.sheetId, visual.state, visual.frameIndex, drawX, drawY, {
           direction: visual.direction,
           silhouetteColor: VALTRA_PALETTE_BY_KEY.holy_ivory,

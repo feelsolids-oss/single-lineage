@@ -401,10 +401,21 @@ node scripts/sim-load-20p.mjs --check --json
 
 ---
 
-## Stage 10 — 전투 심화 마감 (`P10-1 ~ P10-4` 완료)
+## Stage 10 — 전투 심화 및 2번째 고유스킬 확장 마감 (`P10-1 ~ P10-5` 완료)
 
-- **공속 DPS 재배분 · 시전 계약 · 3계열 모션 분리**: `src/core/combatContract.js`, `src/game/combat.js`, `src/gfx/motionRenderer.js`로 통합 마감되었으며, 포탈·사망·귀환·순간이동 시 진행 중 지연 시전(`meteor_strike`, `triple_arrow`) 및 모션 상태가 즉시 초기화됩니다.
+- **공속 DPS 재배분 · 시전 계약 · 3계열 모션 분리 (`P10-1 ~ P10-4`)**: `src/core/combatContract.js`, `src/game/combat.js`, `src/gfx/motionRenderer.js`로 통합 마감되었으며, 포탈·사망·귀환·순간이동 시 진행 중 지연 시전(`meteor_strike`, `triple_arrow`) 및 모션 상태가 즉시 초기화됩니다.
+- **4클래스 2번째 고유스킬 확장 (`P10-5`)**: 기사 `반격 태세`(`counter_stance`), 요정 `영혼 전환`(`soul_convert`, 최소 생존 HP 가드), 법사 `광역 치유`(`mass_heal`, 7타일 아군 회복 + 단일 브로드캐스트 1회), 암살자 `그림자 회피`(`shadow_evasion`)를 추가하고 9슬롯 HUD 및 밸런스 시뮬레이터(`scripts/sim-balance.mjs --check`) 정합성을 검증했습니다.
 - **20인 혼합 전투 부하 검증**: `node scripts/sim-load-20p.mjs --check`에서 이동(`walk`) + 물리공격(`attack`) + 마법시전(`cast`) 혼합 발생 시에도 기존 9단계 절감률(다중 맵 RX `-94.66%`, 단일 맵 20인 RX `-71.88%`) 및 누수 **`0건`**을 그대로 유지합니다.
-- **다음 단계**: Stage 11(아틀라스 로더 뼈대) 진입 준비 완료.
+
+---
+
+## Stage 11 — 시각 파이프라인 아틀라스 로더 (`P11-1` 진행 현황)
+
+- **매니페스트 단일 계약 고정 (`src/gfx/atlasManifest.js`)**:
+  - 12조합 캐릭터(`char_<knight|elf|wizard|dark>_<base|hero|legend>`) + 변신 3종(`poly_*`) + 몬스터/보스 11종(`mob_*`, `boss_ember_tomb_lord`) + 마을 NPC 3종(`npc_*`) 총 **29종** 시트 키와 무코드 드롭인 경로(`public/sprites/<category>/<atlasKey>.png`)를 고정했습니다.
+  - Stage 10의 4대 액션(`idle` row 0 / 4f / 320ms, `move` row 1 / 6f / 110ms, `attack` row 2 / 4f / 90ms / `hitKeyframe=2`, `cast` row 3 / 4f / 100ms / `castKeyframe=2`) 프레임 규격 및 `computeAtlasActionFrame` 계산기를 확정했습니다.
+- **비동기 메모리 캐시 로더 및 무결성 폴백 (`src/gfx/atlasLoader.js`, `src/game/renderer.js`, `src/game/remotePlayers.js`)**:
+  - 인플라이트 `Promise` 합류 + 완료/부정(Negative) 캐시로 중복 네트워크 요청과 404 재시도 폭주를 차단했습니다.
+  - 외부 PNG 파일이 아직 없는 현 단계 및 Node/Vitest 헤드리스 환경에서도 콘솔 에러 `0건`, 프레임 드롭 `0건`으로 기존 절차적 도트 렌더러로 즉시 폴백되며, 추후 지정 경로에 PNG 투입 시 코드 수정 없이 즉시 외부 시트 렌더링으로 전환됩니다.
 
 
