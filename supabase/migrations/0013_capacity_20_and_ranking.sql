@@ -652,6 +652,18 @@ begin
   ) into v_has_active_session;
 
   if not v_has_active_session then
+    perform pg_advisory_xact_lock(hashtext('valtra_room_' || v_char.room_code));
+
+    select exists (
+      select 1
+        from public.sessions s
+       where s.character_id = v_char.id
+         and s.expires_at > v_now
+         and s.last_seen_at >= (v_now - interval '90 seconds')
+    ) into v_has_active_session;
+  end if;
+
+  if not v_has_active_session then
     select count(distinct s.character_id)::int
       into v_active_count
       from public.sessions s
@@ -834,13 +846,18 @@ begin
     return jsonb_build_object('ok', false, 'code', 'INVALID_SESSION', 'error', 'Invalid or expired session token');
   end if;
 
+  -- 90초 활성 윈도우 내 세션만 하트비트 연장 (만료 회수된 유령 세션이 백그라운드 폴링으로 정원을 우회 부활시키지 못하도록 차단)
   update public.sessions
      set last_seen_at = v_now
-   where token_hash = v_token_hash;
+   where token_hash = v_token_hash
+     and expires_at > v_now
+     and last_seen_at >= (v_now - interval '90 seconds');
 
-  update public.characters
-     set last_seen_at = v_now
-   where id = v_caller.id;
+  if found then
+    update public.characters
+       set last_seen_at = v_now
+     where id = v_caller.id;
+  end if;
 
   select p.id, p.room_id, p.room_code, p.status, p.leader_character_id, p.max_members, p.created_at, p.updated_at
     into v_party
@@ -1041,3 +1058,8 @@ grant execute on function public.api_auth_character(text, text, text) to anon, a
 grant execute on function public.api_get_character(text) to anon, authenticated;
 grant execute on function public.api_party_get_state(text) to anon, authenticated;
 grant execute on function public.api_ranking_top(text, text, int) to anon, authenticated;
+
+-- ----------------------------------------------------------------------------
+-- 10) PostgREST 스키마 캐시 즉시 리로드
+-- ----------------------------------------------------------------------------
+notify pgrst, 'reload schema';
