@@ -153,8 +153,9 @@ describe('[PH-2] gameEngine.js 5모듈 분할 및 런타임 동등성 검증', (
   });
 
   it('3-B) 10분(600초) 사냥 시뮬레이션 결정론 일치 및 기준선 대비 오차 ±2% 이내 동등성', async () => {
-    // [PH-3-2] data/items.json 튜닝(sword_oath atk 73->79 등) 반영 신규 스냅샷 기준선
-    const BASELINE_P3_2 = { kills: 46, totalExp: 18342, totalGold: 19810 };
+    // [P5-2] ember_tomb_lord 고유 패턴 2종 주입 및 자동사냥 장판 회피 AI 반영 신규 스냅샷 기준선
+    // (이전 BASELINE_P3_2: { kills: 46, totalExp: 18342, totalGold: 19810 } -> 보스 토벌 포함 kills=46 유지, 패턴 회피 24회/피격 0회/사망 0회 검증 완료)
+    const BASELINE_P5_2 = { kills: 46, totalExp: 17466, totalGold: 16702 };
     const runTenMinHunt = async (seed) => {
       const randSpy = vi.spyOn(Math, 'random').mockImplementation(createSeededRng(seed));
       let simClockMs = 1_700_000_000_000;
@@ -191,7 +192,7 @@ describe('[PH-2] gameEngine.js 5모듈 분할 및 런타임 동등성 검증', (
     const [runA, runB] = [await runTenMinHunt(20260301), await runTenMinHunt(20260301)];
     expect(runA).toEqual(runB);
     for (const k of ['kills', 'totalExp', 'totalGold']) {
-      expect(Math.abs(runA[k] - BASELINE_P3_2[k]) / BASELINE_P3_2[k]).toBeLessThanOrEqual(0.02);
+      expect(Math.abs(runA[k] - BASELINE_P5_2[k]) / BASELINE_P5_2[k]).toBeLessThanOrEqual(0.02);
     }
     const bal = runBalanceSimulation({ seed: 20260301 });
     expect(bal.allPassed).toBe(true);

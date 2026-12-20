@@ -104,7 +104,32 @@
       "leashRange": 16,
       "dropTable": "drops_ember_tomb_lord",
       "sprite": "ember_tomb_lord",
-      "size": "large"
+      "size": "large",
+      "patterns": [
+        {
+          "id": "ember_tomb_nova",
+          "name": "잿불 무덤 파동",
+          "shape": "circle",
+          "anchor": "self",
+          "radius": 2.5,
+          "triggerRange": 2.4,
+          "windupSec": 1.2,
+          "cooldownSec": 22.0,
+          "damageMultiplier": 1.6
+        },
+        {
+          "id": "hellfire_ash_lance",
+          "name": "업화의 잿빛 창",
+          "shape": "line",
+          "anchor": "self",
+          "width": 1.8,
+          "length": 5.6,
+          "triggerRange": 3.2,
+          "windupSec": 1.1,
+          "cooldownSec": 16.0,
+          "damageMultiplier": 1.65
+        }
+      ]
     },
     {
       "id": "wolf_kin",

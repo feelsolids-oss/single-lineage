@@ -19,6 +19,9 @@ export const BOSS_PATTERN_STATES = Object.freeze({
 
 export const VALID_BOSS_PATTERN_SHAPES = Object.freeze(['circle', 'line', 'cone']);
 
+export const TELEGRAPH_EVADE_ENTER_MARGIN = 0.4;
+export const TELEGRAPH_EVADE_EXIT_MARGIN = 0.48;
+
 function roundSec(val) {
   const num = Number(val);
   if (!Number.isFinite(num) || num <= 1e-6) return 0;
@@ -222,6 +225,361 @@ export function isPointInTelegraph(telegraph, px, py) {
   }
 
   return false;
+}
+
+export function getTelegraphSignedDistance(telegraph, px, py) {
+  if (!telegraph || !Number.isFinite(px) || !Number.isFinite(py)) return Infinity;
+
+  if (telegraph.shape === 'circle') {
+    const r = Math.max(0, Number(telegraph.radius || 0));
+    return Math.hypot(px - telegraph.x, py - telegraph.y) - r;
+  }
+
+  const rx = px - telegraph.x;
+  const ry = py - telegraph.y;
+  const rawUx = Number(telegraph.dirX ?? 1);
+  const rawUy = Number(telegraph.dirY ?? 0);
+  const uLen = Math.hypot(rawUx, rawUy) || 1;
+  const ux = rawUx / uLen;
+  const uy = rawUy / uLen;
+
+  if (telegraph.shape === 'line') {
+    const proj = rx * ux + ry * uy;
+    const lat = -rx * uy + ry * ux;
+    const len = Math.max(0, Number(telegraph.length || 0));
+    const halfW = Math.max(0, Number(telegraph.width || 0) * 0.5);
+    const dxOut = proj < 0 ? -proj : proj > len ? proj - len : 0;
+    const dyOut = Math.abs(lat) > halfW ? Math.abs(lat) - halfW : 0;
+    if (dxOut <= 0 && dyOut <= 0) {
+      return -Math.min(proj, len - proj, halfW - Math.abs(lat));
+    }
+    return Math.hypot(dxOut, dyOut);
+  }
+
+  if (telegraph.shape === 'cone') {
+    const reach = Math.max(0, Number(telegraph.radius ?? telegraph.length ?? 0));
+    const r = Math.hypot(rx, ry);
+    const angleDeg = Math.max(1, Math.min(360, Number(telegraph.angleDeg ?? 75)));
+    if (angleDeg >= 360 - 1e-6) {
+      return r - reach;
+    }
+    if (r <= 1e-6) return 0;
+    const fwd = rx * ux + ry * uy;
+    const absLat = Math.abs(-rx * uy + ry * ux);
+    const halfRad = (angleDeg * Math.PI) / 360;
+    const cosHalf = Math.cos(halfRad);
+    const sinHalf = Math.sin(halfRad);
+    const theta = Math.atan2(absLat, fwd);
+    const tProj = Math.max(0, Math.min(reach, fwd * cosHalf + absLat * sinHalf));
+    const dRay = Math.hypot(fwd - tProj * cosHalf, absLat - tProj * sinHalf);
+
+    if (r <= reach && theta <= halfRad) {
+      return -Math.min(reach - r, dRay);
+    }
+    if (theta <= halfRad && r > reach) {
+      return r - reach;
+    }
+    return dRay;
+  }
+
+  return Infinity;
+}
+
+export function isPointInTelegraphDanger(
+  telegraph,
+  px,
+  py,
+  safetyMargin = TELEGRAPH_EVADE_ENTER_MARGIN
+) {
+  const margin = Math.max(0, Number(safetyMargin) || 0);
+  return getTelegraphSignedDistance(telegraph, px, py) < margin - 1e-6;
+}
+
+export function computeTelegraphEscapePlan(telegraph, px, py, options = {}) {
+  const safetyMargin = Math.max(
+    0.05,
+    Number(options.safetyMargin ?? TELEGRAPH_EVADE_EXIT_MARGIN)
+  );
+  const preferredSide =
+    options.preferredSide === 1 ? 1 : options.preferredSide === -1 ? -1 : 0;
+  const isBlocked = typeof options.isBlocked === 'function' ? options.isBlocked : null;
+  const otherTelegraphs = Array.isArray(options.otherTelegraphs)
+    ? options.otherTelegraphs
+    : [];
+  const mapWidth = Math.max(10, Number(options.mapWidth) || 40);
+  const mapHeight = Math.max(10, Number(options.mapHeight) || 40);
+  const midX = Number.isFinite(Number(options.anchorX))
+    ? Number(options.anchorX)
+    : mapWidth * 0.5;
+  const midY = Number.isFinite(Number(options.anchorY))
+    ? Number(options.anchorY)
+    : mapHeight * 0.5;
+  const leashPressure = Boolean(options.avoidFurtherFromAnchor);
+
+  const probeDirection = (rawDx, rawDy, side, anglePenalty = 0) => {
+    const len = Math.hypot(rawDx, rawDy) || 1;
+    const dirX = rawDx / len;
+    const dirY = rawDy / len;
+    const probeStep = 0.24;
+    const maxDist = 7.68;
+    let freeClearance = 0;
+    let escapedAtDist = null;
+    let maxSafeSignedDist = getTelegraphSignedDistance(telegraph, px, py);
+    let blockedReached = false;
+
+    for (let d = probeStep; d <= maxDist + 1e-6; d += probeStep) {
+      const tx = px + dirX * d;
+      const ty = py + dirY * d;
+      const blocked = isBlocked ? Boolean(isBlocked(tx, ty)) : false;
+      if (blocked) {
+        blockedReached = true;
+        break;
+      }
+      freeClearance = d;
+      const sd = getTelegraphSignedDistance(telegraph, tx, ty);
+      const safeFromOthers = !otherTelegraphs.some(
+        (ot) =>
+          ot &&
+          ot !== telegraph &&
+          getTelegraphSignedDistance(ot, tx, ty) < safetyMargin * 0.85
+      );
+      if (safeFromOthers && sd > maxSafeSignedDist) {
+        maxSafeSignedDist = sd;
+      }
+      if (escapedAtDist === null && safeFromOthers && sd >= safetyMargin) {
+        escapedAtDist = d;
+      }
+      if (escapedAtDist !== null && d >= escapedAtDist + 1.68) {
+        break;
+      }
+    }
+
+    const canEscape = escapedAtDist !== null;
+    const extraSpace = canEscape ? Math.max(0, freeClearance - escapedAtDist) : 0;
+    const centerDist = Math.hypot(px + dirX * 1.5 - midX, py + dirY * 1.5 - midY);
+
+    return {
+      dirX,
+      dirY,
+      side,
+      anglePenalty,
+      canEscape,
+      escapedAtDist: canEscape ? escapedAtDist : Infinity,
+      freeClearance,
+      extraSpace,
+      maxSafeSignedDist,
+      blockedImmediately: blockedReached && freeClearance <= 1e-6,
+      centerDist
+    };
+  };
+
+  if (!telegraph) {
+    const fallback = probeDirection(1, 0, 1, 0);
+    return { primary: fallback, fallbacks: [probeDirection(-1, 0, -1, Math.PI)] };
+  }
+
+  if (telegraph.shape === 'circle') {
+    const dx = px - telegraph.x;
+    const dy = py - telegraph.y;
+    const dist = Math.hypot(dx, dy);
+    // 장판 중심과 완전히 겹칠 경우 결정론적 고정 기준축 (+X) 사용
+    const rx = dist > 1e-5 ? dx / dist : 1;
+    const ry = dist > 1e-5 ? dy / dist : 0;
+    const baseAng = Math.atan2(ry, rx);
+
+    const plusCenter = Math.hypot(px - ry - midX, py + rx - midY);
+    const minusCenter = Math.hypot(px + ry - midX, py - rx - midY);
+    const defaultSide =
+      Math.abs(plusCenter - minusCenter) > 1e-5
+        ? plusCenter <= minusCenter
+          ? 1
+          : -1
+        : 1;
+    const s = preferredSide !== 0 ? preferredSide : defaultSide;
+
+    const radial = probeDirection(rx, ry, s, 0);
+    const angleStepsDeg = [35, 65, 90, 125];
+    const angled = [];
+    for (const deg of angleStepsDeg) {
+      const rad = (deg * Math.PI) / 180;
+      const a1 = baseAng + s * rad;
+      const a2 = baseAng - s * rad;
+      angled.push(probeDirection(Math.cos(a1), Math.sin(a1), s, rad));
+      angled.push(probeDirection(Math.cos(a2), Math.sin(a2), -s, rad));
+    }
+    angled.push(probeDirection(-rx, -ry, -s, Math.PI));
+
+    if (radial.canEscape && !leashPressure) {
+      const orderedFallbacks = [...angled].sort((a, b) => {
+        if (a.canEscape !== b.canEscape) return a.canEscape ? -1 : 1;
+        if (a.canEscape) return a.escapedAtDist - b.escapedAtDist;
+        return b.freeClearance - a.freeClearance;
+      });
+      return { primary: radial, fallbacks: orderedFallbacks };
+    }
+
+    const allCandidates = [radial, ...angled].sort((a, b) => {
+      if (a.canEscape !== b.canEscape) return a.canEscape ? -1 : 1;
+      if (a.canEscape) {
+        const leashPenA = leashPressure ? a.centerDist * 0.45 : 0;
+        const leashPenB = leashPressure ? b.centerDist * 0.45 : 0;
+        const costA =
+          a.escapedAtDist +
+          a.anglePenalty * (leashPressure ? 0.12 : 0.28) +
+          leashPenA -
+          (preferredSide !== 0 && a.side === preferredSide ? 0.1 : 0);
+        const costB =
+          b.escapedAtDist +
+          b.anglePenalty * (leashPressure ? 0.12 : 0.28) +
+          leashPenB -
+          (preferredSide !== 0 && b.side === preferredSide ? 0.1 : 0);
+        if (Math.abs(costA - costB) > 1e-5) return costA - costB;
+      } else {
+        const gainA = a.freeClearance * 0.8 + a.maxSafeSignedDist;
+        const gainB = b.freeClearance * 0.8 + b.maxSafeSignedDist;
+        if (Math.abs(gainA - gainB) > 1e-5) return gainB - gainA;
+      }
+      if (Math.abs(a.centerDist - b.centerDist) > 1e-5) {
+        return a.centerDist - b.centerDist;
+      }
+      return a.side === 1 ? -1 : 1;
+    });
+
+    const primary = allCandidates[0];
+    const fallbacks = allCandidates.slice(1).sort((a, b) => {
+      const aOpp = a.side === -primary.side ? 1 : 0;
+      const bOpp = b.side === -primary.side ? 1 : 0;
+      if (a.canEscape !== b.canEscape) return a.canEscape ? -1 : 1;
+      if (aOpp !== bOpp) return bOpp - aOpp;
+      return a.canEscape
+        ? a.escapedAtDist - b.escapedAtDist
+        : b.freeClearance - a.freeClearance;
+    });
+
+    return { primary, fallbacks };
+  }
+
+  // line 또는 cone: 직선 끝까지 뒤로 밀려나지 않도록 시전 축의 수직 측면으로 횡이동 회피
+  const rawUx = Number(telegraph.dirX ?? 1);
+  const rawUy = Number(telegraph.dirY ?? 0);
+  const uLen = Math.hypot(rawUx, rawUy) || 1;
+  const ax = rawUx / uLen;
+  const ay = rawUy / uLen;
+
+  const buildBestLateralForSide = (side) => {
+    const perpProbe = probeDirection(-ay * side, ax * side, side, 0);
+    if (telegraph.shape === 'cone') {
+      const angleDeg = Math.max(1, Math.min(360, Number(telegraph.angleDeg ?? 75)));
+      if (angleDeg < 172) {
+        const halfRad = (angleDeg * Math.PI) / 360;
+        const sinH = Math.sin(halfRad);
+        const cosH = Math.cos(halfRad);
+        const edgeNorm = probeDirection(
+          -ax * sinH - ay * side * cosH,
+          -ay * sinH + ax * side * cosH,
+          side,
+          0.04
+        );
+        if (edgeNorm.canEscape && !perpProbe.canEscape) return edgeNorm;
+        if (
+          edgeNorm.canEscape &&
+          perpProbe.canEscape &&
+          edgeNorm.escapedAtDist + 0.12 < perpProbe.escapedAtDist
+        ) {
+          return edgeNorm;
+        }
+      }
+    }
+    return perpProbe;
+  };
+
+  const leftPrimary = buildBestLateralForSide(1);
+  const rightPrimary = buildBestLateralForSide(-1);
+
+  const scoreLateral = (p) =>
+    p.escapedAtDist -
+    Math.min(1.5, p.extraSpace) * 0.18 -
+    (preferredSide !== 0 && p.side === preferredSide ? 0.14 : 0);
+
+  const extraCandidates = [];
+  for (const side of [1, -1]) {
+    const lx = -ay * side;
+    const ly = ax * side;
+    // 측면 장애물 우회용 사선 횡이동 후보 (전방/후방 38도)
+    const c38 = Math.cos((38 * Math.PI) / 180);
+    const s38 = Math.sin((38 * Math.PI) / 180);
+    extraCandidates.push(
+      probeDirection(lx * c38 - ax * s38, ly * c38 - ay * s38, side, 0.35),
+      probeDirection(lx * c38 + ax * s38, ly * c38 + ay * s38, side, 0.42)
+    );
+  }
+  extraCandidates.push(probeDirection(-ax, -ay, preferredSide === 1 ? -1 : 1, 1.2));
+
+  if (leftPrimary.canEscape || rightPrimary.canEscape) {
+    let winner;
+    let runnerUp;
+    if (leftPrimary.canEscape && rightPrimary.canEscape) {
+      const cL = scoreLateral(leftPrimary);
+      const cR = scoreLateral(rightPrimary);
+      if (Math.abs(cL - cR) > 1e-5) {
+        winner = cL < cR ? leftPrimary : rightPrimary;
+      } else if (Math.abs(leftPrimary.centerDist - rightPrimary.centerDist) > 1e-5) {
+        winner = leftPrimary.centerDist <= rightPrimary.centerDist ? leftPrimary : rightPrimary;
+      } else {
+        winner = leftPrimary;
+      }
+      runnerUp = winner === leftPrimary ? rightPrimary : leftPrimary;
+    } else {
+      winner = leftPrimary.canEscape ? leftPrimary : rightPrimary;
+      runnerUp = winner === leftPrimary ? rightPrimary : leftPrimary;
+    }
+
+    const sortedExtras = extraCandidates.sort((a, b) => {
+      if (a.canEscape !== b.canEscape) return a.canEscape ? -1 : 1;
+      const aOpp = a.side === -winner.side ? 1 : 0;
+      const bOpp = b.side === -winner.side ? 1 : 0;
+      if (aOpp !== bOpp) return bOpp - aOpp;
+      return a.canEscape
+        ? a.escapedAtDist - b.escapedAtDist
+        : b.freeClearance - a.freeClearance;
+    });
+
+    return {
+      primary: winner,
+      fallbacks: [runnerUp, ...sortedExtras]
+    };
+  }
+
+  // 양쪽 수직 측면이 모두 장애물/외벽에 막힌 경우 사선 횡이동 및 후방 후보 중 최적 선택
+  const all = [leftPrimary, rightPrimary, ...extraCandidates].sort((a, b) => {
+    if (a.canEscape !== b.canEscape) return a.canEscape ? -1 : 1;
+    if (a.canEscape) {
+      const ca = scoreLateral(a) + a.anglePenalty * 0.25;
+      const cb = scoreLateral(b) + b.anglePenalty * 0.25;
+      if (Math.abs(ca - cb) > 1e-5) return ca - cb;
+    } else {
+      const ga = a.freeClearance * 0.8 + a.maxSafeSignedDist;
+      const gb = b.freeClearance * 0.8 + b.maxSafeSignedDist;
+      if (Math.abs(ga - gb) > 1e-5) return gb - ga;
+    }
+    if (Math.abs(a.centerDist - b.centerDist) > 1e-5) {
+      return a.centerDist - b.centerDist;
+    }
+    return a.side === 1 ? -1 : 1;
+  });
+
+  const primary = all[0];
+  const fallbacks = all.slice(1).sort((a, b) => {
+    const aOpp = a.side === -primary.side ? 1 : 0;
+    const bOpp = b.side === -primary.side ? 1 : 0;
+    if (a.canEscape !== b.canEscape) return a.canEscape ? -1 : 1;
+    if (aOpp !== bOpp) return bOpp - aOpp;
+    return a.canEscape
+      ? a.escapedAtDist - b.escapedAtDist
+      : b.freeClearance - a.freeClearance;
+  });
+
+  return { primary, fallbacks };
 }
 
 export function calcBossPatternDamage({

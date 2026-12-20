@@ -8,7 +8,15 @@ import { SoundEngine } from '../audio/soundEngine.js';
 import { StorageService } from '../net/storage.js';
 import { SessionManager } from '../net/session.js';
 import { createMonsterState, updateMonsterAI } from '../ai/monsterAI.js';
-import { BOSS_PATTERN_STATES, cancelBossTelegraph } from '../ai/bossPattern.js';
+import {
+  BOSS_PATTERN_STATES,
+  TELEGRAPH_EVADE_ENTER_MARGIN,
+  TELEGRAPH_EVADE_EXIT_MARGIN,
+  cancelBossTelegraph,
+  getTelegraphSignedDistance,
+  isPointInTelegraphDanger,
+  computeTelegraphEscapePlan
+} from '../ai/bossPattern.js';
 import { PowerSaveManager } from '../core/powerSave.js';
 
 export const PLAYER_COLLISION_RADIUS = 0.34;
@@ -65,6 +73,13 @@ export function createEntitiesDomain(ctx = {}) {
   if (!state.particles) state.particles = [];
   if (!state.groundEffects) state.groundEffects = [];
   if (!state.activeTelegraphs) state.activeTelegraphs = [];
+  if (!state.evasionState) {
+    state.evasionState = {
+      active: false,
+      telegraphId: null,
+      chosenSide: 0
+    };
+  }
   if (state.forestBossKillGauge === undefined) state.forestBossKillGauge = 0;
 
   function toIso(wx, wy) {
@@ -167,6 +182,11 @@ export function createEntitiesDomain(ctx = {}) {
     state.respawnQueue = [];
     state.groundEffects = [];
     state.activeTelegraphs = [];
+    if (state.evasionState) {
+      state.evasionState.active = false;
+      state.evasionState.telegraphId = null;
+      state.evasionState.chosenSide = 0;
+    }
 
     if (!map.isSafeZone) {
       state.forestBossKillGauge = 0;
@@ -867,7 +887,232 @@ export function createEntitiesDomain(ctx = {}) {
     return false;
   }
 
-  function runAutoHuntBrain(map, dt) {
+  function getLiveHazardTelegraphs(map) {
+    if (!map || map.isSafeZone || map.safe) return [];
+    const deadUids = new Set();
+    const byId = new Map();
+
+    for (const m of state.monsters || []) {
+      if (!m) continue;
+      if (m.hp <= 0) {
+        if (m.uid) deadUids.add(m.uid);
+        continue;
+      }
+      if (
+        m.patternState?.state === BOSS_PATTERN_STATES.TELEGRAPH &&
+        m.patternState.activeTelegraph
+      ) {
+        const tg = m.patternState.activeTelegraph;
+        byId.set(tg.id || `${m.uid}_tg`, tg);
+      }
+    }
+
+    for (const tg of state.activeTelegraphs || []) {
+      if (!tg) continue;
+      if (tg.bossUid && deadUids.has(tg.bossUid)) continue;
+      const key = tg.id || `${tg.bossUid || 'boss'}_${tg.patternId || 'pat'}`;
+      if (!byId.has(key)) {
+        byId.set(key, tg);
+      }
+    }
+
+    return Array.from(byId.values());
+  }
+
+  function resetEvasionState() {
+    if (!state.evasionState) {
+      state.evasionState = { active: false, telegraphId: null, chosenSide: 0 };
+      return;
+    }
+    state.evasionState.active = false;
+    state.evasionState.telegraphId = null;
+    state.evasionState.chosenSide = 0;
+  }
+
+  function stepAutoHuntTelegraphEvasion(map, dt, liveTelegraphs, slideRadius) {
+    const player = state.player;
+    const derivedStats = state.derivedStats;
+    const actorState = state.actorState;
+    if (
+      !actorState?.autoHunt ||
+      !player ||
+      !(player.hp > 0) ||
+      !derivedStats ||
+      !map ||
+      map.isSafeZone ||
+      map.safe ||
+      !Array.isArray(liveTelegraphs) ||
+      liveTelegraphs.length === 0
+    ) {
+      resetEvasionState();
+      return { evading: false, moved: false, dirX: 0, dirY: 0 };
+    }
+
+    const evState =
+      state.evasionState ||
+      (state.evasionState = { active: false, telegraphId: null, chosenSide: 0 });
+
+    const threats = [];
+    for (const tg of liveTelegraphs) {
+      const margin =
+        evState.active && evState.telegraphId === tg.id
+          ? TELEGRAPH_EVADE_EXIT_MARGIN
+          : TELEGRAPH_EVADE_ENTER_MARGIN;
+      if (isPointInTelegraphDanger(tg, player.x, player.y, margin)) {
+        threats.push({
+          tg,
+          signedDist: getTelegraphSignedDistance(tg, player.x, player.y)
+        });
+      }
+    }
+
+    if (threats.length === 0) {
+      resetEvasionState();
+      return { evading: false, moved: false, dirX: 0, dirY: 0 };
+    }
+
+    threats.sort((a, b) => {
+      const remA = Number.isFinite(Number(a.tg.remainSec)) ? Number(a.tg.remainSec) : Infinity;
+      const remB = Number.isFinite(Number(b.tg.remainSec)) ? Number(b.tg.remainSec) : Infinity;
+      if (Math.abs(remA - remB) > 1e-5) return remA - remB;
+      if (Math.abs(a.signedDist - b.signedDist) > 1e-5) return a.signedDist - b.signedDist;
+      return String(a.tg.id || '').localeCompare(String(b.tg.id || ''));
+    });
+
+    const targetTg = threats[0].tg;
+    if (evState.telegraphId !== targetTg.id) {
+      evState.telegraphId = targetTg.id;
+      evState.chosenSide = 0;
+    }
+    evState.active = true;
+
+    actorState.moveTarget = null;
+    if (actorState.interactTarget?.kind === 'drop') {
+      actorState.interactTarget = null;
+    }
+    if (state.stuckWatchdog?.detour) {
+      state.stuckWatchdog.detour.sign = 0;
+      state.stuckWatchdog.detour.prop = null;
+      state.stuckWatchdog.detour.timer = 0;
+      state.stuckWatchdog.detour.hitStreak = 0;
+    }
+
+    const bossMob =
+      targetTg.bossUid && Array.isArray(state.monsters)
+        ? state.monsters.find((m) => m && m.hp > 0 && m.uid === targetTg.bossUid)
+        : null;
+    const anchorX = Number.isFinite(Number(bossMob?.homeX))
+      ? Number(bossMob.homeX)
+      : (map.width || map.size) * 0.5;
+    const anchorY = Number.isFinite(Number(bossMob?.homeY))
+      ? Number(bossMob.homeY)
+      : (map.height || map.size) * 0.5;
+    let avoidFurtherFromAnchor = false;
+    if (bossMob) {
+      const leashRange = Math.max(4, Number(bossMob.tpl?.leashRange || 16));
+      const keepRadius = Math.min(3.2, leashRange * 0.25);
+      const bossHomeDist = Math.hypot(bossMob.x - anchorX, bossMob.y - anchorY);
+      const radialOutwardDot =
+        (player.x - targetTg.x) * (bossMob.x - anchorX) +
+        (player.y - targetTg.y) * (bossMob.y - anchorY);
+      if (bossHomeDist >= keepRadius && radialOutwardDot > 0) {
+        avoidFurtherFromAnchor = true;
+      }
+    }
+
+    const plan = computeTelegraphEscapePlan(targetTg, player.x, player.y, {
+      safetyMargin: TELEGRAPH_EVADE_EXIT_MARGIN,
+      preferredSide: evState.chosenSide,
+      isBlocked: (wx, wy) => isBlockedByProp(map, wx, wy, slideRadius),
+      otherTelegraphs: liveTelegraphs,
+      mapWidth: map.width || map.size,
+      mapHeight: map.height || map.size,
+      anchorX,
+      anchorY,
+      avoidFurtherFromAnchor
+    });
+
+    const step = derivedStats.moveSpeed * dt;
+    if (step <= 1e-6) {
+      return {
+        evading: true,
+        moved: false,
+        dirX: plan.primary.dirX,
+        dirY: plan.primary.dirY
+      };
+    }
+
+    const prevX = player.x;
+    const prevY = player.y;
+    const prevSigned = getTelegraphSignedDistance(targetTg, prevX, prevY);
+    const candidates = [plan.primary, ...plan.fallbacks];
+
+    for (const cand of candidates) {
+      player.x = prevX;
+      player.y = prevY;
+      const ok = stepMove(map, cand.dirX * step, cand.dirY * step, 0);
+      if (!ok) continue;
+      const effDisp = (player.x - prevX) * cand.dirX + (player.y - prevY) * cand.dirY;
+      const nextSigned = getTelegraphSignedDistance(targetTg, player.x, player.y);
+      const signedGain = nextSigned - prevSigned;
+      if (effDisp >= step * 0.25 || signedGain >= step * 0.2) {
+        evState.chosenSide = cand.side || 1;
+        facePoint(player.x + cand.dirX, player.y + cand.dirY);
+        return {
+          evading: true,
+          moved: true,
+          dirX: cand.dirX,
+          dirY: cand.dirY
+        };
+      }
+    }
+
+    // 모든 직선/측면 후보가 막힌 극단적 협소 지형 폴백: [BUG-1] 끼임 탈출 보정 실행
+    player.x = prevX;
+    player.y = prevY;
+    const nudged = nudgePlayerFromStuck(map, plan.primary.dirX, plan.primary.dirY);
+    if (nudged) {
+      facePoint(player.x + plan.primary.dirX, player.y + plan.primary.dirY);
+    }
+    return {
+      evading: true,
+      moved: nudged,
+      dirX: plan.primary.dirX,
+      dirY: plan.primary.dirY
+    };
+  }
+
+  function wouldStepIntoActiveTelegraph(liveTelegraphs, tx, ty, dt) {
+    const player = state.player;
+    const derivedStats = state.derivedStats;
+    if (
+      !player ||
+      !derivedStats ||
+      !Array.isArray(liveTelegraphs) ||
+      liveTelegraphs.length === 0
+    ) {
+      return false;
+    }
+    const dx = tx - player.x;
+    const dy = ty - player.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist <= 1e-5) return false;
+    const probeLen = Math.min(dist, Math.max(0.18, derivedStats.moveSpeed * dt * 1.15));
+    const nx = player.x + (dx / dist) * probeLen;
+    const ny = player.y + (dy / dist) * probeLen;
+    const holdMargin = TELEGRAPH_EVADE_ENTER_MARGIN + 0.03;
+
+    for (const tg of liveTelegraphs) {
+      const curSd = getTelegraphSignedDistance(tg, player.x, player.y);
+      const nextSd = getTelegraphSignedDistance(tg, nx, ny);
+      if (nextSd < holdMargin && nextSd < curSd - 1e-5) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function runAutoHuntBrain(map, dt, liveTelegraphs = []) {
     const player = state.player;
     const derivedStats = state.derivedStats;
     const actorState = state.actorState;
@@ -896,6 +1141,14 @@ export function createEntitiesDomain(ctx = {}) {
       let minDropDist = 5.2;
       state.groundDrops.forEach((d) => {
         if (isTemporarilyExcluded(d)) return;
+        if (
+          liveTelegraphs.length > 0 &&
+          liveTelegraphs.some((tg) =>
+            isPointInTelegraphDanger(tg, d.x, d.y, TELEGRAPH_EVADE_ENTER_MARGIN)
+          )
+        ) {
+          return;
+        }
         const dist = Math.hypot(d.x - player.x, d.y - player.y);
         if (dist < minDropDist) {
           minDropDist = dist;
@@ -993,7 +1246,14 @@ export function createEntitiesDomain(ctx = {}) {
     if (keysHeld['arrowleft'] || keysHeld['a']) screenDx -= 1;
     if (keysHeld['arrowright'] || keysHeld['d']) screenDx += 1;
 
+    const liveTelegraphs =
+      actorState.autoHunt && player.hp > 0 ? getLiveHazardTelegraphs(map) : [];
+    if (liveTelegraphs.length === 0 && state.evasionState?.active) {
+      resetEvasionState();
+    }
+
     if (screenDx !== 0 || screenDy !== 0) {
+      resetEvasionState();
       const wxDir = screenDy + screenDx;
       const wyDir = screenDy - screenDx;
       const len = Math.hypot(wxDir, wyDir) || 1;
@@ -1009,6 +1269,76 @@ export function createEntitiesDomain(ctx = {}) {
       }
       if (screenDx !== 0) actorState.facing = screenDx > 0 ? 1 : -1;
       moved = stepMove(map, intentDx * derivedStats.moveSpeed * dt, intentDy * derivedStats.moveSpeed * dt);
+    } else if (actorState.autoHunt && liveTelegraphs.length > 0) {
+      const evadeRes = stepAutoHuntTelegraphEvasion(map, dt, liveTelegraphs, slideRadius);
+      if (evadeRes.evading) {
+        hasMoveIntent = true;
+        intentDx = evadeRes.dirX;
+        intentDy = evadeRes.dirY;
+        moved = evadeRes.moved;
+      } else if (actorState.interactTarget) {
+        const { kind, ref } = actorState.interactTarget;
+        const baseStop = kind === 'npc' ? 1.85 : 0.9;
+        const stopDist = kind === 'drop' ? getPointSurfaceReach(ref.x, ref.y, baseStop) : baseStop;
+        const dist = Math.hypot(ref.x - player.x, ref.y - player.y);
+        if (dist <= stopDist) {
+          if (kind === 'npc') {
+            state.callbacks?.onOpenModal?.(ref.modal);
+            actorState.interactTarget = null;
+          } else if (kind === 'portal') {
+            SoundEngine.playTeleport();
+            enterMap(ref.targetMap, ref.targetX, ref.targetY);
+            return;
+          } else if (kind === 'drop') {
+            const idx = state.groundDrops.indexOf(ref);
+            if (idx >= 0) collectDrop(idx);
+            actorState.interactTarget = null;
+          }
+        } else if (kind === 'drop' && wouldStepIntoActiveTelegraph(liveTelegraphs, ref.x, ref.y, dt)) {
+          actorState.interactTarget = null;
+        } else {
+          hasMoveIntent = true;
+          intentDx = ref.x - player.x;
+          intentDy = ref.y - player.y;
+          moved = moveToward(map, ref.x, ref.y, dt);
+        }
+      } else if (actorState.targetMonster) {
+        const mob = actorState.targetMonster;
+        if (!state.monsters.includes(mob) || mob.hp <= 0) {
+          actorState.targetMonster = null;
+        } else {
+          const dist = Math.hypot(mob.x - player.x, mob.y - player.y);
+          facePoint(mob.x, mob.y);
+
+          if (dist <= derivedStats.attackRange) {
+            if (player.autoSettings.autoUseSkill) {
+              actions.tryAutoCastSkills?.();
+            }
+            if (actorState.attackCooldown <= 0) {
+              actions.performNormalAttack?.(mob);
+            }
+          } else if (!wouldStepIntoActiveTelegraph(liveTelegraphs, mob.x, mob.y, dt)) {
+            hasMoveIntent = true;
+            intentDx = mob.x - player.x;
+            intentDy = mob.y - player.y;
+            moved = moveToward(map, mob.x, mob.y, dt);
+          } else if (
+            player.autoSettings.autoUseSkill &&
+            player.hp / derivedStats.maxHp < 0.62
+          ) {
+            const cls = GameData.CLASSES[player.classId];
+            if (
+              cls.secondarySkill &&
+              actorState.secondarySkillCd <= 0 &&
+              player.mp >= cls.secondarySkill.mpCost
+            ) {
+              actions.useSecondarySkill?.();
+            }
+          }
+        }
+      } else {
+        runAutoHuntBrain(map, dt, liveTelegraphs);
+      }
     } else if (actorState.interactTarget) {
       const { kind, ref } = actorState.interactTarget;
       const baseStop = kind === 'npc' ? 1.85 : 0.9;
@@ -1503,6 +1833,7 @@ export function createEntitiesDomain(ctx = {}) {
         'drop'
       );
     } else {
+      resetEvasionState();
       state.actorState.targetMonster = null;
       actions.log?.('[AUTO] 자동사냥을 종료했습니다.', 'info');
     }
