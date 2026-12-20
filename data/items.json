@@ -24,8 +24,8 @@
       "slot": "consumable",
       "kind": "consumable",
       "grade": "rare",
-      "price": 155,
-      "sellPrice": 30,
+      "price": 140,
+      "sellPrice": 28,
       "stackable": true,
       "weight": 2,
       "sprite": "potion_orange",
@@ -70,8 +70,8 @@
       "slot": "consumable",
       "kind": "scroll_enchant",
       "grade": "rare",
-      "price": 2900,
-      "sellPrice": 550,
+      "price": 2600,
+      "sellPrice": 500,
       "stackable": true,
       "weight": 1,
       "sprite": "scroll_weapon",
@@ -87,8 +87,8 @@
       "slot": "consumable",
       "kind": "scroll_enchant",
       "grade": "rare",
-      "price": 2200,
-      "sellPrice": 420,
+      "price": 2000,
+      "sellPrice": 380,
       "stackable": true,
       "weight": 1,
       "sprite": "scroll_armor",
@@ -252,7 +252,7 @@
       "classes": [
         "knight"
       ],
-      "atk": 39,
+      "atk": 43,
       "def": 2,
       "bonusHp": 70,
       "critBonus": 0.09,
@@ -297,7 +297,7 @@
       "classes": [
         "wizard"
       ],
-      "atk": 37,
+      "atk": 42,
       "def": 1,
       "bonusMp": 85,
       "critBonus": 0.09,
@@ -342,7 +342,7 @@
       "classes": [
         "knight"
       ],
-      "atk": 73,
+      "atk": 79,
       "def": 4,
       "bonusHp": 130,
       "critBonus": 0.13,
@@ -386,8 +386,9 @@
       "classes": [
         "wizard"
       ],
-      "atk": 68,
+      "atk": 75,
       "def": 2,
+      "bonusHp": 65,
       "bonusMp": 145,
       "critBonus": 0.13,
       "desc": "심연의 마력을 증폭시켜 파괴적인 폭발 마법을 구사하게 합니다."
