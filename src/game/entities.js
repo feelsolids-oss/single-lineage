@@ -168,7 +168,11 @@ export function createEntitiesDomain(ctx = {}) {
     state.actorState.targetMonster = null;
     state.actorState.interactTarget = null;
     state.actorState.portalCd = 1.2;
-    triggerMotionAction(state.actorState, 'reset');
+    if (typeof actions.cancelPendingCombatActions === 'function') {
+      actions.cancelPendingCombatActions({ resetMotion: true });
+    } else {
+      triggerMotionAction(state.actorState, 'reset');
+    }
     actions.resetMovementInputs?.({ clearTargets: true });
     ensurePlayerUnstuck(map);
     state.stuckWatchdog.anchorX = player.x;

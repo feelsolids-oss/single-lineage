@@ -69,6 +69,24 @@ export function createCombatDomain(ctx = {}) {
   const actions = ctx.actions || {};
 
   if (state.legendaryClaimInFlight === undefined) state.legendaryClaimInFlight = false;
+  if (!state.pendingSkillTimers) state.pendingSkillTimers = new Set();
+  if (state.combatActionEpoch === undefined) state.combatActionEpoch = 0;
+
+  function cancelPendingCombatActions({ resetMotion = true } = {}) {
+    state.combatActionEpoch = (state.combatActionEpoch || 0) + 1;
+    if (state.pendingSkillTimers && typeof state.pendingSkillTimers.forEach === 'function') {
+      state.pendingSkillTimers.forEach((tid) => {
+        try {
+          clearTimeout(tid);
+        } catch (_) {}
+      });
+      state.pendingSkillTimers.clear();
+    }
+    if (resetMotion && state.actorState) {
+      triggerMotionAction(state.actorState, 'reset');
+    }
+    return state.combatActionEpoch;
+  }
   if (!state.autoBuffWaitLogged) {
     state.autoBuffWaitLogged = { haste_potion: false, poly_scroll: false };
   }
@@ -893,9 +911,20 @@ export function createCombatDomain(ctx = {}) {
       });
       actions.log?.(`[충격 스턴] ${target.tpl.name}을(를) 강타하여 2초간 기절시켰습니다!`, 'combat');
     } else if (sk.id === 'triple_arrow') {
+      const castEpoch = state.combatActionEpoch || 0;
+      const castMapId = player.mapId;
       for (let i = 0; i < 3; i++) {
-        setTimeout(() => {
-          if (!state.player || !state.running) return;
+        const tid = setTimeout(() => {
+          state.pendingSkillTimers?.delete(tid);
+          if (
+            castEpoch !== state.combatActionEpoch ||
+            !state.player ||
+            !state.running ||
+            !(state.player.hp > 0) ||
+            state.player.mapId !== castMapId
+          ) {
+            return;
+          }
           SoundEngine.playBowShoot();
           actions.spawnProjectile?.({
             fromPlayer: true,
@@ -909,11 +938,14 @@ export function createCombatDomain(ctx = {}) {
             guaranteedHit: true
           });
         }, i * 95);
+        state.pendingSkillTimers?.add(tid);
       }
       actions.log?.(`[삼연사] ${target.tpl.name}에게 바람의 화살 3연사를 퍼붓습니다!`, 'combat');
     } else if (sk.id === 'meteor_strike') {
       const tx = target.x;
       const ty = target.y;
+      const castEpoch = state.combatActionEpoch || 0;
+      const castMapId = player.mapId;
       state.groundEffects?.push({
         type: 'meteor_fall',
         x: tx,
@@ -922,8 +954,17 @@ export function createCombatDomain(ctx = {}) {
         life: 0.35,
         maxLife: 0.35
       });
-      setTimeout(() => {
-        if (!state.player || !state.running) return;
+      const tid = setTimeout(() => {
+        state.pendingSkillTimers?.delete(tid);
+        if (
+          castEpoch !== state.combatActionEpoch ||
+          !state.player ||
+          !state.running ||
+          !(state.player.hp > 0) ||
+          state.player.mapId !== castMapId
+        ) {
+          return;
+        }
         SoundEngine.playMagicExplosion();
         actions.triggerShake?.(11, 0.36);
         actions.triggerScreenFlash?.('rgba(251, 146, 60, 1)', 0.24);
@@ -949,6 +990,7 @@ export function createCombatDomain(ctx = {}) {
           });
         });
       }, Math.max(0, Math.round(spec.castLeadSec * 1000)));
+      state.pendingSkillTimers?.add(tid);
       actions.log?.('[유성 낙하] 하늘에서 거대한 화염 유성을 소환합니다!', 'combat');
     } else if (sk.id === 'shadow_strike') {
       actions.spawnBurstParticles?.(player.x, player.y, '#a855f7', 14);
@@ -1233,11 +1275,13 @@ export function createCombatDomain(ctx = {}) {
     actorState.targetMonster = null;
     actorState.moveTarget = null;
     actorState.interactTarget = null;
+    actorState.attackCooldown = 0;
+    cancelPendingCombatActions({ resetMotion: true });
     player.hp = Math.floor(derivedStats.maxHp * 0.65);
     player.mp = Math.floor(derivedStats.maxMp * 0.65);
 
     SoundEngine.playTeleport();
-    actions.flushPriorityNetState?.('death');
+    actions.flushPriorityNetState?.('death', { anim: 'idle' });
     actions.enterMap?.('whisper_isle', undefined, undefined, true);
 
     let deathMsg = '';
@@ -1588,12 +1632,14 @@ export function createCombatDomain(ctx = {}) {
       actions.ensurePlayerUnstuck?.(map);
       actorState.moveTarget = null;
       actorState.targetMonster = null;
-      actions.flushPriorityNetState?.('map_change');
+      cancelPendingCombatActions({ resetMotion: true });
+      actions.flushPriorityNetState?.('map_change', { anim: 'idle' });
       actions.triggerScreenFlash?.('rgba(147, 197, 253, 1)', 0.22);
       actions.spawnBurstParticles?.(player.x, player.y, '#93c5fd', 18);
       actions.log?.('[순간이동 두루마리] 공간이 일그러지며 새로운 위치로 순간이동했습니다.', 'exp');
     } else if (itemId === 'return_scroll') {
       player.consumables[itemId] -= 1;
+      cancelPendingCombatActions({ resetMotion: true });
       SoundEngine.playTeleport();
       actions.triggerScreenFlash?.('rgba(147, 197, 253, 1)', 0.26);
       actions.enterMap?.('whisper_isle');
@@ -2446,6 +2492,7 @@ export function createCombatDomain(ctx = {}) {
     performNormalAttack,
     resolvePlayerHitOnMonster,
     resolveMiniFireballImpact,
+    cancelPendingCombatActions,
     usePrimarySkill,
     useSecondarySkill,
     executeMonsterAttack,

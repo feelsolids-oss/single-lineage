@@ -326,6 +326,7 @@ export function createLoopDomain(ctx = {}) {
     }
     state.netUnsubs = [];
     state.activeCharacterId = '';
+    actions.cancelPendingCombatActions?.({ resetMotion: true });
     PowerSaveManager.setAutoHuntActive(false);
     if (PowerSaveManager.isPowerSaveActive()) {
       PowerSaveManager.exitPowerSave();

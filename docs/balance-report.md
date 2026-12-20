@@ -146,3 +146,11 @@ Stage 10 1단계(`P10-1`, `src/core/combatContract.js`)에서는 기존 `scripts
 - **상호 배타 타이머**: `cast` 진입 시 잔여 `attackAnimTimer`를 즉시 `0`으로 정리하고, 시전 선딜레이(`castLockTimer`) 동안에는 일반 평타나 일반 이동이 `cast` 모션을 덮어쓰지 못합니다. 선딜레이 종료 후 실제 타일 이동 시에는 후딜레이 잔상을 즉시 정리하고 `walk`로 전환해 스윙 자세로 미끄러지는 현상을 차단합니다(보스 장판 회피 `forceMoveCancel` 시에는 즉시 `walk` 전환 허용).
 - **Stage 9 경량 페이로드 보존**: 네트워크 브로드캐스트 프로필(`buildPresenceProfile`)은 기존 9개 필드와 단일 `anim` 문자열(`'idle' | 'walk' | 'attack' | 'cast'`)만 그대로 사용하며, 원격 수신 보간 버퍼(`createInterpBuffer`)가 `idleDecayMs` 경과 시 단발 `'attack'`·`'cast'` 상태를 추가 리셋 패킷 없이 자동으로 `'idle'`로 복귀시킵니다.
 
+### 4.4 Stage 10 완료 현황 (P10-1 ~ P10-4 마감 · Stage 11 진입 준비 완료)
+- **P10-1 (기준선·계약 고정)**: `src/core/combatContract.js` 도입으로 60Hz 공속 프레임·교차 무기 DPS 재배분·스킬 시전 규칙·3계열 모션 FSM 계약을 순수 모듈로 고정.
+- **P10-2 (전투 루프·가드 연동)**: `performNormalAttack` 공속 주기·`castLockTimer` 우회 차단, 시전 실패 시 상태 변경·네트워크 송신 0건 및 안내 디듀프, `Q`/`8` 키 반복 입력 차단, HUD GCD 오버레이 연결 완료.
+- **P10-3 (3계열 렌더 분기·12타일 컬링)**: `src/gfx/motionRenderer.js` 에셋 비의존 렌더 분기(`idle`/`move`/`attack`/`cast`) 도입, 로컬/원격 엔티티 및 12타일 AOI·OLED 절전 모션·FX 컬링 연동 완료.
+- **P10-4 (통합 회귀·20인 전투 부하 마감)**: 포탈 이동·사망·귀환·텔레포트·연결 해제 시 `cancelPendingCombatActions`로 지연 스킬 타이머(`meteor_strike`, `triple_arrow`) 및 진행 중 모션을 즉시 초기화하고, `scripts/sim-load-20p.mjs --check`에 `move`·`attack`·`cast` 혼합 부하 검증을 통합 완료했습니다.
+- **다음 단계 준비 상태**: `src/gfx/motionRenderer.js`의 `resolveActorMotionVisual` / `resolveMotionRenderState` 분기 키(`idle`, `move`, `attack`, `cast`, `progress`, `facing`)가 에셋 비의존 뼈대로 고정되어 **11단계 아틀라스 로더 뼈대**를 기존 전투/네트워크/컬링 계약 변경 없이 바로 연결할 수 있습니다.
+
+

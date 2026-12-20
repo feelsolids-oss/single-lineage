@@ -441,8 +441,11 @@ async function runTickWindowScenario({
   const totalTicks = Math.round((durationSec * 1000) / stepMs);
   let fxEventsGenerated = 0;
   let priorityEventsSent = 0;
+  let attackPrioritySent = 0;
+  let castPrioritySent = 0;
   let totalRenderedPeersSamples = 0;
   let renderSampleCount = 0;
+  const observedActionFamilies = { idle: 0, move: 0, attack: 0, cast: 0 };
 
   // 각 에이전트별 앵커 초기화 + 현재 맵 밀집도 반영
   const mapCounts = new Map();
@@ -507,10 +510,13 @@ async function runTickWindowScenario({
         nowMs
       );
 
-      // 주기적 스킬·공격 핵심 이벤트(Priority Bypass + FX) 발생 (약 2.5초마다 1회)
+      // 주기적 물리공격(attack) · 마법시전(cast) 혼합 핵심 이벤트(Priority Bypass + FX) 발생 (약 2.5초마다 1회)
       if (!a.isIdle && (tick + i * 3) % 25 === 5) {
+        const isCastAction = a.classId === 'wizard' || (a.classId === 'elf' && tick % 2 === 1);
+        const eventReason = isCastAction ? 'cast' : 'attack';
+        const eventAnim = isCastAction ? 'cast' : 'attack';
         const flushed = a.rt.flushPriorityEvent(
-          'attack',
+          eventReason,
           {
             name: a.name,
             classId: a.classId,
@@ -519,11 +525,15 @@ async function runTickWindowScenario({
             x: a.x,
             y: a.y,
             dir: a.dir,
-            anim: 'attack'
+            anim: eventAnim
           },
           nowMs + 5
         );
-        if (flushed) priorityEventsSent += 1;
+        if (flushed) {
+          priorityEventsSent += 1;
+          if (isCastAction) castPrioritySent += 1;
+          else attackPrioritySent += 1;
+        }
 
         const sentFx = a.rt.sendFx({
           id: a.id,
@@ -531,13 +541,13 @@ async function runTickWindowScenario({
           map: a.map,
           x: a.x,
           y: a.y,
-          color: '#fde047'
+          color: isCastAction ? '#fb923c' : '#fde047'
         });
         if (sentFx) fxEventsGenerated += 1;
       }
     }
 
-    // 5틱(0.5초)마다 전 에이전트의 AOI 렌더 컬링 대상 수 계측
+    // 5틱(0.5초)마다 전 에이전트의 AOI 렌더 컬링 대상 수 및 3계열 액션 분포 계측
     if (tick % 5 === 0) {
       for (let i = 0; i < agents.length; i += 1) {
         const a = agents[i];
@@ -549,6 +559,10 @@ async function runTickWindowScenario({
           nowMs,
           { origin: a, radius: AOI_RADIUS_TILES }
         );
+        for (let rIdx = 0; rIdx < renderables.length; rIdx += 1) {
+          const ak = renderables[rIdx].actionKey || 'idle';
+          if (ak in observedActionFamilies) observedActionFamilies[ak] += 1;
+        }
         totalRenderedPeersSamples += renderables.length;
         renderSampleCount += 1;
       }
@@ -594,6 +608,9 @@ async function runTickWindowScenario({
     avgRenderedPeers: Number(avgRenderedPeers.toFixed(2)),
     renderReductionPct,
     priorityEventsSent,
+    attackPrioritySent,
+    castPrioritySent,
+    observedActionFamilies,
     fxEventsGenerated,
     fxInAoi: totalFxInAoi,
     fxCulledOutOfAoi: totalFxCulled,
@@ -850,7 +867,7 @@ export function formatLoadReport(result, checkMode = false) {
     `  - 평균 렌더 대상 원격 유저: ${result.denseSingleMap.baselineRenderPeers}명 -> ${result.denseSingleMap.avgRenderedPeers}명 (절감률 -${result.denseSingleMap.renderReductionPct}%) | 원격 FX 컬링=${result.denseSingleMap.fxCulledPct}% (${result.denseSingleMap.fxCulledOutOfAoi}건 생략)`
   );
   lines.push(
-    `  - 고밀집 적응형 전환=${result.denseSingleMap.denseAllHighTier} (tiers=${result.denseSingleMap.tiersUsed.join(',')}, interpDelayMs=${result.denseSingleMap.interpDelaysUsed.join(',')}) | 우선순위 즉시 송신=${result.denseSingleMap.priorityEventsSent}건`
+    `  - 고밀집 적응형 전환=${result.denseSingleMap.denseAllHighTier} (tiers=${result.denseSingleMap.tiersUsed.join(',')}, interpDelayMs=${result.denseSingleMap.interpDelaysUsed.join(',')}) | 우선순위 즉시 송신=${result.denseSingleMap.priorityEventsSent}건 (attack=${result.denseSingleMap.attackPrioritySent}, cast=${result.denseSingleMap.castPrioritySent})`
   );
   lines.push('[4. 20인 연속 맵 전환 스트레스 및 누수 검사]');
   lines.push(
