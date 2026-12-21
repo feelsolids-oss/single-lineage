@@ -135,7 +135,7 @@ GRANT EXECUTE ON FUNCTION public.api_example_action(text) TO anon, authenticated
 커밋 및 배포 전 반드시 아래 8단계 순서대로 실행해 모든 수치가 통과 기준을 만족하는지 확인한다.
 
 ```bash
-# 1) SQL 설정 정적 감사 및 0001~0013 2회 연속 실행 시뮬레이션 게이트
+# 1) SQL 설정 정적 감사 및 0001~0014 2회 연속 실행 시뮬레이션 게이트
 node scripts/verify-sql-settings.mjs --check --json
 
 # 2) 금지어 정적 게이트 (위반 0건)

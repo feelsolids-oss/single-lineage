@@ -83,8 +83,12 @@ export function createCombatDomain(ctx = {}) {
   if (!state.pendingSkillTimers) state.pendingSkillTimers = new Set();
   if (state.combatActionEpoch === undefined) state.combatActionEpoch = 0;
 
+  // 오토 스킬 의사결정은 0.25초 틱 게이트로 제한하여 프레임당 중복 시전·RPC·브로드캐스트를 방지
+  const autoCastGate = createAutoTickGate();
+
   function cancelPendingCombatActions({ resetMotion = true } = {}) {
     state.combatActionEpoch = (state.combatActionEpoch || 0) + 1;
+    autoCastGate.reset();
     if (state.pendingSkillTimers && typeof state.pendingSkillTimers.forEach === 'function') {
       state.pendingSkillTimers.forEach((tid) => {
         try {
@@ -632,15 +636,13 @@ export function createCombatDomain(ctx = {}) {
     return true;
   }
 
-  // 오토 스킬 의사결정은 0.25초 틱 게이트로 제한하여 프레임당 중복 시전·RPC·브로드캐스트를 방지
-  const autoCastGate = createAutoTickGate();
-
   function tryAutoCastSkills() {
     const player = state.player;
     const derivedStats = state.derivedStats;
     const actorState = state.actorState;
     if (!player || !derivedStats || !actorState) return;
     if ((actorState.skillGcdTimer || 0) > 0) return;
+    if ((actorState.stunTimer || 0) > 0 || actorState.cannotAct === true) return;
     const cls = GameData.CLASSES[player.classId];
     if (!cls) return;
     if (!autoCastGate.shouldRun(Number(state.worldTime) || 0)) return;
@@ -1952,6 +1954,13 @@ export function createCombatDomain(ctx = {}) {
       actions.log?.('[순간이동 두루마리] 공간이 일그러지며 새로운 위치로 순간이동했습니다.', 'exp');
     } else if (itemId === 'return_scroll') {
       player.consumables[itemId] -= 1;
+      if (actorState.autoHunt) {
+        actorState.autoHunt = false;
+        PowerSaveManager.setAutoHuntActive(false);
+      }
+      actorState.targetMonster = null;
+      actorState.moveTarget = null;
+      actorState.interactTarget = null;
       cancelPendingCombatActions({ resetMotion: true });
       SoundEngine.playTeleport();
       actions.triggerScreenFlash?.('rgba(147, 197, 253, 1)', 0.26);

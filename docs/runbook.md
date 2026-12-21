@@ -409,7 +409,7 @@ node scripts/sim-load-20p.mjs --check --json
 
 ---
 
-## Stage 11 — 시각 파이프라인 아틀라스 로더 (`P11-1 ~ P11-2` 진행 현황)
+## Stage 11 — 시각 파이프라인 아틀라스 로더 (`P11-1 ~ P11-3` 완료)
 
 - **`P11-2` 드로우 파이프라인 (`src/gfx/atlasDrawPipeline.js`)**: 로컬·원격 플레이어의 클래스·장비 티어·변신 상태에서 12조합 키를 도출(`resolveActorAtlasKey`)하고, 액션 전환 추적기(`createAtlasMotionTracker`)로 `idle`/`move`/`attack`/`cast` 전환 시 프레임을 0부터 재생하며, 12타일 컬링·절전 모드에서는 프레임 연산과 드로우를 생략합니다. 시트 미로드 시 기존 절차적 렌더러로 자동 폴백합니다.
 
@@ -431,7 +431,7 @@ node scripts/sim-load-20p.mjs --check --json
 
 ---
 
-## Stage 12 — 마나·오토 정책 (`P12-1` 진행 현황)
+## Stage 12 — 마나·오토 정책 및 본체 프레임워크 최종 마감 (`P12-1 ~ P12-3` 완료)
 
 - **모듈**: `src/core/autoPolicy.js` (순수 모듈) — 마나 순환 계약, 스마트 오토 의사결정 엔진, 타겟 선정, 틱 게이트.
 - **마나 순환**: 안전지대 초당 최대 MP 14%, 필드 전투 중 기사·요정·암살자 `1.4/s`·법사 `3.2/s`, 필드 비전투 `×1.5`. 최소 보존 MP 기본 `20%` — 시전 후 MP가 기준선 미만이 되는 공격 스킬은 자동 발동을 억제하고 평타로 폴백합니다(생존기는 허용).
@@ -439,14 +439,14 @@ node scripts/sim-load-20p.mjs --check --json
 - **타겟 선정**: 교전 중인 적(반경 8) → 탐색 반경 14 내 최단거리 → 반경 밖/제외 대상 폴백(데드락 방지). 사망·안전지대·귀환 중에는 오토 교전을 중단합니다.
 - **부하 보호**: 오토 스킬 의사결정은 `0.25초` 틱 게이트로 제한되어 프레임당 중복 시전·RPC·브로드캐스트가 발생하지 않습니다.
 
-### Stage 12 UX 연동 (`P12-2` 진행 현황)
+### Stage 12 UX 연동 (`P12-2` 완료)
 
 - **설정 상태 모듈 분리**: `src/core/autoSettingsStore.js`(상태·직렬화·검증, DOM 비의존)와 `src/ui/autoPolicyPanel.js`(마크업·바인딩, flex/rem 기반 `.auto-policy-panel` 컨테이너)로 분리해 이후 가로·세로 적응형 레이아웃과 전용 스킬창에서 재사용할 수 있습니다.
 - **오토 세부 설정 기본값**: HP 물약 임계 `70%`(20~90), 귀환 임계 `25%`(0~50), 최소 보존 MP `20%`(0~60), 공격 스킬 자동 `ON`, 생존·회복 스킬 자동 `ON`, 가속 물약 자동 `OFF`, 변신 주문서 자동 `OFF`, 줍기 `ON`.
 - **영속화**: 키 `valtra.autoSettings.v1`(버전 `v:1`)로 로컬 스토리지에 저장하고 세션 시작 시 복원합니다. 손상 JSON·버전 불일치·범위 이탈·타입 오류 값은 해당 필드 또는 전체를 기본값으로 폴백합니다.
 - **OLED 절전 사냥**: 절전 중에도 `stepTick`의 오토 사냥·MP 회복·물약/버프 갱신은 계속 동작하고 월드·미니맵 캔버스 드로우만 생략합니다. 절전 화면은 HP/MP 비율, AUTO 상태, `저체력`·`물약 부족` 경고, 해제 안내만 `500ms` 주기로 텍스트 갱신합니다.
 
-### 20인 무료 티어 DB 부하 완화 패치 (`P12-3` / `0014_db_load_relief.sql`)
+### 20인 무료 티어 DB 부하 완화 패치 (`P12-3` / `0014_db_load_relief.sql` 완료)
 
 - **클라이언트 폴링 절감 (`src/core/pollPolicy.js`, `src/core/saveGate.js`, `src/core/expBatcher.js`)**:
   - 자동저장 dirty 게이트: 좌표·HP/MP·버프 잔여시간 등 휘발성 값만 바뀐 무변경 주기에는 `api_save_progress`를 생략하고, 기본 주기를 `30초 ± 20%` 결정론 지터로 분산했습니다.
@@ -456,3 +456,10 @@ node scripts/sim-load-20p.mjs --check --json
 - **0014 SQL (`supabase/migrations/0014_db_load_relief.sql`)**:
   - 미커버 외래키 6종(`guilds`, `party_members`, `trade_items` 2종, `trades` 2종) 및 만료·보관 범위 인덱스 3종(`sessions.expires_at`, `audit_log.created_at` 2종)을 `IF NOT EXISTS`로 추가하고 대상 테이블 `ANALYZE`를 반영했습니다.
   - `characters` 등 유저 성장·아이템 데이터는 절대 삭제하지 않으며, 만료·장기 유휴 `sessions`와 보관 주기를 넘긴 `audit_log`만 비공개 정리 함수(`maint_purge_stale_game_data`, advisory lock 보호)로 배치 정리합니다.
+
+### Stage 12 최종 통합 검증 및 본체 프레임워크 로드맵 완료 (`P12-3` 마감)
+
+- **4클래스 장기 오토 안정성 (`tests/unit/stage12-final-p12-3.test.js`)**: 철갑기사·숲의 엘프·흑마법사·그림자 암살자 전 클래스가 전체 오토 정책(최소 보존 MP 20%, 물약·생존기 우선, 가속·변신 자동 갱신) 및 OLED 절전 모드를 켠 상태로 연속 교전할 때 마나 고갈 멈춤 `0건`, 시전 실패 무한 재시도 `0건`, 모션(`idle/walk/attack/cast`) 중첩·고착 `0건`을 고정했습니다.
+- **엣지 케이스 및 가드 보강 (`src/game/combat.js`, `src/game/entities.js`)**: 오토 사냥 중 사망·자동/수동 안전지대 귀환(`return_scroll`)·포탈 이동 시 타겟·지연 시전 타이머·모션 상태를 즉시 초기화하고, `autoSurvivalSkill` 개별 OFF 및 행동 불능(스턴) 구간에서의 불필요한 자동 시전 재시도를 차단했습니다.
+- **자동저장 `dirty` 게이트 · 20인 혼합 부하 · 밸런스 정합성**: 단순 틱·쿨다운·HP/MP 재생 구간에서는 저장 RPC가 생략되고 의미 있는 진행도 변경 시에만 지터 주기로 저장됨을 검증했으며, `sim-balance.mjs --check`(4/4 PASS) 및 `sim-load-20p.mjs --check`(정원 20인 `ROOM_FULL`, 12타일 컬링, 누수 `0건`) 전수 통과를 확인했습니다.
+- **본체 로드맵 완료 상태**: **Stage 1 ~ Stage 12 (본체 프레임워크 전 단계) 최종 완료**.

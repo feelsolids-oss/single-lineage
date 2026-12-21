@@ -1151,7 +1151,17 @@ export function createEntitiesDomain(ctx = {}) {
       return;
     }
 
-    if (player.autoSettings.autoUseSkill && (player.hp / derivedStats.maxHp) < 0.62) {
+    const survivalSkillOn =
+      typeof player.autoSettings?.autoSurvivalSkill === 'boolean'
+        ? player.autoSettings.autoSurvivalSkill
+        : player.autoSettings?.autoUseSkill !== false;
+    if (
+      survivalSkillOn &&
+      (player.hp / derivedStats.maxHp) < 0.62 &&
+      (actorState.skillGcdTimer || 0) <= 0 &&
+      !((actorState.stunTimer || 0) > 0) &&
+      actorState.cannotAct !== true
+    ) {
       const cls = GameData.CLASSES[player.classId];
       if (
         Number(cls?.secondarySkill?.healBase) > 0 &&
@@ -1325,9 +1335,7 @@ export function createEntitiesDomain(ctx = {}) {
           facePoint(mob.x, mob.y);
 
           if (dist <= derivedStats.attackRange) {
-            if (player.autoSettings.autoUseSkill) {
-              actions.tryAutoCastSkills?.();
-            }
+            actions.tryAutoCastSkills?.();
             if (actorState.attackCooldown <= 0) {
               actions.performNormalAttack?.(mob);
             }
@@ -1337,8 +1345,13 @@ export function createEntitiesDomain(ctx = {}) {
             intentDy = mob.y - player.y;
             moved = moveToward(map, mob.x, mob.y, dt);
           } else if (
-            player.autoSettings.autoUseSkill &&
-            player.hp / derivedStats.maxHp < 0.62
+            (typeof player.autoSettings?.autoSurvivalSkill === 'boolean'
+              ? player.autoSettings.autoSurvivalSkill
+              : player.autoSettings?.autoUseSkill !== false) &&
+            player.hp / derivedStats.maxHp < 0.62 &&
+            (actorState.skillGcdTimer || 0) <= 0 &&
+            !((actorState.stunTimer || 0) > 0) &&
+            actorState.cannotAct !== true
           ) {
             const cls = GameData.CLASSES[player.classId];
             if (
@@ -1386,7 +1399,7 @@ export function createEntitiesDomain(ctx = {}) {
         facePoint(mob.x, mob.y);
 
         if (dist <= derivedStats.attackRange) {
-          if (actorState.autoHunt && player.autoSettings.autoUseSkill) {
+          if (actorState.autoHunt) {
             actions.tryAutoCastSkills?.();
           }
           if (actorState.attackCooldown <= 0) {
