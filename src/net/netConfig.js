@@ -66,6 +66,59 @@ export function resolveAdaptiveThrottleProfile(playerCount = 1) {
   return { ...ADAPTIVE_THROTTLE_TIERS[0], playerCount: count };
 }
 
+export const OPEN_FIELD_THROTTLE_TIERS = Object.freeze([
+  Object.freeze({
+    id: 'low',
+    label: '저밀집',
+    minPlayers: 1,
+    maxPlayers: 6,
+    hostDeltaIntervalMs: 250,
+    hitBatchIntervalMs: 280,
+    leadingEdgeHits: true,
+    interpDurationSec: 0.26,
+    keyframeEveryN: 15,
+    idleHeartbeatIntervalMs: 750,
+    hostTimeoutMs: 1800
+  }),
+  Object.freeze({
+    id: 'medium',
+    label: '중밀집',
+    minPlayers: 7,
+    maxPlayers: 14,
+    hostDeltaIntervalMs: 450,
+    hitBatchIntervalMs: 500,
+    leadingEdgeHits: false,
+    interpDurationSec: 0.46,
+    keyframeEveryN: 12,
+    idleHeartbeatIntervalMs: 850,
+    hostTimeoutMs: 1800
+  }),
+  Object.freeze({
+    id: 'high',
+    label: '고밀집',
+    minPlayers: 15,
+    maxPlayers: 20,
+    hostDeltaIntervalMs: 750,
+    hitBatchIntervalMs: 800,
+    leadingEdgeHits: false,
+    interpDurationSec: 0.76,
+    keyframeEveryN: 10,
+    idleHeartbeatIntervalMs: 900,
+    hostTimeoutMs: 2000
+  })
+]);
+
+export function resolveOpenFieldThrottleProfile(playerCount = 1) {
+  const count = Math.max(1, Math.floor(Number(playerCount) || 1));
+  if (count >= 15) {
+    return { ...OPEN_FIELD_THROTTLE_TIERS[2], playerCount: count };
+  }
+  if (count >= 7) {
+    return { ...OPEN_FIELD_THROTTLE_TIERS[1], playerCount: count };
+  }
+  return { ...OPEN_FIELD_THROTTLE_TIERS[0], playerCount: count };
+}
+
 export function isPriorityBypassEvent(reason) {
   return typeof reason === 'string' && PRIORITY_BYPASS_EVENTS.has(reason.trim().toLowerCase());
 }

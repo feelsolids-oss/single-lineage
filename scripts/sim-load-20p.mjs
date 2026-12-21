@@ -26,12 +26,21 @@ import {
   AOI_RADIUS_TILES,
   NET_CONFIG,
   isWithinAoiRadius,
-  resolveAdaptiveThrottleProfile
+  resolveAdaptiveThrottleProfile,
+  resolveOpenFieldThrottleProfile
 } from '../src/net/netConfig.js';
 import { createRealtimeClient } from '../src/net/realtime.js';
 import { createPresenceManager } from '../src/net/presence.js';
 import { createRemotePlayersTracker } from '../src/game/remotePlayers.js';
 import { createCombatFxManager } from '../src/gfx/combatFx.js';
+import { BOSS_SLOT_BASE } from '../src/net/monsterSnapshot.js';
+import { createOpenFieldHostCoordinator } from '../src/net/openFieldHost.js';
+import {
+  calcPopulationScaledRespawnSec,
+  createKillSettlementGuard,
+  createMobHitBatcher,
+  decodeMobHitBatchPacket
+} from '../src/net/openFieldCombat.js';
 
 const SELF_PATH = path.resolve(fileURLToPath(import.meta.url));
 
@@ -53,7 +62,13 @@ export const LOAD_SIM_THRESHOLDS = Object.freeze({
   denseSingleMapRenderReductionMinPct: 25.0,
   maxGhostSubscriptions: 0,
   maxResidualCrossMapEntities: 0,
-  maxLeakedAfterDisconnect: 0
+  maxLeakedAfterDisconnect: 0,
+  openFieldMaxFanoutPerSec: 400.0,
+  openFieldMaxHostSnapshotFanoutPerSec: 40.0,
+  openFieldRxReductionMinPct: 45.0,
+  maxOpenFieldLostMonsters: 0,
+  maxOpenFieldDuplicateKills: 0,
+  maxOpenFieldGhostMonsters: 0
 });
 
 export function createSeededRng(seed = DEFAULT_LOAD_SEED) {
@@ -74,6 +89,14 @@ function createHeadlessRealtimeBroker() {
   let moveBroadcastRx = 0;
   let fxBroadcastTx = 0;
   let fxBroadcastRx = 0;
+  let combatBroadcastTx = 0;
+  let combatBroadcastRx = 0;
+  let snapshotBroadcastTx = 0;
+  let snapshotBroadcastRx = 0;
+  let hitBatchBroadcastTx = 0;
+  let hitBatchBroadcastRx = 0;
+  let killBroadcastTx = 0;
+  let killBroadcastRx = 0;
 
   function ensureTopic(topicName) {
     if (!topics.has(topicName)) {
@@ -102,6 +125,14 @@ function createHeadlessRealtimeBroker() {
     moveBroadcastRx = 0;
     fxBroadcastTx = 0;
     fxBroadcastRx = 0;
+    combatBroadcastTx = 0;
+    combatBroadcastRx = 0;
+    snapshotBroadcastTx = 0;
+    snapshotBroadcastRx = 0;
+    hitBatchBroadcastTx = 0;
+    hitBatchBroadcastRx = 0;
+    killBroadcastTx = 0;
+    killBroadcastRx = 0;
   }
 
   function getCounters() {
@@ -111,7 +142,15 @@ function createHeadlessRealtimeBroker() {
       moveBroadcastTx,
       moveBroadcastRx,
       fxBroadcastTx,
-      fxBroadcastRx
+      fxBroadcastRx,
+      combatBroadcastTx,
+      combatBroadcastRx,
+      snapshotBroadcastTx,
+      snapshotBroadcastRx,
+      hitBatchBroadcastTx,
+      hitBatchBroadcastRx,
+      killBroadcastTx,
+      killBroadcastRx
     };
   }
 
@@ -189,6 +228,14 @@ function createHeadlessRealtimeBroker() {
             totalBroadcastTx += 1;
             if (event === 'move') moveBroadcastTx += 1;
             if (event === 'fx') fxBroadcastTx += 1;
+            const isCombatTopic = topicName.endsWith(':combat');
+            const pktType = payload?.type || '';
+            if (isCombatTopic) {
+              combatBroadcastTx += 1;
+              if (pktType === 'monster_snapshot') snapshotBroadcastTx += 1;
+              if (pktType === 'mob_hit' || pktType === 'mob_hit_batch') hitBatchBroadcastTx += 1;
+              if (pktType === 'mob_kill') killBroadcastTx += 1;
+            }
 
             const room = ensureTopic(topicName);
             for (const peerCh of Array.from(room.subscribers)) {
@@ -196,6 +243,12 @@ function createHeadlessRealtimeBroker() {
                 totalBroadcastRx += 1;
                 if (event === 'move') moveBroadcastRx += 1;
                 if (event === 'fx') fxBroadcastRx += 1;
+                if (isCombatTopic) {
+                  combatBroadcastRx += 1;
+                  if (pktType === 'monster_snapshot') snapshotBroadcastRx += 1;
+                  if (pktType === 'mob_hit' || pktType === 'mob_hit_batch') hitBatchBroadcastRx += 1;
+                  if (pktType === 'mob_kill') killBroadcastRx += 1;
+                }
                 peerCh._deliverBroadcast(event, payload);
               }
             }
@@ -620,6 +673,709 @@ async function runTickWindowScenario({
   };
 }
 
+export async function runOpenField20pScenario({
+  seed = DEFAULT_LOAD_SEED,
+  durationSec = 10
+} = {}) {
+  const rng = createSeededRng((Number(seed) ^ 0x4f50454e) >>> 0);
+  const broker = createHeadlessRealtimeBroker();
+  const roomCode = 'sim20pof';
+  const targetMapId = 'ash_forest';
+  const startNowMs = 300_000;
+  const stepMs = 100;
+  const totalTicks = Math.round((durationSec * 1000) / stepMs);
+  const sharedMapDef = { id: targetMapId, isSafeZone: false, monsterSyncMode: 'shared' };
+  const safeMapDef = { id: 'whisper_isle', isSafeZone: true, monsterSyncMode: 'local' };
+
+  const spawnZones = [
+    { monsterId: 'orc_warrior', cx: 14, cy: 14, respawnSec: 6.5 },
+    { monsterId: 'skeleton_archer', cx: 21, cy: 14, respawnSec: 6.5 },
+    { monsterId: 'wolf_kin', cx: 46, cy: 46, respawnSec: 6.5 }
+  ];
+
+  // 초기 공유 월드 상태: 필드 보스 1기 + 활성 사냥 구역 몬스터 12기 + AOI(12타일) 외곽 비교전 배회 몬스터 6기
+  function buildInitialWorld() {
+    const monsters = new Map();
+    monsters.set(BOSS_SLOT_BASE, {
+      slotId: BOSS_SLOT_BASE,
+      monsterId: 'ember_tomb_lord',
+      x: 18.0,
+      y: 18.0,
+      homeX: 18.0,
+      homeY: 18.0,
+      hp: 18000,
+      maxHp: 18000,
+      targetActorId: null,
+      firstAttackerId: null,
+      aiState: 'idle',
+      facing: -1,
+      isBoss: true,
+      provoked: false,
+      spawnSeq: 1
+    });
+
+    for (let s = 0; s < 12; s += 1) {
+      const mx = Number((12 + (s % 4) * 3.1).toFixed(2));
+      const my = Number((12 + Math.floor(s / 4) * 3.1).toFixed(2));
+      const isArcher = s % 2 === 1;
+      monsters.set(s, {
+        slotId: s,
+        monsterId: isArcher ? 'skeleton_archer' : 'orc_warrior',
+        x: mx,
+        y: my,
+        homeX: mx,
+        homeY: my,
+        hp: isArcher ? 420 : 520,
+        maxHp: isArcher ? 420 : 520,
+        targetActorId: null,
+        firstAttackerId: null,
+        aiState: 'idle',
+        facing: -1,
+        isBoss: false,
+        provoked: false,
+        zoneIdx: isArcher ? 1 : 0,
+        spawnSeq: 1
+      });
+    }
+
+    // 모든 플레이어(x,y in 10..23)로부터 12타일 이상 떨어진 외곽 비교전 배회 몬스터 6기
+    for (let s = 12; s < 18; s += 1) {
+      const idx = s - 12;
+      const mx = Number((44 + (idx % 3) * 2.5).toFixed(2));
+      const my = Number((44 + Math.floor(idx / 3) * 2.5).toFixed(2));
+      monsters.set(s, {
+        slotId: s,
+        monsterId: 'wolf_kin',
+        x: mx,
+        y: my,
+        homeX: mx,
+        homeY: my,
+        hp: 280,
+        maxHp: 280,
+        targetActorId: null,
+        firstAttackerId: null,
+        aiState: 'patrol',
+        facing: 1,
+        isBoss: false,
+        provoked: false,
+        zoneIdx: 2,
+        spawnSeq: 1
+      });
+    }
+
+    return { monsters, respawnQueue: [], bossKillGauge: 0 };
+  }
+
+  let currentNowMs = startNowMs;
+  let totalAuthoritativeKills = 0;
+  let totalRewardSettlements = 0;
+  let duplicateKills = 0;
+  let rawHitsGenerated = 0;
+  let totalHitsAppliedOnHost = 0;
+  let culledIdleOutOfAoiTuples = 0;
+  let totalDeltaPacketsSent = 0;
+  let totalFullPacketsSent = 0;
+  let globalKillRewardSet = new Set();
+
+  const clients = [];
+  for (let i = 0; i < WORLD_MAX_CAPACITY; i += 1) {
+    const id = `of_p${String(i + 1).padStart(2, '0')}`;
+    const rt = createRealtimeClient({ createClientFn: broker.createClientFn });
+    const pr = createPresenceManager(rt);
+    const coord = createOpenFieldHostCoordinator({ selfId: id, mapId: targetMapId });
+    const killGuard = createKillSettlementGuard(512);
+    const hitDedupGuard = createKillSettlementGuard(1024);
+
+    // 20인을 중앙 보스 및 인접 사냥터(x:11..23, y:11..23)에 배치
+    const px = Number((11.5 + (i % 5) * 2.6).toFixed(2));
+    const py = Number((11.5 + Math.floor(i / 5) * 2.6).toFixed(2));
+
+    const client = {
+      id,
+      index: i,
+      map: targetMapId,
+      x: px,
+      y: py,
+      joinedAt: startNowMs + i * 25,
+      visibilityState: 'visible',
+      powerSave: false,
+      attackCooldownMs: Math.floor(rng() * 800),
+      skillCooldownMs: 1200 + Math.floor(rng() * 2500),
+      rt,
+      pr,
+      coord,
+      killGuard,
+      hitDedupGuard,
+      monstersBySlot: new Map(),
+      respawnQueue: [],
+      bossKillGauge: 0,
+      spawnSeqBySlot: new Map(),
+      hitBatcher: null
+    };
+
+    client.hitBatcher = createMobHitBatcher({
+      getIntervalMs: () => {
+        const activeOnMap = clients.filter((c) => c.map === client.map).length;
+        return resolveOpenFieldThrottleProfile(activeOnMap).hitBatchIntervalMs;
+      },
+      getLeadingEdge: () => {
+        const activeOnMap = clients.filter((c) => c.map === client.map).length;
+        return resolveOpenFieldThrottleProfile(activeOnMap).leadingEdgeHits;
+      },
+      onFlush: (packet) => {
+        client.rt.sendCombat(packet);
+      }
+    });
+
+    clients.push(client);
+  }
+
+  function applyDamageAuthoritativeOnHost(hostClient, slotId, dmg, attackerId, nowMs) {
+    const mob = hostClient.monstersBySlot.get(slotId);
+    if (!mob || !(mob.hp > 0)) return false;
+    totalHitsAppliedOnHost += 1;
+    mob.hp = Math.max(0, mob.hp - Math.max(1, Math.floor(dmg)));
+    mob.provoked = true;
+    mob.aiState = 'attack';
+    if (!mob.firstAttackerId) mob.firstAttackerId = attackerId;
+    mob.targetActorId = attackerId;
+
+    if (mob.hp <= 0) {
+      const ep = hostClient.coord.getStatus().epoch || 1;
+      const gen = mob.spawnSeq || hostClient.spawnSeqBySlot.get(slotId) || 1;
+      const killId = `${hostClient.map}:ep${ep}:s${slotId}:g${gen}`;
+      if (!hostClient.killGuard.tryClaim(`host_kill:${killId}`)) {
+        return true;
+      }
+      hostClient.monstersBySlot.delete(slotId);
+      totalAuthoritativeKills += 1;
+
+      if (!mob.isBoss) {
+        const activeOnMap = clients.filter((c) => c.map === hostClient.map).length;
+        const scaledRespawnSec = calcPopulationScaledRespawnSec({
+          baseRespawnSec: 6.5,
+          activePlayerCount: activeOnMap,
+          isBoss: false,
+          applyJitter: false
+        });
+        hostClient.respawnQueue.push({
+          slotId,
+          zoneIdx: mob.zoneIdx ?? 0,
+          timer: scaledRespawnSec
+        });
+      }
+
+      const killPkt = {
+        type: 'mob_kill',
+        killId,
+        map: hostClient.map,
+        slotId,
+        monsterId: mob.monsterId,
+        killerId: attackerId,
+        x: mob.x,
+        y: mob.y,
+        isBoss: Boolean(mob.isBoss),
+        ts: nowMs
+      };
+      hostClient.rt.sendCombat(killPkt);
+
+      if (attackerId === hostClient.id) {
+        if (globalKillRewardSet.has(killId)) {
+          duplicateKills += 1;
+        } else {
+          globalKillRewardSet.add(killId);
+          totalRewardSettlements += 1;
+        }
+      }
+    }
+    return true;
+  }
+
+  function hydrateClientFromSnapshot(client, snapshot) {
+    const nextMap = new Map();
+    for (const m of snapshot.monsters || []) {
+      nextMap.set(m.slotId, {
+        ...m,
+        spawnSeq: client.spawnSeqBySlot.get(m.slotId) || 1
+      });
+    }
+    client.monstersBySlot = nextMap;
+    client.respawnQueue = (snapshot.respawnQueue || []).map((r) => ({ ...r }));
+    client.bossKillGauge = snapshot.bossKillGauge || 0;
+  }
+
+  // 각 클라이언트의 맵 전투 채널 수신 리스너 연결
+  for (const c of clients) {
+    c.rt.on('state', (pkt) => {
+      if (!pkt || typeof pkt !== 'object') return;
+      if (pkt.map && pkt.map !== c.map) return;
+
+      if (pkt.type === 'monster_snapshot') {
+        const res = c.coord.receiveSnapshot(pkt, currentNowMs);
+        if (res.accepted && res.snapshot) {
+          hydrateClientFromSnapshot(c, res.snapshot);
+        }
+        return;
+      }
+
+      if (pkt.type === 'mob_hit_batch') {
+        if (!c.coord.getStatus().isHost) return;
+        const entries = decodeMobHitBatchPacket(pkt);
+        for (const entry of entries) {
+          if (entry.attackerId === c.id) continue;
+          if (!c.hitDedupGuard.tryClaim(entry.hitId)) continue;
+          applyDamageAuthoritativeOnHost(c, entry.slotId, entry.dmg, entry.attackerId, currentNowMs);
+        }
+        return;
+      }
+
+      if (pkt.type === 'mob_kill') {
+        c.monstersBySlot.delete(Number(pkt.slotId));
+        if (pkt.killerId === c.id && c.killGuard.tryClaim(`reward:${pkt.killId}`)) {
+          if (globalKillRewardSet.has(pkt.killId)) {
+            duplicateKills += 1;
+          } else {
+            globalKillRewardSet.add(pkt.killId);
+            totalRewardSettlements += 1;
+          }
+        }
+        return;
+      }
+
+      if (pkt.type === 'monster_host_state') {
+        c.coord.onPeerHostState(pkt, currentNowMs);
+      }
+    });
+  }
+
+  // 20인 전원 ash_forest 진입 및 초기 호스트(of_p01) 선출
+  await Promise.all(
+    clients.map(async (c) => {
+      const profile = {
+        name: c.id,
+        classId: ['knight', 'elf', 'dark', 'wizard'][c.index % 4],
+        level: 28,
+        map: targetMapId,
+        x: c.x,
+        y: c.y,
+        dir: 1,
+        anim: 'idle',
+        visibilityState: c.visibilityState,
+        powerSave: c.powerSave,
+        joinedAt: c.joinedAt
+      };
+      await c.rt.connectRoom({ roomCode, mapId: targetMapId, characterId: c.id, profile });
+      c.pr.attach({ roomCode, mapId: targetMapId, characterId: c.id, initialProfile: profile });
+      c.coord.setSelfActivity({ visibilityState: c.visibilityState, powerSave: c.powerSave }, c.joinedAt);
+      c.coord.resetMapState(sharedMapDef, c.id, c.joinedAt);
+    })
+  );
+
+  function buildPeerListForMap(mapId, excludeId, nowMs) {
+    const out = [];
+    for (const c of clients) {
+      if (c.map !== mapId || c.id === excludeId) continue;
+      out.push({
+        characterId: c.id,
+        map: c.map,
+        x: c.x,
+        y: c.y,
+        visibilityState: c.visibilityState,
+        powerSave: c.powerSave,
+        joinedAt: c.joinedAt,
+        lastSeenAt: nowMs
+      });
+    }
+    return out;
+  }
+
+  function evaluateAllOnMap(mapId, nowMs) {
+    let activeHost = null;
+    for (const c of clients) {
+      if (c.map !== mapId) continue;
+      const peers = buildPeerListForMap(mapId, c.id, nowMs);
+      const verdict = c.coord.evaluate(peers, nowMs);
+      if (verdict.promotedToHost && verdict.hasInheritedSnapshot && verdict.inheritedSnapshot) {
+        hydrateClientFromSnapshot(c, verdict.inheritedSnapshot);
+      }
+      if (verdict.isHost) {
+        activeHost = c;
+      }
+    }
+    return activeHost;
+  }
+
+  const initialHost = evaluateAllOnMap(targetMapId, startNowMs);
+  const initialWorld = buildInitialWorld();
+  initialHost.monstersBySlot = initialWorld.monsters;
+  initialHost.respawnQueue = initialWorld.respawnQueue;
+
+  function broadcastHostSnapshot(hostClient, nowMs, force = false) {
+    if (!hostClient || !hostClient.coord.getStatus().isHost) return null;
+    const sameMapClients = clients.filter((c) => c.map === hostClient.map);
+    const activePlayerPositions = sameMapClients.map((c) => ({ x: c.x, y: c.y }));
+    const encoded = hostClient.coord.buildBroadcastIfDue(
+      {
+        monsters: Array.from(hostClient.monstersBySlot.values()),
+        respawnQueue: hostClient.respawnQueue,
+        spawnZones,
+        bossKillGauge: hostClient.bossKillGauge
+      },
+      nowMs,
+      {
+        force,
+        cadenceMode: 'normal',
+        playerCount: sameMapClients.length,
+        activePlayerPositions,
+        aoiRadiusTiles: AOI_RADIUS_TILES
+      }
+    );
+    if (!encoded) return null;
+    if (encoded.isFull) totalFullPacketsSent += 1;
+    else totalDeltaPacketsSent += 1;
+    culledIdleOutOfAoiTuples += encoded.culledIdleOutOfAoiCount || 0;
+    hostClient.rt.sendCombat(encoded.packet);
+    return encoded;
+  }
+
+  // 초기 풀 스냅샷을 1회 전파한 뒤 계측 카운터 초기화
+  broadcastHostSnapshot(initialHost, startNowMs, true);
+  broker.resetCounters();
+
+  let failoverCount = 0;
+  let portalFailoverBossHpBefore = 0;
+  let portalFailoverBossHpAfter = 0;
+  let bgFailoverBossHpBefore = 0;
+  let bgFailoverBossHpAfter = 0;
+  let lostMonstersOnFailover = 0;
+  let firstHostId = initialHost.id;
+  let secondHostId = '';
+  let thirdHostId = '';
+  const observedOpenFieldTiers = new Set();
+
+  for (let tick = 1; tick <= totalTicks; tick += 1) {
+    currentNowMs = startNowMs + tick * stepMs;
+
+    // [교전 중 호스트 이탈 #1] t = 4.0초: 호스트(of_p01)가 마을(whisper_isle)로 포탈 이탈 -> 차순위(of_p02) 무손실 승계
+    if (tick === 40) {
+      const prevHost = clients.find((c) => c.map === targetMapId && c.coord.getStatus().isHost);
+      if (prevHost) {
+        portalFailoverBossHpBefore = prevHost.monstersBySlot.get(BOSS_SLOT_BASE)?.hp || 0;
+        const prevSlotCount = prevHost.monstersBySlot.size;
+        broadcastHostSnapshot(prevHost, currentNowMs, true);
+        prevHost.hitBatcher.flush(currentNowMs);
+        prevHost.map = 'whisper_isle';
+        prevHost.monstersBySlot.clear();
+        prevHost.respawnQueue = [];
+        prevHost.coord.resetMapState(safeMapDef, prevHost.id, currentNowMs);
+        await prevHost.rt.switchMap('whisper_isle', {
+          name: prevHost.id,
+          map: 'whisper_isle',
+          x: 13,
+          y: 15
+        });
+
+        const nextHost = evaluateAllOnMap(targetMapId, currentNowMs);
+        if (nextHost && nextHost.id !== prevHost.id) {
+          failoverCount += 1;
+          secondHostId = nextHost.id;
+          portalFailoverBossHpAfter = nextHost.monstersBySlot.get(BOSS_SLOT_BASE)?.hp || 0;
+          lostMonstersOnFailover += Math.max(0, prevSlotCount - nextHost.monstersBySlot.size);
+          broadcastHostSnapshot(nextHost, currentNowMs, true);
+        }
+      }
+    }
+
+    // [교전 중 호스트 이탈 #2] t = 7.0초: 2대 호스트(of_p02)가 백그라운드 탭 전환 -> 차순위 활성 탭(of_p03) 무손실 승계
+    if (tick === 70) {
+      const prevHost = clients.find((c) => c.map === targetMapId && c.coord.getStatus().isHost);
+      if (prevHost) {
+        bgFailoverBossHpBefore = prevHost.monstersBySlot.get(BOSS_SLOT_BASE)?.hp || 0;
+        const prevSlotCount = prevHost.monstersBySlot.size;
+        broadcastHostSnapshot(prevHost, currentNowMs, true);
+        prevHost.visibilityState = 'hidden';
+        prevHost.coord.setSelfActivity({ visibilityState: 'hidden', powerSave: false }, currentNowMs);
+        prevHost.rt.sendCombat(prevHost.coord.buildHostStatePacket(currentNowMs, 'visibilitychange'));
+
+        const nextHost = evaluateAllOnMap(targetMapId, currentNowMs);
+        if (nextHost && nextHost.id !== prevHost.id) {
+          failoverCount += 1;
+          thirdHostId = nextHost.id;
+          bgFailoverBossHpAfter = nextHost.monstersBySlot.get(BOSS_SLOT_BASE)?.hp || 0;
+          lostMonstersOnFailover += Math.max(0, prevSlotCount - nextHost.monstersBySlot.size);
+          broadcastHostSnapshot(nextHost, currentNowMs, true);
+        }
+      }
+    }
+
+    const host = clients.find((c) => c.map === targetMapId && c.coord.getStatus().isHost);
+    if (!host) continue;
+
+    observedOpenFieldTiers.add(host.coord.getStatus().throttleTier);
+
+    // 1) 호스트 몬스터 AI/배회/리스폰 시뮬레이션
+    for (const mob of host.monstersBySlot.values()) {
+      if (mob.slotId >= 12 && mob.slotId < 18) {
+        // 외곽 비교전 배회 몬스터: 매 틱 약간씩 이동 (AOI 컬링이 없으면 매 델타마다 전송되었을 대상)
+        mob.x = Number((mob.homeX + Math.sin(tick * 0.2 + mob.slotId) * 1.2).toFixed(2));
+        mob.y = Number((mob.homeY + Math.cos(tick * 0.2 + mob.slotId) * 1.2).toFixed(2));
+      } else if (!mob.isBoss && mob.provoked) {
+        mob.x = Number((mob.homeX + Math.sin(tick * 0.15 + mob.slotId) * 0.4).toFixed(2));
+      }
+    }
+
+    for (let rIdx = host.respawnQueue.length - 1; rIdx >= 0; rIdx -= 1) {
+      const rq = host.respawnQueue[rIdx];
+      rq.timer -= stepMs / 1000;
+      if (rq.timer <= 0) {
+        host.respawnQueue.splice(rIdx, 1);
+        const prevSeq = host.spawnSeqBySlot.get(rq.slotId) || 1;
+        const nextSeq = prevSeq + 1;
+        host.spawnSeqBySlot.set(rq.slotId, nextSeq);
+        const zone = spawnZones[rq.zoneIdx] || spawnZones[0];
+        const mx = Number((12 + (rq.slotId % 4) * 3.1).toFixed(2));
+        const my = Number((12 + Math.floor(rq.slotId / 4) * 3.1).toFixed(2));
+        host.monstersBySlot.set(rq.slotId, {
+          slotId: rq.slotId,
+          monsterId: zone.monsterId,
+          x: mx,
+          y: my,
+          homeX: mx,
+          homeY: my,
+          hp: zone.monsterId === 'skeleton_archer' ? 420 : 520,
+          maxHp: zone.monsterId === 'skeleton_archer' ? 420 : 520,
+          targetActorId: null,
+          firstAttackerId: null,
+          aiState: 'idle',
+          facing: -1,
+          isBoss: false,
+          provoked: false,
+          zoneIdx: rq.zoneIdx,
+          spawnSeq: nextSeq
+        });
+      }
+    }
+
+    // 2) ash_forest 체류 중인 플레이어들의 동시 사냥(평타 + 삼연사/메테오 다단 스킬)
+    for (const c of clients) {
+      if (c.map !== targetMapId) continue;
+      c.attackCooldownMs -= stepMs;
+      c.skillCooldownMs -= stepMs;
+
+      const targetPool = Array.from(c.monstersBySlot.values()).filter(
+        (m) => m.hp > 0 && (m.slotId === BOSS_SLOT_BASE || m.slotId < 12)
+      );
+      if (targetPool.length === 0) {
+        c.hitBatcher.flushDue(currentNowMs);
+        continue;
+      }
+
+      // 4직업 현실 교전 패턴: 약 20% 시간은 다음 몹 이동·버프/치유·정비 상태
+      const isMovingOrSupport = (tick + c.index * 7) % 25 < 5;
+      if (isMovingOrSupport) {
+        if (c.id !== host.id) {
+          c.hitBatcher.flushDue(currentNowMs);
+        }
+        continue;
+      }
+
+      // 기본 공격(~0.85s~1.15s 주기)
+      if (c.attackCooldownMs <= 0) {
+        c.attackCooldownMs = 850 + Math.floor(rng() * 300);
+        // 55%는 보스 일점사, 45%는 주변 일반 몬스터 사냥
+        const boss = c.monstersBySlot.get(BOSS_SLOT_BASE);
+        const target =
+          boss && boss.hp > 0 && rng() < 0.55
+            ? boss
+            : targetPool[Math.floor(rng() * targetPool.length)];
+        const dmg = 34 + Math.floor(rng() * 22);
+        rawHitsGenerated += 1;
+
+        if (c.id === host.id) {
+          applyDamageAuthoritativeOnHost(host, target.slotId, dmg, c.id, currentNowMs);
+        } else {
+          const predictedKill = target.hp <= dmg;
+          target.hp = Math.max(1, target.hp - dmg);
+          c.hitBatcher.enqueue(
+            {
+              map: targetMapId,
+              attackerId: c.id,
+              slotId: target.slotId,
+              monsterId: target.monsterId,
+              dmg,
+              skill: false,
+              crit: rng() < 0.15,
+              flushImmediate: predictedKill
+            },
+            currentNowMs
+          );
+        }
+      }
+
+      // 다단/광역 스킬(~2.8s 주기: 삼연사 3타 또는 메테오 3대상 -> 800ms 배치기로 1패킷 병합!)
+      if (c.skillCooldownMs <= 0) {
+        c.skillCooldownMs = 2600 + Math.floor(rng() * 1100);
+        const multiCount = 3;
+        for (let h = 0; h < multiCount; h += 1) {
+          const target = targetPool[(c.index + h) % targetPool.length];
+          if (!target) continue;
+          const dmg = 42 + Math.floor(rng() * 26);
+          rawHitsGenerated += 1;
+          if (c.id === host.id) {
+            applyDamageAuthoritativeOnHost(host, target.slotId, dmg, c.id, currentNowMs);
+          } else {
+            const predictedKill = target.hp <= dmg;
+            target.hp = Math.max(1, target.hp - dmg);
+            c.hitBatcher.enqueue(
+              {
+                map: targetMapId,
+                attackerId: c.id,
+                slotId: target.slotId,
+                monsterId: target.monsterId,
+                dmg,
+                skill: true,
+                crit: h === 0,
+                stunSec: c.index % 4 === 0 ? 2.0 : 0,
+                flushImmediate: predictedKill
+              },
+              currentNowMs
+            );
+          }
+        }
+      }
+
+      if (c.id !== host.id) {
+        c.hitBatcher.flushDue(currentNowMs);
+      }
+    }
+
+    // 3) 호스트 적응형 델타 스냅샷 방송(15~20인 구간 750ms + AOI 12타일 외곽 비교전 몹 컬링)
+    broadcastHostSnapshot(host, currentNowMs, false);
+  }
+
+  // 잔류 배치 플러시 후 카운터 집계
+  for (const c of clients) {
+    if (c.map === targetMapId && !c.coord.getStatus().isHost) {
+      c.hitBatcher.flush(currentNowMs + 100);
+    }
+  }
+
+  const counters = broker.getCounters();
+  const fanoutPerSec = Number(
+    ((counters.combatBroadcastTx + counters.combatBroadcastRx) / durationSec).toFixed(2)
+  );
+  const hostSnapshotFanoutPerSec = Number(
+    ((counters.snapshotBroadcastTx + counters.snapshotBroadcastRx) / durationSec).toFixed(2)
+  );
+  const optimizedOpenFieldRxPerSec = Number((counters.combatBroadcastRx / durationSec).toFixed(2));
+
+  // 무최적화 기준선: 호스트 5Hz(200ms) 풀 스냅샷 + 비호스트 개별 타격 즉시 송신(배치 없음) + 처치 알림
+  const unoptimizedHostTxPerSec = 5.0;
+  const unoptimizedFollowerHitTxPerSec = (rawHitsGenerated * (19 / 20)) / durationSec;
+  const killTxPerSec = totalAuthoritativeKills / durationSec;
+  const baselineOpenFieldRxPerSec = Number(
+    ((unoptimizedHostTxPerSec + unoptimizedFollowerHitTxPerSec + killTxPerSec) * 19).toFixed(2)
+  );
+  const openFieldRxReductionPct =
+    baselineOpenFieldRxPerSec > 0
+      ? Number(
+          (
+            ((baselineOpenFieldRxPerSec - optimizedOpenFieldRxPerSec) /
+              baselineOpenFieldRxPerSec) *
+            100
+          ).toFixed(2)
+        )
+      : 0;
+
+  // 4) 맵 이동 반복 후 고스트 몬스터/구독 잔류 0건 검증
+  for (const hopMapId of ['dawn_meadow', 'whisper_isle']) {
+    const hopMapDef =
+      hopMapId === 'whisper_isle'
+        ? safeMapDef
+        : { id: hopMapId, isSafeZone: false, monsterSyncMode: 'shared' };
+    await Promise.all(
+      clients.map(async (c) => {
+        c.hitBatcher.reset();
+        c.map = hopMapId;
+        c.monstersBySlot.clear();
+        c.respawnQueue = [];
+        c.coord.resetMapState(hopMapDef, c.id, currentNowMs + 500);
+        await c.rt.switchMap(hopMapId, {
+          name: c.id,
+          map: hopMapId,
+          x: 13,
+          y: 15
+        });
+      })
+    );
+  }
+
+  let ghostMonstersAfterHops = 0;
+  for (const c of clients) {
+    if (c.map === 'whisper_isle' && c.monstersBySlot.size > 0) {
+      ghostMonstersAfterHops += c.monstersBySlot.size;
+    }
+    if (c.hitBatcher.pendingSize() > 0) {
+      ghostMonstersAfterHops += c.hitBatcher.pendingSize();
+    }
+  }
+
+  const expectedSubsAfterHops = WORLD_MAX_CAPACITY * 6;
+  const actualSubsAfterHops = broker.getTotalActiveSubscriptions();
+  const ghostSubscriptionsAfterHops = Math.max(0, actualSubsAfterHops - expectedSubsAfterHops);
+
+  await Promise.all(
+    clients.map(async (c) => {
+      c.pr.detach();
+      c.hitBatcher.reset();
+      await c.rt.disconnectRoom();
+    })
+  );
+  const leakedSubscriptionsAfterDisconnect = broker.getTotalActiveSubscriptions();
+
+  const highProfile = resolveOpenFieldThrottleProfile(20);
+  const bossHpPreservedOnFailover =
+    portalFailoverBossHpBefore > 0 &&
+    portalFailoverBossHpAfter === portalFailoverBossHpBefore &&
+    bgFailoverBossHpBefore > 0 &&
+    bgFailoverBossHpAfter === bgFailoverBossHpBefore;
+
+  return {
+    durationSec,
+    playerCount: WORLD_MAX_CAPACITY,
+    throttleProfile: highProfile,
+    tiersUsed: Array.from(observedOpenFieldTiers).sort(),
+    baselineOpenFieldRxPerSec,
+    optimizedOpenFieldRxPerSec,
+    openFieldRxReductionPct,
+    fanoutPerSec,
+    hostSnapshotFanoutPerSec,
+    combatBroadcastTx: counters.combatBroadcastTx,
+    combatBroadcastRx: counters.combatBroadcastRx,
+    snapshotPacketsSent: totalFullPacketsSent + totalDeltaPacketsSent,
+    deltaPacketsSent: totalDeltaPacketsSent,
+    fullPacketsSent: totalFullPacketsSent,
+    culledIdleOutOfAoiTuples,
+    rawHitsGenerated,
+    hitBatchPacketsSent: counters.hitBatchBroadcastTx,
+    totalHitsAppliedOnHost,
+    totalAuthoritativeKills,
+    totalRewardSettlements,
+    duplicateKills,
+    failoverCount,
+    hostChain: [firstHostId, secondHostId, thirdHostId].filter(Boolean),
+    portalFailoverBossHpBefore,
+    portalFailoverBossHpAfter,
+    bgFailoverBossHpBefore,
+    bgFailoverBossHpAfter,
+    bossHpPreservedOnFailover,
+    lostMonstersOnFailover,
+    ghostMonstersAfterHops,
+    ghostSubscriptionsAfterHops,
+    leakedSubscriptionsAfterDisconnect
+  };
+}
+
 export async function runLoadSimulation20p({
   seed = DEFAULT_LOAD_SEED,
   durationSec = 10
@@ -782,6 +1538,9 @@ export async function runLoadSimulation20p({
     leakedAfterDisconnect
   };
 
+  // 5) 단일 맵 20인 오픈필드 공유 몬스터 동시 사냥 + 교전 중 호스트 이탈 승계 검증 (Phase 4-3)
+  const openField20p = await runOpenField20pScenario({ seed, durationSec });
+
   // 자동 판정표 구성
   const checks = {
     capacity20AndRoomFull: {
@@ -824,6 +1583,35 @@ export async function runLoadSimulation20p({
         ghostListeners === 0 &&
         leakedAfterDisconnect === LOAD_SIM_THRESHOLDS.maxLeakedAfterDisconnect,
       detail: `ghostSubs=${ghostSubscriptions}, residualEntities=${residualCrossMapEntities}, ghostListeners=${ghostListeners}, postDisconnectLeaks=${leakedAfterDisconnect}`
+    },
+    openFieldFanoutAndRxBudget: {
+      passed:
+        openField20p.fanoutPerSec <= LOAD_SIM_THRESHOLDS.openFieldMaxFanoutPerSec &&
+        openField20p.hostSnapshotFanoutPerSec <=
+          LOAD_SIM_THRESHOLDS.openFieldMaxHostSnapshotFanoutPerSec &&
+        openField20p.openFieldRxReductionPct >= LOAD_SIM_THRESHOLDS.openFieldRxReductionMinPct &&
+        openField20p.culledIdleOutOfAoiTuples > 0 &&
+        openField20p.tiersUsed.includes('high'),
+      value: openField20p.fanoutPerSec,
+      max: LOAD_SIM_THRESHOLDS.openFieldMaxFanoutPerSec,
+      detail: `fanout=${openField20p.fanoutPerSec} msg/s (<= ${LOAD_SIM_THRESHOLDS.openFieldMaxFanoutPerSec}), hostSnapFanout=${openField20p.hostSnapshotFanoutPerSec} msg/s, RX=${openField20p.baselineOpenFieldRxPerSec} -> ${openField20p.optimizedOpenFieldRxPerSec} (-${openField20p.openFieldRxReductionPct}%), aoiCulledTuples=${openField20p.culledIdleOutOfAoiTuples}`
+    },
+    openFieldFailoverIntegrity: {
+      passed:
+        openField20p.failoverCount === 2 &&
+        openField20p.bossHpPreservedOnFailover &&
+        openField20p.lostMonstersOnFailover <= LOAD_SIM_THRESHOLDS.maxOpenFieldLostMonsters &&
+        openField20p.duplicateKills <= LOAD_SIM_THRESHOLDS.maxOpenFieldDuplicateKills &&
+        openField20p.totalAuthoritativeKills > 0 &&
+        openField20p.totalRewardSettlements === openField20p.totalAuthoritativeKills,
+      detail: `failovers=${openField20p.failoverCount} (${openField20p.hostChain.join('->')}), bossHp=${openField20p.portalFailoverBossHpBefore}/${openField20p.bgFailoverBossHpBefore}, lostMobs=${openField20p.lostMonstersOnFailover}, kills=${openField20p.totalAuthoritativeKills}, dupKills=${openField20p.duplicateKills}`
+    },
+    openFieldZeroGhostCleanup: {
+      passed:
+        openField20p.ghostMonstersAfterHops <= LOAD_SIM_THRESHOLDS.maxOpenFieldGhostMonsters &&
+        openField20p.ghostSubscriptionsAfterHops === 0 &&
+        openField20p.leakedSubscriptionsAfterDisconnect === 0,
+      detail: `ghostMobs=${openField20p.ghostMonstersAfterHops}, ghostSubs=${openField20p.ghostSubscriptionsAfterHops}, postDisconnectLeaks=${openField20p.leakedSubscriptionsAfterDisconnect}`
     }
   };
 
@@ -839,6 +1627,7 @@ export async function runLoadSimulation20p({
       denseAllHighTier
     },
     handoffStress,
+    openField20p,
     checks
   };
 }
@@ -876,7 +1665,23 @@ export function formatLoadReport(result, checkMode = false) {
   lines.push(
     `  - 고스트 구독=${result.handoffStress.ghostSubscriptions}건 | 타 맵 잔류 엔티티=${result.handoffStress.residualCrossMapEntities}건 | 고스트 리스너=${result.handoffStress.ghostListeners}건 | 종료 후 누수=${result.handoffStress.leakedAfterDisconnect}건`
   );
-  lines.push('[Stage 9 핵심 게이트 판정]');
+  if (result.openField20p) {
+    const of = result.openField20p;
+    lines.push('[5. 단일 맵 20인 오픈필드 공유 몬스터 동시 사냥 · 호스트 승계 (Phase 4-3)]');
+    lines.push(
+      `  - 초당 오픈필드 총 팬아웃(TX+RX)=${of.fanoutPerSec} msg/s (호스트 스냅샷 팬아웃=${of.hostSnapshotFanoutPerSec} msg/s) | 초당 RX: 무최적화=${of.baselineOpenFieldRxPerSec} -> 최적화=${of.optimizedOpenFieldRxPerSec} msg/s (절감률 -${of.openFieldRxReductionPct}%)`
+    );
+    lines.push(
+      `  - 적응형 스로틀 구간=${of.tiersUsed.join(',')} (호스트 ${of.throttleProfile.hostDeltaIntervalMs}ms / 타격 배치 ${of.throttleProfile.hitBatchIntervalMs}ms / 보간 ${of.throttleProfile.interpDurationSec}s) | 원시 타격 ${of.rawHitsGenerated}회 -> 배치 패킷 ${of.hitBatchPacketsSent}건 | AOI 외곽 비교전 몹 델타 제외=${of.culledIdleOutOfAoiTuples}튜플`
+    );
+    lines.push(
+      `  - 교전 중 호스트 자동 승계=${of.failoverCount}회 (${of.hostChain.join(' -> ')}) | 보스 HP 무손실 보존=${of.bossHpPreservedOnFailover} (포탈 ${of.portalFailoverBossHpBefore}->${of.portalFailoverBossHpAfter}, 백그라운드 ${of.bgFailoverBossHpBefore}->${of.bgFailoverBossHpAfter}) | 몬스터 유실=${of.lostMonstersOnFailover}건 | 처치=${of.totalAuthoritativeKills}건(중복=${of.duplicateKills}건)`
+    );
+    lines.push(
+      `  - 맵 이동 반복 후 고스트 몬스터=${of.ghostMonstersAfterHops}건 | 고스트 구독=${of.ghostSubscriptionsAfterHops}건 | 종료 후 누수=${of.leakedSubscriptionsAfterDisconnect}건`
+    );
+  }
+  lines.push('[Stage 9 + Phase 4 핵심 게이트 판정]');
   for (const [key, info] of Object.entries(result.checks)) {
     lines.push(`  * ${key.padEnd(30, ' ')}: ${info.passed ? 'PASS' : 'FAIL'} (${info.detail})`);
   }

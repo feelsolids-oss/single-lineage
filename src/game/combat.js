@@ -6,11 +6,17 @@
 import { StorageService } from '../net/storage.js';
 import { SessionManager } from '../net/session.js';
 import { SocialService } from '../net/social.js';
-import { AOI_RADIUS_TILES, isWithinAoiRadius } from '../net/netConfig.js';
+import {
+  AOI_RADIUS_TILES,
+  isWithinAoiRadius,
+  resolveOpenFieldThrottleProfile
+} from '../net/netConfig.js';
 import {
   calcPopulationScaledRespawnSec,
   recordMonsterThreat,
-  createKillSettlementGuard
+  createKillSettlementGuard,
+  createMobHitBatcher,
+  decodeMobHitBatchPacket
 } from '../net/openFieldCombat.js';
 import { SoundEngine } from '../audio/soundEngine.js';
 import { GameData } from '../data/gameData.js';
@@ -109,8 +115,28 @@ export function createCombatDomain(ctx = {}) {
   const autoCastGate = createAutoTickGate();
   const killSettlementGuard = createKillSettlementGuard(512);
   const remoteHitDedupGuard = createKillSettlementGuard(512);
-  let localMobHitSeq = 0;
   let localPartyBatchSeq = 0;
+
+  function resolveCurrentOpenFieldThrottle() {
+    const mapPlayers = Math.max(1, state.net?.PresenceManager?.getOnlineCount?.() || 1);
+    return resolveOpenFieldThrottleProfile(mapPlayers);
+  }
+
+  const mobHitBatcher = createMobHitBatcher({
+    getIntervalMs: () => resolveCurrentOpenFieldThrottle().hitBatchIntervalMs,
+    getLeadingEdge: () => resolveCurrentOpenFieldThrottle().leadingEdgeHits,
+    onFlush: (packet) => {
+      state.net?.RealtimeClient?.sendCombat?.(packet);
+    }
+  });
+
+  function flushPendingMobHits(nowMs = Date.now(), { force = false } = {}) {
+    return force ? mobHitBatcher.flush(nowMs) : mobHitBatcher.flushDue(nowMs);
+  }
+
+  function resetMobHitBatcher() {
+    mobHitBatcher.reset();
+  }
 
   function resolveCurrentSharedCombatMode() {
     const map = state.player ? GameData.MAPS[state.player.mapId] : null;
@@ -953,6 +979,7 @@ export function createCombatDomain(ctx = {}) {
     });
     const sharedMode = resolveCurrentSharedCombatMode();
     const selfId = String(state.activeCharacterId || state.player?.id || '').trim();
+    const predictedKill = mob.hp <= finalDmg;
 
     if (sharedMode.isFollower) {
       // 비호스트: 로컬에서 즉시 타격 피드백과 예측 체력 감소를 보여주되 사망 판정과 보상은 호스트 권위에 위임
@@ -1028,20 +1055,23 @@ export function createCombatDomain(ctx = {}) {
     }
 
     if (sharedMode.isFollower) {
-      state.net?.RealtimeClient?.sendCombat?.({
-        type: 'mob_hit',
-        map: state.player.mapId,
-        slotId: mob.slotId,
-        monsterId: mob.monsterId || mob.tpl?.id,
-        attackerId: selfId,
-        hitId: `${selfId}_h${++localMobHitSeq}`,
-        dmg: finalDmg,
-        skill: Boolean(opts.isSkill),
-        crit: Boolean(isCrit || isDouble),
-        stunSec: appliedStunSec,
-        bindSec: appliedBindSec,
-        slowRatio: appliedSlowRatio
-      });
+      mobHitBatcher.enqueue(
+        {
+          map: state.player.mapId,
+          slotId: mob.slotId,
+          monsterId: mob.monsterId || mob.tpl?.id,
+          attackerId: selfId,
+          dmg: finalDmg,
+          skill: Boolean(opts.isSkill),
+          crit: Boolean(isCrit || isDouble),
+          counter: false,
+          stunSec: appliedStunSec,
+          bindSec: appliedBindSec,
+          slowRatio: appliedSlowRatio,
+          flushImmediate: predictedKill
+        },
+        Date.now()
+      );
       return finalDmg;
     }
 
@@ -2182,6 +2212,7 @@ export function createCombatDomain(ctx = {}) {
       const sharedMode = resolveCurrentSharedCombatMode();
       const selfId = String(state.activeCharacterId || state.player?.id || '').trim();
       if (sharedMode.isFollower) {
+        const predictedCounterKill = attacker.hp <= counterRes.counterDamage;
         attacker.hp = Math.max(1, attacker.hp - counterRes.counterDamage);
         attacker.hitFlashTimer = 0.11;
         attacker.provoked = true;
@@ -2195,21 +2226,23 @@ export function createCombatDomain(ctx = {}) {
           null,
           { source: 'self', isStatus: true }
         );
-        state.net?.RealtimeClient?.sendCombat?.({
-          type: 'mob_hit',
-          map: player.mapId,
-          slotId: attacker.slotId,
-          monsterId: attacker.monsterId || attacker.tpl?.id,
-          attackerId: selfId,
-          hitId: `${selfId}_c${++localMobHitSeq}`,
-          dmg: counterRes.counterDamage,
-          skill: true,
-          crit: true,
-          counter: true,
-          stunSec: 0,
-          bindSec: 0,
-          slowRatio: 0
-        });
+        mobHitBatcher.enqueue(
+          {
+            map: player.mapId,
+            slotId: attacker.slotId,
+            monsterId: attacker.monsterId || attacker.tpl?.id,
+            attackerId: selfId,
+            dmg: counterRes.counterDamage,
+            skill: true,
+            crit: true,
+            counter: true,
+            stunSec: 0,
+            bindSec: 0,
+            slowRatio: 0,
+            flushImmediate: predictedCounterKill
+          },
+          Date.now()
+        );
       } else {
         attacker.hp = Math.max(0, attacker.hp - counterRes.counterDamage);
         attacker.hitFlashTimer = 0.11;
@@ -2780,6 +2813,27 @@ export function createCombatDomain(ctx = {}) {
       remainHp: mob.hp,
       targetActorId: mob.targetActorId,
       firstAttackerId: mob.firstAttackerId
+    };
+  }
+
+  function applyRemoteMobHitBatchOnHost(pkt, nowMs = Date.now()) {
+    const entries = decodeMobHitBatchPacket(pkt);
+    if (entries.length === 0) {
+      return { applied: false, count: 0, killedCount: 0, reason: 'EMPTY_OR_INVALID_BATCH' };
+    }
+    let appliedCount = 0;
+    let killedCount = 0;
+    for (let i = 0; i < entries.length; i += 1) {
+      const res = applyRemoteMobHitOnHost(entries[i], nowMs);
+      if (res.applied) {
+        appliedCount += 1;
+        if (res.killed) killedCount += 1;
+      }
+    }
+    return {
+      applied: appliedCount > 0,
+      count: appliedCount,
+      killedCount
     };
   }
 
@@ -3930,7 +3984,10 @@ export function createCombatDomain(ctx = {}) {
     runSocialAssetMutation,
     distributePartyKillExp,
     flushPartyExpBatchNow,
+    flushPendingMobHits,
+    resetMobHitBatcher,
     applyRemoteMobHitOnHost,
+    applyRemoteMobHitBatchOnHost,
     applyIncomingMobKillPacket,
     applyIncomingPartyExpSyncPacket,
     getOnlinePeers,

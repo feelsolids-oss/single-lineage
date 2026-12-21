@@ -6,7 +6,11 @@
 import { GameData } from '../data/gameData.js';
 import { StorageService } from '../net/storage.js';
 import { SessionManager } from '../net/session.js';
-import { AOI_RADIUS_TILES, isWithinAoiRadius } from '../net/netConfig.js';
+import {
+  AOI_RADIUS_TILES,
+  isWithinAoiRadius,
+  resolveOpenFieldThrottleProfile
+} from '../net/netConfig.js';
 import {
   HOST_RELAXED_BROADCAST_INTERVAL_MS,
   resolveEffectiveMonsterSyncMode,
@@ -72,6 +76,7 @@ export function createLoopDomain(ctx = {}) {
     state.openFieldCoordinator = createOpenFieldHostCoordinator();
   }
   if (state.openFieldCadenceMode === undefined) state.openFieldCadenceMode = 'normal';
+  if (state.openFieldInterpDurationSec === undefined) state.openFieldInterpDurationSec = 0.26;
   if (state.bgLoopTimer === undefined) state.bgLoopTimer = null;
   if (state.lastWallTickAt === undefined) state.lastWallTickAt = 0;
   if (!state.lastMonsterSyncReplyByPeer) state.lastMonsterSyncReplyByPeer = new Map();
@@ -116,6 +121,27 @@ export function createLoopDomain(ctx = {}) {
     return !rtMap || rtMap === map.id;
   }
 
+  function collectActiveMapPlayerPositions(mapId, nowMs = Date.now()) {
+    const positions = [];
+    if (state.player && state.player.mapId === mapId && Number.isFinite(Number(state.player.x)) && Number.isFinite(Number(state.player.y))) {
+      positions.push({ x: Number(state.player.x), y: Number(state.player.y) });
+    }
+    const onlinePeers = getPresence()?.getOnlineList?.(nowMs) || [];
+    for (let i = 0; i < onlinePeers.length; i += 1) {
+      const p = onlinePeers[i];
+      if (!p) continue;
+      const cid = String(p.characterId ?? p.character_id ?? p.id ?? '');
+      if (!cid || cid === state.activeCharacterId) continue;
+      if (p.map && p.map !== mapId) continue;
+      const px = Number(p.x);
+      const py = Number(p.y);
+      if (Number.isFinite(px) && Number.isFinite(py)) {
+        positions.push({ x: px, y: py });
+      }
+    }
+    return positions;
+  }
+
   function broadcastOpenFieldSnapshotIfDue(
     nowMs = Date.now(),
     { force = false, targetMap = null } = {}
@@ -124,6 +150,13 @@ export function createLoopDomain(ctx = {}) {
     if (!isRealtimeSharedMapActive(map)) return false;
     const coord = state.openFieldCoordinator;
     if (!coord.getStatus().isHost) return false;
+
+    const activePlayerPositions = collectActiveMapPlayerPositions(map.id, nowMs);
+    const playerCount = Math.max(
+      1,
+      activePlayerPositions.length,
+      getPresence()?.getOnlineCount?.() || 1
+    );
 
     const encoded = coord.buildBroadcastIfDue(
       {
@@ -135,7 +168,10 @@ export function createLoopDomain(ctx = {}) {
       nowMs,
       {
         force,
-        cadenceMode: state.openFieldCadenceMode || 'normal'
+        cadenceMode: state.openFieldCadenceMode || 'normal',
+        playerCount,
+        activePlayerPositions,
+        aoiRadiusTiles: AOI_RADIUS_TILES
       }
     );
     if (!encoded) return false;
@@ -145,6 +181,7 @@ export function createLoopDomain(ctx = {}) {
   function beforeOpenFieldMapLeave(prevMapId) {
     const prevMap = GameData.MAPS[prevMapId];
     if (!prevMap || !isRealtimeSharedMapActive(prevMap)) return;
+    actions.flushPendingMobHits?.(Date.now(), { force: true });
     if (state.openFieldCoordinator.getStatus().isHost) {
       broadcastOpenFieldSnapshotIfDue(Date.now(), { force: true, targetMap: prevMap });
     }
@@ -159,7 +196,9 @@ export function createLoopDomain(ctx = {}) {
       enteredAtMs
     );
     state.openFieldCadenceMode = 'normal';
+    state.openFieldInterpDurationSec = resolveOpenFieldThrottleProfile(1).interpDurationSec;
     state.lastMonsterSyncReplyByPeer.clear();
+    actions.resetMobHitBatcher?.();
   }
 
   function evaluateOpenFieldElectionNow(map = GameData.MAPS[state.player?.mapId], nowMs = Date.now()) {
@@ -200,6 +239,9 @@ export function createLoopDomain(ctx = {}) {
     const onlinePeers = getPresence()?.getOnlineList?.(nowMs) || [];
     const verdict = state.openFieldCoordinator.evaluate(onlinePeers, nowMs);
     state.openFieldCadenceMode = verdict.cadenceMode || 'normal';
+    state.openFieldInterpDurationSec =
+      verdict.interpDurationSec ||
+      resolveOpenFieldThrottleProfile(verdict.activePlayerCount || 1).interpDurationSec;
 
     if (verdict.promotedToHost) {
       if (verdict.hasInheritedSnapshot && verdict.inheritedSnapshot) {
@@ -490,6 +532,7 @@ export function createLoopDomain(ctx = {}) {
         actions.updatePlayerControlAndAI?.(dt);
         actions.updateAutoBuffs?.();
         actions.updateMonsters?.(dt);
+        actions.flushPendingMobHits?.(wallNow);
         broadcastOpenFieldSnapshotIfDue(wallNow);
         actions.updateProjectiles?.(dt);
         actions.updateDropsAndParticles?.(dt);
@@ -755,6 +798,7 @@ export function createLoopDomain(ctx = {}) {
     state.netUnsubs = [];
     state.activeCharacterId = '';
     actions.cancelPendingCombatActions?.({ resetMotion: true });
+    actions.resetMobHitBatcher?.();
     PowerSaveManager.setAutoHuntActive(false);
     if (PowerSaveManager.isPowerSaveActive()) {
       PowerSaveManager.exitPowerSave();
@@ -856,7 +900,12 @@ export function createLoopDomain(ctx = {}) {
           if (!curMap || resolveEffectiveMonsterSyncMode(curMap) !== 'shared') return;
           const snapRes = state.openFieldCoordinator.receiveSnapshot(pkt, Date.now());
           if (snapRes.accepted && snapRes.snapshot) {
-            const interpSec = state.openFieldCadenceMode === 'relaxed' ? 0.95 : 0.2;
+            const mapCount = Math.max(1, getPresence()?.getOnlineCount?.() || 1);
+            const interpSec =
+              state.openFieldCadenceMode === 'relaxed'
+                ? 0.95
+                : state.openFieldInterpDurationSec ||
+                  resolveOpenFieldThrottleProfile(mapCount).interpDurationSec;
             actions.hydrateWorldFromSharedSnapshot?.(curMap, snapRes.snapshot, {
               immediateSnap: Boolean(snapRes.isFull),
               interpDurationSec: interpSec
@@ -873,6 +922,10 @@ export function createLoopDomain(ctx = {}) {
         }
         if (pkt.type === 'mob_hit') {
           actions.applyRemoteMobHitOnHost?.(pkt, Date.now());
+          return;
+        }
+        if (pkt.type === 'mob_hit_batch') {
+          actions.applyRemoteMobHitBatchOnHost?.(pkt, Date.now());
           return;
         }
         if (pkt.type === 'mob_kill') {

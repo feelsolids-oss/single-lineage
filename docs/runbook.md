@@ -508,3 +508,46 @@ node scripts/sim-load-20p.mjs --check --json
   - `landscape`(360~480px 저높이 포함) 및 `square` 모드에서는 2단 가로 분할(`max-height: 86dvh`, 좌측 전체 스킬 목록 스크롤 / 우측 상세 수치·3칸 퀵슬롯 배정·오토 ON/OFF·평타 대체 ON/OFF)을, `portrait` 모드에서는 상단 컴팩트 스크롤 목록 + 하단 한 손 엄지 조작 패널을 적용했습니다.
   - 퀵슬롯 배정·오토·평타 대체 설정 변경 시 서버 DB RPC를 호출하지 않고 버전 키가 포함된 캐릭터·클래스별 로컬 저장소(`valtra.skillBook.v1.<scope>.<classId>`)에 즉시 보관·손상 폴백하여 `0014` 폴링 절감 계약을 유지했습니다.
 - **회귀·검증**: `tests/unit/asymmetric-skills-p-skill-1.test.js`, `tests/unit/skill-book-p-skill-2.test.js`, `scripts/sim-balance.mjs --check`, `scripts/sim-load-20p.mjs --check`, `scripts/verify-backend.mjs` (14/14 PASS).
+
+---
+
+## Phase 4 — 오픈필드 공유 몬스터 시스템 (`P-OpenField-1 ~ P-OpenField-3` 완료)
+
+### 1. 아키텍처 요약 (무 DB 스키마 · Realtime Broadcast 메모리 동기화)
+- **채널 수 불변 계약**: DB 마이그레이션이나 추가 테이블 없이 기존 맵 단위 격리 채널(`room:<code>:map:<mapId>:combat`, 클라당 총 6채널 = 전역 2 + 맵 4)에 오픈필드 메시지(`monster_snapshot`, `monster_sync_req`, `monster_host_state`, `mob_hit`, `mob_hit_batch`, `mob_kill`, `single_heal`, `mass_heal`)를 다중화해 무료 티어 채널·연결 한도를 보존합니다.
+- **결정론적 맵 호스트(Host) 선출 및 활성 탭 우선 자동 승계 (`src/net/openFieldHost.js`)**:
+  - 선출 우선순위: `정상 응답 생존` → `활성 탭(visibilityState === 'visible' && !powerSave)` → `맵 진입 시각(joinedAt 오름차순)` → `characterId 사전순`.
+  - 현재 호스트가 백그라운드 탭 전환·OLED 절전 진입·포탈 이탈하거나 하트비트 임계시간(`1.8~2.0초`) 초과 지연 시 차순위 활성 클라이언트가 `epoch + 1`로 즉시 승계하며, 직전 수신된 공유 스냅샷(몬스터 남은 HP·좌표·어그로 타겟·선공자·보스 게이지·리스폰 타이머)을 그대로 이어받아 보스 체력 초기화나 위치 튐을 방지합니다.
+  - 맵 내 접속자 전원이 백그라운드/OLED 절전 상태일 때만 최우선 생존 클라이언트가 완화된 저주기(`1000ms` / 1Hz)로 루프를 유지해 오토 사냥이 중단되지 않습니다.
+- **경량 숫자 배열 튜플 · 델타 · AOI 외곽 비교전 컬링 (`src/net/monsterSnapshot.js`)**:
+  - 몬스터 상태를 11원소 숫자 튜플 `[slotId, monsterCode, x100, y100, hp, maxHp, targetIdx, stateFlags, homeX100, homeY100, firstAttackerIdx]`와 리스폰 튜플 `[slotId, remainMs, zoneIdx]`로 직렬화합니다.
+  - 델타(`k=1`) 인코딩 시 변화 없는 정지 슬롯뿐 아니라 **활성 플레이어 전원 기준 12타일 AOI 바깥의 비교전(`idle`/`patrol`, 풀HP, 비보스) 몬스터**를 델타 패킷에서 제외(수신측 기준선 유지 후 12타일 진입·교전 시 즉시 재전송 및 저주기 풀 키프레임 보정)해 페이로드를 최소화합니다.
+- **공통 몬스터 전투 · 어그로 · 스틸 방지 · 인원 비례 리스폰 (`src/net/openFieldCombat.js`, `src/core/autoPolicy.js`, `src/game/combat.js`, `src/game/entities.js`)**:
+  - 전투 중 타격마다 DB RPC를 호출하지 않으며, 비호스트 타격은 `createMobHitBatcher`가 `mob_hit_batch`로 병합 전송하고 호스트가 선공자(`firstAttackerId`)·누적 위협(Threat)·기사 전열 스턴 도발(이탈/사망 시 차순위 자동 승계)·공통 HP·단일 처치 정산(`createKillSettlementGuard`, `mob_kill`)을 권위 있게 처리합니다. 처치 후 파티 경험치·저장은 기존 `0014` 배치/dirty 주기를 따릅니다.
+  - 스마트 오토 타겟 선정(`selectAutoTarget`)은 같은 파티원이 교전 중인 몬스터의 협공을 허용하되, **비파티 타 유저가 이미 선공해 교전 중인 일반 몬스터**는 최후순위로 밀어(보스 및 나를 공격 중인 몹 제외) 20인 오토 사냥 시 자리 분쟁과 스틸을 완화합니다.
+  - 일반 몬스터 리스폰 대기시간은 동일 맵 활성 접속자 수(1~20인)에 비례해 단계적으로 단축(`1.00×` → 최대 `0.375×`, 하한 `1.6초`)되며, 보스 몬스터 고유 주기는 기존 밸런스 규칙을 유지합니다.
+  - 비호스트 몬스터 좌표는 밀집도별 적응형 보간(`0.26s` / `0.46s` / `0.76s`)으로 선형 보간되며, 20인 보스 점사 시 내 데미지와 핵심 상태 텍스트(`기절!`, `속박!`)만 강조하고 원격 유저 평타 플로팅 숫자는 생략해 모바일 프레임을 보호합니다.
+
+### 2. 접속 인원별 적응형 쓰로틀 프로파일 (`src/net/netConfig.js`)
+| 밀집 구간 | 동시 접속자 수 | 호스트 델타 주기 | 비호스트 타격 배치 주기 | 선행 즉시 송신(리딩 엣지) | 팔로워 보간 시간 | 호스트 타임아웃 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| 저밀집 (`low`) | 1 ~ 6인 | `250ms` | `280ms` | 활성 (첫 타격 0ms) | `0.26s` | `1800ms` |
+| 중밀집 (`medium`) | 7 ~ 14인 | `450ms` | `500ms` | 비활성 (윈도우 병합, 막타 예측 즉시) | `0.46s` | `1800ms` |
+| 고밀집 (`high`) | 15 ~ 20인 | `750ms` | `800ms` | 비활성 (윈도우 병합, 막타 예측 즉시) | `0.76s` | `2000ms` |
+
+### 3. 운영 가이드: 맵별 `shared` / `local` 몬스터 동기화 모드 전환
+- **맵별 설정 스키마 (`data/maps.json`, `src/world/mapGen.js`)**:
+  - 8개 맵(정규 6개 + 별칭 2개)은 `monsterSyncMode: 'shared' | 'local'` 속성을 보유하며, 모든 전투 사냥터/던전 기본값은 `'shared'`입니다.
+  - 안전지대(`isSafeZone: true`, 예: `whisper_isle`/`village`)는 `resolveEffectiveMonsterSyncMode`가 항상 `'safe'`로 고정해 비전투 보호 규칙을 유지합니다.
+- **배포/설정 기반 전환 (권장)**:
+  - 특정 사냥터(예: `scale_valley`)만 개인 스폰으로 전환하려면 `data/maps.json`의 해당 맵 항목에서 `"monsterSyncMode": "local"`로 변경 후 `node scripts/validate-content.mjs` 및 `npm run build`로 재배포합니다.
+- **런타임 즉시 폴백 (긴급 운영 대응)**:
+  - 클라이언트 런타임에서 `GameData.MAPS[mapId].monsterSyncMode = 'local'`로 전환되면 다음 `evaluateOpenFieldElectionNow` 틱에서 `syncMapMode`가 변경을 감지해 공유 호스트 역할을 즉시 해제하고 해당 맵의 개인 스폰(`initForestMonsters`)으로 무중단 폴백합니다.
+
+### 4. 단일 맵 20인 오픈필드 부하 시뮬레이션 기준 (`node scripts/sim-load-20p.mjs --check`)
+- **시나리오**: `ash_forest` 단일 맵 20인 동시 사냥(보스 1 + 사냥 구역 12 + AOI 외곽 배회 6) + 교전 중 호스트 포탈 이탈(`t=4.0s`) 및 백그라운드 전환(`t=7.0s`) 2연속 자동 승계 + 맵 이동 반복 후 정리.
+- **검증 지표 (seed `20260920`)**:
+  - 초당 오픈필드 총 팬아웃(`TX + RX`): `365.5 msg/s` (상한 `<= 400 msg/s`), 호스트 스냅샷 팬아웃 `27.1 msg/s` (상한 `<= 40 msg/s`).
+  - 초당 오픈필드 RX: 무최적화 `728.18 msg/s` → 최적화 `346.5 msg/s` (**절감률 `-52.42%`**, 원시 타격 `335회` → 배치 `158패킷`, AOI 외곽 비교전 몹 델타 `72튜플` 제외).
+  - 교전 중 호스트 2회 자동 승계(`of_p01 -> of_p02 -> of_p03`) 시 보스 HP 무손실 보존(`16081->16081`, `14453->14453`), 몬스터 유실 `0건`, 중복 처치 `0건`, 맵 이동 반복 후 고스트 몬스터·고스트 구독·종료 누수 `0건`.
+- **회귀 테스트**: `tests/unit/open-field-host-p4-1.test.js`, `tests/unit/open-field-combat-p4-2.test.js`, `tests/unit/open-field-throttle-p4-3.test.js`, `tests/unit/load-sim-20p.test.js`.

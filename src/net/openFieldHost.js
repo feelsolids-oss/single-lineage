@@ -6,7 +6,12 @@
    - 전원 백그라운드/OLED 절전 시: 최우선 생존 클라이언트가 완화된 저주기(1Hz)로 루프 유지
    ========================================================================== */
 
-import { normalizeMapChannelId } from './netConfig.js';
+import {
+  AOI_RADIUS_TILES,
+  OPEN_FIELD_THROTTLE_TIERS,
+  normalizeMapChannelId,
+  resolveOpenFieldThrottleProfile
+} from './netConfig.js';
 import { resolveMapMonsterSyncMode } from '../world/mapGen.js';
 import {
   SNAPSHOT_KIND_FULL,
@@ -15,6 +20,8 @@ import {
   applyMonsterSnapshot,
   snapshotStateToArrays
 } from './monsterSnapshot.js';
+
+export { OPEN_FIELD_THROTTLE_TIERS, resolveOpenFieldThrottleProfile };
 
 export const HOST_HEARTBEAT_TIMEOUT_MS = 1800;
 export const HOST_NORMAL_BROADCAST_INTERVAL_MS = 200;
@@ -192,6 +199,7 @@ export function electMapMonsterHost(candidates = [], options = {}) {
   const cadenceMode = isAllDormant ? 'relaxed' : 'normal';
   const broadcastIntervalMs = isAllDormant ? relaxedIntervalMs : normalIntervalMs;
   const heartbeatTimeoutMs = isAllDormant ? relaxedTimeoutMs : hostTimeoutMs;
+  const throttleProfile = resolveOpenFieldThrottleProfile(surviving.length);
 
   return {
     hostId: winner.characterId,
@@ -200,6 +208,8 @@ export function electMapMonsterHost(candidates = [], options = {}) {
     cadenceMode,
     broadcastIntervalMs,
     heartbeatTimeoutMs,
+    activePlayerCount: surviving.length,
+    throttleProfile,
     failoverOccurred: Boolean(currentHostId && winner.characterId !== currentHostId),
     previousHostTimedOut,
     orderedCandidateIds: pool.map((c) => c.characterId)
@@ -210,6 +220,12 @@ export function electMapMonsterHost(candidates = [], options = {}) {
  * 맵 채널별 오픈필드 호스트 선출·승계·델타 스냅샷 코디네이터
  */
 export function createOpenFieldHostCoordinator(config = {}) {
+  const hasExplicitTimeout = Number.isFinite(Number(config.hostTimeoutMs));
+  const hasExplicitNormalInterval = Number.isFinite(Number(config.normalIntervalMs));
+  const hasExplicitIdleInterval = Number.isFinite(Number(config.idleHeartbeatIntervalMs));
+  const hasExplicitKeyframeEveryN = Number.isFinite(Number(config.keyframeEveryN));
+  const adaptiveThrottleEnabled = config.adaptiveThrottle !== false;
+
   const hostTimeoutMs = Math.max(
     400,
     Number(config.hostTimeoutMs ?? HOST_HEARTBEAT_TIMEOUT_MS)
@@ -245,6 +261,8 @@ export function createOpenFieldHostCoordinator(config = {}) {
   let selfJoinedAt = 0;
   let selfVisibilityState = config.visibilityState === 'hidden' ? 'hidden' : 'visible';
   let selfPowerSave = Boolean(config.powerSave);
+  let activePlayerCount = Math.max(1, Math.floor(Number(config.initialPlayerCount) || 1));
+  let activeThrottleProfile = resolveOpenFieldThrottleProfile(activePlayerCount);
 
   let currentHostId = null;
   let hostSinceMs = 0;
@@ -290,6 +308,8 @@ export function createOpenFieldHostCoordinator(config = {}) {
 
     peerHostMeta.clear();
     stalledHostMap.clear();
+    activePlayerCount = 1;
+    activeThrottleProfile = resolveOpenFieldThrottleProfile(1);
     return getStatus();
   }
 
@@ -449,6 +469,17 @@ export function createOpenFieldHostCoordinator(config = {}) {
       });
     }
 
+    activePlayerCount = Math.max(1, candidates.length);
+    activeThrottleProfile = resolveOpenFieldThrottleProfile(activePlayerCount);
+    const effectiveHostTimeoutMs =
+      adaptiveThrottleEnabled && !hasExplicitTimeout
+        ? activeThrottleProfile.hostTimeoutMs
+        : hostTimeoutMs;
+    const effectiveNormalIntervalMs =
+      adaptiveThrottleEnabled && !hasExplicitNormalInterval
+        ? activeThrottleProfile.hostDeltaIntervalMs
+        : normalIntervalMs;
+
     // 현재 원격 호스트의 스냅샷 방송이 임계시간을 초과했는지 감사
     if (currentHostId && currentHostId !== selfId && seenIds.has(currentHostId)) {
       const hostCand = candidates.find((c) => c.characterId === currentHostId);
@@ -457,9 +488,9 @@ export function createOpenFieldHostCoordinator(config = {}) {
       );
       const activeTimeout =
         hostCand?.visibilityState === 'visible' && !hostCand?.powerSave
-          ? hostTimeoutMs
+          ? effectiveHostTimeoutMs
           : anyActive
-            ? hostTimeoutMs
+            ? effectiveHostTimeoutMs
             : relaxedTimeoutMs;
       const anchor =
         lastHostBroadcastAt !== null
@@ -478,9 +509,9 @@ export function createOpenFieldHostCoordinator(config = {}) {
       currentHostId,
       lastHostBroadcastAt,
       hostSinceMs,
-      hostTimeoutMs,
+      hostTimeoutMs: effectiveHostTimeoutMs,
       relaxedTimeoutMs,
-      normalIntervalMs,
+      normalIntervalMs: effectiveNormalIntervalMs,
       relaxedIntervalMs,
       stalledHostIds: stalledSet
     });
@@ -518,6 +549,11 @@ export function createOpenFieldHostCoordinator(config = {}) {
       isHost,
       shouldSimulateLocally: isHost,
       epoch,
+      activePlayerCount,
+      throttleTier: activeThrottleProfile.id,
+      throttleProfile: activeThrottleProfile,
+      hitBatchIntervalMs: activeThrottleProfile.hitBatchIntervalMs,
+      interpDurationSec: verdict.isAllDormant ? 0.95 : activeThrottleProfile.interpDurationSec,
       promotedToHost,
       demotedFromHost,
       hasInheritedSnapshot: hasReceivedRemoteSnapshot,
@@ -530,14 +566,42 @@ export function createOpenFieldHostCoordinator(config = {}) {
   function buildBroadcastIfDue(
     worldState = {},
     nowMs = Date.now(),
-    { force = false, cadenceMode = 'normal' } = {}
+    {
+      force = false,
+      cadenceMode = 'normal',
+      playerCount = null,
+      activePlayerPositions = null,
+      aoiRadiusTiles = AOI_RADIUS_TILES
+    } = {}
   ) {
     if (effectiveMode !== 'shared' || !selfId || currentHostId !== selfId) {
       return null;
     }
 
+    if (Number.isFinite(Number(playerCount)) && Number(playerCount) >= 1) {
+      activePlayerCount = Math.max(1, Math.floor(Number(playerCount)));
+      activeThrottleProfile = resolveOpenFieldThrottleProfile(activePlayerCount);
+    }
+
+    const adaptiveNormalInterval =
+      adaptiveThrottleEnabled && !hasExplicitNormalInterval
+        ? activeThrottleProfile.hostDeltaIntervalMs
+        : normalIntervalMs;
+    const adaptiveKeyframeEveryN =
+      adaptiveThrottleEnabled && !hasExplicitKeyframeEveryN
+        ? activeThrottleProfile.keyframeEveryN
+        : keyframeEveryN;
+    const adaptiveIdleInterval =
+      adaptiveThrottleEnabled && !hasExplicitIdleInterval
+        ? activeThrottleProfile.idleHeartbeatIntervalMs
+        : idleHeartbeatIntervalMs;
+    const adaptiveTimeoutMs =
+      adaptiveThrottleEnabled && !hasExplicitTimeout
+        ? activeThrottleProfile.hostTimeoutMs
+        : hostTimeoutMs;
+
     const minInterval =
-      cadenceMode === 'relaxed' ? relaxedIntervalMs : normalIntervalMs;
+      cadenceMode === 'relaxed' ? relaxedIntervalMs : adaptiveNormalInterval;
     if (!force && nowMs - lastBroadcastSentAt < minInterval) {
       return null;
     }
@@ -545,7 +609,7 @@ export function createOpenFieldHostCoordinator(config = {}) {
     const shouldForceFull =
       forceNextKeyframe ||
       !encoderBaseline ||
-      broadcastsSinceKeyframe >= keyframeEveryN;
+      broadcastsSinceKeyframe >= adaptiveKeyframeEveryN;
 
     const nextSeq = seq + 1;
     const encoded = encodeMonsterSnapshot({
@@ -559,14 +623,19 @@ export function createOpenFieldHostCoordinator(config = {}) {
       seq: nextSeq,
       ts: nowMs,
       prevBaseline: encoderBaseline,
-      forceFull: shouldForceFull
+      forceFull: shouldForceFull,
+      activePlayerPositions,
+      aoiRadiusTiles
     });
 
     // 변경점이 전혀 없는 정적 상태에서는 하트비트 유지 간격(idleHeartbeatIntervalMs / relaxedIntervalMs)마다만 송신
     const heartbeatKeepAliveInterval =
       cadenceMode === 'relaxed'
         ? relaxedIntervalMs
-        : Math.min(idleHeartbeatIntervalMs, Math.floor(hostTimeoutMs * 0.45));
+        : Math.max(
+            minInterval,
+            Math.min(adaptiveIdleInterval, Math.floor(adaptiveTimeoutMs * 0.45))
+          );
 
     if (
       !force &&
@@ -682,7 +751,12 @@ export function createOpenFieldHostCoordinator(config = {}) {
       visibilityState: selfVisibilityState,
       powerSave: selfPowerSave,
       hasReceivedRemoteSnapshot,
-      lastHostBroadcastAt
+      lastHostBroadcastAt,
+      activePlayerCount,
+      throttleTier: activeThrottleProfile.id,
+      hostDeltaIntervalMs: activeThrottleProfile.hostDeltaIntervalMs,
+      hitBatchIntervalMs: activeThrottleProfile.hitBatchIntervalMs,
+      interpDurationSec: activeThrottleProfile.interpDurationSec
     };
   }
 

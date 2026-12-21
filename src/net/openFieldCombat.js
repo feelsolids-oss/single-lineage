@@ -446,3 +446,208 @@ export function evaluateCombatFloatingText({
     reason: 'REMOTE_COMPACT'
   };
 }
+
+export const MOB_HIT_FLAGS = Object.freeze({
+  SKILL: 1 << 0,
+  CRIT: 1 << 1,
+  COUNTER: 1 << 2
+});
+
+/**
+ * 비호스트(팔로워) 오픈필드 몬스터 타격 배치기:
+ * - 리딩 엣지(직전 송신 후 intervalMs 경과) 및 치명타 막타 예측 시 즉시 송신
+ * - 윈도우 내 연속 타격·삼연사·광역 마법은 동일 (slotId, monsterId) 단위로 데미지/상태이상을 합산해
+ *   1개의 경량 mob_hit_batch 패킷으로 전송하여 20인 단일 맵 팬아웃 폭주를 원천 차단한다.
+ */
+export function createMobHitBatcher({
+  getIntervalMs = () => 280,
+  getLeadingEdge = () => true,
+  onFlush = null
+} = {}) {
+  const pendingByKey = new Map();
+  let currentMapId = '';
+  let currentAttackerId = '';
+  let lastFlushAt = -Infinity;
+  let windowOpenedAt = -Infinity;
+  let batchSeq = 0;
+
+  function resolveIntervalMs() {
+    const raw = typeof getIntervalMs === 'function' ? Number(getIntervalMs()) : Number(getIntervalMs);
+    return Math.max(50, Number.isFinite(raw) ? raw : 280);
+  }
+
+  function resolveLeadingEdge() {
+    return typeof getLeadingEdge === 'function' ? Boolean(getLeadingEdge()) : Boolean(getLeadingEdge);
+  }
+
+  function clear() {
+    pendingByKey.clear();
+    windowOpenedAt = -Infinity;
+  }
+
+  function reset() {
+    pendingByKey.clear();
+    currentMapId = '';
+    currentAttackerId = '';
+    lastFlushAt = -Infinity;
+    windowOpenedAt = -Infinity;
+  }
+
+  function flush(nowMs = Date.now()) {
+    if (pendingByKey.size === 0 || !currentAttackerId) return null;
+    const tuples = [];
+    for (const entry of pendingByKey.values()) {
+      let flags = 0;
+      if (entry.skill) flags |= MOB_HIT_FLAGS.SKILL;
+      if (entry.crit) flags |= MOB_HIT_FLAGS.CRIT;
+      if (entry.counter) flags |= MOB_HIT_FLAGS.COUNTER;
+      const stunDs = Math.max(0, Math.min(255, Math.round(entry.stunSec * 10)));
+      const bindDs = Math.max(0, Math.min(255, Math.round(entry.bindSec * 10)));
+      const slowPct = Math.max(0, Math.min(100, Math.round(entry.slowRatio * 100)));
+      tuples.push([
+        entry.slotId,
+        Math.max(1, Math.floor(entry.dmg)),
+        flags,
+        stunDs,
+        bindDs,
+        slowPct,
+        entry.monsterId || ''
+      ]);
+    }
+    pendingByKey.clear();
+    batchSeq += 1;
+    lastFlushAt = Number(nowMs);
+    windowOpenedAt = -Infinity;
+
+    const packet = {
+      type: 'mob_hit_batch',
+      map: currentMapId,
+      attackerId: currentAttackerId,
+      batchId: `${currentAttackerId}_b${batchSeq}`,
+      h: tuples,
+      ts: lastFlushAt
+    };
+
+    if (typeof onFlush === 'function') {
+      onFlush(packet);
+    }
+    return packet;
+  }
+
+  function enqueue(hit = {}, nowMs = Date.now()) {
+    const attackerId = String(hit.attackerId || '').trim();
+    const mapId = String(hit.map || '').trim();
+    const slotId = Number(hit.slotId);
+    const dmg = Math.max(1, Math.floor(Number(hit.dmg) || 0));
+    if (!attackerId || !Number.isInteger(slotId) || slotId < 0) {
+      return { queued: false, flushed: false, packet: null };
+    }
+
+    if ((currentMapId && mapId && mapId !== currentMapId) || (currentAttackerId && attackerId !== currentAttackerId)) {
+      // 맵 이동이나 주체 변경 시 이전 맵 잔류 타격은 폐기해 크로스맵 오타격 차단
+      pendingByKey.clear();
+      lastFlushAt = -Infinity;
+      windowOpenedAt = -Infinity;
+    }
+    currentMapId = mapId || currentMapId;
+    currentAttackerId = attackerId;
+
+    const wasEmpty = pendingByKey.size === 0;
+    const monsterId = String(hit.monsterId || '').trim();
+    const key = `${slotId}:${monsterId}`;
+    const prev = pendingByKey.get(key);
+    if (prev) {
+      prev.dmg += dmg;
+      prev.skill = prev.skill || Boolean(hit.skill);
+      prev.crit = prev.crit || Boolean(hit.crit);
+      prev.counter = prev.counter || Boolean(hit.counter);
+      prev.stunSec = Math.max(prev.stunSec, Math.max(0, Number(hit.stunSec) || 0));
+      prev.bindSec = Math.max(prev.bindSec, Math.max(0, Number(hit.bindSec) || 0));
+      prev.slowRatio = Math.max(prev.slowRatio, Math.max(0, Number(hit.slowRatio) || 0));
+    } else {
+      pendingByKey.set(key, {
+        slotId,
+        monsterId,
+        dmg,
+        skill: Boolean(hit.skill),
+        crit: Boolean(hit.crit),
+        counter: Boolean(hit.counter),
+        stunSec: Math.max(0, Number(hit.stunSec) || 0),
+        bindSec: Math.max(0, Number(hit.bindSec) || 0),
+        slowRatio: Math.max(0, Number(hit.slowRatio) || 0)
+      });
+    }
+
+    if (wasEmpty) {
+      windowOpenedAt = Number(nowMs);
+    }
+
+    const intervalMs = resolveIntervalMs();
+    const allowLeading = resolveLeadingEdge();
+    const shouldImmediate =
+      hit.flushImmediate === true ||
+      (allowLeading && Number(nowMs) - lastFlushAt >= intervalMs);
+
+    if (shouldImmediate) {
+      const packet = flush(nowMs);
+      return { queued: true, flushed: Boolean(packet), packet };
+    }
+    return { queued: true, flushed: false, packet: null, pendingCount: pendingByKey.size };
+  }
+
+  function flushDue(nowMs = Date.now()) {
+    if (pendingByKey.size === 0) return null;
+    const intervalMs = resolveIntervalMs();
+    const anchor = Math.max(lastFlushAt, windowOpenedAt);
+    if (Number(nowMs) - anchor < intervalMs) return null;
+    return flush(nowMs);
+  }
+
+  return {
+    enqueue,
+    flushDue,
+    flush,
+    clear,
+    reset,
+    pendingSize: () => pendingByKey.size,
+    getLastFlushAt: () => lastFlushAt
+  };
+}
+
+export function decodeMobHitBatchPacket(pkt) {
+  if (!pkt || pkt.type !== 'mob_hit_batch' || !Array.isArray(pkt.h)) {
+    return [];
+  }
+  const map = String(pkt.map || '');
+  const attackerId = String(pkt.attackerId || '').trim();
+  const batchId = String(pkt.batchId || `${attackerId}_${pkt.ts || 0}`);
+  const out = [];
+  for (let i = 0; i < pkt.h.length; i += 1) {
+    const tuple = pkt.h[i];
+    if (!Array.isArray(tuple) || tuple.length < 2) continue;
+    const slotId = Number(tuple[0]);
+    const dmg = Math.max(1, Math.floor(Number(tuple[1]) || 0));
+    if (!Number.isInteger(slotId) || slotId < 0) continue;
+    const flags = Number(tuple[2] || 0) >>> 0;
+    const stunDs = Math.max(0, Number(tuple[3] || 0));
+    const bindDs = Math.max(0, Number(tuple[4] || 0));
+    const slowPct = Math.max(0, Math.min(100, Number(tuple[5] || 0)));
+    const monsterId = tuple[6] ? String(tuple[6]) : '';
+    out.push({
+      type: 'mob_hit',
+      map,
+      attackerId,
+      hitId: `${batchId}:${i}`,
+      slotId,
+      monsterId,
+      dmg,
+      skill: (flags & MOB_HIT_FLAGS.SKILL) !== 0,
+      crit: (flags & MOB_HIT_FLAGS.CRIT) !== 0,
+      counter: (flags & MOB_HIT_FLAGS.COUNTER) !== 0,
+      stunSec: stunDs / 10,
+      bindSec: bindDs / 10,
+      slowRatio: slowPct / 100
+    });
+  }
+  return out;
+}

@@ -367,8 +367,44 @@ export function decodeMonsterTuple(tuple, actors = [], customMonsters = []) {
   };
 }
 
+function isNonCombatIdleMonsterRecord(rec) {
+  if (!rec) return false;
+  const flags = rec.stateFlags >>> 0;
+  const aiCode = flags & MONSTER_STATE_FLAGS.AI_MASK;
+  if (aiCode !== 0 && aiCode !== 1) return false; // idle(0) 또는 patrol(1)만 비교전 정적/배회 대상
+  if ((flags & MONSTER_STATE_FLAGS.IS_BOSS) !== 0) return false;
+  if ((flags & MONSTER_STATE_FLAGS.PROVOKED) !== 0) return false;
+  if ((flags & MONSTER_STATE_FLAGS.STUNNED) !== 0) return false;
+  if ((flags & MONSTER_STATE_FLAGS.BOUND) !== 0) return false;
+  if (rec.targetActorId || rec.firstAttackerId) return false;
+  return rec.hp >= rec.maxHp;
+}
+
+function isMonsterRecordWithinAnyPlayerAoi(rec, activePlayerPositions, aoiRadiusTiles = 12) {
+  if (!Array.isArray(activePlayerPositions) || activePlayerPositions.length === 0) return true;
+  const limit = Number(aoiRadiusTiles);
+  if (!Number.isFinite(limit) || limit < 0) return true;
+  const limitSq = limit * limit + 1e-9;
+  const mx = rec.x100 / 100;
+  const my = rec.y100 / 100;
+  for (let i = 0; i < activePlayerPositions.length; i += 1) {
+    const p = activePlayerPositions[i];
+    if (!p) continue;
+    const px = Number(p.x ?? p.wx);
+    const py = Number(p.y ?? p.wy);
+    if (!Number.isFinite(px) || !Number.isFinite(py)) continue;
+    const dx = mx - px;
+    const dy = my - py;
+    if (dx * dx + dy * dy <= limitSq) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * 월드 몬스터/리스폰 상태를 경량 숫자 튜플 Full 또는 Delta 스냅샷 패킷으로 인코딩한다.
+ * - Delta 모드에서 activePlayerPositions가 주어지면 모든 활성 플레이어의 12타일 AOI 바깥 비교전(idle/patrol, 풀피) 몬스터는 델타에서 제외한다.
  */
 export function encodeMonsterSnapshot({
   monsters = [],
@@ -381,7 +417,9 @@ export function encodeMonsterSnapshot({
   seq = 1,
   ts = Date.now(),
   prevBaseline = null,
-  forceFull = false
+  forceFull = false,
+  activePlayerPositions = null,
+  aoiRadiusTiles = 12
 } = {}) {
   const currentBySlot = new Map();
   if (Array.isArray(monsters)) {
@@ -471,27 +509,48 @@ export function encodeMonsterSnapshot({
       isFull: true,
       hasChanges: true,
       changedSlotCount: tuples.length,
-      removedSlotCount: 0
+      removedSlotCount: 0,
+      culledIdleOutOfAoiCount: 0
     };
   }
 
   // Delta 인코딩: 직전 기준선 대비 변경·신규 스폰된 슬롯만 추출 + 사망/소멸 슬롯은 rm 배열에 기록
+  // 활성 플레이어들의 AOI(기본 12타일) 바깥에 있는 비교전(idle/patrol, 풀피) 몬스터는 델타에서 생략하고 저주기 키프레임으로 보정
   const prevBySlot = prevBaseline.monstersBySlot;
+  const hasAoiFilter = Array.isArray(activePlayerPositions) && activePlayerPositions.length > 0;
+  const nextBaselineMonstersBySlot = new Map();
+  let culledIdleOutOfAoiCount = 0;
+
   const sortedCurrentSlots = Array.from(currentBySlot.keys()).sort((a, b) => a - b);
   for (const slotId of sortedCurrentSlots) {
     const curRec = currentBySlot.get(slotId);
     const prevRec = prevBySlot.get(slotId);
-    if (!isSameMonsterRecord(prevRec, curRec)) {
-      tuples.push(
-        encodeRecordToNumericTuple(
-          curRec,
-          actorIndexById,
-          actorList,
-          customMonsterIndexById,
-          customMonsterList
-        )
-      );
+    if (isSameMonsterRecord(prevRec, curRec)) {
+      nextBaselineMonstersBySlot.set(slotId, curRec);
+      continue;
     }
+    if (
+      hasAoiFilter &&
+      prevRec &&
+      isNonCombatIdleMonsterRecord(curRec) &&
+      isNonCombatIdleMonsterRecord(prevRec) &&
+      !isMonsterRecordWithinAnyPlayerAoi(curRec, activePlayerPositions, aoiRadiusTiles)
+    ) {
+      culledIdleOutOfAoiCount += 1;
+      // 수신측이 보유한 prevRec를 기준선으로 유지해, 추후 플레이어가 12타일 이내로 접근하거나 교전하면 즉시 델타 전송되도록 보장
+      nextBaselineMonstersBySlot.set(slotId, prevRec);
+      continue;
+    }
+    tuples.push(
+      encodeRecordToNumericTuple(
+        curRec,
+        actorIndexById,
+        actorList,
+        customMonsterIndexById,
+        customMonsterList
+      )
+    );
+    nextBaselineMonstersBySlot.set(slotId, curRec);
   }
 
   for (const prevSlotId of prevBySlot.keys()) {
@@ -556,7 +615,7 @@ export function encodeMonsterSnapshot({
     seq: cleanSeq,
     ts: cleanTs,
     bossKillGauge: cleanGauge,
-    monstersBySlot: currentBySlot,
+    monstersBySlot: nextBaselineMonstersBySlot,
     respawnBySlot: baselineRespawn
   };
 
@@ -566,7 +625,8 @@ export function encodeMonsterSnapshot({
     isFull: false,
     hasChanges,
     changedSlotCount: tuples.length,
-    removedSlotCount: removedSlots.length
+    removedSlotCount: removedSlots.length,
+    culledIdleOutOfAoiCount
   };
 }
 

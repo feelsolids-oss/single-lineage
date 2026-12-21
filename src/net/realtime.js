@@ -47,6 +47,7 @@ const MAP_LOCAL_STATE_TYPES = new Set([
   'monster_sync_req',
   'monster_host_state',
   'mob_hit',
+  'mob_hit_batch',
   'mob_kill'
 ]);
 
