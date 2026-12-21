@@ -146,6 +146,10 @@ function normalizeCanonicalRecord(mob, fallbackIndex = 0) {
     typeof mob?.targetActorId === 'string' && mob.targetActorId.trim().length > 0
       ? mob.targetActorId.trim()
       : null;
+  const firstAttackerId =
+    typeof mob?.firstAttackerId === 'string' && mob.firstAttackerId.trim().length > 0
+      ? mob.firstAttackerId.trim()
+      : null;
   const stateFlags =
     typeof mob?.stateFlags === 'number' && Number.isInteger(mob.stateFlags) && mob.aiState === undefined
       ? mob.stateFlags >>> 0
@@ -159,6 +163,7 @@ function normalizeCanonicalRecord(mob, fallbackIndex = 0) {
     hp,
     maxHp,
     targetActorId,
+    firstAttackerId,
     stateFlags,
     homeX100,
     homeY100
@@ -175,6 +180,7 @@ function isSameMonsterRecord(a, b) {
     a.hp === b.hp &&
     a.maxHp === b.maxHp &&
     a.targetActorId === b.targetActorId &&
+    a.firstAttackerId === b.firstAttackerId &&
     a.stateFlags === b.stateFlags &&
     a.homeX100 === b.homeX100 &&
     a.homeY100 === b.homeY100
@@ -258,6 +264,17 @@ function encodeRecordToNumericTuple(rec, actorIndexById, actorList, customMonste
     targetIdx = existingIdx;
   }
 
+  let firstAttackerIdx = -1;
+  if (rec.firstAttackerId) {
+    let existingFirstIdx = actorIndexById.get(rec.firstAttackerId);
+    if (existingFirstIdx === undefined) {
+      existingFirstIdx = actorList.length;
+      actorList.push(rec.firstAttackerId);
+      actorIndexById.set(rec.firstAttackerId, existingFirstIdx);
+    }
+    firstAttackerIdx = existingFirstIdx;
+  }
+
   return [
     rec.slotId,
     monsterCode,
@@ -268,7 +285,8 @@ function encodeRecordToNumericTuple(rec, actorIndexById, actorList, customMonste
     targetIdx,
     rec.stateFlags,
     rec.homeX100,
-    rec.homeY100
+    rec.homeY100,
+    firstAttackerIdx
   ];
 }
 
@@ -313,6 +331,20 @@ export function decodeMonsterTuple(tuple, actors = [], customMonsters = []) {
   const stateFlags = Number(tuple[7] || 0) >>> 0;
   const homeX100 = isQuantized10 ? Math.round(Number(tuple[8]) || 0) : x100;
   const homeY100 = isQuantized10 ? Math.round(Number(tuple[9]) || 0) : y100;
+  let firstAttackerId = null;
+  if (tuple.length >= 11) {
+    const rawFirstRef = tuple[10];
+    if (typeof rawFirstRef === 'string' && rawFirstRef.trim()) {
+      firstAttackerId = rawFirstRef.trim();
+    } else if (
+      typeof rawFirstRef === 'number' &&
+      Number.isInteger(rawFirstRef) &&
+      rawFirstRef >= 0 &&
+      rawFirstRef < actors.length
+    ) {
+      firstAttackerId = String(actors[rawFirstRef]);
+    }
+  }
   const unpacked = unpackMonsterStateFlags(stateFlags);
 
   return {
@@ -325,6 +357,7 @@ export function decodeMonsterTuple(tuple, actors = [], customMonsters = []) {
     hp,
     maxHp,
     targetActorId,
+    firstAttackerId,
     stateFlags,
     homeX: dequantizeCoord(homeX100),
     homeY: dequantizeCoord(homeY100),

@@ -139,23 +139,77 @@ export function isBasicReplaceAutoEnabled(settings = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// 3. 타겟 선정 (결정론)
+// 3. 타겟 선정 (결정론 + 오픈필드 파티 협공 우선 / 비파티 선공 몹 스틸 방지)
 // ---------------------------------------------------------------------------
+export function classifyMonsterTargetRelation(
+  mob,
+  { selfActorId = '', partyMemberIds = null } = {}
+) {
+  if (!mob) return 'unclaimed';
+  const selfId = String(selfActorId || '').trim();
+  const partySet = new Set();
+  if (partyMemberIds instanceof Set) {
+    for (const id of partyMemberIds) {
+      const clean = String(id || '').trim();
+      if (clean && clean !== selfId) partySet.add(clean);
+    }
+  } else if (Array.isArray(partyMemberIds)) {
+    for (const id of partyMemberIds) {
+      const clean = String(id || '').trim();
+      if (clean && clean !== selfId) partySet.add(clean);
+    }
+  }
+
+  const isBoss = Boolean(mob.tpl?.isBoss || mob.isBoss);
+  const targetId = mob.targetActorId ? String(mob.targetActorId).trim() : '';
+  const firstId = mob.firstAttackerId ? String(mob.firstAttackerId).trim() : '';
+  const engaged = isEngagedMonster(mob) || Boolean(targetId) || Boolean(firstId && mob.provoked);
+
+  if (engaged) {
+    // 솔로/식별자 미지정, 나를 공격(타겟팅) 중인 몬스터, 또는 내가 선공해 타겟 미배정인 교전 몹
+    if (!selfId || targetId === selfId || (!targetId && (!firstId || firstId === selfId))) {
+      return 'self_engaged';
+    }
+    // 같은 파티원이 선공했거나 어그로를 잡고 교전 중인 몬스터 -> 협공 우선 허용
+    if ((targetId && partySet.has(targetId)) || (firstId && partySet.has(firstId))) {
+      return 'party_coop';
+    }
+    // 보스 몬스터는 오픈필드 공동 토벌 대상이므로 스틸 방지 후순위에서 제외
+    if (isBoss) {
+      return 'boss_shared';
+    }
+    // 파티원이 아닌 타 유저가 이미 선공·교전 중인 일반 몬스터 -> 후순위로 유예
+    return 'claimed_other';
+  }
+
+  if (selfId && !isBoss && firstId && firstId !== selfId && !partySet.has(firstId)) {
+    return 'claimed_other';
+  }
+  return 'unclaimed';
+}
+
 export function selectAutoTarget({
   player,
   monsters = [],
   searchRadius = AUTO_POLICY.searchRadiusTiles,
   engagedRadius = AUTO_POLICY.engagedRadiusTiles,
-  isExcluded = () => false
+  isExcluded = () => false,
+  selfActorId = '',
+  partyMemberIds = null
 } = {}) {
   if (!player) return { target: null, reason: 'NONE' };
+  const selfId = String(selfActorId || '').trim();
   const scored = [];
   for (const mob of monsters) {
     if (!mob || !(Number(mob.hp) > 0)) continue;
     const dist = Math.hypot(mob.x - player.x, mob.y - player.y);
     let score = dist;
     if (mob.tpl?.isBoss && player.level < 4 && dist > 4.5) score += 25;
-    scored.push({ mob, dist, score, excluded: Boolean(isExcluded(mob)) });
+    const relation = classifyMonsterTargetRelation(mob, {
+      selfActorId: selfId,
+      partyMemberIds
+    });
+    scored.push({ mob, dist, score, relation, excluded: Boolean(isExcluded(mob)) });
   }
   const byScore = (a, b) =>
     a.score - b.score || String(a.mob.uid ?? '').localeCompare(String(b.mob.uid ?? ''));
@@ -166,11 +220,33 @@ export function selectAutoTarget({
   };
 
   const open = scored.filter((s) => !s.excluded);
+  const nonClaimedOpen = open.filter((s) => s.relation !== 'claimed_other');
+
   return (
-    pick(open.filter((s) => isEngagedMonster(s.mob) && s.dist <= engagedRadius), 'ENGAGED') ||
-    pick(open.filter((s) => s.dist <= searchRadius), 'NEAREST_IN_RADIUS') ||
-    // 데드락 방지: 반경 밖이거나 전부 제외 상태여도 가장 가까운 적으로 계속 진행
-    pick(open, 'FALLBACK_NEAREST') ||
+    pick(
+      open.filter(
+        (s) =>
+          (s.relation === 'self_engaged' ||
+            (s.relation === 'boss_shared' && isEngagedMonster(s.mob))) &&
+          s.dist <= engagedRadius
+      ),
+      'ENGAGED'
+    ) ||
+    pick(
+      open.filter((s) => s.relation === 'party_coop' && s.dist <= engagedRadius),
+      'PARTY_COOP'
+    ) ||
+    pick(
+      open.filter((s) => s.relation === 'party_coop' && s.dist <= searchRadius),
+      'PARTY_COOP'
+    ) ||
+    pick(nonClaimedOpen.filter((s) => s.dist <= searchRadius), 'NEAREST_IN_RADIUS') ||
+    pick(nonClaimedOpen, 'FALLBACK_NEAREST') ||
+    // 맵 내 모든 몬스터가 타 유저 교전 중일 때만 데드락 방지용 최후 순위 폴백
+    pick(
+      open.filter((s) => s.relation === 'claimed_other'),
+      'FALLBACK_CLAIMED_OTHER'
+    ) ||
     pick(scored, 'FALLBACK_EXCLUDED') || { target: null, reason: 'NONE' }
   );
 }

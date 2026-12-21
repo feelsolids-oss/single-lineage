@@ -7,6 +7,11 @@ import { StorageService } from '../net/storage.js';
 import { SessionManager } from '../net/session.js';
 import { SocialService } from '../net/social.js';
 import { AOI_RADIUS_TILES, isWithinAoiRadius } from '../net/netConfig.js';
+import {
+  calcPopulationScaledRespawnSec,
+  recordMonsterThreat,
+  createKillSettlementGuard
+} from '../net/openFieldCombat.js';
 import { SoundEngine } from '../audio/soundEngine.js';
 import { GameData } from '../data/gameData.js';
 import { PowerSaveManager } from '../core/powerSave.js';
@@ -102,6 +107,31 @@ export function createCombatDomain(ctx = {}) {
 
   // 오토 스킬 의사결정은 0.25초 틱 게이트로 제한하여 프레임당 중복 시전·RPC·브로드캐스트를 방지
   const autoCastGate = createAutoTickGate();
+  const killSettlementGuard = createKillSettlementGuard(512);
+  const remoteHitDedupGuard = createKillSettlementGuard(512);
+  let localMobHitSeq = 0;
+  let localPartyBatchSeq = 0;
+
+  function resolveCurrentSharedCombatMode() {
+    const map = state.player ? GameData.MAPS[state.player.mapId] : null;
+    if (!map || map.isSafeZone || map.safe) {
+      return { isShared: false, isHost: false, isFollower: false };
+    }
+    const rt = state.net?.RealtimeClient;
+    const connected = Boolean(
+      state.activeCharacterId && rt?.getMetrics?.()?.connected === true
+    );
+    const role = actions.resolveOpenFieldMonsterRole?.(map);
+    if (!connected || role?.mode !== 'shared') {
+      return { isShared: false, isHost: false, isFollower: false };
+    }
+    const isHost = Boolean(role.shouldSimulateLocally);
+    return {
+      isShared: true,
+      isHost,
+      isFollower: !isHost
+    };
+  }
 
   function cancelPendingCombatActions({ resetMotion = true } = {}) {
     state.combatActionEpoch = (state.combatActionEpoch || 0) + 1;
@@ -921,7 +951,23 @@ export function createCombatDomain(ctx = {}) {
       isCrit,
       isDouble
     });
-    mob.hp = Math.max(0, mob.hp - finalDmg);
+    const sharedMode = resolveCurrentSharedCombatMode();
+    const selfId = String(state.activeCharacterId || state.player?.id || '').trim();
+
+    if (sharedMode.isFollower) {
+      // 비호스트: 로컬에서 즉시 타격 피드백과 예측 체력 감소를 보여주되 사망 판정과 보상은 호스트 권위에 위임
+      mob.hp = Math.max(1, mob.hp - finalDmg);
+    } else {
+      mob.hp = Math.max(0, mob.hp - finalDmg);
+      if (sharedMode.isHost && selfId) {
+        recordMonsterThreat(mob, {
+          attackerId: selfId,
+          damage: finalDmg,
+          isStun: Boolean(opts.stunDuration && opts.stunDuration > 0),
+          nowMs: Date.now()
+        });
+      }
+    }
     mob.hitFlashTimer = 0.11;
     mob.provoked = true;
 
@@ -947,26 +993,60 @@ export function createCombatDomain(ctx = {}) {
     }
 
     const label = isDouble ? `이중타격! ${finalDmg}` : isCrit ? `${finalDmg}!` : `${finalDmg}`;
-    actions.addFloatingText?.(mob.x, mob.y, label, isCrit || isDouble ? 'crit' : 'normal');
+    actions.addFloatingText?.(mob.x, mob.y, label, isCrit || isDouble ? 'crit' : 'normal', null, {
+      source: 'self',
+      isSkill: Boolean(opts.isSkill),
+      isCrit: Boolean(isCrit || isDouble)
+    });
 
+    let appliedStunSec = 0;
     if (opts.stunDuration && mob.hp > 0) {
-      mob.stunTimer = Math.max(mob.stunTimer, opts.stunDuration);
-      actions.addFloatingText?.(mob.x, mob.y - 0.3, '기절!', 'crit');
+      appliedStunSec = Number(opts.stunDuration) || 0;
+      mob.stunTimer = Math.max(mob.stunTimer, appliedStunSec);
+      actions.addFloatingText?.(mob.x, mob.y - 0.3, '기절!', 'crit', null, {
+        source: 'self',
+        isStatus: true
+      });
     }
 
+    let appliedBindSec = 0;
+    let appliedSlowRatio = 0;
     if (opts.bindDuration && mob.hp > 0) {
       const bindDebuff = resolveBindArrowDebuff({
         bindDuration: opts.bindDuration,
         slowRatio: opts.slowRatio,
         isBoss: Boolean(mob.tpl?.isBoss)
       });
+      appliedBindSec = bindDebuff.durationSec;
+      appliedSlowRatio = bindDebuff.slowRatio;
       mob.bindTimer = Math.max(mob.bindTimer || 0, bindDebuff.durationSec);
       mob.bindSlowRatio = Math.max(mob.bindSlowRatio || 0, bindDebuff.slowRatio);
-      actions.addFloatingText?.(mob.x, mob.y - 0.3, '속박!', 'crit');
+      actions.addFloatingText?.(mob.x, mob.y - 0.3, '속박!', 'crit', null, {
+        source: 'self',
+        isStatus: true
+      });
+    }
+
+    if (sharedMode.isFollower) {
+      state.net?.RealtimeClient?.sendCombat?.({
+        type: 'mob_hit',
+        map: state.player.mapId,
+        slotId: mob.slotId,
+        monsterId: mob.monsterId || mob.tpl?.id,
+        attackerId: selfId,
+        hitId: `${selfId}_h${++localMobHitSeq}`,
+        dmg: finalDmg,
+        skill: Boolean(opts.isSkill),
+        crit: Boolean(isCrit || isDouble),
+        stunSec: appliedStunSec,
+        bindSec: appliedBindSec,
+        slowRatio: appliedSlowRatio
+      });
+      return finalDmg;
     }
 
     if (mob.hp <= 0) {
-      handleMonsterDeath(mob);
+      handleMonsterDeath(mob, { killerActorId: selfId || null });
     }
     return finalDmg;
   }
@@ -1866,6 +1946,20 @@ export function createCombatDomain(ctx = {}) {
         player.hp = Math.min(derivedStats.maxHp, player.hp + healRes.healAmount);
       } else {
         actions.applyLocalHealToRemotePeers?.([healRes.targetId], healRes.healAmount);
+        if (state.activeCharacterId) {
+          state.net?.RealtimeClient?.sendCombat?.({
+            type: 'single_heal',
+            map: player.mapId,
+            casterId,
+            casterName: player.nickname,
+            targetId: healRes.targetId,
+            healAmount: healRes.healAmount,
+            x: Number(player.x.toFixed(2)),
+            y: Number(player.y.toFixed(2)),
+            rangeTiles: sk.allyRange ?? 6.0,
+            ts: Date.now()
+          });
+        }
       }
       SoundEngine.playHeal?.();
       actions.spawnBurstParticles?.(player.x, player.y, '#86efac', 12);
@@ -2085,19 +2179,60 @@ export function createCombatDomain(ctx = {}) {
     actions.flushPriorityNetState?.('hit');
 
     if (counterRes?.countered && attacker && attacker.hp > 0) {
-      attacker.hp = Math.max(0, attacker.hp - counterRes.counterDamage);
-      attacker.hitFlashTimer = 0.11;
-      attacker.provoked = true;
-      SoundEngine.playSwordSlash?.(false);
-      actions.spawnBurstParticles?.(attacker.x, attacker.y, '#fbbf24', 8);
-      actions.addFloatingText?.(
-        attacker.x,
-        attacker.y - 0.2,
-        `반격 ${counterRes.counterDamage}`,
-        'crit'
-      );
-      if (attacker.hp <= 0) {
-        handleMonsterDeath(attacker);
+      const sharedMode = resolveCurrentSharedCombatMode();
+      const selfId = String(state.activeCharacterId || state.player?.id || '').trim();
+      if (sharedMode.isFollower) {
+        attacker.hp = Math.max(1, attacker.hp - counterRes.counterDamage);
+        attacker.hitFlashTimer = 0.11;
+        attacker.provoked = true;
+        SoundEngine.playSwordSlash?.(false);
+        actions.spawnBurstParticles?.(attacker.x, attacker.y, '#fbbf24', 8);
+        actions.addFloatingText?.(
+          attacker.x,
+          attacker.y - 0.2,
+          `반격 ${counterRes.counterDamage}`,
+          'crit',
+          null,
+          { source: 'self', isStatus: true }
+        );
+        state.net?.RealtimeClient?.sendCombat?.({
+          type: 'mob_hit',
+          map: player.mapId,
+          slotId: attacker.slotId,
+          monsterId: attacker.monsterId || attacker.tpl?.id,
+          attackerId: selfId,
+          hitId: `${selfId}_c${++localMobHitSeq}`,
+          dmg: counterRes.counterDamage,
+          skill: true,
+          crit: true,
+          counter: true,
+          stunSec: 0,
+          bindSec: 0,
+          slowRatio: 0
+        });
+      } else {
+        attacker.hp = Math.max(0, attacker.hp - counterRes.counterDamage);
+        attacker.hitFlashTimer = 0.11;
+        attacker.provoked = true;
+        if (sharedMode.isHost && selfId) {
+          recordMonsterThreat(attacker, {
+            attackerId: selfId,
+            damage: counterRes.counterDamage,
+            isCounter: true,
+            nowMs: Date.now()
+          });
+        }
+        SoundEngine.playSwordSlash?.(false);
+        actions.spawnBurstParticles?.(attacker.x, attacker.y, '#fbbf24', 8);
+        actions.addFloatingText?.(
+          attacker.x,
+          attacker.y - 0.2,
+          `반격 ${counterRes.counterDamage}`,
+          'crit'
+        );
+        if (attacker.hp <= 0) {
+          handleMonsterDeath(attacker, { killerActorId: selfId || null });
+        }
       }
     }
 
@@ -2268,49 +2403,15 @@ export function createCombatDomain(ctx = {}) {
     state.callbacks?.onHudUpdate?.();
   }
 
-  function handleMonsterDeath(mob) {
+  function settleMonsterKillRewardsForSelf(mobTpl, { x = null, y = null, killId = null } = {}) {
     const player = state.player;
-    const monsters = state.monsters;
-    const actorState = state.actorState;
-    if (mob?.patternState) {
-      cancelBossTelegraph(mob.patternState);
-    }
-    actions.clearBossTelegraphs?.(mob?.uid);
-    if (Array.isArray(state.activeTelegraphs) && mob?.uid) {
-      state.activeTelegraphs = state.activeTelegraphs.filter((t) => t.bossUid !== mob.uid);
-    }
-    const idx = monsters.indexOf(mob);
-    if (idx >= 0) monsters.splice(idx, 1);
-    if (actorState.targetMonster === mob) {
-      actorState.targetMonster = null;
+    if (!player || !mobTpl) return false;
+    if (killId && !killSettlementGuard.tryClaim(`reward:${killId}`)) {
+      return false;
     }
 
-    if (mob.isSummonedMinion) {
-      actions.spawnBurstParticles?.(mob.x, mob.y, '#a855f7', 10);
-      return;
-    }
-
-    for (let i = monsters.length - 1; i >= 0; i--) {
-      const m = monsters[i];
-      if (m.summonerUid === mob.uid) {
-        m.hp = 0;
-        if (actorState.targetMonster === m) {
-          actorState.targetMonster = null;
-        }
-        actions.spawnBurstParticles?.(m.x, m.y, '#a855f7', 8);
-        monsters.splice(i, 1);
-      }
-    }
-
-    if (!mob.tpl.isBoss && mob.zoneRef) {
-      const baseRespawn = Number(mob.zoneRef.respawnSec ?? 6.5);
-      state.respawnQueue.push({
-        slotId: Number.isInteger(mob.slotId) ? mob.slotId : undefined,
-        zoneIdx: Number.isInteger(mob.zoneIdx) ? mob.zoneIdx : undefined,
-        zone: mob.zoneRef,
-        timer: Math.max(2.5, baseRespawn - 1.0 + Math.random() * 2.0)
-      });
-    }
+    const dropX = Number.isFinite(Number(x)) ? Number(x) : player.x;
+    const dropY = Number.isFinite(Number(y)) ? Number(y) : player.y;
 
     player.stats.kills = (player.stats.kills || 0) + 1;
 
@@ -2318,17 +2419,17 @@ export function createCombatDomain(ctx = {}) {
     if (prevAlign < 1000) {
       const localRec = calcMonsterAlignmentRecovery({
         currentScore: prevAlign,
-        monsterLevel: mob.tpl.level || 1,
-        isBoss: Boolean(mob.tpl.isBoss)
+        monsterLevel: mobTpl.level || 1,
+        isBoss: Boolean(mobTpl.isBoss)
       });
       player.alignment = localRec.nextScore;
       state.socialState.alignmentScore = localRec.nextScore;
       state.socialState.alignmentTier = localRec.nextTier;
 
       SocialService.recoverAlignment({
-        monsterId: mob.tpl.id || 'monster',
-        monsterLevel: mob.tpl.level || 1,
-        isBoss: Boolean(mob.tpl.isBoss)
+        monsterId: mobTpl.id || 'monster',
+        monsterLevel: mobTpl.level || 1,
+        isBoss: Boolean(mobTpl.isBoss)
       })
         .then((recRes) => {
           if (recRes?.ok && state.player) {
@@ -2345,15 +2446,15 @@ export function createCombatDomain(ctx = {}) {
     const activePartyCount = Number(
       state.socialState.party?.member_count || state.socialState.partyMembers?.length || 0
     );
-    if (activePartyCount >= 2 && SessionManager.getToken()) {
-      distributePartyKillExp(mob.tpl).catch(() => {
-        if (state.player) grantExp(mob.tpl.exp, mob.tpl.name);
+    if (activePartyCount >= 2 && (SessionManager.getToken() || state.socialState?.party?.id)) {
+      distributePartyKillExp(mobTpl).catch(() => {
+        if (state.player) grantExp(mobTpl.exp, mobTpl.name);
       });
     } else {
-      grantExp(mob.tpl.exp, mob.tpl.name);
+      grantExp(mobTpl.exp, mobTpl.name);
     }
 
-    const goldAmt = GameData.RULES.rollCurrencyDrop(mob.tpl.goldMin, mob.tpl.goldMax);
+    const goldAmt = GameData.RULES.rollCurrencyDrop(mobTpl.goldMin, mobTpl.goldMax);
     if (goldAmt > 0) {
       actions.spawnGroundDrop?.({
         kind: 'gold',
@@ -2361,14 +2462,14 @@ export function createCombatDomain(ctx = {}) {
         name: `${goldAmt.toLocaleString()} 크로니아`,
         iconType: 'gold',
         rarity: 'common',
-        x: mob.x + (Math.random() - 0.5) * 0.5,
-        y: mob.y + (Math.random() - 0.5) * 0.5
+        x: dropX + (Math.random() - 0.5) * 0.5,
+        y: dropY + (Math.random() - 0.5) * 0.5
       });
     }
 
     let legendaryCandidateTpl = null;
     let droppedAnyItem = false;
-    const rolledEntries = GameData.RULES.rollDrops(mob.tpl.drops || []);
+    const rolledEntries = GameData.RULES.rollDrops(mobTpl.drops || []);
     rolledEntries.forEach((entry) => {
       const dropId = entry.id || entry.itemId || entry.equipId;
       const qty = GameData.RULES.rollCurrencyDrop(entry.min ?? 1, entry.max ?? 1);
@@ -2389,8 +2490,8 @@ export function createCombatDomain(ctx = {}) {
           name: eTpl.name,
           iconType: eTpl.iconType,
           rarity: eTpl.rarity,
-          x: mob.x + (Math.random() - 0.5) * 0.9,
-          y: mob.y + (Math.random() - 0.5) * 0.9
+          x: dropX + (Math.random() - 0.5) * 0.9,
+          y: dropY + (Math.random() - 0.5) * 0.9
         });
       } else if (GameData.CONSUMABLES[dropId]) {
         const cTpl = GameData.CONSUMABLES[dropId];
@@ -2403,8 +2504,8 @@ export function createCombatDomain(ctx = {}) {
           name: qty > 1 ? `${cTpl.name} x${qty}` : cTpl.name,
           iconType: cTpl.iconType,
           rarity: cTpl.rarity,
-          x: mob.x + (Math.random() - 0.5) * 0.9,
-          y: mob.y + (Math.random() - 0.5) * 0.9
+          x: dropX + (Math.random() - 0.5) * 0.9,
+          y: dropY + (Math.random() - 0.5) * 0.9
         });
       }
     });
@@ -2415,8 +2516,7 @@ export function createCombatDomain(ctx = {}) {
       SoundEngine.playGoldDrop();
     }
 
-    const curMap = GameData.MAPS[player.mapId];
-    if (mob.tpl.isBoss) {
+    if (mobTpl.isBoss) {
       player.stats.bossKills = (player.stats.bossKills || 0) + 1;
       if (!legendaryCandidateTpl && Math.random() < 0.75) {
         const classLegendMap = {
@@ -2430,14 +2530,125 @@ export function createCombatDomain(ctx = {}) {
         legendaryCandidateTpl = GameData.EQUIP_TEMPLATES[chosenId] || null;
       }
 
-      const bossMsg = `★ [보스 토벌] ${player.nickname}님이 필드 보스 '${mob.tpl.name}'를 처치하였습니다! ★`;
+      const bossMsg = `★ [보스 토벌] ${player.nickname}님이 필드 보스 '${mobTpl.name}'를 처치하였습니다! ★`;
       actions.log?.(bossMsg, 'legend');
       if (state.session) {
         StorageService.pushGlobalNotice(state.session.secretCode, bossMsg, 'gold');
       }
       SoundEngine.playEnchantSuccess(8);
       actions.saveCurrentCharacter?.(true);
-    } else if (
+    }
+
+    return { rewarded: true, legendaryCandidateTpl };
+  }
+
+  function handleMonsterDeath(mob, deathOpts = null) {
+    const player = state.player;
+    const monsters = state.monsters;
+    const actorState = state.actorState;
+    if (!mob || !player) return;
+
+    const sharedMode = resolveCurrentSharedCombatMode();
+    let killId = null;
+    if (sharedMode.isHost) {
+      if (mob.authoritativeKilled) return;
+      const epoch = actions.getOpenFieldHostState?.()?.epoch || 1;
+      killId = `${player.mapId}:ep${epoch}:s${mob.slotId ?? 0}:g${mob.spawnSeq ?? 1}`;
+      if (!killSettlementGuard.tryClaim(`host_death:${killId}`)) {
+        return;
+      }
+      mob.authoritativeKilled = true;
+    }
+
+    if (mob?.patternState) {
+      cancelBossTelegraph(mob.patternState);
+    }
+    actions.clearBossTelegraphs?.(mob?.uid);
+    if (Array.isArray(state.activeTelegraphs) && mob?.uid) {
+      state.activeTelegraphs = state.activeTelegraphs.filter((t) => t.bossUid !== mob.uid);
+    }
+    const idx = monsters.indexOf(mob);
+    if (idx >= 0) monsters.splice(idx, 1);
+    if (actorState.targetMonster === mob) {
+      actorState.targetMonster = null;
+    }
+
+    if (mob.isSummonedMinion) {
+      actions.spawnBurstParticles?.(mob.x, mob.y, '#a855f7', 10);
+      if (sharedMode.isHost) {
+        actions.broadcastOpenFieldSnapshotIfDue?.(Date.now(), { force: true });
+      }
+      return;
+    }
+
+    for (let i = monsters.length - 1; i >= 0; i--) {
+      const m = monsters[i];
+      if (m.summonerUid === mob.uid) {
+        m.hp = 0;
+        if (actorState.targetMonster === m) {
+          actorState.targetMonster = null;
+        }
+        actions.spawnBurstParticles?.(m.x, m.y, '#a855f7', 8);
+        monsters.splice(i, 1);
+      }
+    }
+
+    if (!mob.tpl.isBoss && mob.zoneRef) {
+      const baseRespawn = Number(mob.zoneRef.respawnSec ?? 6.5);
+      const activePlayers = sharedMode.isHost
+        ? Math.max(1, state.net?.PresenceManager?.getOnlineCount?.() || 1)
+        : 1;
+      const scaledRespawnTimer = calcPopulationScaledRespawnSec({
+        baseRespawnSec: baseRespawn,
+        activePlayerCount: activePlayers,
+        isBoss: false,
+        applyJitter: true
+      });
+      state.respawnQueue.push({
+        slotId: Number.isInteger(mob.slotId) ? mob.slotId : undefined,
+        zoneIdx: Number.isInteger(mob.zoneIdx) ? mob.zoneIdx : undefined,
+        zone: mob.zoneRef,
+        timer: scaledRespawnTimer
+      });
+    }
+
+    let legendaryCandidateTpl = null;
+    if (sharedMode.isHost) {
+      const selfId = String(state.activeCharacterId || player.id || '').trim();
+      const killerId = String(deathOpts?.killerActorId || selfId).trim() || selfId;
+      state.net?.RealtimeClient?.sendCombat?.({
+        type: 'mob_kill',
+        killId,
+        map: player.mapId,
+        slotId: mob.slotId,
+        monsterId: mob.monsterId || mob.tpl.id,
+        killerId,
+        x: Number(mob.x.toFixed(2)),
+        y: Number(mob.y.toFixed(2)),
+        isBoss: Boolean(mob.tpl.isBoss),
+        ts: Date.now()
+      });
+
+      if (killerId === selfId) {
+        const res = settleMonsterKillRewardsForSelf(mob.tpl, {
+          x: mob.x,
+          y: mob.y,
+          killId
+        });
+        legendaryCandidateTpl = res?.legendaryCandidateTpl || null;
+      }
+    } else {
+      const res = settleMonsterKillRewardsForSelf(mob.tpl, {
+        x: mob.x,
+        y: mob.y,
+        killId: null
+      });
+      legendaryCandidateTpl = res?.legendaryCandidateTpl || null;
+    }
+
+    const curMap = GameData.MAPS[player.mapId];
+    if (
+      !mob.tpl.isBoss &&
       curMap &&
       !curMap.isSafeZone &&
       curMap.hasBoss !== false &&
@@ -2458,6 +2669,179 @@ export function createCombatDomain(ctx = {}) {
     if (legendaryCandidateTpl) {
       tryClaimLegendaryDrop(legendaryCandidateTpl, mob.tpl.id).catch(() => {});
     }
+
+    if (sharedMode.isHost) {
+      actions.broadcastOpenFieldSnapshotIfDue?.(Date.now(), { force: true });
+    }
+  }
+
+  function applyRemoteMobHitOnHost(pkt, nowMs = Date.now()) {
+    if (!pkt || pkt.type !== 'mob_hit' || !state.player) {
+      return { applied: false, reason: 'INVALID_PACKET' };
+    }
+    const sharedMode = resolveCurrentSharedCombatMode();
+    if (!sharedMode.isHost) {
+      return { applied: false, reason: 'NOT_HOST' };
+    }
+    const normMap = actions.normalizeMapId ? actions.normalizeMapId(pkt.map) : pkt.map;
+    if (normMap && normMap !== state.player.mapId) {
+      return { applied: false, reason: 'MAP_MISMATCH' };
+    }
+    const selfId = String(state.activeCharacterId || state.player.id || '').trim();
+    const attackerId = String(pkt.attackerId || '').trim();
+    if (!attackerId || attackerId === selfId) {
+      return { applied: false, reason: 'SELF_OR_EMPTY_ATTACKER' };
+    }
+    if (pkt.hitId && !remoteHitDedupGuard.tryClaim(String(pkt.hitId))) {
+      return { applied: false, reason: 'DUPLICATE_HIT_ID' };
+    }
+
+    const slotId = Number(pkt.slotId);
+    const mob = (state.monsters || []).find(
+      (m) =>
+        m &&
+        m.hp > 0 &&
+        !m.authoritativeKilled &&
+        Number.isInteger(m.slotId) &&
+        m.slotId === slotId &&
+        (!pkt.monsterId || m.monsterId === pkt.monsterId || m.tpl?.id === pkt.monsterId)
+    );
+    if (!mob) {
+      return { applied: false, reason: 'ALREADY_DEAD_OR_MISSING' };
+    }
+
+    const maxAllowedSingleHit = Math.max(mob.maxHp * 2, 50000);
+    const dmg = Math.max(1, Math.min(maxAllowedSingleHit, Math.floor(Number(pkt.dmg) || 0)));
+    const stunSec = Math.max(0, Math.min(5, Number(pkt.stunSec) || 0));
+    const bindSec = Math.max(0, Math.min(8, Number(pkt.bindSec) || 0));
+
+    recordMonsterThreat(mob, {
+      attackerId,
+      damage: dmg,
+      isStun: stunSec > 0,
+      isCounter: Boolean(pkt.counter),
+      nowMs
+    });
+
+    mob.provoked = true;
+    mob.hitFlashTimer = 0.09;
+    if (stunSec > 0 || !mob.targetActorId || mob.aiState === 'idle' || mob.aiState === 'patrol') {
+      if (mob.aiState === 'idle' || mob.aiState === 'patrol') {
+        mob.aiState = 'chase';
+      }
+      if (stunSec > 0 || !mob.targetActorId) {
+        mob.targetActorId = attackerId;
+      }
+    }
+
+    const label = pkt.crit ? `${dmg}!` : `${dmg}`;
+    actions.addFloatingText?.(mob.x, mob.y, label, pkt.crit ? 'crit' : 'normal', null, {
+      source: 'remote',
+      isSkill: Boolean(pkt.skill),
+      isCrit: Boolean(pkt.crit),
+      isStatus: false
+    });
+
+    mob.hp = Math.max(0, mob.hp - dmg);
+
+    if (mob.hp > 0) {
+      if (stunSec > 0) {
+        mob.stunTimer = Math.max(mob.stunTimer || 0, stunSec);
+        actions.addFloatingText?.(mob.x, mob.y - 0.3, '기절!', 'crit', null, {
+          source: 'remote',
+          isStatus: true
+        });
+      }
+      if (bindSec > 0) {
+        const bindDebuff = resolveBindArrowDebuff({
+          bindDuration: bindSec,
+          slowRatio: Number(pkt.slowRatio) || 0.35,
+          isBoss: Boolean(mob.tpl?.isBoss)
+        });
+        mob.bindTimer = Math.max(mob.bindTimer || 0, bindDebuff.durationSec);
+        mob.bindSlowRatio = Math.max(mob.bindSlowRatio || 0, bindDebuff.slowRatio);
+        actions.addFloatingText?.(mob.x, mob.y - 0.3, '속박!', 'crit', null, {
+          source: 'remote',
+          isStatus: true
+        });
+      }
+    }
+
+    let killed = false;
+    if (mob.hp <= 0) {
+      killed = true;
+      handleMonsterDeath(mob, { killerActorId: attackerId });
+    }
+
+    return {
+      applied: true,
+      killed,
+      damage: dmg,
+      remainHp: mob.hp,
+      targetActorId: mob.targetActorId,
+      firstAttackerId: mob.firstAttackerId
+    };
+  }
+
+  function applyIncomingMobKillPacket(pkt) {
+    if (!pkt || pkt.type !== 'mob_kill' || !state.player) {
+      return { applied: false, reason: 'INVALID_PACKET' };
+    }
+    const normMap = actions.normalizeMapId ? actions.normalizeMapId(pkt.map) : pkt.map;
+    if (normMap && normMap !== state.player.mapId) {
+      return { applied: false, reason: 'MAP_MISMATCH' };
+    }
+    const curMap = GameData.MAPS[state.player.mapId];
+    if (!curMap || curMap.isSafeZone || curMap.monsterSyncMode === 'local') {
+      return { applied: false, reason: 'NOT_SHARED_MAP' };
+    }
+
+    const slotId = Number(pkt.slotId);
+    const idx = (state.monsters || []).findIndex(
+      (m) => m && Number.isInteger(m.slotId) && m.slotId === slotId
+    );
+    if (idx >= 0) {
+      const victim = state.monsters[idx];
+      victim.hp = 0;
+      if (victim.patternState) cancelBossTelegraph(victim.patternState);
+      actions.clearBossTelegraphs?.(victim.uid);
+      if (state.actorState?.targetMonster === victim) {
+        state.actorState.targetMonster = null;
+      }
+      state.monsters.splice(idx, 1);
+    }
+
+    const selfId = String(state.activeCharacterId || state.player.id || '').trim();
+    const killerId = String(pkt.killerId || '').trim();
+    let rewarded = false;
+    if (selfId && killerId === selfId) {
+      const tpl = GameData.MONSTERS[pkt.monsterId];
+      if (tpl) {
+        const res = settleMonsterKillRewardsForSelf(tpl, {
+          x: Number(pkt.x),
+          y: Number(pkt.y),
+          killId: pkt.killId
+        });
+        rewarded = Boolean(res?.rewarded);
+        if (res?.legendaryCandidateTpl) {
+          tryClaimLegendaryDrop(res.legendaryCandidateTpl, tpl.id).catch(() => {});
+        }
+      }
+    }
+
+    return { applied: true, rewarded };
+  }
+
+  function applyIncomingPartyExpSyncPacket(pkt) {
+    if (!pkt || pkt.domain !== 'party_exp' || !state.player) return false;
+    const myPartyId = state.socialState?.party?.id;
+    if (!myPartyId || !pkt.partyId || String(myPartyId) !== String(pkt.partyId)) return false;
+    const share = Math.floor(Number(pkt.shareExp) || 0);
+    if (!(share > 0)) return false;
+    const dedupKey = `pexp:${pkt.batchId || `${pkt.fromId}_${pkt.ts}`}`;
+    if (!killSettlementGuard.tryClaim(dedupKey)) return false;
+    grantExp(share, pkt.label || '파티 협공');
+    return true;
   }
 
   function grantExp(amount, mobName) {
@@ -3231,6 +3615,10 @@ export function createCombatDomain(ctx = {}) {
           type: 'social_sync',
           domain: 'party_exp',
           fromId: state.activeCharacterId,
+          partyId: state.socialState?.party?.id || null,
+          shareExp: share,
+          label,
+          batchId: `pexp_${Date.now()}_${++localPartyBatchSeq}`,
           reloadChar: false,
           ts: Date.now()
         });
@@ -3542,6 +3930,9 @@ export function createCombatDomain(ctx = {}) {
     runSocialAssetMutation,
     distributePartyKillExp,
     flushPartyExpBatchNow,
+    applyRemoteMobHitOnHost,
+    applyIncomingMobKillPacket,
+    applyIncomingPartyExpSyncPacket,
     getOnlinePeers,
     attackPlayerTarget,
     getTalentState,

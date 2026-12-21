@@ -203,7 +203,9 @@ export function createLoopDomain(ctx = {}) {
 
     if (verdict.promotedToHost) {
       if (verdict.hasInheritedSnapshot && verdict.inheritedSnapshot) {
-        actions.hydrateWorldFromSharedSnapshot?.(map, verdict.inheritedSnapshot);
+        actions.hydrateWorldFromSharedSnapshot?.(map, verdict.inheritedSnapshot, {
+          immediateSnap: true
+        });
       } else if (
         (state.monsters?.length || 0) === 0 &&
         (state.respawnQueue?.length || 0) === 0 &&
@@ -427,6 +429,32 @@ export function createLoopDomain(ctx = {}) {
       actualHealed,
       distanceTiles: Number(dist.toFixed(4))
     };
+  }
+
+  function applyIncomingSingleHealPacket(pkt) {
+    if (!state.player || !(state.player.hp > 0) || !state.derivedStats || !pkt || pkt.type !== 'single_heal') {
+      return { applied: false, reason: 'INVALID_STATE' };
+    }
+    const selfId = String(state.activeCharacterId || state.player.id || '').trim();
+    const targetId = String(pkt.targetId || '').trim();
+    const casterId = String(pkt.casterId || pkt.fromId || '').trim();
+    if (!selfId || targetId !== selfId || (casterId && casterId === selfId)) {
+      return { applied: false, reason: 'NOT_TARGET' };
+    }
+    const normMapFn = actions.normalizeMapId || ((m) => m || 'whisper_isle');
+    if (normMapFn(pkt.map ?? pkt.mapId) !== normMapFn(state.player.mapId)) {
+      return { applied: false, reason: 'MAP_MISMATCH' };
+    }
+    const healAmount = Math.max(1, Math.round(Number(pkt.healAmount || 0)));
+    const prevHp = state.player.hp;
+    state.player.hp = Math.min(state.derivedStats.maxHp, state.player.hp + healAmount);
+    const actualHealed = Math.max(0, Math.round(state.player.hp - prevHp));
+    actions.addFloatingText?.(state.player.x, state.player.y, `+${healAmount}`, 'heal');
+    actions.spawnBurstParticles?.(state.player.x, state.player.y, '#86efac', 12);
+    const who = String(pkt.casterName || '동료 마도사');
+    actions.log?.(`💚 [${who}의 생명 치유] 생명력을 ${healAmount} 회복했습니다.`, 'exp');
+    state.callbacks?.onHudUpdate?.();
+    return { applied: true, healAmount, actualHealed };
   }
 
   function flushPriorityNetState(reason = 'priority', extra = null, nowMs = Date.now()) {
@@ -828,7 +856,11 @@ export function createLoopDomain(ctx = {}) {
           if (!curMap || resolveEffectiveMonsterSyncMode(curMap) !== 'shared') return;
           const snapRes = state.openFieldCoordinator.receiveSnapshot(pkt, Date.now());
           if (snapRes.accepted && snapRes.snapshot) {
-            actions.hydrateWorldFromSharedSnapshot?.(curMap, snapRes.snapshot);
+            const interpSec = state.openFieldCadenceMode === 'relaxed' ? 0.95 : 0.2;
+            actions.hydrateWorldFromSharedSnapshot?.(curMap, snapRes.snapshot, {
+              immediateSnap: Boolean(snapRes.isFull),
+              interpDurationSec: interpSec
+            });
             if (snapRes.needsKeyframe) {
               rt.sendCombat?.({
                 type: 'monster_sync_req',
@@ -837,6 +869,14 @@ export function createLoopDomain(ctx = {}) {
               });
             }
           }
+          return;
+        }
+        if (pkt.type === 'mob_hit') {
+          actions.applyRemoteMobHitOnHost?.(pkt, Date.now());
+          return;
+        }
+        if (pkt.type === 'mob_kill') {
+          actions.applyIncomingMobKillPacket?.(pkt);
           return;
         }
         if (pkt.type === 'monster_host_state') {
@@ -874,7 +914,14 @@ export function createLoopDomain(ctx = {}) {
           applyIncomingMassHealPacket(pkt);
           return;
         }
+        if (pkt.type === 'single_heal') {
+          applyIncomingSingleHealPacket(pkt);
+          return;
+        }
         if (pkt.type === 'social_sync') {
+          if (pkt.domain === 'party_exp') {
+            actions.applyIncomingPartyExpSyncPacket?.(pkt);
+          }
           if (!pkt.targetId || String(pkt.targetId) === characterId || ['party_exp', 'party', 'guild', 'trade'].includes(pkt.domain)) {
             (pkt.reloadChar ? actions.reloadAuthoritativeCharacter({ preserveLocalPosition: true }) : Promise.resolve())
               .then(() => actions.refreshSocialState({ silent: true }))
@@ -1228,6 +1275,7 @@ export function createLoopDomain(ctx = {}) {
     getSameMapRemotePeers,
     applyLocalHealToRemotePeers,
     applyIncomingMassHealPacket,
+    applyIncomingSingleHealPacket,
     flushPriorityNetState,
     connectMultiplayer,
     disconnectMultiplayer,

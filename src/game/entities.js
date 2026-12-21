@@ -9,6 +9,14 @@ import { StorageService } from '../net/storage.js';
 import { SessionManager } from '../net/session.js';
 import { AOI_RADIUS_TILES, isWithinAoiRadius } from '../net/netConfig.js';
 import { BOSS_SLOT_BASE, SUMMON_SLOT_BASE } from '../net/monsterSnapshot.js';
+import {
+  MONSTER_INTERP_DEFAULT_SEC,
+  clearMonsterThreat,
+  selectAuthoritativeAggroTarget,
+  beginMonsterPositionInterpolation,
+  stepMonsterPositionInterpolation,
+  evaluateCombatFloatingText
+} from '../net/openFieldCombat.js';
 import { createMonsterState, updateMonsterAI } from '../ai/monsterAI.js';
 import {
   BOSS_PATTERN_STATES,
@@ -20,7 +28,10 @@ import {
   computeTelegraphEscapePlan
 } from '../ai/bossPattern.js';
 import { PowerSaveManager } from '../core/powerSave.js';
-import { selectAutoTarget } from '../core/autoPolicy.js';
+import {
+  classifyMonsterTargetRelation,
+  selectAutoTarget
+} from '../core/autoPolicy.js';
 import { triggerMotionAction, resolveEntityMotionPose } from '../core/rules.js';
 
 export const PLAYER_COLLISION_RADIUS = 0.34;
@@ -89,6 +100,7 @@ export function createEntitiesDomain(ctx = {}) {
     };
   }
   if (state.forestBossKillGauge === undefined) state.forestBossKillGauge = 0;
+  if (state.monsterSpawnSeq === undefined) state.monsterSpawnSeq = 0;
 
   function toIso(wx, wy) {
     if (actions.worldToIso) return actions.worldToIso(wx, wy);
@@ -357,7 +369,10 @@ export function createEntitiesDomain(ctx = {}) {
     );
     mob.slotId = resolvedSlotId;
     mob.zoneIdx = resolvedZoneIdx;
+    mob.spawnSeq = ++state.monsterSpawnSeq;
     mob.targetActorId = null;
+    mob.firstAttackerId = null;
+    mob.threatByActor = new Map();
     state.monsters.push(mob);
     return mob;
   }
@@ -403,7 +418,10 @@ export function createEntitiesDomain(ctx = {}) {
     );
     boss.slotId = BOSS_SLOT_BASE;
     boss.zoneIdx = -1;
+    boss.spawnSeq = ++state.monsterSpawnSeq;
     boss.targetActorId = null;
+    boss.firstAttackerId = null;
+    boss.threatByActor = new Map();
 
     state.monsters.push(boss);
     SoundEngine.playBossSpawn();
@@ -688,9 +706,14 @@ export function createEntitiesDomain(ctx = {}) {
     return false;
   }
 
-  function hydrateWorldFromSharedSnapshot(targetMap, snapshotArrays) {
+  function hydrateWorldFromSharedSnapshot(targetMap, snapshotArrays, opts = {}) {
     const map = targetMap || GameData.MAPS[state.player?.mapId];
     if (!map || map.isSafeZone || !snapshotArrays) return false;
+
+    const immediateSnap = Boolean(opts?.immediateSnap);
+    const interpDurationSec = Number.isFinite(Number(opts?.interpDurationSec))
+      ? Math.max(0, Number(opts.interpDurationSec))
+      : MONSTER_INTERP_DEFAULT_SEC;
 
     const existingBySlot = new Map();
     for (const m of state.monsters || []) {
@@ -706,11 +729,12 @@ export function createEntitiesDomain(ctx = {}) {
       if (!tpl) continue;
       const { zone: mappedZone, zoneIdx: mappedZoneIdx } = resolveZoneBySlotId(map, rec.slotId);
       const prev = existingBySlot.get(rec.slotId);
-      let mob = prev && prev.monsterId === rec.monsterId ? prev : null;
+      const isReused = Boolean(prev && prev.monsterId === rec.monsterId);
+      let mob = isReused ? prev : null;
 
       if (!mob) {
         const uid =
-          rec.isBoss || tpl.isBoss || rec.slotId >= BOSS_SLOT_BASE && rec.slotId < SUMMON_SLOT_BASE
+          rec.isBoss || tpl.isBoss || (rec.slotId >= BOSS_SLOT_BASE && rec.slotId < SUMMON_SLOT_BASE)
             ? `boss_${map.id}_${rec.slotId}`
             : `mob_${map.id}_${rec.slotId + 1}`;
         mob = createMonsterState(
@@ -723,23 +747,41 @@ export function createEntitiesDomain(ctx = {}) {
             isSummonedMinion: rec.isSummonedMinion
           }
         );
+        mob.spawnSeq = ++state.monsterSpawnSeq;
+      } else {
+        beginMonsterPositionInterpolation(mob, rec.x, rec.y, {
+          durationSec: interpDurationSec,
+          immediateSnap
+        });
       }
 
       mob.slotId = rec.slotId;
       mob.zoneIdx = mappedZoneIdx;
       mob.zoneRef = mappedZone;
-      mob.x = rec.x;
-      mob.y = rec.y;
+      if (!isReused) {
+        mob.x = rec.x;
+        mob.y = rec.y;
+      }
+      mob.netTargetX = rec.x;
+      mob.netTargetY = rec.y;
       mob.homeX = rec.homeX;
       mob.homeY = rec.homeY;
       mob.hp = rec.hp;
       mob.maxHp = rec.maxHp;
       mob.targetActorId = rec.targetActorId || null;
+      mob.firstAttackerId = rec.firstAttackerId || null;
       mob.aiState = rec.aiState || 'idle';
       mob.facing = rec.facing ?? -1;
       mob.provoked = Boolean(rec.provoked);
       mob.isFleeing = Boolean(rec.isFleeing);
       mob.isSummonedMinion = Boolean(rec.isSummonedMinion);
+      mob.stunTimer = rec.isStunned ? Math.max(mob.stunTimer || 0, 0.28) : 0;
+      if (rec.isBound) {
+        mob.bindTimer = Math.max(mob.bindTimer || 0, 0.28);
+      } else {
+        mob.bindTimer = 0;
+        mob.bindSlowRatio = 0;
+      }
       mob.pose =
         mob.aiState === 'attack'
           ? 'attack'
@@ -1117,6 +1159,35 @@ export function createEntitiesDomain(ctx = {}) {
     return Array.from(byId.values());
   }
 
+  function collectCoPartyMemberIds() {
+    const ids = new Set();
+    const list = state.socialState?.partyMembers;
+    if (Array.isArray(list)) {
+      for (const m of list) {
+        const cid = String(m?.character_id ?? m?.characterId ?? m?.id ?? '').trim();
+        if (cid) ids.add(cid);
+      }
+    }
+    if (Array.isArray(state.partyMemberIds)) {
+      for (const id of state.partyMemberIds) {
+        const cid = String(id || '').trim();
+        if (cid) ids.add(cid);
+      }
+    }
+    return ids;
+  }
+
+  function resolveAutoTargetOwnershipContext(map) {
+    const roleInfo = actions.resolveOpenFieldMonsterRole?.(map);
+    if (roleInfo?.mode !== 'shared') {
+      return { selfActorId: '', partyMemberIds: null };
+    }
+    const selfActorId = String(state.activeCharacterId || state.player?.id || '').trim();
+    return {
+      selfActorId,
+      partyMemberIds: collectCoPartyMemberIds()
+    };
+  }
   function resetEvasionState() {
     if (!state.evasionState) {
       state.evasionState = { active: false, telegraphId: null, chosenSide: 0 };
@@ -1373,11 +1444,14 @@ export function createEntitiesDomain(ctx = {}) {
       }
     }
 
-    // 타겟 우선순위: 교전 중인 적 > 탐색 반경 내 최단거리 > (데드락 방지) 최단거리 폴백
+    // 타겟 우선순위: 내 교전 적 > 같은 파티원 교전 협공 적 > 비선점 근거리 적 > (비파티 타 유저 선공 일반 몹 후순위 유예)
+    const ownerCtx = resolveAutoTargetOwnershipContext(map);
     const picked = selectAutoTarget({
       player,
       monsters: state.monsters,
-      isExcluded: isTemporarilyExcluded
+      isExcluded: isTemporarilyExcluded,
+      selfActorId: ownerCtx.selfActorId,
+      partyMemberIds: ownerCtx.partyMemberIds
     });
     if (picked.target) {
       actorState.targetMonster = picked.target;
@@ -1569,6 +1643,20 @@ export function createEntitiesDomain(ctx = {}) {
         actorState.targetMonster = null;
       } else {
         const dist = Math.hypot(mob.x - player.x, mob.y - player.y);
+        if (actorState.autoHunt && dist > derivedStats.attackRange) {
+          const ownerCtx = resolveAutoTargetOwnershipContext(map);
+          if (
+            ownerCtx.selfActorId &&
+            classifyMonsterTargetRelation(mob, ownerCtx) === 'claimed_other' &&
+            state.monsters.some(
+              (m) => m && m.hp > 0 && classifyMonsterTargetRelation(m, ownerCtx) !== 'claimed_other'
+            )
+          ) {
+            actorState.targetMonster = null;
+            runAutoHuntBrain(map, dt);
+            return;
+          }
+        }
         facePoint(mob.x, mob.y);
 
         if (dist <= derivedStats.attackRange) {
@@ -1716,9 +1804,15 @@ export function createEntitiesDomain(ctx = {}) {
     if (!roleInfo.shouldSimulateLocally) {
       for (const mob of state.monsters) {
         if (!mob || mob.hp <= 0) continue;
+        stepMonsterPositionInterpolation(mob, dt);
         mob.animTimer = (mob.animTimer || 0) + dt;
         if (mob.hitFlashTimer > 0) mob.hitFlashTimer = Math.max(0, mob.hitFlashTimer - dt);
         if (mob.attackAnimTimer > 0) mob.attackAnimTimer = Math.max(0, mob.attackAnimTimer - dt);
+        if (mob.stunTimer > 0) mob.stunTimer = Math.max(0, mob.stunTimer - dt);
+        if ((mob.bindTimer || 0) > 0) {
+          mob.bindTimer = Math.max(0, mob.bindTimer - dt);
+          if (mob.bindTimer === 0) mob.bindSlowRatio = 0;
+        }
       }
       syncActiveTelegraphs();
       return;
@@ -1762,10 +1856,7 @@ export function createEntitiesDomain(ctx = {}) {
     }
 
     function selectMonsterTargetActor(mob) {
-      if (sharedCandidates.length === 0) {
-        return { actorId: null, entity: null, inSafe: true, isRemote: false };
-      }
-      if (sharedCandidates.length === 1) {
+      if (roleInfo.mode !== 'shared' && sharedCandidates.length === 1) {
         const only = sharedCandidates[0];
         return {
           actorId: only.actorId,
@@ -1774,45 +1865,9 @@ export function createEntitiesDomain(ctx = {}) {
           isRemote: only.isRemote
         };
       }
-      const leash = Math.max(3.0, Number(mob.tpl?.leashRange ?? 11.0));
-      const homeX = mob.homeX ?? mob.x;
-      const homeY = mob.homeY ?? mob.y;
-      if (mob.targetActorId) {
-        const sticky = sharedCandidates.find((c) => c.actorId === mob.targetActorId);
-        if (sticky && !sticky.inSafe && Math.hypot(sticky.x - homeX, sticky.y - homeY) <= leash * 1.15) {
-          return {
-            actorId: sticky.actorId,
-            entity: sticky.entity,
-            inSafe: false,
-            isRemote: sticky.isRemote
-          };
-        }
-      }
-      let best = null;
-      let bestDist = Infinity;
-      for (const c of sharedCandidates) {
-        if (c.inSafe) continue;
-        const d = Math.hypot(c.x - mob.x, c.y - mob.y);
-        if (d < bestDist || (Math.abs(d - bestDist) < 1e-6 && !c.isRemote)) {
-          bestDist = d;
-          best = c;
-        }
-      }
-      if (best) {
-        return {
-          actorId: best.actorId,
-          entity: best.entity,
-          inSafe: false,
-          isRemote: best.isRemote
-        };
-      }
-      const fallback = sharedCandidates[0];
-      return {
-        actorId: fallback.actorId,
-        entity: fallback.entity,
-        inSafe: fallback.inSafe,
-        isRemote: fallback.isRemote
-      };
+      return selectAuthoritativeAggroTarget(mob, sharedCandidates, {
+        nowMs: state.lastWallTickAt || Date.now()
+      });
     }
 
     const canMoveMonster = (nx, ny, radius = 0.35) => {
@@ -1863,7 +1918,10 @@ export function createEntitiesDomain(ctx = {}) {
         );
         minion.slotId = summonSlotId;
         minion.zoneIdx = -1;
+        minion.spawnSeq = ++state.monsterSpawnSeq;
         minion.targetActorId = summoner.targetActorId || null;
+        minion.firstAttackerId = summoner.firstAttackerId || null;
+        minion.threatByActor = new Map();
         minion.provoked = true;
         state.monsters.push(minion);
         spawnBurstParticles(info.x, info.y, '#c084fc', 10);
@@ -1897,8 +1955,10 @@ export function createEntitiesDomain(ctx = {}) {
       activeTargetSelection = selectMonsterTargetActor(mob);
       aiCtx.target = activeTargetSelection.entity;
       aiCtx.isTargetInSafeZone = activeTargetSelection.inSafe;
-      updateMonsterAI(mob, aiCtx, dt);
-      if (mob.aiState === 'chase' || mob.aiState === 'attack') {
+      const aiRes = updateMonsterAI(mob, aiCtx, dt);
+      if (aiRes?.returnedHome) {
+        clearMonsterThreat(mob);
+      } else if (mob.aiState === 'chase' || mob.aiState === 'attack') {
         mob.targetActorId = activeTargetSelection.actorId || null;
       } else {
         mob.targetActorId = null;
@@ -2043,7 +2103,7 @@ export function createEntitiesDomain(ctx = {}) {
     }
   }
 
-  function addFloatingText(wx, wy, text, style = 'normal', fixedDriftX = null) {
+  function addFloatingText(wx, wy, text, style = 'normal', fixedDriftX = null, meta = null) {
     if (
       state.player &&
       Number.isFinite(Number(state.player.x)) &&
@@ -2052,13 +2112,36 @@ export function createEntitiesDomain(ctx = {}) {
     ) {
       return false;
     }
+    const source = meta?.source || 'self';
+    const mapPlayerCount = Math.max(1, state.net?.PresenceManager?.getOnlineCount?.() || 1);
+    const policy = evaluateCombatFloatingText({
+      text,
+      style,
+      source,
+      isSkill: Boolean(meta?.isSkill),
+      isCrit: Boolean(meta?.isCrit || style === 'crit'),
+      isStatus: Boolean(meta?.isStatus),
+      mapPlayerCount,
+      activeFloatingCount: state.floatingTexts.length
+    });
+    if (!policy.allow) {
+      return false;
+    }
+    if (state.floatingTexts.length >= 36 && source !== 'remote') {
+      const evictIdx = state.floatingTexts.findIndex((ft) => ft.source === 'remote' || !ft.emphasized);
+      if (evictIdx >= 0) {
+        state.floatingTexts.splice(evictIdx, 1);
+      }
+    }
     state.floatingTexts.push({
       wx,
       wy,
-      text,
-      style,
+      text: policy.text,
+      style: policy.style,
+      source,
+      emphasized: policy.emphasized,
       age: 0,
-      life: style === 'crit' ? 1.05 : 0.82,
+      life: policy.style === 'crit' ? 1.05 : 0.82,
       driftX: fixedDriftX !== null ? Number(fixedDriftX) : (Math.random() - 0.5) * 16
     });
     return true;
