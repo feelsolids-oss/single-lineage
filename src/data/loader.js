@@ -168,9 +168,30 @@ export function loadAllContent(
   };
 
   const CLASSES = {};
+  const SKILLS = {};
   for (const cls of registry.getAll('classes')) {
+    const rawTree =
+      Array.isArray(cls.skillTree) && cls.skillTree.length > 0
+        ? cls.skillTree
+        : [cls.primarySkill, cls.secondarySkill].filter((s) => s && typeof s === 'object');
+    const normalizedTree = rawTree
+      .map((sk) => ({
+        ...sk,
+        classId: cls.id,
+        unlockLevel: Math.max(1, Math.min(40, Math.floor(Number(sk.unlockLevel) || 1))),
+        isBasicReplace: Boolean(sk.isBasicReplace)
+      }))
+      .sort((a, b) => a.unlockLevel - b.unlockLevel || String(a.id).localeCompare(String(b.id)));
+    const skillsById = {};
+    for (const sk of normalizedTree) {
+      skillsById[sk.id] = sk;
+      SKILLS[sk.id] = sk;
+    }
+
     CLASSES[cls.id] = {
       ...cls,
+      skillTree: normalizedTree,
+      skillsById,
       hpPerLv: Number(cls.hpPerLv ?? cls.growth?.hpPerLevel ?? 20),
       mpPerLv: Number(cls.mpPerLv ?? cls.growth?.mpPerLevel ?? 6),
       atkPerLv: Number(cls.atkPerLv ?? cls.growth?.atkPerLevel ?? 3),
@@ -272,6 +293,7 @@ export function loadAllContent(
     EQUIP_TEMPLATES,
     SHOP_CATALOG,
     CLASSES,
+    SKILLS,
     DROP_TABLES,
     MONSTERS,
     MAPS,

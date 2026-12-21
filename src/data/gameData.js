@@ -29,12 +29,24 @@ import {
   resolveAttackSpeedProfile,
   calcExpectedBasicDps,
   calcExpectedCombatDps,
+  ASYMMETRIC_CLASS_SKILL_COUNTS,
+  getSkillUnlockLevel,
+  isSkillUnlocked,
+  evaluateSkillUnlock,
+  getClassSkillDefs,
+  findClassSkill,
+  getUnlockedClassSkills,
   resolveSkillCastSpec,
   evaluateSkillCast,
   resolveCounterStanceHit,
   resolveSoulConvertEffect,
   resolveMassHealTargets,
   resolvePlayerEvasionChance,
+  resolveManaBoltBasicReplacement,
+  resolveSingleHealTarget,
+  resolveManaShieldDamage,
+  resolveManaDrainEffect,
+  resolveBindArrowDebuff,
   estimateSecondarySkillSustainProfile
 } from '../core/rules.js';
 
@@ -47,6 +59,7 @@ export const GameData = (() => {
     EQUIP_TEMPLATES,
     SHOP_CATALOG,
     CLASSES,
+    SKILLS,
     DROP_TABLES,
     MONSTERS,
     MAPS,
@@ -217,9 +230,18 @@ export const GameData = (() => {
     if (talentModifiers.moveSpeedBonus > 0) {
       moveSpeedMult *= 1 + talentModifiers.moveSpeedBonus;
     }
+    const galeSk = cls.skillsById?.gale_bow || null;
+    const galeActive = Boolean(galeSk && (player?.buffs?.galeBowRemainSec || 0) > 0);
+    const galeAtkSpeedBonus = galeActive ? Math.max(0, Number(galeSk.atkSpeedBonus) || 0.15) : 0;
+    const galeHitBonus = galeActive ? Math.max(0, Number(galeSk.hitBonus) || 0.04) : 0;
+    if (galeAtkSpeedBonus > 0) {
+      atkSpeedMult *= 1 + galeAtkSpeedBonus;
+    }
+
+    const totalHitBonus = (talentModifiers.hitBonus || 0) + galeHitBonus;
     const hitRate =
-      talentModifiers.hitBonus > 0
-        ? Math.min(0.99, cls.hitRate + talentModifiers.hitBonus)
+      totalHitBonus > 0
+        ? Math.min(0.99, cls.hitRate + totalHitBonus)
         : cls.hitRate;
     const doubleHitChance =
       talentModifiers.doubleHitBonus > 0
@@ -239,7 +261,8 @@ export const GameData = (() => {
       hasteActive: Boolean(player?.buffs?.hasteRemainSec > 0),
       polymorphId: activePoly?.id || null,
       polymorphMult: activePoly?.atkSpeedMult || null,
-      talentAtkSpeedBonus: talentModifiers.atkSpeedBonus
+      talentAtkSpeedBonus: talentModifiers.atkSpeedBonus,
+      skillAtkSpeedBonus: galeAtkSpeedBonus
     });
 
     return {
@@ -334,7 +357,9 @@ export const GameData = (() => {
       buffs: {
         hasteRemainSec: 0,
         counterStanceRemainSec: 0,
-        shadowEvasionRemainSec: 0
+        shadowEvasionRemainSec: 0,
+        galeBowRemainSec: 0,
+        manaShieldRemainSec: 0
       },
       stats: {
         kills: 0,
@@ -368,17 +393,30 @@ export const GameData = (() => {
     resolveAttackSpeedProfile,
     calcExpectedBasicDps,
     calcExpectedCombatDps,
+    ASYMMETRIC_CLASS_SKILL_COUNTS,
+    getSkillUnlockLevel,
+    isSkillUnlocked,
+    evaluateSkillUnlock,
+    getClassSkillDefs,
+    findClassSkill,
+    getUnlockedClassSkills,
     resolveSkillCastSpec,
     evaluateSkillCast,
     resolveCounterStanceHit,
     resolveSoulConvertEffect,
     resolveMassHealTargets,
     resolvePlayerEvasionChance,
+    resolveManaBoltBasicReplacement,
+    resolveSingleHealTarget,
+    resolveManaShieldDamage,
+    resolveManaDrainEffect,
+    resolveBindArrowDebuff,
     estimateSecondarySkillSustainProfile
   };
 
   return {
     CLASSES,
+    SKILLS,
     ITEMS,
     MATERIALS,
     CONSUMABLES,

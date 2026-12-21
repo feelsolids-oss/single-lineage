@@ -211,6 +211,7 @@ export function validateClassesDoc(
 
   const valid = [];
   const seenIds = new Set();
+  const seenGlobalSkillIds = new Set();
 
   doc.classes.forEach((cls, idx) => {
     const fallbackId = `#${idx}`;
@@ -263,6 +264,64 @@ export function validateClassesDoc(
 
     if (!isNonEmptyStringArray(cls.skills)) {
       fail('skills', 'Required non-empty string array.');
+    } else {
+      const localSkillSet = new Set();
+      cls.skills.forEach((skId, sIdx) => {
+        if (!ID_PATTERN.test(skId)) {
+          fail(`skills[${sIdx}]`, 'Skill id must match /^[a-z0-9_]+$/.');
+        } else if (localSkillSet.has(skId)) {
+          fail(`skills[${sIdx}]`, `Duplicate skill id "${skId}" in class "${entryId}".`);
+        } else {
+          localSkillSet.add(skId);
+        }
+      });
+    }
+
+    if (cls.skillTree !== undefined) {
+      if (!Array.isArray(cls.skillTree) || cls.skillTree.length === 0) {
+        fail('skillTree', 'Optional field "skillTree" must be a non-empty array.');
+      } else {
+        const treeIds = new Set();
+        cls.skillTree.forEach((sk, sIdx) => {
+          const sField = (sub) => `skillTree[${sIdx}].${sub}`;
+          if (!isPlainObject(sk)) {
+            fail(`skillTree[${sIdx}]`, 'Skill tree entry must be an object.');
+            return;
+          }
+          if (!isNonEmptyString(sk.id) || !ID_PATTERN.test(sk.id)) {
+            fail(sField('id'), 'Required lowercase alphanumeric/underscore skill id (/^[a-z0-9_]+$/).');
+          } else if (treeIds.has(sk.id) || seenGlobalSkillIds.has(sk.id)) {
+            fail(sField('id'), `Duplicate skill id "${sk.id}".`);
+          } else {
+            treeIds.add(sk.id);
+          }
+          if (!isNonEmptyString(sk.name)) {
+            fail(sField('name'), 'Required non-empty skill name string.');
+          }
+          if (
+            !Number.isInteger(sk.unlockLevel) ||
+            sk.unlockLevel < 1 ||
+            sk.unlockLevel > 40
+          ) {
+            fail(sField('unlockLevel'), 'Required integer unlockLevel in [1, 40].');
+          }
+          if (!isFiniteNumber(sk.mpCost) || sk.mpCost < 0) {
+            fail(sField('mpCost'), 'Required finite number mpCost >= 0.');
+          }
+          if (!isFiniteNumber(sk.cooldown) || sk.cooldown < 0) {
+            fail(sField('cooldown'), 'Required finite number cooldown >= 0.');
+          }
+        });
+
+        if (isNonEmptyStringArray(cls.skills)) {
+          if (cls.skills.length !== treeIds.size || cls.skills.some((id) => !treeIds.has(id))) {
+            fail('skills', 'Field "skills" must contain the exact set of ids defined in "skillTree".');
+          }
+        }
+        if (entryOk) {
+          for (const id of treeIds) seenGlobalSkillIds.add(id);
+        }
+      }
     }
 
     if (!isNonEmptyString(cls.spriteSet)) {

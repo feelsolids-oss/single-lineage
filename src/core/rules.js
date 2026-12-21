@@ -50,8 +50,19 @@ export function normalizeAutoSettings(raw) {
   if (src.mpReservePct !== undefined && Number.isFinite(reserveNum)) {
     normalized.mpReservePct = Math.min(60, Math.max(0, Math.round(reserveNum)));
   }
-  for (const key of ['autoAttackSkill', 'autoSurvivalSkill']) {
+  for (const key of ['autoAttackSkill', 'autoSurvivalSkill', 'basicReplaceEnabled']) {
     if (typeof src[key] === 'boolean') normalized[key] = src[key];
+  }
+  if (src.skillAuto && typeof src.skillAuto === 'object' && !Array.isArray(src.skillAuto)) {
+    const cleanSkillAuto = {};
+    for (const [skId, flag] of Object.entries(src.skillAuto)) {
+      if (/^[a-z0-9_]+$/.test(skId) && typeof flag === 'boolean') {
+        cleanSkillAuto[skId] = flag;
+      }
+    }
+    if (Object.keys(cleanSkillAuto).length > 0) {
+      normalized.skillAuto = cleanSkillAuto;
+    }
   }
   return normalized;
 }
@@ -862,6 +873,7 @@ export {
   CLASS_COMBAT_BASELINES,
   POLYMORPH_SPEED_BASELINES,
   CAST_REJECT_CODES,
+  ASYMMETRIC_CLASS_SKILL_COUNTS,
   SKILL_CAST_PROFILES,
   MOTION_STATES,
   resolveWeaponFamily,
@@ -870,6 +882,12 @@ export {
   calcExpectedBasicDps,
   estimateSkillCycleMultiplier,
   calcExpectedCombatDps,
+  getSkillUnlockLevel,
+  isSkillUnlocked,
+  evaluateSkillUnlock,
+  getClassSkillDefs,
+  findClassSkill,
+  getUnlockedClassSkills,
   resolveSkillCastSpec,
   evaluateSkillCast,
   normalizeMotionPose,
@@ -882,5 +900,10 @@ export {
   resolveSoulConvertEffect,
   resolveMassHealTargets,
   resolvePlayerEvasionChance,
+  resolveManaBoltBasicReplacement,
+  resolveSingleHealTarget,
+  resolveManaShieldDamage,
+  resolveManaDrainEffect,
+  resolveBindArrowDebuff,
   estimateSecondarySkillSustainProfile
 } from './combatContract.js';

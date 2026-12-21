@@ -45,6 +45,7 @@ export function createEntitiesDomain(ctx = {}) {
       attackCooldown: 0,
       primarySkillCd: 0,
       secondarySkillCd: 0,
+      skillCooldowns: {},
       potionCd: 0,
       portalCd: 0,
       moveTarget: null,
@@ -1731,7 +1732,10 @@ export function createEntitiesDomain(ctx = {}) {
           } else {
             actions.resolvePlayerHitOnMonster?.(p.target, p.damageMult, {
               guaranteedHit: p.guaranteedHit,
-              silentSlash: p.kind === 'magic_bolt'
+              isSkill: Boolean(p.isSkill),
+              bindDuration: p.bindDuration,
+              slowRatio: p.slowRatio,
+              silentSlash: p.kind === 'magic_bolt' || p.kind === 'mana_bolt'
             });
           }
         } else {

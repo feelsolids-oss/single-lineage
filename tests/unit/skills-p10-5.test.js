@@ -155,7 +155,7 @@ describe('[P10-5] 4클래스 2번째 고유스킬(반격 태세·영혼 전환·
       const cls = GameData.CLASSES[cid];
       expect(cls.primarySkill.id).toBe(expInfo.primary);
       expect(cls.secondarySkill.id).toBe(expInfo.secondary);
-      expect(cls.skills).toEqual([expInfo.primary, expInfo.secondary]);
+      expect(cls.skills.slice(0, 2)).toEqual([expInfo.primary, expInfo.secondary]);
 
       const icon = getUiIcon(expInfo.icon);
       expect(icon.isFallback).toBe(false);

@@ -1,9 +1,15 @@
 /* ==========================================================================
-   autoPolicy.js - Stage 12 (P12-1) 마나 순환 계약 + 조건부 스마트 오토 사냥 의사결정 엔진
+   autoPolicy.js - Stage 12 (P12-1) & Phase 3-1 (P-Skill-1)
+   마나 순환 계약 + 14종 비대칭 스킬트리 조건부 스마트 오토 사냥 의사결정 엔진
    - DOM / Canvas / 네트워크 의존 0건 (Node Vitest·시뮬레이터·브라우저 공용 순수 모듈)
    - 이 모듈은 RPC·브로드캐스트를 직접 호출하지 않으며, 호출측(combat/entities)이
      기존 공격·시전 쿨다운 및 AUTO_POLICY.tickIntervalSec 게이트에 맞춰 결과만 실행한다.
    ========================================================================== */
+
+import {
+  isSkillUnlocked,
+  resolveManaBoltBasicReplacement
+} from './combatContract.js';
 
 // ---------------------------------------------------------------------------
 // 1. 마나 순환 계약
@@ -61,22 +67,27 @@ export function canSpendAttackMp({ mp = 0, maxMp = 0, mpCost = 0, reserveRatio =
 }
 
 // ---------------------------------------------------------------------------
-// 2. 오토 의사결정 기본 임계치
+// 2. 오토 의사결정 기본 임계치 & 스킬별 설정 판정
 // ---------------------------------------------------------------------------
 export const AUTO_POLICY = Object.freeze({
   tickIntervalSec: 0.25, // 오토 의사결정 평가 최소 주기 (GCD 0.28s 와 동기)
   potionHpRatio: 0.7, // 설정값(autoPotionPct) 미지정 시 기본
-  healSkillHpRatio: 0.6, // 광역 치유 발동 HP 상한
-  stanceHpRatio: 0.7, // 반격 태세·그림자 회피 발동 HP 상한(교전 중일 때만)
+  singleHealHpRatio: 0.72, // 중경상 생명 치유 발동 HP 상한
+  healSkillHpRatio: 0.6, // 광역 치유 기본(단독 보유 시) 발동 HP 상한
+  massHealUrgentHpRatio: 0.5, // 생명 치유와 병행 시 위급 광역 치유 발동 HP 상한
+  stanceHpRatio: 0.7, // 반격 태세·그림자 회피·비상 마력 보호막 발동 HP 상한(교전 중일 때만)
   soulConvertSafeHpRatio: 0.6, // 영혼 전환은 HP가 이 비율 이상일 때만
+  manaDrainMpRatio: 0.62, // 마력 흡수 발동 MP 비율 상한(또는 주력기 MP 부족 시)
   searchRadiusTiles: 14, // 탐색 반경
   engagedRadiusTiles: 8 // 교전 중인 적 우선 반경
 });
 
 export const SURVIVAL_SKILL_IDS = Object.freeze({
   mass_heal: 'heal',
+  single_heal: 'single_heal',
   counter_stance: 'stance',
-  shadow_evasion: 'stance'
+  shadow_evasion: 'stance',
+  mana_shield: 'shield'
 });
 
 export const AUTO_HALT_REASONS = Object.freeze({
@@ -90,6 +101,41 @@ export const AUTO_HALT_REASONS = Object.freeze({
 export function isEngagedMonster(mob) {
   const s = String(mob?.aiState || '').toLowerCase();
   return (s === 'chase' || s === 'attack') && Number(mob?.hp) > 0;
+}
+
+/** 스킬별 개별 autoEnabled 설정 + 공격/생존 상위 토글 결합 판정 */
+export function isSkillAutoEnabled(skillId, roleGroup = 'attack', settings = {}) {
+  const cleanId = String(skillId || '').trim();
+  if (!cleanId) return false;
+  const src = settings && typeof settings === 'object' ? settings : {};
+  if (src.autoUseSkill === false) return false;
+
+  const legacySkillOn = src.autoUseSkill !== false;
+  const groupOn =
+    roleGroup === 'survival'
+      ? typeof src.autoSurvivalSkill === 'boolean'
+        ? src.autoSurvivalSkill
+        : legacySkillOn
+      : typeof src.autoAttackSkill === 'boolean'
+        ? src.autoAttackSkill
+        : legacySkillOn;
+  if (!groupOn) return false;
+
+  const perSkillFlag =
+    typeof src.skillAuto?.[cleanId] === 'boolean'
+      ? src.skillAuto[cleanId]
+      : typeof src.skills?.[cleanId]?.autoEnabled === 'boolean'
+        ? src.skills[cleanId].autoEnabled
+        : true;
+  return perSkillFlag;
+}
+
+export function isBasicReplaceAutoEnabled(settings = {}) {
+  const src = settings && typeof settings === 'object' ? settings : {};
+  return Boolean(
+    src.basicReplaceEnabled === true ||
+      src.skillSettings?.mana_bolt?.basicReplaceEnabled === true
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -130,32 +176,86 @@ export function selectAutoTarget({
 }
 
 // ---------------------------------------------------------------------------
-// 4. 우선순위 의사결정
+// 4. 우선순위 의사결정 (14종 비대칭 스킬트리 + 평타 대체 마력 탄환 연동)
 // ---------------------------------------------------------------------------
 /**
  * 입력 스냅샷으로 이번 틱의 행동 계획을 산출한다.
- * 우선순위: 1) 생존(물약·치유·태세) 2) 마나 순환(영혼 전환) 3) 지속 버프/소모품 4) 주력 공격기 → 평타 폴백
- * 반환: { halted, haltReason, consumables: [...], skill: {slot,id,priority,category}|null, attackMode, reserve }
+ * 우선순위:
+ *   1) 생존(물약 · 위급/다수 광역 치유 vs 중경상 생명 치유 · 반격 태세/그림자 회피/비상 마력 보호막)
+ *   2) 마나 순환(영혼 전환 · 마력 흡수)
+ *   3) 지속 자가 버프/소모품(가속 물약 · 변신 주문서 · 질풍의 활 · 마력 보호막 선제 갱신)
+ *   4) 견제·주력 공격기(속박 화살 · 충격 스턴/삼연사/그림자 강타/유성 낙하) → 평타(또는 마력 탄환 치환) 폴백
  */
 export function decideAutoActions(snap = {}) {
   const {
-    autoHunt = true, hp = 0, maxHp = 1, mp = 0, maxMp = 0,
-    inSafeZone = false, returning = false,
-    settings = {}, cooldowns = {}, stock = {}, buffs = {},
-    primary = null, secondary = null,
-    engagedCount = 0, hasTarget = false
+    autoHunt = true,
+    hp = 0,
+    maxHp = 1,
+    mp = 0,
+    maxMp = 0,
+    inSafeZone = false,
+    returning = false,
+    settings = {},
+    cooldowns = {},
+    stock = {},
+    buffs = {},
+    primary = null,
+    secondary = null,
+    skills = null,
+    engagedCount = 0,
+    injuredAllyCount = 0,
+    targetBindRemainSec = 0,
+    hasTarget = false,
+    enforceUnlockLevel = true
   } = snap;
-  // [P12-2] 사용자 설정: 보존 MP 비율·공격/생존 스킬 개별 ON/OFF (레거시 autoUseSkill 하위 호환)
+
+  const hasExplicitLevel = snap.level !== undefined && snap.level !== null;
+  const effLevel = hasExplicitLevel ? Math.max(1, Math.floor(Number(snap.level) || 1)) : 40;
+  const checkUnlock = Boolean(enforceUnlockLevel && hasExplicitLevel);
+
   const reserveRatio = Number.isFinite(Number(snap.reserveRatio))
     ? Number(snap.reserveRatio)
     : Number.isFinite(Number(settings.mpReservePct))
       ? Number(settings.mpReservePct) / 100
       : MANA_POLICY.reserveRatio;
-  const legacySkillOn = settings.autoUseSkill !== false;
-  const attackSkillOn = typeof settings.autoAttackSkill === 'boolean' ? settings.autoAttackSkill : legacySkillOn;
-  const survivalSkillOn = typeof settings.autoSurvivalSkill === 'boolean' ? settings.autoSurvivalSkill : legacySkillOn;
 
-  const base = { consumables: [], skill: null, attackMode: 'none' };
+  // 스킬 후보 풀 구성: skills 배열(14종 확장)과 기존 primary/secondary 슬롯 하위 호환 통합
+  const skillById = new Map();
+  const slotById = new Map();
+  if (primary && primary.id) {
+    skillById.set(primary.id, primary);
+    slotById.set(primary.id, 'primary');
+  }
+  if (secondary && secondary.id) {
+    skillById.set(secondary.id, secondary);
+    slotById.set(secondary.id, 'secondary');
+  }
+  if (Array.isArray(skills)) {
+    for (const sk of skills) {
+      if (!sk || !sk.id) continue;
+      skillById.set(sk.id, { ...(skillById.get(sk.id) || {}), ...sk });
+      if (!slotById.has(sk.id)) slotById.set(sk.id, 'skill');
+    }
+  }
+
+  const manaBoltDef = skillById.get('mana_bolt') || null;
+  const basicReplace = resolveManaBoltBasicReplacement({
+    skill: manaBoltDef,
+    level: effLevel,
+    mp,
+    maxMp,
+    settings,
+    reserveRatio,
+    enforceUnlockLevel: checkUnlock
+  });
+
+  const base = {
+    consumables: [],
+    skill: null,
+    attackMode: 'none',
+    basicAttackVariant: 'basic',
+    basicReplace
+  };
   const reserveMp = calcReserveMp(maxMp, reserveRatio);
   const reserve = { reserveMp, belowReserve: (Number(mp) || 0) <= reserveMp };
 
@@ -165,9 +265,44 @@ export function decideAutoActions(snap = {}) {
   if (returning) return { ...base, halted: true, haltReason: AUTO_HALT_REASONS.RETURNING, reserve };
 
   const hpRatio = Math.max(0, Number(hp) / Math.max(1, Number(maxHp)));
+  const mpCur = Math.max(0, Number(mp) || 0);
+  const mpCap = Math.max(0, Number(maxMp) || 0);
+  const mpRatio = mpCap > 0 ? mpCur / mpCap : 0;
   const consumables = [];
   const gcdReady = !((cooldowns.gcd || 0) > 0);
   let skill = null;
+
+  const getCdRem = (skId) => {
+    if (cooldowns.skills && cooldowns.skills[skId] !== undefined) {
+      return Number(cooldowns.skills[skId]) || 0;
+    }
+    if (cooldowns[skId] !== undefined) {
+      return Number(cooldowns[skId]) || 0;
+    }
+    const slot = slotById.get(skId);
+    if (slot === 'primary') return Number(cooldowns.primary) || 0;
+    if (slot === 'secondary') return Number(cooldowns.secondary) || 0;
+    return 0;
+  };
+
+  const isUnlockedForSnap = (sk) =>
+    Boolean(sk && (!checkUnlock || isSkillUnlocked(sk, effLevel)));
+
+  const canCastReady = (skId, roleGroup) => {
+    const sk = skillById.get(skId);
+    if (!sk || sk.isBasicReplace) return null;
+    if (!isUnlockedForSnap(sk)) return null;
+    if (!gcdReady || getCdRem(skId) > 0) return null;
+    if (!isSkillAutoEnabled(skId, roleGroup, settings)) return null;
+    return sk;
+  };
+
+  const makeSkillAction = (sk, priority, category) => ({
+    slot: slotById.get(sk.id) || 'skill',
+    id: sk.id,
+    priority,
+    category
+  });
 
   // 1) 생존 최우선 — 회복 물약
   const potionPct = Number.isFinite(Number(settings.autoPotionPct))
@@ -178,41 +313,111 @@ export function decideAutoActions(snap = {}) {
     else if ((stock.conc_potion || 0) > 0) consumables.push({ id: 'conc_potion', priority: 1 });
   }
 
-  const secReady =
-    Boolean(secondary) && !((cooldowns.secondary || 0) > 0) && gcdReady && survivalSkillOn;
-  const secCategory = secondary ? SURVIVAL_SKILL_IDS[secondary.id] || null : null;
+  // 1-a) 생존 최우선 — 치유 스킬 (위급/다수 부상 시 광역 치유 vs 중경상 시 저마나 생명 치유, 보존 MP 제한 없음)
+  const massSk = canCastReady('mass_heal', 'survival');
+  const singleSk = canCastReady('single_heal', 'survival');
+  const massAffordable = Boolean(massSk && mpCur >= (Number(massSk.mpCost) || 0));
+  const singleAffordable = Boolean(singleSk && mpCur >= (Number(singleSk.mpCost) || 0));
+  const singleAvailableInPool = Boolean(
+    skillById.has('single_heal') &&
+      isUnlockedForSnap(skillById.get('single_heal')) &&
+      isSkillAutoEnabled('single_heal', 'survival', settings)
+  );
 
-  // 1) 생존 최우선 — 광역 치유 / 반격 태세 / 그림자 회피 (생존기는 보존 MP와 무관, 순수 MP 보유만 확인)
-  if (secReady && secCategory && (Number(mp) || 0) >= (Number(secondary.mpCost) || 0)) {
-    if (secCategory === 'heal' && hpRatio < AUTO_POLICY.healSkillHpRatio) {
-      skill = { slot: 'secondary', id: secondary.id, priority: 1, category: 'survival' };
-    } else if (
-      secCategory === 'stance' &&
-      engagedCount >= 1 &&
-      hpRatio <= AUTO_POLICY.stanceHpRatio &&
-      !buffs.secondaryActive
-    ) {
-      skill = { slot: 'secondary', id: secondary.id, priority: 1, category: 'survival' };
+  const urgentOrMultiInjured =
+    hpRatio <= AUTO_POLICY.massHealUrgentHpRatio ||
+    injuredAllyCount >= 2 ||
+    (injuredAllyCount >= 1 && hpRatio <= AUTO_POLICY.healSkillHpRatio) ||
+    (!singleAvailableInPool && hpRatio < AUTO_POLICY.healSkillHpRatio);
+
+  if (urgentOrMultiInjured) {
+    if (massAffordable) {
+      skill = makeSkillAction(massSk, 1, 'survival');
+    } else if (singleAffordable) {
+      skill = makeSkillAction(singleSk, 1, 'survival');
+    }
+  } else if (hpRatio <= AUTO_POLICY.singleHealHpRatio || injuredAllyCount >= 1) {
+    if (singleAffordable) {
+      skill = makeSkillAction(singleSk, 1, 'survival');
+    } else if (massAffordable && (hpRatio < AUTO_POLICY.healSkillHpRatio || injuredAllyCount >= 1)) {
+      skill = makeSkillAction(massSk, 1, 'survival');
     }
   }
 
-  // 2) 마나 순환 — 영혼 전환: HP 안전 임계 이상 + 최소 생존 HP 가드 + MP 부족(주력기 불가)일 때만
-  if (!skill && secReady && secondary?.id === 'soul_convert') {
-    const hpCost = Number(secondary.hpCost) || 40;
-    const minHp = Math.max(hpCost + 1, Number(secondary.minSurviveHp) || hpCost + 1);
-    const primaryCost = Number(primary?.mpCost) || 0;
-    const mpShort = !canSpendAttackMp({ mp, maxMp, mpCost: primaryCost, reserveRatio }).allowed;
+  // 레거시 커스텀 힐 보조기 호환 (mass_heal / single_heal 외 SURVIVAL_SKILL_IDS 확장 시)
+  if (!skill && secondary && SURVIVAL_SKILL_IDS[secondary.id] === 'heal' && secondary.id !== 'mass_heal') {
+    const legHeal = canCastReady(secondary.id, 'survival');
+    if (legHeal && mpCur >= (Number(legHeal.mpCost) || 0) && hpRatio < AUTO_POLICY.healSkillHpRatio) {
+      skill = makeSkillAction(legHeal, 1, 'survival');
+    }
+  }
+
+  // 1-b) 생존 최우선 — 방어 태세·회피·비상 마력 보호막 (교전 중 + HP 임계 이하 + 버프 미적용, 보존 MP 무관)
+  const isStanceBuffActive = (skId) => {
+    if (skId === 'counter_stance') {
+      return Boolean((buffs.counterStanceRemainSec || 0) > 0 || buffs.counterStanceActive || buffs.secondaryActive);
+    }
+    if (skId === 'shadow_evasion') {
+      return Boolean((buffs.shadowEvasionRemainSec || 0) > 0 || buffs.shadowEvasionActive || buffs.secondaryActive);
+    }
+    if (skId === 'mana_shield') {
+      return Boolean((buffs.manaShieldRemainSec || 0) > 0 || buffs.manaShieldActive);
+    }
+    if (skId === 'gale_bow') {
+      return Boolean((buffs.galeBowRemainSec || 0) > 0 || buffs.galeBowActive);
+    }
+    return Boolean(buffs.secondaryActive);
+  };
+
+  if (!skill && engagedCount >= 1 && hpRatio <= AUTO_POLICY.stanceHpRatio) {
+    for (const stanceId of ['counter_stance', 'shadow_evasion', 'mana_shield']) {
+      const stSk = canCastReady(stanceId, 'survival');
+      if (stSk && !isStanceBuffActive(stanceId) && mpCur >= (Number(stSk.mpCost) || 0)) {
+        skill = makeSkillAction(stSk, 1, 'survival');
+        break;
+      }
+    }
+  }
+
+  // 2) 마나 순환 — 영혼 전환(요정) & 마력 흡수(법사)
+  const primaryAttackRef =
+    primary ||
+    Array.from(skillById.values()).find(
+      (s) => s && !s.isBasicReplace && (s.kind === 'attack' || Number(s.damageMult) > 0) && s.id !== 'mana_drain'
+    ) ||
+    null;
+  const primaryCostRef = Number(primaryAttackRef?.mpCost) || 0;
+  const mpShortForPrimary = !canSpendAttackMp({ mp: mpCur, maxMp: mpCap, mpCost: primaryCostRef, reserveRatio }).allowed;
+
+  if (!skill) {
+    const soulSk = canCastReady('soul_convert', 'survival');
+    if (soulSk) {
+      const hpCost = Number(soulSk.hpCost) || 40;
+      const minHp = Math.max(hpCost + 1, Number(soulSk.minSurviveHp) || hpCost + 1);
+      if (
+        hpRatio >= AUTO_POLICY.soulConvertSafeHpRatio &&
+        Number(hp) - hpCost >= minHp &&
+        mpShortForPrimary &&
+        mpCur < mpCap
+      ) {
+        skill = makeSkillAction(soulSk, 2, 'mana_cycle');
+      }
+    }
+  }
+
+  if (!skill && hasTarget) {
+    const drainSk = canCastReady('mana_drain', 'attack');
     if (
-      hpRatio >= AUTO_POLICY.soulConvertSafeHpRatio &&
-      Number(hp) - hpCost >= minHp &&
-      mpShort &&
-      (Number(mp) || 0) < (Number(maxMp) || 0)
+      drainSk &&
+      mpCur >= (Number(drainSk.mpCost) || 0) &&
+      mpCur < mpCap &&
+      (mpRatio <= AUTO_POLICY.manaDrainMpRatio || mpShortForPrimary)
     ) {
-      skill = { slot: 'secondary', id: 'soul_convert', priority: 2, category: 'mana_cycle' };
+      skill = makeSkillAction(drainSk, 2, 'mana_cycle');
     }
   }
 
-  // 3) 지속 버프 소모품 — 만료 + 재고 있음 + 토글 ON 일 때만 (중복 소모 금지)
+  // 3) 지속 버프 소모품 & 선제 자가 버프 스킬(마력 보호막 · 질풍의 활) — 미적용 시 갱신 (중복 시전 금지)
   if ((buffs.hasteRemainSec || 0) <= 0 && settings.autoGreenPotion && (stock.haste_potion || 0) >= 1) {
     consumables.push({ id: 'haste_potion', priority: 3 });
   }
@@ -224,12 +429,66 @@ export function decideAutoActions(snap = {}) {
     consumables.push({ id: 'poly_scroll', priority: 3 });
   }
 
-  // 4) 주력 공격기 — 보존 MP 이상 + 쿨다운 완료 + 타겟 존재
-  if (!skill && hasTarget && gcdReady && attackSkillOn && primary) {
-    const priReady = !((cooldowns.primary || 0) > 0);
-    const guard = canSpendAttackMp({ mp, maxMp, mpCost: primary.mpCost, reserveRatio });
-    if (priReady && guard.allowed) {
-      skill = { slot: 'primary', id: primary.id, priority: 4, category: 'attack' };
+  if (!skill && (hasTarget || engagedCount >= 1)) {
+    const shieldSk = canCastReady('mana_shield', 'survival');
+    if (
+      shieldSk &&
+      !isStanceBuffActive('mana_shield') &&
+      canSpendAttackMp({ mp: mpCur, maxMp: mpCap, mpCost: shieldSk.mpCost, reserveRatio }).allowed
+    ) {
+      skill = makeSkillAction(shieldSk, 3, 'buff');
+    }
+  }
+
+  if (!skill && (hasTarget || engagedCount >= 1)) {
+    const galeSk = canCastReady('gale_bow', 'attack');
+    if (
+      galeSk &&
+      !isStanceBuffActive('gale_bow') &&
+      canSpendAttackMp({ mp: mpCur, maxMp: mpCap, mpCost: galeSk.mpCost, reserveRatio }).allowed
+    ) {
+      skill = makeSkillAction(galeSk, 3, 'buff');
+    }
+  }
+
+  // 4) 견제·주력 공격기 — 보존 MP 이상 + 쿨다운 완료 + 타겟 존재
+  if (!skill && hasTarget && gcdReady) {
+    // 요정 속박 화살: 대상이 아직 속박/둔화 상태가 아닐 때 거리 유지용 선제 발동
+    const bindSk = canCastReady('bind_arrow', 'attack');
+    if (
+      bindSk &&
+      !(Number(targetBindRemainSec) > 0.4) &&
+      canSpendAttackMp({ mp: mpCur, maxMp: mpCap, mpCost: bindSk.mpCost, reserveRatio }).allowed
+    ) {
+      skill = makeSkillAction(bindSk, 4, 'attack');
+    }
+  }
+
+  if (!skill && hasTarget && gcdReady && primary) {
+    const priSk = canCastReady(primary.id, 'attack');
+    if (
+      priSk &&
+      canSpendAttackMp({ mp: mpCur, maxMp: mpCap, mpCost: priSk.mpCost, reserveRatio }).allowed
+    ) {
+      skill = makeSkillAction(priSk, 4, 'attack');
+    }
+  }
+
+  // primary가 미지정되었거나 잠금/OFF일 때 남은 공격형 스킬 순회 폴백
+  if (!skill && hasTarget && gcdReady) {
+    for (const cand of skillById.values()) {
+      if (!cand || cand.isBasicReplace) continue;
+      if (cand.id === primary?.id || cand.id === 'bind_arrow' || cand.id === 'mana_drain') continue;
+      if (SURVIVAL_SKILL_IDS[cand.id] || cand.id === 'soul_convert' || cand.id === 'gale_bow') continue;
+      if (!(Number(cand.damageMult) > 0)) continue;
+      const atkSk = canCastReady(cand.id, 'attack');
+      if (
+        atkSk &&
+        canSpendAttackMp({ mp: mpCur, maxMp: mpCap, mpCost: atkSk.mpCost, reserveRatio }).allowed
+      ) {
+        skill = makeSkillAction(atkSk, 4, 'attack');
+        break;
+      }
     }
   }
 
@@ -238,15 +497,14 @@ export function decideAutoActions(snap = {}) {
     haltReason: AUTO_HALT_REASONS.NONE,
     consumables,
     skill,
-    // 스킬을 못 쓰는 모든 경우(MP 보존·쿨다운·GCD) 평타로 폴백 → 전투 루프 정지 없음
+    // 스킬을 못 쓰는 모든 경우(MP 보존·쿨다운·GCD) 평타(또는 마력 탄환 치환 평타)로 폴백 → 전투 루프 정지 없음
     attackMode: hasTarget ? (skill?.category === 'attack' ? 'skill' : 'normal') : 'none',
+    basicAttackVariant: hasTarget && basicReplace.replaceWithManaBolt ? 'mana_bolt' : 'basic',
+    basicReplace,
     reserve
   };
 }
 
-// ---------------------------------------------------------------------------
-// 5. 틱 게이트 (프레임당 중복 평가·RPC/브로드캐스트 방지)
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // 5-a. OLED 절전 화면 경량 경고 (번인 방지용 최소 정보)
 // ---------------------------------------------------------------------------

@@ -83,8 +83,20 @@ export function createLoopDomain(ctx = {}) {
 
     if (actorState.attackCooldown > 0) actorState.attackCooldown -= dt;
     stepMotionTimers(actorState, dt);
-    if (actorState.primarySkillCd > 0) actorState.primarySkillCd -= dt;
-    if (actorState.secondarySkillCd > 0) actorState.secondarySkillCd -= dt;
+    if (actorState.primarySkillCd > 0) actorState.primarySkillCd = Math.max(0, actorState.primarySkillCd - dt);
+    if (actorState.secondarySkillCd > 0) actorState.secondarySkillCd = Math.max(0, actorState.secondarySkillCd - dt);
+    if (actorState.skillCooldowns && typeof actorState.skillCooldowns === 'object') {
+      const cls = GameData.CLASSES[player.classId];
+      for (const skId of Object.keys(actorState.skillCooldowns)) {
+        if (skId === cls?.primarySkill?.id) {
+          actorState.skillCooldowns[skId] = Math.max(0, actorState.primarySkillCd || 0);
+        } else if (skId === cls?.secondarySkill?.id) {
+          actorState.skillCooldowns[skId] = Math.max(0, actorState.secondarySkillCd || 0);
+        } else if (actorState.skillCooldowns[skId] > 0) {
+          actorState.skillCooldowns[skId] = Math.max(0, actorState.skillCooldowns[skId] - dt);
+        }
+      }
+    }
     if (actorState.potionCd > 0) actorState.potionCd -= dt;
     if (actorState.portalCd > 0) actorState.portalCd -= dt;
     if (actorState.hitFlashTimer > 0) actorState.hitFlashTimer -= dt;
@@ -107,6 +119,19 @@ export function createLoopDomain(ctx = {}) {
       player.buffs.shadowEvasionRemainSec = Math.max(0, player.buffs.shadowEvasionRemainSec - dt);
       if (player.buffs.shadowEvasionRemainSec === 0) {
         actions.log?.('[그림자 회피] 장막 효과가 종료되었습니다.', 'info');
+      }
+    }
+    if ((player.buffs.galeBowRemainSec || 0) > 0) {
+      player.buffs.galeBowRemainSec = Math.max(0, player.buffs.galeBowRemainSec - dt);
+      if (player.buffs.galeBowRemainSec === 0) {
+        actions.log?.('[질풍의 활] 바람의 가호 효과가 종료되었습니다.', 'info');
+        buffExpired = true;
+      }
+    }
+    if ((player.buffs.manaShieldRemainSec || 0) > 0) {
+      player.buffs.manaShieldRemainSec = Math.max(0, player.buffs.manaShieldRemainSec - dt);
+      if (player.buffs.manaShieldRemainSec === 0) {
+        actions.log?.('[마력 보호막] 비전 보호막이 소멸했습니다.', 'info');
       }
     }
 
@@ -693,7 +718,9 @@ export function createLoopDomain(ctx = {}) {
       player.buffs = {
         hasteRemainSec: 0,
         counterStanceRemainSec: 0,
-        shadowEvasionRemainSec: 0
+        shadowEvasionRemainSec: 0,
+        galeBowRemainSec: 0,
+        manaShieldRemainSec: 0
       };
     } else {
       player.buffs.hasteRemainSec = Math.max(0, Number(player.buffs.hasteRemainSec) || 0);
@@ -705,6 +732,17 @@ export function createLoopDomain(ctx = {}) {
         0,
         Number(player.buffs.shadowEvasionRemainSec) || 0
       );
+      player.buffs.galeBowRemainSec = Math.max(
+        0,
+        Number(player.buffs.galeBowRemainSec) || 0
+      );
+      player.buffs.manaShieldRemainSec = Math.max(
+        0,
+        Number(player.buffs.manaShieldRemainSec) || 0
+      );
+    }
+    if (state.actorState) {
+      state.actorState.skillCooldowns = {};
     }
     if (!player.stats) player.stats = { kills: 0, bossKills: 0, maxEnchantReached: 0 };
     if (state.autoBuffWaitLogged) {

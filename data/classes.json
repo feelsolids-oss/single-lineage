@@ -5,7 +5,7 @@
       "id": "knight",
       "name": "철갑기사",
       "subTitle": "나이트",
-      "roleSummary": "근접 대검/방패 · 스턴 제압 & 반격 태세",
+      "roleSummary": "근접 대검/방패 · 충격 스턴 & 반격 태세 (2스킬)",
       "desc": "무거운 판금 갑옷과 대검·방패로 무장한 선봉장입니다. <strong>[충격 스턴]</strong>으로 적을 기절시키고 <strong>[반격 태세]</strong>로 근접 피해를 경감하며 반격합니다.",
       "attackType": "melee",
       "baseHp": 240,
@@ -31,6 +31,9 @@
       "primarySkill": {
         "id": "shock_stun",
         "name": "충격 스턴",
+        "unlockLevel": 1,
+        "kind": "attack",
+        "icon": "skill_knight",
         "mpCost": 11,
         "cooldown": 6,
         "damageMult": 2.25,
@@ -40,6 +43,9 @@
       "secondarySkill": {
         "id": "counter_stance",
         "name": "반격 태세",
+        "unlockLevel": 12,
+        "kind": "stance",
+        "icon": "skill_counter_stance",
         "mpCost": 16,
         "cooldown": 14,
         "duration": 8,
@@ -48,6 +54,34 @@
         "counterDamageMult": 1.15,
         "desc": "8초간 받는 근접 물리 피해를 25% 줄이고, 근접 피격 시 45% 확률로 공격자에게 115% 반격 피해를 되돌려줍니다."
       },
+      "skillTree": [
+        {
+          "id": "shock_stun",
+          "name": "충격 스턴",
+          "unlockLevel": 1,
+          "kind": "attack",
+          "icon": "skill_knight",
+          "mpCost": 11,
+          "cooldown": 6,
+          "damageMult": 2.25,
+          "stunDuration": 2,
+          "desc": "대검으로 강타하여 225% 물리 피해와 함께 적을 2초간 기절시킵니다."
+        },
+        {
+          "id": "counter_stance",
+          "name": "반격 태세",
+          "unlockLevel": 12,
+          "kind": "stance",
+          "icon": "skill_counter_stance",
+          "mpCost": 16,
+          "cooldown": 14,
+          "duration": 8,
+          "meleeDamageReduction": 0.25,
+          "counterChance": 0.45,
+          "counterDamageMult": 1.15,
+          "desc": "8초간 받는 근접 물리 피해를 25% 줄이고, 근접 피격 시 45% 확률로 공격자에게 115% 반격 피해를 되돌려줍니다."
+        }
+      ],
       "starterEquip": [
         "wp_knight_1",
         "ar_helm_1",
@@ -60,8 +94,8 @@
       "id": "elf",
       "name": "숲의 엘프",
       "subTitle": "레인저",
-      "roleSummary": "원거리 활 · 삼연사 & 영혼 전환",
-      "desc": "화살 투사체로 원거리에서 적을 제압하는 명사수입니다. <strong>[삼연사]</strong> 연속 사격과 체력을 마나로 바꾸는 <strong>[영혼 전환]</strong>으로 화력을 이어갑니다.",
+      "roleSummary": "원거리 활 · 삼연사·질풍의 활·영혼 전환·속박 화살 (4스킬)",
+      "desc": "화살 투사체로 원거리에서 적을 제압하는 명사수입니다. <strong>[삼연사]</strong>와 <strong>[질풍의 활]</strong>, 마나를 보충하는 <strong>[영혼 전환]</strong>, 적의 발을 묶는 <strong>[속박 화살]</strong>을 구사합니다.",
       "attackType": "bow",
       "baseHp": 178,
       "baseMp": 68,
@@ -81,11 +115,16 @@
       "doubleHitChance": 0,
       "skills": [
         "triple_arrow",
-        "soul_convert"
+        "soul_convert",
+        "gale_bow",
+        "bind_arrow"
       ],
       "primarySkill": {
         "id": "triple_arrow",
         "name": "삼연사",
+        "unlockLevel": 1,
+        "kind": "attack",
+        "icon": "skill_elf",
         "mpCost": 13,
         "cooldown": 4.5,
         "damageMult": 0.96,
@@ -95,6 +134,9 @@
       "secondarySkill": {
         "id": "soul_convert",
         "name": "영혼 전환",
+        "unlockLevel": 14,
+        "kind": "mana_cycle",
+        "icon": "skill_soul_convert",
         "mpCost": 0,
         "hpCost": 40,
         "minSurviveHp": 50,
@@ -103,6 +145,60 @@
         "mpRecoverPerLv": 1,
         "desc": "생명력 40을 소모하여 마나를 즉시 회복합니다. 현재 HP가 최소 생존 임계치(50) 미만일 때는 발동하지 않습니다."
       },
+      "skillTree": [
+        {
+          "id": "triple_arrow",
+          "name": "삼연사",
+          "unlockLevel": 1,
+          "kind": "attack",
+          "icon": "skill_elf",
+          "mpCost": 13,
+          "cooldown": 4.5,
+          "damageMult": 0.96,
+          "shots": 3,
+          "desc": "바람의 화살 3발을 초고속으로 연속 발사합니다 (96% × 3회 타격)."
+        },
+        {
+          "id": "gale_bow",
+          "name": "질풍의 활",
+          "unlockLevel": 8,
+          "kind": "buff",
+          "icon": "skill_gale_bow",
+          "mpCost": 14,
+          "cooldown": 16,
+          "duration": 10,
+          "atkSpeedBonus": 0.15,
+          "hitBonus": 0.04,
+          "desc": "10초간 바람의 가호를 받아 원거리 공격속도가 15%, 명중률이 4%p 상승합니다."
+        },
+        {
+          "id": "soul_convert",
+          "name": "영혼 전환",
+          "unlockLevel": 14,
+          "kind": "mana_cycle",
+          "icon": "skill_soul_convert",
+          "mpCost": 0,
+          "hpCost": 40,
+          "minSurviveHp": 50,
+          "cooldown": 9,
+          "mpRecoverBase": 26,
+          "mpRecoverPerLv": 1,
+          "desc": "생명력 40을 소모하여 마나를 즉시 회복합니다. 현재 HP가 최소 생존 임계치(50) 미만일 때는 발동하지 않습니다."
+        },
+        {
+          "id": "bind_arrow",
+          "name": "속박 화살",
+          "unlockLevel": 24,
+          "kind": "control_attack",
+          "icon": "skill_bind_arrow",
+          "mpCost": 14,
+          "cooldown": 8.5,
+          "damageMult": 1.55,
+          "bindDuration": 2.5,
+          "slowRatio": 0.6,
+          "desc": "덩굴 마력이 깃든 화살로 단일 대상에게 155% 원거리 물리 피해를 입히고 2.5초간 이동속도를 60% 둔화시킵니다."
+        }
+      ],
       "starterEquip": [
         "wp_elf_1",
         "ar_elfcap_1",
@@ -115,8 +211,8 @@
       "id": "wizard",
       "name": "흑마법사",
       "subTitle": "위자드",
-      "roleSummary": "원거리 마법 · 광역 폭발 & 광역 치유",
-      "desc": "강력한 비전 마력을 다루는 대마도사입니다. <strong>[유성 낙하]</strong>로 다수의 적을 초토화하며 <strong>[광역 치유]</strong>로 자신과 주변 동료를 동시에 회복합니다.",
+      "roleSummary": "원거리 마법 · 마력 탄환·치유·보호막·흡수·유성 낙하 (6스킬)",
+      "desc": "강력한 비전 마력을 다루는 대마도사입니다. <strong>[마력 탄환]</strong> 평타 치환부터 <strong>[생명 치유]</strong>·<strong>[마력 보호막]</strong>·<strong>[마력 흡수]</strong>·<strong>[광역 치유]</strong>, 최상위 광역기 <strong>[유성 낙하]</strong>까지 6종의 비전 마법을 운용합니다.",
       "attackType": "magic",
       "baseHp": 156,
       "baseMp": 125,
@@ -136,11 +232,18 @@
       "doubleHitChance": 0,
       "skills": [
         "meteor_strike",
-        "mass_heal"
+        "mass_heal",
+        "mana_bolt",
+        "single_heal",
+        "mana_shield",
+        "mana_drain"
       ],
       "primarySkill": {
         "id": "meteor_strike",
         "name": "유성 낙하",
+        "unlockLevel": 22,
+        "kind": "attack",
+        "icon": "skill_wizard",
         "mpCost": 24,
         "cooldown": 6.5,
         "damageMult": 2.65,
@@ -150,6 +253,9 @@
       "secondarySkill": {
         "id": "mass_heal",
         "name": "광역 치유",
+        "unlockLevel": 18,
+        "kind": "aoe_heal",
+        "icon": "skill_mass_heal",
         "mpCost": 28,
         "cooldown": 10,
         "healBase": 95,
@@ -157,6 +263,83 @@
         "aoeRadius": 7,
         "desc": "성스러운 파동으로 시전자 본인과 반경 7타일 내 동일 맵 아군 모험가 전원의 HP를 즉시 회복합니다."
       },
+      "skillTree": [
+        {
+          "id": "mana_bolt",
+          "name": "마력 탄환",
+          "unlockLevel": 1,
+          "kind": "basic_replace",
+          "isBasicReplace": true,
+          "icon": "skill_mana_bolt",
+          "mpCost": 5,
+          "cooldown": 0,
+          "damageMult": 1.38,
+          "desc": "평타 대체 토글 활성 시 기본 공격 주기를 소비하여 138% 단일 마법 탄환을 발사합니다. 보존 MP 이하 시 MP 0 일반 단일 평타로 자동 전환됩니다."
+        },
+        {
+          "id": "single_heal",
+          "name": "생명 치유",
+          "unlockLevel": 4,
+          "kind": "heal",
+          "icon": "skill_single_heal",
+          "mpCost": 12,
+          "cooldown": 4.5,
+          "healBase": 52,
+          "healPerLv": 7,
+          "allyRange": 6,
+          "desc": "낮은 마나로 시전자 본인 또는 지정·근접 아군 1인의 생명력을 즉시 회복합니다."
+        },
+        {
+          "id": "mana_shield",
+          "name": "마력 보호막",
+          "unlockLevel": 9,
+          "kind": "buff",
+          "icon": "skill_mana_shield",
+          "mpCost": 16,
+          "cooldown": 16,
+          "duration": 10,
+          "damageReduction": 0.22,
+          "desc": "10초간 비전 보호막을 전개하여 받는 모든 피해를 22% 감소시킵니다."
+        },
+        {
+          "id": "mana_drain",
+          "name": "마력 흡수",
+          "unlockLevel": 14,
+          "kind": "mana_cycle",
+          "icon": "skill_mana_drain",
+          "mpCost": 8,
+          "cooldown": 11,
+          "damageMult": 1.35,
+          "mpDrainBase": 22,
+          "mpDrainPerLv": 0.9,
+          "desc": "단일 적에게 135% 마법 피해를 입히고 비전 마력을 끌어당겨 자신의 MP를 즉시 회수합니다."
+        },
+        {
+          "id": "mass_heal",
+          "name": "광역 치유",
+          "unlockLevel": 18,
+          "kind": "aoe_heal",
+          "icon": "skill_mass_heal",
+          "mpCost": 28,
+          "cooldown": 10,
+          "healBase": 95,
+          "healPerLv": 14,
+          "aoeRadius": 7,
+          "desc": "성스러운 파동으로 시전자 본인과 반경 7타일 내 동일 맵 아군 모험가 전원의 HP를 즉시 회복합니다."
+        },
+        {
+          "id": "meteor_strike",
+          "name": "유성 낙하",
+          "unlockLevel": 22,
+          "kind": "attack",
+          "icon": "skill_wizard",
+          "mpCost": 24,
+          "cooldown": 6.5,
+          "damageMult": 2.65,
+          "aoeRadius": 2.85,
+          "desc": "하늘에서 거대한 유성을 소환해 대상과 반경 내 모든 적에게 265% 광역 폭발 피해를 입힙니다."
+        }
+      ],
       "starterEquip": [
         "wp_wiz_1",
         "ar_hood_1",
@@ -169,7 +352,7 @@
       "id": "dark",
       "name": "그림자 암살자",
       "subTitle": "다크",
-      "roleSummary": "초근접 쌍수/이도류 · 치명타 & 그림자 회피",
+      "roleSummary": "초근접 쌍수/이도류 · 그림자 강타 & 그림자 회피 (2스킬)",
       "desc": "이도류로 적의 급소를 난도질하는 암살자입니다. 확정 치명타 돌진기 <strong>[그림자 강타]</strong>와 근·원거리 생존기 <strong>[그림자 회피]</strong>를 구사합니다.",
       "attackType": "dual",
       "baseHp": 194,
@@ -195,6 +378,9 @@
       "primarySkill": {
         "id": "shadow_strike",
         "name": "그림자 강타",
+        "unlockLevel": 1,
+        "kind": "attack",
+        "icon": "skill_dark",
         "mpCost": 13,
         "cooldown": 5,
         "damageMult": 2.8,
@@ -204,6 +390,9 @@
       "secondarySkill": {
         "id": "shadow_evasion",
         "name": "그림자 회피",
+        "unlockLevel": 12,
+        "kind": "stance",
+        "icon": "skill_shadow_evasion",
         "mpCost": 15,
         "cooldown": 14,
         "duration": 7,
@@ -211,6 +400,33 @@
         "rangedEvasionBonus": 0.28,
         "desc": "7초간 그림자 장막을 둘러 근·원거리 회피율을 28% 상승시킵니다."
       },
+      "skillTree": [
+        {
+          "id": "shadow_strike",
+          "name": "그림자 강타",
+          "unlockLevel": 1,
+          "kind": "attack",
+          "icon": "skill_dark",
+          "mpCost": 13,
+          "cooldown": 5,
+          "damageMult": 2.8,
+          "guaranteedCrit": true,
+          "desc": "그림자를 타고 적에게 파고들어 확정 치명타 쌍수 참격(280%)을 가합니다."
+        },
+        {
+          "id": "shadow_evasion",
+          "name": "그림자 회피",
+          "unlockLevel": 12,
+          "kind": "stance",
+          "icon": "skill_shadow_evasion",
+          "mpCost": 15,
+          "cooldown": 14,
+          "duration": 7,
+          "meleeEvasionBonus": 0.28,
+          "rangedEvasionBonus": 0.28,
+          "desc": "7초간 그림자 장막을 둘러 근·원거리 회피율을 28% 상승시킵니다."
+        }
+      ],
       "starterEquip": [
         "wp_dark_1",
         "ar_mask_1",

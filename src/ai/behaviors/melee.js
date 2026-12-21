@@ -23,7 +23,12 @@ export function faceIsoPoint(mob, tx, ty) {
 
 export function getMonsterMetrics(mob) {
   const tpl = mob?.tpl || {};
-  const speed = Math.max(0.1, Number(tpl.speed ?? tpl.moveSpeed ?? 2.0));
+  const rawSpeed = Math.max(0.1, Number(tpl.speed ?? tpl.moveSpeed ?? 2.0));
+  const slowMult =
+    (mob?.bindTimer || 0) > 0
+      ? Math.max(0.15, 1 - Math.min(0.85, Math.max(0, Number(mob?.bindSlowRatio) || 0.6)))
+      : 1.0;
+  const speed = Math.max(0.1, rawSpeed * slowMult);
   const maxHp = Math.max(1, Number(mob?.maxHp ?? tpl.hp ?? tpl.maxHp ?? 100));
   const attackRange = Math.max(0.5, Number(tpl.attackRange ?? 1.45));
   const attackInterval = Math.max(0.25, Number(tpl.attackInterval ?? 1.4));

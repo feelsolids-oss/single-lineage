@@ -22,6 +22,7 @@ import {
   rollCurrencyDrop,
   resolveAttackSpeedProfile,
   calcExpectedCombatDps,
+  isSkillUnlocked,
   estimateSecondarySkillSustainProfile
 } from '../src/core/rules.js';
 
@@ -277,8 +278,28 @@ function simulateUpgradeSink(prevLoadout, nextLoadout, itemsById, rng) {
 }
 
 function simulateSampleKills(cls, level, stats, mob, dropEntries, itemsById, rng) {
-  const sk = cls.primarySkill;
-  const cd = Math.max(2.5, Number(sk?.cooldown) || 6.0);
+  const rawPrimary = cls.primarySkill;
+  const primaryUnlocked = Boolean(rawPrimary && isSkillUnlocked(rawPrimary, level));
+  const sk = primaryUnlocked ? rawPrimary : null;
+  const cd = Math.max(2.5, Number(rawPrimary?.cooldown) || 6.0);
+  const manaBoltSk = Array.isArray(cls.skillTree)
+    ? cls.skillTree.find((s) => s && s.id === 'mana_bolt' && s.isBasicReplace && isSkillUnlocked(s, level))
+    : null;
+  const manaDrainUnlocked = Array.isArray(cls.skillTree)
+    ? cls.skillTree.some((s) => s && s.id === 'mana_drain' && isSkillUnlocked(s, level))
+    : false;
+  // 마력 탄환(mana_bolt) 평타 치환 + 보존 MP(20%) 이하 시 MP 0 단일 평타 폴백 혼합 배율
+  const boltUptime = manaBoltSk
+    ? primaryUnlocked
+      ? 0.1
+      : manaDrainUnlocked
+        ? 0.76
+        : 0.6
+    : 0;
+  const effBasicSwingMult =
+    (stats.swingPowerMult ?? 1.0) *
+    (1 + Math.max(0, (Number(manaBoltSk?.damageMult) || 1.0) - 1.0) * boltUptime);
+
   const isRangedPlayer = stats.attackRange >= 4.0;
   const isMeleeMob = (Number(mob.attackRange) || 1.5) < 2.5;
   const secSustain = estimateSecondarySkillSustainProfile(cls, level, { isMeleeMob });
@@ -333,7 +354,7 @@ function simulateSampleKills(cls, level, stats, mob, dropEntries, itemsById, rng
         hpRem -= calcMeleeDamage({
           atk: stats.atk,
           targetDef: mob.def,
-          damageMult: stats.swingPowerMult ?? 1.0,
+          damageMult: effBasicSwingMult,
           variance,
           isCrit,
           isDouble

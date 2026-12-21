@@ -60,6 +60,8 @@ export function createMonsterState(tpl, spawnPos = {}, uid = null, extra = {}) {
     patrolRemain: 0,
     returnStuckTimer: 0,
     stunTimer: 0,
+    bindTimer: 0,
+    bindSlowRatio: 0,
     hitFlashTimer: 0,
     isFleeing: false,
     provoked: false,
@@ -92,6 +94,10 @@ export function updateMonsterAI(mob, ctx = {}, dt = 0.016) {
   if (mob.attackAnimTimer > 0) mob.attackAnimTimer = Math.max(0, mob.attackAnimTimer - dt);
   if (mob.attackCd > 0) mob.attackCd = Math.max(0, mob.attackCd - dt);
   if (mob.summonCd > 0) mob.summonCd = Math.max(0, mob.summonCd - dt);
+  if ((mob.bindTimer || 0) > 0) {
+    mob.bindTimer = Math.max(0, mob.bindTimer - dt);
+    if (mob.bindTimer === 0) mob.bindSlowRatio = 0;
+  }
 
   // 스턴(기절) 중에는 행동 불가
   if (mob.stunTimer > 0) {

@@ -18,6 +18,9 @@ import {
   isEngagedMonster
 } from '../core/autoPolicy.js';
 import {
+  saveStoredAutoSettings
+} from '../core/autoSettingsStore.js';
+import {
   isPointInTelegraph,
   calcBossPatternDamage,
   cancelBossTelegraph
@@ -49,13 +52,21 @@ import {
   getTalentTreeState,
   CAST_REJECT_CODES,
   MOTION_STATES,
+  findClassSkill,
+  getClassSkillDefs,
+  evaluateSkillUnlock,
   resolveAttackSpeedProfile,
   evaluateSkillCast,
   triggerMotionAction,
   resolveCounterStanceHit,
   resolveSoulConvertEffect,
   resolveMassHealTargets,
-  resolvePlayerEvasionChance
+  resolvePlayerEvasionChance,
+  resolveManaBoltBasicReplacement,
+  resolveSingleHealTarget,
+  resolveManaShieldDamage,
+  resolveManaDrainEffect,
+  resolveBindArrowDebuff
 } from '../core/rules.js';
 
 const NEWBIE_PROTECT_LEVEL = 10;
@@ -416,9 +427,18 @@ export function createCombatDomain(ctx = {}) {
     if (talentModifiers.moveSpeedBonus > 0) {
       moveSpeedMult *= 1 + talentModifiers.moveSpeedBonus;
     }
+    const galeSk = cls.skillsById?.gale_bow || null;
+    const galeActive = Boolean(galeSk && (player.buffs?.galeBowRemainSec || 0) > 0);
+    const galeAtkSpeedBonus = galeActive ? Math.max(0, Number(galeSk.atkSpeedBonus) || 0.15) : 0;
+    const galeHitBonus = galeActive ? Math.max(0, Number(galeSk.hitBonus) || 0.04) : 0;
+    if (galeAtkSpeedBonus > 0) {
+      atkSpeedMult *= 1 + galeAtkSpeedBonus;
+    }
+
+    const totalHitBonus = (talentModifiers.hitBonus || 0) + galeHitBonus;
     const hitRate =
-      talentModifiers.hitBonus > 0
-        ? Math.min(0.99, cls.hitRate + talentModifiers.hitBonus)
+      totalHitBonus > 0
+        ? Math.min(0.99, cls.hitRate + totalHitBonus)
         : cls.hitRate;
     const doubleHitChance =
       talentModifiers.doubleHitBonus > 0
@@ -442,7 +462,8 @@ export function createCombatDomain(ctx = {}) {
       hasteActive: Boolean(player.buffs?.hasteRemainSec > 0),
       polymorphId: activePoly?.id || null,
       polymorphMult: activePoly?.atkSpeedMult || null,
-      talentAtkSpeedBonus: talentModifiers.atkSpeedBonus
+      talentAtkSpeedBonus: talentModifiers.atkSpeedBonus,
+      skillAtkSpeedBonus: galeAtkSpeedBonus
     });
 
     state.derivedStats = {
@@ -636,6 +657,68 @@ export function createCombatDomain(ctx = {}) {
     return true;
   }
 
+  function ensureSkillCooldownMap(actorState) {
+    if (!actorState.skillCooldowns || typeof actorState.skillCooldowns !== 'object') {
+      actorState.skillCooldowns = {};
+    }
+    return actorState.skillCooldowns;
+  }
+
+  function getSkillCooldownRemaining(cls, skillId) {
+    const actorState = state.actorState;
+    if (!actorState || !skillId) return 0;
+    if (skillId === cls?.primarySkill?.id) {
+      return Math.max(0, Number(actorState.primarySkillCd) || 0);
+    }
+    if (skillId === cls?.secondarySkill?.id) {
+      return Math.max(0, Number(actorState.secondarySkillCd) || 0);
+    }
+    const map = ensureSkillCooldownMap(actorState);
+    return Math.max(0, Number(map[skillId]) || 0);
+  }
+
+  function setSkillCooldownRemaining(cls, skillId, sec) {
+    const actorState = state.actorState;
+    if (!actorState || !skillId) return;
+    const clean = Math.max(0, Number(sec) || 0);
+    const map = ensureSkillCooldownMap(actorState);
+    map[skillId] = clean;
+    if (skillId === cls?.primarySkill?.id) {
+      actorState.primarySkillCd = clean;
+    } else if (skillId === cls?.secondarySkill?.id) {
+      actorState.secondarySkillCd = clean;
+    }
+  }
+
+  function countInjuredSameMapAllies(radiusTiles = 7.0) {
+    const player = state.player;
+    if (!player) return 0;
+    const candidates = collectSameMapHealCandidates();
+    if (!candidates.length) return 0;
+    const selfId = String(state.activeCharacterId || player.id || player.nickname || 'self').trim();
+    const myMap = actions.normalizeMapId ? actions.normalizeMapId(player.mapId) : player.mapId;
+    const seen = new Set([selfId]);
+    let count = 0;
+    for (const c of candidates) {
+      if (!c || typeof c !== 'object' || c === player) continue;
+      if (c.isMonster || c.isHostile || c.aiState !== undefined || c.tpl?.dropTable) continue;
+      const cid = String(c.id ?? c.character_id ?? c.characterId ?? c.uid ?? '').trim();
+      if (!cid || seen.has(cid)) continue;
+      const cMap = actions.normalizeMapId
+        ? actions.normalizeMapId(c.mapId ?? c.map ?? myMap)
+        : (c.mapId ?? c.map ?? myMap);
+      if (cMap !== myMap) continue;
+      const hpCur = Number(c.hp);
+      const hpMax = Number(c.maxHp);
+      if (!Number.isFinite(hpCur) || !Number.isFinite(hpMax) || hpCur <= 0 || hpMax <= 0) continue;
+      const dist = Math.hypot(Number(c.x) - player.x, Number(c.y) - player.y);
+      if (!Number.isFinite(dist) || dist > radiusTiles) continue;
+      seen.add(cid);
+      if (hpCur / hpMax <= 0.8) count += 1;
+    }
+    return count;
+  }
+
   function tryAutoCastSkills() {
     const player = state.player;
     const derivedStats = state.derivedStats;
@@ -648,6 +731,12 @@ export function createCombatDomain(ctx = {}) {
     if (!autoCastGate.shouldRun(Number(state.worldTime) || 0)) return;
 
     const sec = cls.secondarySkill || null;
+    const skillDefs = getClassSkillDefs(cls);
+    const skillCds = {};
+    for (const sk of skillDefs) {
+      if (sk?.id) skillCds[sk.id] = getSkillCooldownRemaining(cls, sk.id);
+    }
+
     const engagedCount = (state.monsters || []).reduce(
       (n, m) =>
         n + (isEngagedMonster(m) && Math.hypot(m.x - player.x, m.y - player.y) <= 8 ? 1 : 0),
@@ -659,6 +748,9 @@ export function createCombatDomain(ctx = {}) {
         : sec?.id === 'shadow_evasion'
           ? (player.buffs?.shadowEvasionRemainSec || 0) > 0
           : false;
+    const injuredAllyCount = cls.id === 'wizard' ? countInjuredSameMapAllies(7.0) : 0;
+    const targetMob =
+      actorState.targetMonster && actorState.targetMonster.hp > 0 ? actorState.targetMonster : null;
 
     const plan = decideAutoActions({
       autoHunt: Boolean(actorState.autoHunt),
@@ -673,28 +765,35 @@ export function createCombatDomain(ctx = {}) {
         gcd: actorState.skillGcdTimer,
         primary: actorState.primarySkillCd,
         secondary: actorState.secondarySkillCd,
-        potion: actorState.potionCd
+        potion: actorState.potionCd,
+        skills: skillCds
       },
-      buffs: { secondaryActive: stanceActive },
-      primary: cls.primarySkill
-        ? { id: cls.primarySkill.id, mpCost: cls.primarySkill.mpCost }
-        : null,
-      secondary: sec
-        ? {
-            id: sec.id,
-            mpCost: sec.mpCost,
-            hpCost: sec.hpCost,
-            minSurviveHp: sec.minSurviveHp
-          }
-        : null,
+      buffs: {
+        secondaryActive: stanceActive,
+        counterStanceRemainSec: player.buffs?.counterStanceRemainSec || 0,
+        shadowEvasionRemainSec: player.buffs?.shadowEvasionRemainSec || 0,
+        galeBowRemainSec: player.buffs?.galeBowRemainSec || 0,
+        manaShieldRemainSec: player.buffs?.manaShieldRemainSec || 0
+      },
+      primary: cls.primarySkill || null,
+      secondary: sec,
+      skills: skillDefs,
       engagedCount,
-      hasTarget: Boolean(actorState.targetMonster)
+      injuredAllyCount,
+      targetBindRemainSec: targetMob?.bindTimer || 0,
+      hasTarget: Boolean(targetMob),
+      enforceUnlockLevel: true
     });
 
     // 소모품(물약·버프)은 updateAutoPotionAndReturn / updateAutoBuffs 경로가 단독 처리 (중복 소모 금지)
     if (plan.halted || !plan.skill) return;
-    if (plan.skill.slot === 'secondary') useSecondarySkill();
-    else usePrimarySkill();
+    if (plan.skill.id === cls.primarySkill?.id) {
+      usePrimarySkill({ enforceUnlockLevel: true });
+    } else if (plan.skill.id === sec?.id) {
+      useSecondarySkill({ enforceUnlockLevel: true });
+    } else {
+      useClassSkill(plan.skill.id, { enforceUnlockLevel: true });
+    }
   }
 
   function performNormalAttack(mob) {
@@ -730,27 +829,69 @@ export function createCombatDomain(ctx = {}) {
         damageMult: swingPowerMult,
         color: '#fde047'
       });
-    } else if (delivery === 'magic') {
+      return { ok: true, code: 'OK', attackVariant: 'basic', replacedBySkill: null, mpSpent: 0 };
+    }
+
+    if (delivery === 'magic') {
+      // [P-Skill-1] 법사 기본 공격 단일화 + 마력 탄환(mana_bolt) 평타 주기 치환 및 보존 MP 이하 시 MP 0 일반 단일 평타 폴백
+      const rep = resolveManaBoltBasicReplacement({
+        cls,
+        level: player.level,
+        mp: player.mp,
+        maxMp: derivedStats.maxMp,
+        settings: player.autoSettings,
+        enforceUnlockLevel: true
+      });
       SoundEngine.playMagicBolt();
+
+      if (rep.replaceWithManaBolt) {
+        player.mp = Math.max(0, player.mp - rep.mpCost);
+        const skillBonus = Number(derivedStats.talentModifiers?.skillDamageBonus) || 0;
+        const boltMult = rep.damageMult * (1 + skillBonus) * swingPowerMult;
+        actions.spawnProjectile?.({
+          fromPlayer: true,
+          kind: 'mana_bolt',
+          x: player.x,
+          y: player.y,
+          target: mob,
+          speed: 13.2,
+          damageMult: boltMult,
+          color: '#38bdf8',
+          isSkill: true
+        });
+        return {
+          ok: true,
+          code: 'OK',
+          attackVariant: 'mana_bolt',
+          replacedBySkill: rep.skillId,
+          mpSpent: rep.mpCost,
+          fallbackToBasic: false
+        };
+      }
+
       actions.spawnProjectile?.({
         fromPlayer: true,
-        kind: 'mini_fireball',
+        kind: 'magic_bolt',
         x: player.x,
         y: player.y,
         target: mob,
-        targetX: mob.x,
-        targetY: mob.y,
-        speed: 11.8,
-        damageMult: WIZARD_BASIC_PRIMARY_MULT * swingPowerMult,
-        splashMult: WIZARD_BASIC_SPLASH_MULT * swingPowerMult,
-        splashHalfTiles: WIZARD_BASIC_SPLASH_HALF_TILES,
-        maxTargets: WIZARD_BASIC_MAX_TARGETS,
-        color: '#f97316'
+        speed: 12.2,
+        damageMult: swingPowerMult,
+        color: '#60a5fa'
       });
-    } else {
-      resolvePlayerHitOnMonster(mob, swingPowerMult, {});
+      return {
+        ok: true,
+        code: 'OK',
+        attackVariant: 'basic',
+        replacedBySkill: null,
+        mpSpent: 0,
+        fallbackToBasic: Boolean(rep.fallbackToBasic),
+        fallbackReason: rep.reason
+      };
     }
-    return { ok: true, code: 'OK' };
+
+    resolvePlayerHitOnMonster(mob, swingPowerMult, {});
+    return { ok: true, code: 'OK', attackVariant: 'basic', replacedBySkill: null, mpSpent: 0 };
   }
 
   function resolvePlayerHitOnMonster(mob, damageMult = 1.0, opts = {}) {
@@ -807,9 +948,21 @@ export function createCombatDomain(ctx = {}) {
       actions.addFloatingText?.(mob.x, mob.y - 0.3, '기절!', 'crit');
     }
 
+    if (opts.bindDuration && mob.hp > 0) {
+      const bindDebuff = resolveBindArrowDebuff({
+        bindDuration: opts.bindDuration,
+        slowRatio: opts.slowRatio,
+        isBoss: Boolean(mob.tpl?.isBoss)
+      });
+      mob.bindTimer = Math.max(mob.bindTimer || 0, bindDebuff.durationSec);
+      mob.bindSlowRatio = Math.max(mob.bindSlowRatio || 0, bindDebuff.slowRatio);
+      actions.addFloatingText?.(mob.x, mob.y - 0.3, '속박!', 'crit');
+    }
+
     if (mob.hp <= 0) {
       handleMonsterDeath(mob);
     }
+    return finalDmg;
   }
 
   function resolveMiniFireballImpact(p, impactX, impactY) {
@@ -847,7 +1000,7 @@ export function createCombatDomain(ctx = {}) {
     }
   }
 
-  function usePrimarySkill() {
+  function usePrimarySkill(extraOpts = null) {
     const player = state.player;
     const derivedStats = state.derivedStats;
     const actorState = state.actorState;
@@ -887,12 +1040,15 @@ export function createCombatDomain(ctx = {}) {
       actorState,
       cooldownRemaining: actorState.primarySkillCd,
       target: validTarget,
-      inSafeZone
+      inSafeZone,
+      enforceUnlockLevel: Boolean(extraOpts?.enforceUnlockLevel)
     });
 
     if (!castCheck.allowed) {
       const c = castCheck.code;
-      if (c === CAST_REJECT_CODES.SAFE_ZONE_BLOCKED) {
+      if (c === CAST_REJECT_CODES.SKILL_LOCKED) {
+        emitCastFeedback(c, `[${sk.name}] 스킬은 Lv.${castCheck.requiredLevel} 달성 시 해금됩니다.`, 'warn');
+      } else if (c === CAST_REJECT_CODES.SAFE_ZONE_BLOCKED) {
         emitCastFeedback(c, '안전지대에서는 공격 스킬을 사용할 수 없습니다.');
       } else if (c === CAST_REJECT_CODES.CASTER_STUNNED) {
         emitCastFeedback(c, '행동 불능 상태에서는 스킬을 시전할 수 없습니다.', 'warn');
@@ -916,7 +1072,7 @@ export function createCombatDomain(ctx = {}) {
     const spec = castCheck.spec;
     if (pickedNearest) actorState.targetMonster = validTarget;
     player.mp -= spec.mpCost;
-    actorState.primarySkillCd = spec.cooldownSec;
+    setSkillCooldownRemaining(cls, sk.id, spec.cooldownSec);
     if (spec.motionFamily === MOTION_STATES.CAST) {
       // 마법 시전 동작 중에는 평타 주기도 함께 점유되어 시전+평타 동시 타격(초과 DPS)을 차단
       actorState.attackCooldown = Math.max(actorState.attackCooldown || 0, spec.animDurationSec);
@@ -1112,12 +1268,15 @@ export function createCombatDomain(ctx = {}) {
       derivedStats,
       actorState,
       cooldownRemaining: actorState.secondarySkillCd,
-      inSafeZone: Boolean(GameData.MAPS[player.mapId]?.isSafeZone)
+      inSafeZone: Boolean(GameData.MAPS[player.mapId]?.isSafeZone),
+      enforceUnlockLevel: Boolean(extraOpts?.enforceUnlockLevel)
     });
 
     if (!castCheck.allowed) {
       const c = castCheck.code;
-      if (c === CAST_REJECT_CODES.CASTER_STUNNED) {
+      if (c === CAST_REJECT_CODES.SKILL_LOCKED) {
+        emitCastFeedback(c, `[${sk.name}] 스킬은 Lv.${castCheck.requiredLevel} 달성 시 해금됩니다.`, 'warn');
+      } else if (c === CAST_REJECT_CODES.CASTER_STUNNED) {
         emitCastFeedback(c, '행동 불능 상태에서는 주문을 시전할 수 없습니다.', 'warn');
       } else if (c === CAST_REJECT_CODES.GCD_ACTIVE) {
         emitCastFeedback(c, '직전 시전 동작이 끝나지 않았습니다.');
@@ -1148,7 +1307,7 @@ export function createCombatDomain(ctx = {}) {
     }
 
     player.mp = Math.max(0, player.mp - spec.mpCost);
-    actorState.secondarySkillCd = spec.cooldownSec;
+    setSkillCooldownRemaining(cls, sk.id, spec.cooldownSec);
     actorState.attackCooldown = Math.max(actorState.attackCooldown || 0, spec.animDurationSec);
     const nextPose = triggerMotionAction(actorState, spec.motionFamily, {
       durationSec: spec.animDurationSec,
@@ -1324,6 +1483,375 @@ export function createCombatDomain(ctx = {}) {
     return { ok: true, code: CAST_REJECT_CODES.OK, spec, pose: nextPose, healAmt };
   }
 
+  function setBasicReplaceEnabled(enabled) {
+    const player = state.player;
+    if (!player) return { ok: false, code: 'NO_PLAYER' };
+    if (!player.autoSettings || typeof player.autoSettings !== 'object') {
+      player.autoSettings = normalizeAutoSettings(null);
+    }
+    const nextFlag = Boolean(enabled);
+    player.autoSettings.basicReplaceEnabled = nextFlag;
+    saveStoredAutoSettings(player.autoSettings);
+    state.callbacks?.onHudUpdate?.();
+    return { ok: true, basicReplaceEnabled: nextFlag };
+  }
+
+  function setSkillAutoEnabled(skillId, enabled) {
+    const player = state.player;
+    const cleanId = String(skillId || '').trim();
+    if (!player || !cleanId) return { ok: false, code: 'INVALID_INPUT' };
+    const cls = GameData.CLASSES[player.classId];
+    const sk = findClassSkill(cls, cleanId);
+    if (!sk) return { ok: false, code: CAST_REJECT_CODES.NO_SKILL };
+    if (!player.autoSettings || typeof player.autoSettings !== 'object') {
+      player.autoSettings = normalizeAutoSettings(null);
+    }
+    if (!player.autoSettings.skillAuto || typeof player.autoSettings.skillAuto !== 'object') {
+      player.autoSettings.skillAuto = {};
+    }
+    const nextFlag = Boolean(enabled);
+    player.autoSettings.skillAuto[cleanId] = nextFlag;
+    saveStoredAutoSettings(player.autoSettings);
+    state.callbacks?.onHudUpdate?.();
+    return { ok: true, skillId: cleanId, autoEnabled: nextFlag };
+  }
+
+  function getSkillTreeState() {
+    const player = state.player;
+    if (!player) return null;
+    const cls = GameData.CLASSES[player.classId];
+    if (!cls) return null;
+    const defs = getClassSkillDefs(cls);
+    const settings = player.autoSettings || {};
+    return {
+      classId: cls.id,
+      level: player.level,
+      basicReplaceEnabled: Boolean(settings.basicReplaceEnabled),
+      skills: defs.map((sk) => {
+        const unlock = evaluateSkillUnlock(sk, player.level);
+        const perAuto =
+          typeof settings.skillAuto?.[sk.id] === 'boolean' ? settings.skillAuto[sk.id] : true;
+        return {
+          ...sk,
+          unlocked: unlock.unlocked,
+          requiredLevel: unlock.requiredLevel,
+          deficitLevels: unlock.deficitLevels,
+          cooldownRemaining: getSkillCooldownRemaining(cls, sk.id),
+          autoEnabled: sk.isBasicReplace ? Boolean(settings.basicReplaceEnabled) : perAuto,
+          basicReplaceEnabled: sk.isBasicReplace ? Boolean(settings.basicReplaceEnabled) : undefined
+        };
+      })
+    };
+  }
+
+  function useClassSkill(skillId, extraOpts = null) {
+    const player = state.player;
+    const derivedStats = state.derivedStats;
+    const actorState = state.actorState;
+    if (!player || !derivedStats || !actorState) {
+      return { ok: false, code: CAST_REJECT_CODES.CASTER_DEAD };
+    }
+    const cls = GameData.CLASSES[player.classId];
+    const sk = findClassSkill(cls, skillId);
+    if (!sk) return { ok: false, code: CAST_REJECT_CODES.NO_SKILL };
+
+    const enforceUnlockLevel = extraOpts?.enforceUnlockLevel !== false;
+
+    // 평타 대체형(마력 탄환): 별도 추가 타격(이중 타격·공속 우회) 금지 — 토글 전환 또는 기본 공격 주기에 위임
+    if (sk.isBasicReplace) {
+      if (enforceUnlockLevel) {
+        const unlockCheck = evaluateSkillUnlock(sk, player.level);
+        if (!unlockCheck.unlocked) {
+          emitCastFeedback(
+            CAST_REJECT_CODES.SKILL_LOCKED,
+            `[${sk.name}] 스킬은 Lv.${unlockCheck.requiredLevel} 달성 시 해금됩니다.`,
+            'warn'
+          );
+          return {
+            ok: false,
+            code: CAST_REJECT_CODES.SKILL_LOCKED,
+            requiredLevel: unlockCheck.requiredLevel,
+            currentLevel: unlockCheck.currentLevel
+          };
+        }
+      }
+      if (extraOpts?.toggle === true) {
+        const toggled = setBasicReplaceEnabled(!Boolean(player.autoSettings?.basicReplaceEnabled));
+        actions.log?.(
+          `[${sk.name}] 평타 대체가 ${toggled.basicReplaceEnabled ? 'ON' : 'OFF'} 상태로 전환되었습니다.`,
+          'info'
+        );
+        return { ok: true, code: CAST_REJECT_CODES.OK, toggledBasicReplace: toggled.basicReplaceEnabled };
+      }
+      return {
+        ok: false,
+        code: CAST_REJECT_CODES.BASIC_REPLACE_PASSIVE,
+        basicReplaceEnabled: Boolean(player.autoSettings?.basicReplaceEnabled)
+      };
+    }
+
+    if (sk.id === cls?.primarySkill?.id) {
+      return usePrimarySkill({ ...(extraOpts || {}), enforceUnlockLevel });
+    }
+    if (sk.id === cls?.secondarySkill?.id) {
+      return useSecondarySkill({ ...(extraOpts || {}), enforceUnlockLevel });
+    }
+
+    const inSafeZone = Boolean(GameData.MAPS[player.mapId]?.isSafeZone);
+    const monsters = state.monsters || [];
+    let target = actorState.targetMonster;
+    let pickedNearest = false;
+    const preliminarySpec = evaluateSkillCast({
+      skill: sk,
+      cls,
+      player,
+      derivedStats,
+      actorState: { skillGcdTimer: 0, stunTimer: 0 },
+      cooldownRemaining: 0,
+      target: { hp: 1, x: player.x, y: player.y },
+      inSafeZone: false,
+      enforceUnlockLevel: false
+    }).spec;
+
+    if (preliminarySpec?.targetType === 'enemy') {
+      if (!target || !monsters.includes(target) || target.hp <= 0) {
+        let nearest = null;
+        let minD = (derivedStats.attackRange || cls.attackRange) + 3.0;
+        monsters.forEach((m) => {
+          if (!m || m.hp <= 0) return;
+          const d = Math.hypot(m.x - player.x, m.y - player.y);
+          if (d < minD) {
+            minD = d;
+            nearest = m;
+          }
+        });
+        if (nearest) {
+          target = nearest;
+          pickedNearest = true;
+        }
+      }
+    }
+
+    const validTarget = target && monsters.includes(target) && target.hp > 0 ? target : null;
+    const cdRem = getSkillCooldownRemaining(cls, sk.id);
+    const castCheck = evaluateSkillCast({
+      skill: sk,
+      cls,
+      player,
+      derivedStats,
+      actorState,
+      cooldownRemaining: cdRem,
+      target: validTarget,
+      inSafeZone,
+      enforceUnlockLevel
+    });
+
+    if (!castCheck.allowed) {
+      const c = castCheck.code;
+      if (c === CAST_REJECT_CODES.SKILL_LOCKED) {
+        emitCastFeedback(c, `[${sk.name}] 스킬은 Lv.${castCheck.requiredLevel} 달성 시 해금됩니다.`, 'warn');
+      } else if (c === CAST_REJECT_CODES.SAFE_ZONE_BLOCKED) {
+        emitCastFeedback(c, '안전지대에서는 공격 스킬을 사용할 수 없습니다.');
+      } else if (c === CAST_REJECT_CODES.CASTER_STUNNED) {
+        emitCastFeedback(c, '행동 불능 상태에서는 스킬을 시전할 수 없습니다.', 'warn');
+      } else if (c === CAST_REJECT_CODES.GCD_ACTIVE) {
+        emitCastFeedback(c, '직전 시전 동작이 끝나지 않았습니다.');
+      } else if (c === CAST_REJECT_CODES.COOLDOWN_ACTIVE) {
+        emitCastFeedback(c, `[${sk.name}] 재사용 대기시간이 ${cdRem.toFixed(1)}초 남았습니다.`);
+      } else if (c === CAST_REJECT_CODES.INSUFFICIENT_MP) {
+        emitCastFeedback(c, `MP가 부족하여 [${sk.name}] 스킬을 사용할 수 없습니다.`, 'warn');
+      } else if (c === CAST_REJECT_CODES.NO_TARGET) {
+        emitCastFeedback(c, '주변에 공격할 대상 몬스터가 없습니다.');
+      } else if (c === CAST_REJECT_CODES.OUT_OF_RANGE) {
+        emitCastFeedback(c, '대상이 사거리 밖에 있어 접근합니다.');
+      }
+      return { ok: false, ...castCheck };
+    }
+
+    const spec = castCheck.spec;
+    if (spec.targetType === 'enemy' && pickedNearest) {
+      actorState.targetMonster = validTarget;
+    }
+    if (!player.buffs || typeof player.buffs !== 'object') {
+      player.buffs = {
+        hasteRemainSec: 0,
+        counterStanceRemainSec: 0,
+        shadowEvasionRemainSec: 0,
+        galeBowRemainSec: 0,
+        manaShieldRemainSec: 0
+      };
+    }
+
+    player.mp = Math.max(0, player.mp - spec.mpCost);
+    setSkillCooldownRemaining(cls, sk.id, spec.cooldownSec);
+    if (spec.motionFamily === MOTION_STATES.CAST) {
+      actorState.attackCooldown = Math.max(actorState.attackCooldown || 0, spec.animDurationSec);
+    }
+    const nextPose = triggerMotionAction(actorState, spec.motionFamily, {
+      durationSec: spec.animDurationSec,
+      lockSec: spec.cancelLockSec,
+      gcdSec: spec.gcdSec,
+      interruptCast: spec.motionFamily === MOTION_STATES.ATTACK
+    });
+    if (spec.targetType === 'enemy' && validTarget) {
+      actions.facePoint?.(validTarget.x, validTarget.y);
+    }
+    actions.flushPriorityNetState?.(
+      spec.motionFamily === MOTION_STATES.CAST ? 'cast' : 'skill',
+      { anim: nextPose }
+    );
+
+    const skillBonus = Number(derivedStats.talentModifiers?.skillDamageBonus) || 0;
+    const skillMult =
+      Number(sk.damageMult) > 0
+        ? skillBonus > 0
+          ? sk.damageMult * (1 + skillBonus)
+          : sk.damageMult
+        : 1.0;
+
+    if (sk.id === 'gale_bow') {
+      const dur = Math.max(1, Number(sk.duration) || 10);
+      player.buffs.galeBowRemainSec = dur;
+      recalcStats();
+      SoundEngine.playPotionDrink?.();
+      actions.spawnBurstParticles?.(player.x, player.y, '#4ade80', 14);
+      actions.addFloatingText?.(player.x, player.y, '질풍의 활!', 'crit');
+      actions.log?.(
+        `[${sk.name}] ${dur}초간 원거리 공격속도 +${Math.round((Number(sk.atkSpeedBonus) || 0.15) * 100)}%, 명중률 +${Math.round((Number(sk.hitBonus) || 0.04) * 100)}%p 상승합니다.`,
+        'combat'
+      );
+      return { ok: true, code: CAST_REJECT_CODES.OK, spec, pose: nextPose, buffDurationSec: dur };
+    }
+
+    if (sk.id === 'bind_arrow') {
+      SoundEngine.playBowShoot?.();
+      actions.spawnProjectile?.({
+        fromPlayer: true,
+        kind: 'bind_arrow',
+        x: player.x,
+        y: player.y,
+        target: validTarget,
+        speed: 15.8,
+        damageMult: skillMult,
+        color: '#22c55e',
+        guaranteedHit: true,
+        isSkill: true,
+        bindDuration: sk.bindDuration,
+        slowRatio: sk.slowRatio
+      });
+      actions.log?.(
+        `[${sk.name}] ${validTarget.tpl?.name || '적'}에게 속박 화살을 발사하여 이동을 둔화시킵니다!`,
+        'combat'
+      );
+      return { ok: true, code: CAST_REJECT_CODES.OK, spec, pose: nextPose };
+    }
+
+    if (sk.id === 'single_heal') {
+      const casterId = String(state.activeCharacterId || player.id || player.nickname || 'self');
+      const candidates = collectSameMapHealCandidates(extraOpts?.candidates);
+      const healRes = resolveSingleHealTarget({
+        caster: {
+          id: casterId,
+          nickname: player.nickname,
+          mapId: player.mapId,
+          x: player.x,
+          y: player.y,
+          hp: player.hp,
+          maxHp: derivedStats.maxHp,
+          level: player.level
+        },
+        targetAlly: extraOpts?.targetAlly || null,
+        candidates,
+        level: player.level,
+        healBase: sk.healBase,
+        healPerLv: sk.healPerLv,
+        rangeTiles: sk.allyRange ?? 6.0,
+        mutateTarget: Boolean(extraOpts?.mutateCandidates ?? true)
+      });
+
+      if (healRes.isSelf) {
+        player.hp = Math.min(derivedStats.maxHp, player.hp + healRes.healAmount);
+      } else {
+        actions.applyLocalHealToRemotePeers?.([healRes.targetId], healRes.healAmount);
+      }
+      SoundEngine.playHeal?.();
+      actions.spawnBurstParticles?.(player.x, player.y, '#86efac', 12);
+      actions.addFloatingText?.(player.x, player.y, `+${healRes.healAmount}`, 'heal');
+      const targetNote = healRes.isSelf ? '자신' : healRes.targetName;
+      actions.log?.(
+        `[${sk.name}] ${targetNote}의 생명력을 ${healRes.healAmount} 회복했습니다.`,
+        'exp'
+      );
+      return {
+        ok: true,
+        code: CAST_REJECT_CODES.OK,
+        spec,
+        pose: nextPose,
+        healAmt: healRes.healAmount,
+        targetId: healRes.targetId,
+        isSelf: healRes.isSelf
+      };
+    }
+
+    if (sk.id === 'mana_shield') {
+      const dur = Math.max(1, Number(sk.duration) || 10);
+      player.buffs.manaShieldRemainSec = dur;
+      SoundEngine.playHeal?.();
+      state.groundEffects?.push({
+        type: 'meteor_ring',
+        x: player.x,
+        y: player.y,
+        radius: 1.25,
+        life: 0.36,
+        maxLife: 0.36,
+        color: '#38bdf8'
+      });
+      actions.spawnBurstParticles?.(player.x, player.y, '#38bdf8', 14);
+      actions.addFloatingText?.(player.x, player.y, '마력 보호막!', 'crit');
+      actions.log?.(
+        `[${sk.name}] ${dur}초간 비전 보호막을 전개하여 받는 피해를 ${Math.round((Number(sk.damageReduction) || 0.22) * 100)}% 줄입니다.`,
+        'combat'
+      );
+      return { ok: true, code: CAST_REJECT_CODES.OK, spec, pose: nextPose, buffDurationSec: dur };
+    }
+
+    if (sk.id === 'mana_drain') {
+      SoundEngine.playMagicBolt?.();
+      const dealt =
+        resolvePlayerHitOnMonster(validTarget, skillMult, {
+          isSkill: true,
+          guaranteedHit: true,
+          silentSlash: true
+        }) || 0;
+      const drainRes = resolveManaDrainEffect({
+        currentMp: player.mp,
+        maxMp: derivedStats.maxMp,
+        mpCost: sk.mpCost,
+        level: player.level,
+        mpDrainBase: sk.mpDrainBase,
+        mpDrainPerLv: sk.mpDrainPerLv,
+        costAlreadyPaid: true
+      });
+      player.mp = drainRes.mpAfter;
+      actions.spawnBurstParticles?.(player.x, player.y, '#38bdf8', 12);
+      actions.addFloatingText?.(player.x, player.y, `+${drainRes.mpRecovered}MP`, 'heal');
+      actions.log?.(
+        `[${sk.name}] ${validTarget.tpl?.name || '적'}에게 ${dealt} 마법 피해를 입히고 MP를 ${drainRes.mpRecovered} 회수했습니다.`,
+        'exp'
+      );
+      return {
+        ok: true,
+        code: CAST_REJECT_CODES.OK,
+        spec,
+        pose: nextPose,
+        damageDealt: dealt,
+        mpRecovered: drainRes.mpRecovered
+      };
+    }
+
+    return { ok: false, code: CAST_REJECT_CODES.NO_SKILL };
+  }
+
   function executeMonsterAttack(mob, atkInfo = null) {
     const kind =
       atkInfo?.kind ||
@@ -1416,6 +1944,16 @@ export function createCombatDomain(ctx = {}) {
         isBoss: true,
         isTelegraph: false
       });
+    }
+
+    if ((player.buffs?.manaShieldRemainSec || 0) > 0) {
+      const shieldSk = GameData.SKILLS?.mana_shield || null;
+      const shieldRes = resolveManaShieldDamage({
+        incomingDamage: dmg,
+        shieldActive: true,
+        damageReduction: Number(shieldSk?.damageReduction ?? 0.22)
+      });
+      dmg = shieldRes.finalIncomingDamage;
     }
 
     let counterRes = null;
@@ -1532,10 +2070,18 @@ export function createCombatDomain(ctx = {}) {
       damageMultiplier: pattern?.damageMultiplier,
       fixedDamage: pattern?.fixedDamage
     });
-    const dmg = applyTalentDamageReduction(rawDmg, derivedStats.talentModifiers, {
+    let dmg = applyTalentDamageReduction(rawDmg, derivedStats.talentModifiers, {
       isBoss: Boolean(boss?.tpl?.isBoss ?? true),
       isTelegraph: true
     });
+    if ((player.buffs?.manaShieldRemainSec || 0) > 0) {
+      const shieldSk = GameData.SKILLS?.mana_shield || null;
+      dmg = resolveManaShieldDamage({
+        incomingDamage: dmg,
+        shieldActive: true,
+        damageReduction: Number(shieldSk?.damageReduction ?? 0.22)
+      }).finalIncomingDamage;
+    }
 
     player.hp = Math.max(0, player.hp - dmg);
     if (state.actorState) {
@@ -1585,10 +2131,14 @@ export function createCombatDomain(ctx = {}) {
     actorState.moveTarget = null;
     actorState.interactTarget = null;
     actorState.attackCooldown = 0;
+    const hadGaleBow = Boolean((player.buffs?.galeBowRemainSec || 0) > 0);
     if (player.buffs && typeof player.buffs === 'object') {
       player.buffs.counterStanceRemainSec = 0;
       player.buffs.shadowEvasionRemainSec = 0;
+      player.buffs.galeBowRemainSec = 0;
+      player.buffs.manaShieldRemainSec = 0;
     }
+    if (hadGaleBow) recalcStats();
     cancelPendingCombatActions({ resetMotion: true });
     player.hp = Math.floor(derivedStats.maxHp * 0.65);
     player.mp = Math.floor(derivedStats.maxMp * 0.65);
@@ -2855,6 +3405,10 @@ export function createCombatDomain(ctx = {}) {
     cancelPendingCombatActions,
     usePrimarySkill,
     useSecondarySkill,
+    useClassSkill,
+    getSkillTreeState,
+    setBasicReplaceEnabled,
+    setSkillAutoEnabled,
     executeMonsterAttack,
     executeBossPattern,
     applyDamageToPlayer,

@@ -43,6 +43,20 @@ export function sanitizeAutoSettings(raw) {
   for (const [key, def] of Object.entries(AUTO_SETTING_BOOL_DEFAULTS)) {
     out[key] = coerceBool(src[key], def);
   }
+  if (typeof src.basicReplaceEnabled === 'boolean') {
+    out.basicReplaceEnabled = src.basicReplaceEnabled;
+  }
+  if (src.skillAuto && typeof src.skillAuto === 'object' && !Array.isArray(src.skillAuto)) {
+    const cleanSkillAuto = {};
+    for (const [skId, flag] of Object.entries(src.skillAuto)) {
+      if (/^[a-z0-9_]+$/.test(skId) && typeof flag === 'boolean') {
+        cleanSkillAuto[skId] = flag;
+      }
+    }
+    if (Object.keys(cleanSkillAuto).length > 0) {
+      out.skillAuto = cleanSkillAuto;
+    }
+  }
   // 레거시 필드 호환: 공격/생존 스킬 중 하나라도 켜져 있으면 autoUseSkill 유지
   out.autoUseSkill = out.autoAttackSkill || out.autoSurvivalSkill;
   return out;

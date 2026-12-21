@@ -222,7 +222,8 @@ export function resolveAttackSpeedProfile({
   hasteMult = HASTE_BUFF_ATK_SPEED_MULT,
   polymorphId = null,
   polymorphMult = null,
-  talentAtkSpeedBonus = 0
+  talentAtkSpeedBonus = 0,
+  skillAtkSpeedBonus = 0
 } = {}) {
   const normClassId = CLASS_COMBAT_BASELINES[classId] ? classId : 'knight';
   const clsBase = CLASS_COMBAT_BASELINES[normClassId];
@@ -278,7 +279,8 @@ export function resolveAttackSpeedProfile({
   }
 
   const effTalentMult = 1 + Math.max(0, Number(talentAtkSpeedBonus) || 0);
-  const totalSpeedMult = Number((effHasteMult * effPolyMult * effTalentMult).toFixed(6));
+  const effSkillMult = 1 + Math.max(0, Number(skillAtkSpeedBonus) || 0);
+  const totalSpeedMult = Number((effHasteMult * effPolyMult * effTalentMult * effSkillMult).toFixed(6));
 
   const rawIntervalSec = unbuffedIntervalSec / Math.max(0.1, totalSpeedMult);
   const clampedByFloor = rawIntervalSec < MIN_ATTACK_INTERVAL_SEC;
@@ -402,24 +404,50 @@ export function calcExpectedBasicDps({
   return Number((avgTotalPerAttack * swingsPerSec).toFixed(4));
 }
 
-export function estimateSkillCycleMultiplier(cls, stats, { includeAoe = true } = {}) {
+export function estimateSkillCycleMultiplier(cls, stats, { includeAoe = true, level = null } = {}) {
   const sk = cls?.primarySkill;
   if (!sk) return 1.12;
+  const effLevel = level !== null && level !== undefined ? Math.max(1, Math.floor(Number(level) || 1)) : null;
   const interval = Math.max(
     MIN_ATTACK_INTERVAL_SEC,
     Number(stats?.effAtkInterval ?? stats?.attackInterval ?? cls?.attackInterval) || 0.85
   );
   const crit = clampNumber(stats?.crit ?? cls?.critChance, 0, 0.78, 0.12);
-  const shots = includeAoe || !sk.aoeRadius ? Number(sk.shots) || 1 : 1;
-  const aoeFactor = includeAoe && sk.aoeRadius ? 1.15 : 1.0;
-  const critFactor = includeAoe || !sk.aoeRadius
-    ? (sk.guaranteedCrit ? 1.6 / (1 + crit * 0.6) : 1.0)
-    : 1.0;
 
-  const skillPower = (Number(sk.damageMult) || 1) * shots * aoeFactor * critFactor;
-  const cd = Math.max(2.5, Number(sk.cooldown) || 6.0);
-  const bonus = ((skillPower - 1) * interval) / (cd * 1.45);
-  return 1 + Math.min(0.26, Math.max(0.1, bonus));
+  let bonus = 0;
+  if (effLevel === null || isSkillUnlocked(sk, effLevel)) {
+    const shots = includeAoe || !sk.aoeRadius ? Number(sk.shots) || 1 : 1;
+    const aoeFactor = includeAoe && sk.aoeRadius ? 1.15 : 1.0;
+    const critFactor =
+      includeAoe || !sk.aoeRadius ? (sk.guaranteedCrit ? 1.6 / (1 + crit * 0.6) : 1.0) : 1.0;
+    const skillPower = (Number(sk.damageMult) || 1) * shots * aoeFactor * critFactor;
+    const cd = Math.max(2.5, Number(sk.cooldown) || 6.0);
+    bonus += ((skillPower - 1) * interval) / (cd * 1.45);
+  }
+
+  // 비대칭 보조 공격/버프 스킬(마력 탄환 평타 치환, 질풍의 활, 속박 화살, 마력 흡수) 사이클 보정
+  const extraDefs = Array.isArray(cls?.skillTree) ? cls.skillTree : [];
+  for (const ex of extraDefs) {
+    if (!ex || ex.id === sk.id) continue;
+    if (effLevel !== null && !isSkillUnlocked(ex, effLevel)) continue;
+    if (ex.id === 'mana_bolt' && ex.isBasicReplace) {
+      // 보존 MP(20%) 가드 하 마나 순환 범위 내 유효 치환 업타임 반영
+      bonus += Math.max(0, (Number(ex.damageMult) || 1.38) - 1) * 0.1;
+    } else if (ex.id === 'gale_bow') {
+      const dur = Math.max(0, Number(ex.duration) || 10);
+      const cd = Math.max(4, Number(ex.cooldown) || 16);
+      const uptime = Math.min(0.55, (dur / cd) * 0.75);
+      bonus += uptime * (Number(ex.atkSpeedBonus) || 0.15) * 0.18;
+    } else if (ex.id === 'bind_arrow') {
+      const cd = Math.max(3, Number(ex.cooldown) || 8.5);
+      bonus += (((Number(ex.damageMult) || 1.55) - 1) * interval) / (cd * 2.2);
+    } else if (ex.id === 'mana_drain') {
+      const cd = Math.max(4, Number(ex.cooldown) || 11);
+      bonus += (((Number(ex.damageMult) || 1.35) - 1) * interval) / (cd * 2.4);
+    }
+  }
+
+  return 1 + Math.min(0.27, Math.max(0.1, bonus));
 }
 
 export function calcExpectedCombatDps({
@@ -454,6 +482,8 @@ export function calcExpectedCombatDps({
 export const CAST_REJECT_CODES = Object.freeze({
   OK: 'OK',
   NO_SKILL: 'NO_SKILL',
+  SKILL_LOCKED: 'SKILL_LOCKED',
+  BASIC_REPLACE_PASSIVE: 'BASIC_REPLACE_PASSIVE',
   CASTER_DEAD: 'CASTER_DEAD',
   SAFE_ZONE_BLOCKED: 'SAFE_ZONE_BLOCKED',
   CASTER_STUNNED: 'CASTER_STUNNED',
@@ -464,6 +494,67 @@ export const CAST_REJECT_CODES = Object.freeze({
   NO_TARGET: 'NO_TARGET',
   OUT_OF_RANGE: 'OUT_OF_RANGE'
 });
+
+export const ASYMMETRIC_CLASS_SKILL_COUNTS = Object.freeze({
+  knight: 2,
+  elf: 4,
+  dark: 2,
+  wizard: 6
+});
+
+export function getSkillUnlockLevel(skill) {
+  if (!skill || typeof skill !== 'object') return 1;
+  const lv = Math.floor(Number(skill.unlockLevel));
+  if (!Number.isFinite(lv) || lv < 1) return 1;
+  return Math.min(40, lv);
+}
+
+export function isSkillUnlocked(skill, level = 1, { bypassUnlock = false } = {}) {
+  if (!skill || typeof skill !== 'object') return false;
+  if (bypassUnlock === true) return true;
+  const curLv = Math.max(1, Math.floor(Number(level) || 1));
+  return curLv >= getSkillUnlockLevel(skill);
+}
+
+export function evaluateSkillUnlock(skill, level = 1, { bypassUnlock = false } = {}) {
+  const requiredLevel = getSkillUnlockLevel(skill);
+  const currentLevel = Math.max(1, Math.floor(Number(level) || 1));
+  const unlocked = Boolean(skill && (bypassUnlock === true || currentLevel >= requiredLevel));
+  return {
+    unlocked,
+    requiredLevel,
+    currentLevel,
+    deficitLevels: unlocked ? 0 : Math.max(0, requiredLevel - currentLevel)
+  };
+}
+
+export function getClassSkillDefs(cls) {
+  if (!cls || typeof cls !== 'object') return [];
+  if (Array.isArray(cls.skillTree) && cls.skillTree.length > 0) {
+    return cls.skillTree;
+  }
+  const fallback = [];
+  if (cls.primarySkill && typeof cls.primarySkill === 'object') fallback.push(cls.primarySkill);
+  if (
+    cls.secondarySkill &&
+    typeof cls.secondarySkill === 'object' &&
+    cls.secondarySkill.id !== cls.primarySkill?.id
+  ) {
+    fallback.push(cls.secondarySkill);
+  }
+  return fallback;
+}
+
+export function findClassSkill(cls, skillId) {
+  const cleanId = String(skillId || '').trim();
+  if (!cls || !cleanId) return null;
+  if (cls.skillsById && cls.skillsById[cleanId]) return cls.skillsById[cleanId];
+  return getClassSkillDefs(cls).find((s) => s && s.id === cleanId) || null;
+}
+
+export function getUnlockedClassSkills(cls, level = 1, opts = {}) {
+  return getClassSkillDefs(cls).filter((sk) => isSkillUnlocked(sk, level, opts));
+}
 
 export const SKILL_CAST_PROFILES = Object.freeze({
   shock_stun: Object.freeze({
@@ -560,6 +651,77 @@ export const SKILL_CAST_PROFILES = Object.freeze({
     gcdSec: 0.28,
     animDurationSec: 0.34,
     cancelLockSec: 0.1
+  }),
+  gale_bow: Object.freeze({
+    skillId: 'gale_bow',
+    category: 'stance_buff',
+    motionFamily: 'cast',
+    targetType: 'self',
+    allowInSafeZone: true,
+    castLeadSec: 0.08,
+    gcdSec: 0.28,
+    animDurationSec: 0.32,
+    cancelLockSec: 0.1
+  }),
+  bind_arrow: Object.freeze({
+    skillId: 'bind_arrow',
+    category: 'physical_skill',
+    motionFamily: 'attack',
+    targetType: 'enemy',
+    allowInSafeZone: false,
+    castLeadSec: 0,
+    gcdSec: 0.25,
+    animDurationSec: 0.35,
+    cancelLockSec: 0.12,
+    rangeBonusTiles: 0.9
+  }),
+  mana_bolt: Object.freeze({
+    skillId: 'mana_bolt',
+    category: 'basic_replace_magic',
+    motionFamily: 'attack',
+    targetType: 'enemy',
+    allowInSafeZone: false,
+    castLeadSec: 0,
+    gcdSec: 0,
+    animDurationSec: 0.32,
+    cancelLockSec: 0,
+    rangeBonusTiles: 0,
+    isBasicReplace: true
+  }),
+  single_heal: Object.freeze({
+    skillId: 'single_heal',
+    category: 'magic_spell',
+    motionFamily: 'cast',
+    targetType: 'self_or_ally',
+    allowInSafeZone: true,
+    castLeadSec: 0.1,
+    gcdSec: 0.28,
+    animDurationSec: 0.34,
+    cancelLockSec: 0.1,
+    allyRangeTiles: 6
+  }),
+  mana_shield: Object.freeze({
+    skillId: 'mana_shield',
+    category: 'stance_buff',
+    motionFamily: 'cast',
+    targetType: 'self',
+    allowInSafeZone: true,
+    castLeadSec: 0.1,
+    gcdSec: 0.28,
+    animDurationSec: 0.34,
+    cancelLockSec: 0.1
+  }),
+  mana_drain: Object.freeze({
+    skillId: 'mana_drain',
+    category: 'magic_spell',
+    motionFamily: 'cast',
+    targetType: 'enemy',
+    allowInSafeZone: false,
+    castLeadSec: 0.12,
+    gcdSec: 0.28,
+    animDurationSec: 0.36,
+    cancelLockSec: 0.12,
+    rangeBonusTiles: 0.7
   }),
   light_of_heal: Object.freeze({
     skillId: 'light_of_heal',
@@ -691,7 +853,8 @@ export function evaluateSkillCast({
   cooldownRemaining = null,
   target = null,
   distanceTiles = null,
-  inSafeZone = false
+  inSafeZone = false,
+  enforceUnlockLevel = false
 } = {}) {
   const spec = resolveSkillCastSpec(skill, cls, derivedStats);
   if (!spec) {
@@ -700,6 +863,20 @@ export function evaluateSkillCast({
 
   if (!player || !(Number(player.hp ?? 1) > 0)) {
     return { allowed: false, code: CAST_REJECT_CODES.CASTER_DEAD, spec };
+  }
+
+  if (enforceUnlockLevel) {
+    const unlockCheck = evaluateSkillUnlock(skill, player.level);
+    if (!unlockCheck.unlocked) {
+      return {
+        allowed: false,
+        code: CAST_REJECT_CODES.SKILL_LOCKED,
+        spec,
+        requiredLevel: unlockCheck.requiredLevel,
+        currentLevel: unlockCheck.currentLevel,
+        deficitLevels: unlockCheck.deficitLevels
+      };
+    }
   }
 
   if (inSafeZone && !spec.allowInSafeZone) {
@@ -1401,77 +1578,349 @@ export function resolvePlayerEvasionChance({
   return Number(Math.min(0.75, base + bonus).toFixed(4));
 }
 
+export function resolveManaBoltBasicReplacement({
+  cls = null,
+  skill = null,
+  level = 1,
+  mp = 0,
+  maxMp = 0,
+  settings = null,
+  reserveRatio = null,
+  enforceUnlockLevel = true
+} = {}) {
+  const manaBolt = skill || findClassSkill(cls, 'mana_bolt');
+  const effRatio =
+    reserveRatio !== null && reserveRatio !== undefined && Number.isFinite(Number(reserveRatio))
+      ? clampNumber(reserveRatio, 0, 0.9, 0.2)
+      : Number.isFinite(Number(settings?.mpReservePct))
+        ? clampNumber(Number(settings.mpReservePct) / 100, 0, 0.9, 0.2)
+        : 0.2;
+  const reserveMp = Math.ceil(Math.max(0, Number(maxMp) || 0) * effRatio);
+
+  if (!manaBolt || !manaBolt.isBasicReplace) {
+    return {
+      replaceWithManaBolt: false,
+      fallbackToBasic: false,
+      reason: 'NO_REPLACE_SKILL',
+      mpCost: 0,
+      damageMult: 1.0,
+      reserveMp
+    };
+  }
+
+  const toggleOn = Boolean(
+    settings?.basicReplaceEnabled === true ||
+      settings?.skillSettings?.mana_bolt?.basicReplaceEnabled === true
+  );
+  if (!toggleOn) {
+    return {
+      replaceWithManaBolt: false,
+      fallbackToBasic: false,
+      reason: 'TOGGLE_OFF',
+      mpCost: 0,
+      damageMult: 1.0,
+      reserveMp
+    };
+  }
+
+  if (enforceUnlockLevel && !isSkillUnlocked(manaBolt, level)) {
+    return {
+      replaceWithManaBolt: false,
+      fallbackToBasic: true,
+      reason: 'SKILL_LOCKED',
+      mpCost: 0,
+      damageMult: 1.0,
+      reserveMp
+    };
+  }
+
+  const curMp = Math.max(0, Number(mp) || 0);
+  const mpCost = Math.max(0, Number(manaBolt.mpCost) || 0);
+
+  if (curMp <= reserveMp) {
+    return {
+      replaceWithManaBolt: false,
+      fallbackToBasic: true,
+      reason: 'BELOW_RESERVE_MP',
+      mpCost: 0,
+      damageMult: 1.0,
+      reserveMp
+    };
+  }
+
+  if (curMp < mpCost || curMp - mpCost < reserveMp) {
+    return {
+      replaceWithManaBolt: false,
+      fallbackToBasic: true,
+      reason: 'INSUFFICIENT_MP',
+      mpCost: 0,
+      damageMult: 1.0,
+      reserveMp
+    };
+  }
+
+  return {
+    replaceWithManaBolt: true,
+    fallbackToBasic: false,
+    reason: 'REPLACED',
+    skillId: manaBolt.id,
+    mpCost,
+    damageMult: Math.max(1.0, Number(manaBolt.damageMult) || 1.38),
+    reserveMp,
+    mpAfter: Number((curMp - mpCost).toFixed(2))
+  };
+}
+
+export function resolveSingleHealTarget({
+  caster = null,
+  targetAlly = null,
+  candidates = [],
+  level = null,
+  healBase = 52,
+  healPerLv = 7,
+  rangeTiles = 6.0,
+  mutateTarget = false
+} = {}) {
+  const casterId =
+    String(caster?.id ?? caster?.character_id ?? caster?.characterId ?? caster?.nickname ?? 'self').trim() ||
+    'self';
+  const casterMap = normalizeSkillMapKey(caster?.mapId ?? caster?.map);
+  const cx = Number(caster?.x ?? 0);
+  const cy = Number(caster?.y ?? 0);
+  const lv = Math.max(1, Math.floor(Number(level ?? caster?.level ?? 1) || 1));
+  const effRange = clampNumber(rangeTiles, 0.5, 12.0, 6.0);
+  const healAmount = Math.max(
+    1,
+    Math.round((Number(healBase) || 52) + lv * (Number(healPerLv) || 7))
+  );
+
+  const isValidPeer = (cand) => {
+    if (!cand || typeof cand !== 'object' || cand === caster) return null;
+    if (
+      cand.isMonster === true ||
+      cand.isHostile === true ||
+      cand.kind === 'monster' ||
+      cand.aiState !== undefined ||
+      Boolean(cand.tpl?.dropTable)
+    ) {
+      return null;
+    }
+    const peerId = String(cand.id ?? cand.character_id ?? cand.characterId ?? cand.uid ?? '').trim();
+    if (!peerId || peerId === casterId) return null;
+    if (cand.hp !== undefined && cand.hp !== null && !(Number(cand.hp) > 0)) return null;
+    const peerMap = normalizeSkillMapKey(cand.mapId ?? cand.map ?? casterMap);
+    if (peerMap !== casterMap) return null;
+    const px = Number(cand.x);
+    const py = Number(cand.y);
+    if (!Number.isFinite(px) || !Number.isFinite(py) || !Number.isFinite(cx) || !Number.isFinite(cy)) {
+      return null;
+    }
+    const dist = Math.hypot(px - cx, py - cy);
+    if (dist > effRange) return null;
+    const hpCur = Number.isFinite(Number(cand.hp)) ? Number(cand.hp) : null;
+    const hpMax = Number.isFinite(Number(cand.maxHp)) ? Number(cand.maxHp) : null;
+    const hpRatio = hpCur !== null && hpMax !== null && hpMax > 0 ? hpCur / hpMax : 1;
+    return { ref: cand, id: peerId, name: String(cand.name ?? cand.nickname ?? '동료'), dist, hpCur, hpMax, hpRatio };
+  };
+
+  let chosen = null;
+  if (targetAlly) {
+    const explicit = isValidPeer(targetAlly);
+    if (explicit) chosen = { ...explicit, isSelf: false };
+  }
+
+  const selfHp = Number(caster?.hp ?? 0);
+  const selfMaxHp = Number(caster?.maxHp ?? Math.max(selfHp + healAmount, 1));
+  const selfRatio = selfMaxHp > 0 ? selfHp / selfMaxHp : 1;
+
+  if (!chosen) {
+    if (selfRatio < 0.995) {
+      chosen = {
+        ref: caster,
+        id: casterId,
+        name: String(caster?.nickname ?? caster?.name ?? '마도사'),
+        dist: 0,
+        hpCur: selfHp,
+        hpMax: selfMaxHp,
+        hpRatio: selfRatio,
+        isSelf: true
+      };
+    } else {
+      const injuredPeers = [];
+      for (const c of Array.isArray(candidates) ? candidates : []) {
+        const info = isValidPeer(c);
+        if (info && info.hpRatio < 0.995) injuredPeers.push(info);
+      }
+      injuredPeers.sort(
+        (a, b) => a.hpRatio - b.hpRatio || a.dist - b.dist || a.id.localeCompare(b.id)
+      );
+      if (injuredPeers.length > 0) {
+        chosen = { ...injuredPeers[0], isSelf: false };
+      } else {
+        chosen = {
+          ref: caster,
+          id: casterId,
+          name: String(caster?.nickname ?? caster?.name ?? '마도사'),
+          dist: 0,
+          hpCur: selfHp,
+          hpMax: selfMaxHp,
+          hpRatio: selfRatio,
+          isSelf: true
+        };
+      }
+    }
+  }
+
+  const nextHp =
+    chosen.hpCur !== null && chosen.hpMax !== null
+      ? Math.min(chosen.hpMax, chosen.hpCur + healAmount)
+      : null;
+  if (mutateTarget && chosen.ref && nextHp !== null) {
+    chosen.ref.hp = nextHp;
+  }
+
+  return {
+    healAmount,
+    targetId: chosen.id,
+    targetName: chosen.name,
+    isSelf: chosen.isSelf,
+    distanceTiles: Number(chosen.dist.toFixed(4)),
+    hpBefore: chosen.hpCur,
+    hpAfter: nextHp
+  };
+}
+
+export function resolveManaShieldDamage({
+  incomingDamage = 0,
+  shieldActive = false,
+  damageReduction = 0.22
+} = {}) {
+  const baseDmg = Math.max(0, Math.round(Number(incomingDamage) || 0));
+  if (!shieldActive || baseDmg <= 0) {
+    return {
+      finalIncomingDamage: baseDmg,
+      mitigatedDamage: 0
+    };
+  }
+  const red = clampNumber(damageReduction, 0, 0.7, 0.22);
+  const finalIncomingDamage = Math.max(1, Math.round(baseDmg * (1 - red)));
+  return {
+    finalIncomingDamage,
+    mitigatedDamage: Math.max(0, baseDmg - finalIncomingDamage)
+  };
+}
+
+export function resolveManaDrainEffect({
+  currentMp = 0,
+  maxMp = 100,
+  mpCost = 8,
+  level = 1,
+  mpDrainBase = 22,
+  mpDrainPerLv = 0.9,
+  costAlreadyPaid = false
+} = {}) {
+  const mpCur = Math.max(0, Number(currentMp) || 0);
+  const mpCap = Math.max(0, Number(maxMp) || mpCur);
+  const cost = Math.max(0, Number(mpCost) || 0);
+  const mpAfterCost = costAlreadyPaid ? mpCur : Math.max(0, mpCur - cost);
+  const lv = Math.max(1, Math.floor(Number(level) || 1));
+  const rawMpDrain = Math.max(
+    1,
+    Math.round((Number(mpDrainBase) || 22) + lv * (Number(mpDrainPerLv) || 0.9))
+  );
+  const mpAfter = Math.min(mpCap, mpAfterCost + rawMpDrain);
+  const mpRecovered = Math.max(0, Number((mpAfter - mpAfterCost).toFixed(2)));
+  return {
+    mpBefore: mpCur,
+    mpAfterCost,
+    mpAfter,
+    rawMpDrain,
+    mpRecovered,
+    netMpDelta: Number((mpAfter - (costAlreadyPaid ? mpCur + cost : mpCur)).toFixed(2))
+  };
+}
+
+export function resolveBindArrowDebuff({
+  bindDuration = 2.5,
+  slowRatio = 0.6,
+  isBoss = false
+} = {}) {
+  const baseDur = clampNumber(bindDuration, 0.4, 8.0, 2.5);
+  const baseSlow = clampNumber(slowRatio, 0.1, 0.85, 0.6);
+  return {
+    durationSec: Number((isBoss ? baseDur * 0.5 : baseDur).toFixed(2)),
+    slowRatio: Number((isBoss ? baseSlow * 0.5 : baseSlow).toFixed(4))
+  };
+}
+
 export function estimateSecondarySkillSustainProfile(
   cls,
   level = 1,
   { isMeleeMob = true } = {}
 ) {
+  const lv = Math.max(1, Math.floor(Number(level) || 1));
   const sec = cls?.secondarySkill;
-  if (!sec || typeof sec !== 'object') {
-    return {
-      hpLossMult: 1.0,
-      extraHpCostPerKill: 0,
-      primaryCdCadenceMult: 1.55,
-      counterDpsBonusMult: 1.0
-    };
+  let hpLossMult = 1.0;
+  let extraHpCostPerKill = 0;
+  let primaryCdCadenceMult = 1.55;
+  let counterDpsBonusMult = 1.0;
+
+  if (sec && typeof sec === 'object' && isSkillUnlocked(sec, lv)) {
+    const cd = Math.max(3.0, Number(sec.cooldown) || 10.0);
+    const dur = Math.max(0, Number(sec.duration) || 0);
+    const uptime = dur > 0 ? Math.min(0.45, (dur / cd) * 0.65) : 0;
+
+    if (sec.id === 'counter_stance') {
+      const red = clampNumber(sec.meleeDamageReduction, 0, 0.75, 0.25);
+      const cChance = clampNumber(sec.counterChance, 0, 1, 0.45);
+      hpLossMult *= isMeleeMob ? 1 - uptime * red : 1.0;
+      counterDpsBonusMult *= isMeleeMob ? 1 + uptime * cChance * 0.06 : 1.0;
+    } else if (sec.id === 'soul_convert') {
+      const hpCost = Math.max(0, Number(sec.hpCost) || 40);
+      const castsPerKill = Math.min(0.28, 2.0 / cd);
+      extraHpCostPerKill += hpCost * castsPerKill * (0.72 + Math.min(20, lv) * 0.008);
+      primaryCdCadenceMult = 1.34;
+    } else if (sec.id === 'shadow_evasion') {
+      const evadeBonus = isMeleeMob
+        ? clampNumber(sec.meleeEvasionBonus, 0, 0.65, 0.28)
+        : clampNumber(sec.rangedEvasionBonus, 0, 0.65, 0.28);
+      hpLossMult *= 1 - uptime * evadeBonus;
+    } else if (Number(sec.healBase) > 0) {
+      const healSave = Math.min(0.28, (0.26 * 5.5) / cd);
+      hpLossMult *= 1 - healSave;
+    }
   }
 
-  const cd = Math.max(3.0, Number(sec.cooldown) || 10.0);
-  const dur = Math.max(0, Number(sec.duration) || 0);
-  const uptime = dur > 0 ? Math.min(0.45, (dur / cd) * 0.65) : 0;
-
-  if (sec.id === 'counter_stance') {
-    const red = clampNumber(sec.meleeDamageReduction, 0, 0.75, 0.25);
-    const cChance = clampNumber(sec.counterChance, 0, 1, 0.45);
-    return {
-      hpLossMult: isMeleeMob ? Number((1 - uptime * red).toFixed(4)) : 1.0,
-      extraHpCostPerKill: 0,
-      primaryCdCadenceMult: 1.55,
-      counterDpsBonusMult: isMeleeMob
-        ? Number((1 + uptime * cChance * 0.06).toFixed(4))
-        : 1.0
-    };
-  }
-
-  if (sec.id === 'soul_convert') {
-    const hpCost = Math.max(0, Number(sec.hpCost) || 40);
-    // 여유 HP를 MP로 전환해 삼연사 회전율을 높이는 대신 주기적 물약 소모가 소폭 증가
-    const castsPerKill = Math.min(0.28, 2.0 / cd);
-    return {
-      hpLossMult: 1.0,
-      extraHpCostPerKill: Number((hpCost * castsPerKill * (0.72 + Math.min(20, level) * 0.008)).toFixed(2)),
-      primaryCdCadenceMult: 1.34,
-      counterDpsBonusMult: 1.0
-    };
-  }
-
-  if (sec.id === 'shadow_evasion') {
-    const evadeBonus = isMeleeMob
-      ? clampNumber(sec.meleeEvasionBonus, 0, 0.65, 0.28)
-      : clampNumber(sec.rangedEvasionBonus, 0, 0.65, 0.28);
-    return {
-      hpLossMult: Number((1 - uptime * evadeBonus).toFixed(4)),
-      extraHpCostPerKill: 0,
-      primaryCdCadenceMult: 1.55,
-      counterDpsBonusMult: 1.0
-    };
-  }
-
-  if (Number(sec.healBase) > 0) {
-    // 광역 치유(mass_heal) 등 회복기: 쿨다운이 길수록 무한 자힐이 억제되도록 반비례 반영
-    const healSave = Math.min(0.28, (0.26 * 5.5) / cd);
-    return {
-      hpLossMult: Number((1 - healSave).toFixed(4)),
-      extraHpCostPerKill: 0,
-      primaryCdCadenceMult: 1.55,
-      counterDpsBonusMult: 1.0
-    };
+  // 비대칭 추가 스킬(요정 질풍의 활·속박 화살, 법사 생명 치유·마력 보호막·마력 흡수) 해금 반영
+  const tree = Array.isArray(cls?.skillTree) ? cls.skillTree : [];
+  for (const sk of tree) {
+    if (!sk || sk.id === sec?.id || sk.id === cls?.primarySkill?.id) continue;
+    if (!isSkillUnlocked(sk, lv)) continue;
+    if (sk.id === 'gale_bow') {
+      const cd = Math.max(4, Number(sk.cooldown) || 16);
+      const dur = Math.max(0, Number(sk.duration) || 10);
+      const up = Math.min(0.5, (dur / cd) * 0.68);
+      counterDpsBonusMult *= 1 + up * (Number(sk.atkSpeedBonus) || 0.15) * 0.22;
+    } else if (sk.id === 'bind_arrow' && isMeleeMob) {
+      hpLossMult *= 0.95;
+    } else if (sk.id === 'single_heal') {
+      // 광역 치유 해금 전 초중반 유지력 보완, 해금 후 중경상 분담
+      const singleSave = sec && isSkillUnlocked(sec, lv) ? 0.03 : 0.12;
+      hpLossMult *= 1 - singleSave;
+    } else if (sk.id === 'mana_shield') {
+      const cd = Math.max(4, Number(sk.cooldown) || 16);
+      const dur = Math.max(0, Number(sk.duration) || 10);
+      const up = Math.min(0.42, (dur / cd) * 0.5);
+      hpLossMult *= 1 - up * clampNumber(sk.damageReduction, 0, 0.5, 0.22) * 0.55;
+    } else if (sk.id === 'mana_drain') {
+      primaryCdCadenceMult = Math.min(primaryCdCadenceMult, 1.48);
+    }
   }
 
   return {
-    hpLossMult: 1.0,
-    extraHpCostPerKill: 0,
-    primaryCdCadenceMult: 1.55,
-    counterDpsBonusMult: 1.0
+    hpLossMult: Number(Math.max(0.45, hpLossMult).toFixed(4)),
+    extraHpCostPerKill: Number(extraHpCostPerKill.toFixed(2)),
+    primaryCdCadenceMult: Number(primaryCdCadenceMult.toFixed(4)),
+    counterDpsBonusMult: Number(counterDpsBonusMult.toFixed(4))
   };
 }
