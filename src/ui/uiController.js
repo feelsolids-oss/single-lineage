@@ -16,6 +16,10 @@ import {
 } from '../gfx/uiAtlas.js';
 import { GameEngine } from '../core/gameEngine.js';
 import { PowerSaveManager } from '../core/powerSave.js';
+import { resolveAutoAlerts } from '../core/autoPolicy.js';
+import { saveStoredAutoSettings } from '../core/autoSettingsStore.js';
+import { buildAutoPolicyPanelHtml, bindAutoPolicyPanel } from './autoPolicyPanel.js';
+let lastPowerSaveRenderAt = 0; // OLED 절전 오버레이 갱신 스로틀
 import { createTalentPanelController, syncTalentHudBadge } from './talentPanel.js';
 import {
   MAX_LEVEL,
@@ -199,6 +203,7 @@ export function initUI() {
     psElapsedTime: document.getElementById('psElapsedTime'),
     psCharMeta: document.getElementById('psCharMeta'),
     psAutoStatus: document.getElementById('psAutoStatus'),
+    psAlert: document.getElementById('psAlert'),
     psHpFill: document.getElementById('psHpFill'),
     psHpText: document.getElementById('psHpText'),
     psMpFill: document.getElementById('psMpFill'),
@@ -1235,7 +1240,12 @@ export function initUI() {
     });
 
     if (PowerSaveManager.isPowerSaveActive()) {
-      renderPowerSaveOverlay(st);
+      // OLED 절전 화면: 경량 텍스트만 500ms 주기로 갱신 (월드 캔버스·HUD 재그리기 없음)
+      const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (nowPerf - lastPowerSaveRenderAt >= 500) {
+        lastPowerSaveRenderAt = nowPerf;
+        renderPowerSaveOverlay(st);
+      }
       return;
     }
 
@@ -2975,10 +2985,7 @@ export function initUI() {
 
       <div class="setting-group">
         <div style="font-size:13px; font-weight:800; color:#ffd86b; margin-bottom:6px;">⚔ [AUTO] 자동사냥 세부 동작</div>
-        <div class="setting-row">
-          <span>자동사냥 중 직업 스킬 자동 시전 (MP 여유 시)</span>
-          <input type="checkbox" id="chkAutoSkill" ${cfg.autoUseSkill ? 'checked' : ''} />
-        </div>
+        ${buildAutoPolicyPanelHtml(cfg)}
         <div class="setting-row">
           <span>주변 크로니아 및 드롭 아이템 자동 줍기</span>
           <input type="checkbox" id="chkAutoLoot" ${cfg.autoLoot ? 'checked' : ''} />
@@ -3006,11 +3013,13 @@ export function initUI() {
       </div>
     `;
 
+    const persistAuto = () => saveStoredAutoSettings(cfg);
     const rngPot = body.querySelector('#rngAutoPot');
     const lblPot = body.querySelector('#lblAutoPot');
     rngPot.oninput = () => {
       cfg.autoPotionPct = Number(rngPot.value);
       lblPot.textContent = `${cfg.autoPotionPct}%`;
+      persistAuto();
     };
 
     const rngRet = body.querySelector('#rngAutoRet');
@@ -3018,15 +3027,25 @@ export function initUI() {
     rngRet.oninput = () => {
       cfg.autoReturnPct = Number(rngRet.value);
       lblRet.textContent = `${cfg.autoReturnPct}%`;
+      persistAuto();
     };
+
+    bindAutoPolicyPanel(body, (patch) => {
+      Object.assign(cfg, patch);
+      cfg.autoUseSkill = cfg.autoAttackSkill !== false || cfg.autoSurvivalSkill !== false;
+      persistAuto();
+      GameEngine.saveCurrentCharacter(true);
+    });
 
     body.querySelector('#chkAutoGreenPotion').onchange = (e) => {
       cfg.autoGreenPotion = Boolean(e.target.checked);
+      persistAuto();
       updateHud();
       GameEngine.saveCurrentCharacter(true);
     };
     body.querySelector('#chkAutoPolymorph').onchange = (e) => {
       cfg.autoPolymorph = Boolean(e.target.checked);
+      persistAuto();
       updateHud();
       GameEngine.saveCurrentCharacter(true);
     };
@@ -3036,12 +3055,9 @@ export function initUI() {
       updateHud();
       GameEngine.saveCurrentCharacter(true);
     };
-    body.querySelector('#chkAutoSkill').onchange = (e) => {
-      cfg.autoUseSkill = e.target.checked;
-      GameEngine.saveCurrentCharacter(true);
-    };
     body.querySelector('#chkAutoLoot').onchange = (e) => {
       cfg.autoLoot = e.target.checked;
+      persistAuto();
       GameEngine.saveCurrentCharacter(true);
     };
 
@@ -3753,6 +3769,7 @@ export function initUI() {
     if (activeModalType === 'autosetting' || activeModalType === 'polymorph') {
       renderActiveModal();
     }
+    saveStoredAutoSettings(p.autoSettings);
     GameEngine.saveCurrentCharacter(true);
   }
 
@@ -3992,6 +4009,21 @@ export function initUI() {
     }
 
     const isAutoOn = Boolean(st?.actorState?.autoHunt);
+    if (els.psAlert) {
+      const alerts = p && d
+        ? resolveAutoAlerts({
+            hp: p.hp,
+            maxHp: d.maxHp,
+            mp: p.mp,
+            maxMp: d.maxMp,
+            redPotion: p.consumables?.red_potion || 0,
+            concPotion: p.consumables?.conc_potion || 0,
+            autoHunt: isAutoOn
+          })
+        : [];
+      els.psAlert.textContent = alerts.length > 0 ? alerts.map((a) => a.text).join(' · ') : '';
+      els.psAlert.classList.toggle('hidden', alerts.length === 0);
+    }
     if (els.psAutoStatus) {
       els.psAutoStatus.className = `ps-auto-pill ${isAutoOn ? 'on' : 'off'}`;
       els.psAutoStatus.textContent = isAutoOn ? 'AUTO ON' : 'AUTO OFF';

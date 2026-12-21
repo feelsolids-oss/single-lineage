@@ -10,6 +10,7 @@ import { AOI_RADIUS_TILES, isWithinAoiRadius } from '../net/netConfig.js';
 import { RemotePlayers } from './remotePlayers.js';
 import { PowerSaveManager } from '../core/powerSave.js';
 import { calcMpRegenPerSec } from '../core/autoPolicy.js';
+import { applyStoredAutoSettings } from '../core/autoSettingsStore.js';
 import {
   MAX_LEVEL,
   isMaxLevel,
@@ -604,6 +605,7 @@ export function createLoopDomain(ctx = {}) {
     player.mapId = actions.normalizeMapId ? actions.normalizeMapId(player.mapId) : (player.mapId || 'whisper_isle');
 
     player.autoSettings = normalizeAutoSettings(player.autoSettings);
+    applyStoredAutoSettings(player); // [P12-2] 로컬 저장 오토 정책(버전 키) 복원, 손상 시 기본값 폴백
     player.talents = sanitizePlayerTalents(player, GameData.TALENT_TREES);
     if (!player.polymorph || typeof player.polymorph !== 'object') {
       player.polymorph = { activeId: null, remainSec: 0 };

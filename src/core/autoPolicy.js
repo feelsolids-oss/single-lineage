@@ -143,8 +143,17 @@ export function decideAutoActions(snap = {}) {
     inSafeZone = false, returning = false,
     settings = {}, cooldowns = {}, stock = {}, buffs = {},
     primary = null, secondary = null,
-    engagedCount = 0, hasTarget = false, reserveRatio = MANA_POLICY.reserveRatio
+    engagedCount = 0, hasTarget = false
   } = snap;
+  // [P12-2] 사용자 설정: 보존 MP 비율·공격/생존 스킬 개별 ON/OFF (레거시 autoUseSkill 하위 호환)
+  const reserveRatio = Number.isFinite(Number(snap.reserveRatio))
+    ? Number(snap.reserveRatio)
+    : Number.isFinite(Number(settings.mpReservePct))
+      ? Number(settings.mpReservePct) / 100
+      : MANA_POLICY.reserveRatio;
+  const legacySkillOn = settings.autoUseSkill !== false;
+  const attackSkillOn = typeof settings.autoAttackSkill === 'boolean' ? settings.autoAttackSkill : legacySkillOn;
+  const survivalSkillOn = typeof settings.autoSurvivalSkill === 'boolean' ? settings.autoSurvivalSkill : legacySkillOn;
 
   const base = { consumables: [], skill: null, attackMode: 'none' };
   const reserveMp = calcReserveMp(maxMp, reserveRatio);
@@ -170,7 +179,7 @@ export function decideAutoActions(snap = {}) {
   }
 
   const secReady =
-    Boolean(secondary) && !((cooldowns.secondary || 0) > 0) && gcdReady && settings.autoUseSkill !== false;
+    Boolean(secondary) && !((cooldowns.secondary || 0) > 0) && gcdReady && survivalSkillOn;
   const secCategory = secondary ? SURVIVAL_SKILL_IDS[secondary.id] || null : null;
 
   // 1) 생존 최우선 — 광역 치유 / 반격 태세 / 그림자 회피 (생존기는 보존 MP와 무관, 순수 MP 보유만 확인)
@@ -216,7 +225,7 @@ export function decideAutoActions(snap = {}) {
   }
 
   // 4) 주력 공격기 — 보존 MP 이상 + 쿨다운 완료 + 타겟 존재
-  if (!skill && hasTarget && gcdReady && settings.autoUseSkill !== false && primary) {
+  if (!skill && hasTarget && gcdReady && attackSkillOn && primary) {
     const priReady = !((cooldowns.primary || 0) > 0);
     const guard = canSpendAttackMp({ mp, maxMp, mpCost: primary.mpCost, reserveRatio });
     if (priReady && guard.allowed) {
@@ -238,6 +247,35 @@ export function decideAutoActions(snap = {}) {
 // ---------------------------------------------------------------------------
 // 5. 틱 게이트 (프레임당 중복 평가·RPC/브로드캐스트 방지)
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// 5-a. OLED 절전 화면 경량 경고 (번인 방지용 최소 정보)
+// ---------------------------------------------------------------------------
+export const POWER_SAVE_ALERT = Object.freeze({
+  lowHpRatio: 0.3,
+  lowMpRatio: 0.1,
+  lowPotionStock: 0
+});
+
+export function resolveAutoAlerts({
+  hp = 0,
+  maxHp = 1,
+  mp = 0,
+  maxMp = 1,
+  redPotion = 0,
+  concPotion = 0,
+  autoHunt = false
+} = {}) {
+  const alerts = [];
+  const hpRatio = Math.max(0, (Number(hp) || 0) / Math.max(1, Number(maxHp) || 1));
+  const mpRatio = Math.max(0, (Number(mp) || 0) / Math.max(1, Number(maxMp) || 1));
+  if (hpRatio <= POWER_SAVE_ALERT.lowHpRatio) alerts.push({ code: 'LOW_HP', text: '⚠ 저체력' });
+  if ((Number(redPotion) || 0) + (Number(concPotion) || 0) <= POWER_SAVE_ALERT.lowPotionStock) {
+    alerts.push({ code: 'NO_POTION', text: '⚠ 물약 부족' });
+  }
+  if (autoHunt && mpRatio <= POWER_SAVE_ALERT.lowMpRatio) alerts.push({ code: 'LOW_MP', text: 'MP 회복 중' });
+  return alerts;
+}
+
 export function createAutoTickGate(intervalSec = AUTO_POLICY.tickIntervalSec) {
   let nextAt = -Infinity;
   return {

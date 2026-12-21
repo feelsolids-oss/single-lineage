@@ -45,6 +45,14 @@ export function normalizeAutoSettings(raw) {
   if (typeof src.autoPolymorphId === 'string' && src.autoPolymorphId.trim().length > 0) {
     normalized.autoPolymorphId = src.autoPolymorphId.trim();
   }
+  // [P12-2] 오토 세부 정책(선택 필드): 입력에 존재할 때만 범위 보정하여 보존 (기본값 객체 불변)
+  const reserveNum = Number(src.mpReservePct);
+  if (src.mpReservePct !== undefined && Number.isFinite(reserveNum)) {
+    normalized.mpReservePct = Math.min(60, Math.max(0, Math.round(reserveNum)));
+  }
+  for (const key of ['autoAttackSkill', 'autoSurvivalSkill']) {
+    if (typeof src[key] === 'boolean') normalized[key] = src[key];
+  }
   return normalized;
 }
 
