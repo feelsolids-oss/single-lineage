@@ -19,6 +19,7 @@ import {
   getEnchantBonus,
   rollEnchantStep,
   calcEnchantFee,
+  calcExpectedEnchantCost,
   rollDrops,
   rollCurrencyDrop,
   resolveAttackSpeedProfile,
@@ -412,6 +413,53 @@ function simulateSampleKills(cls, level, stats, mob, dropEntries, itemsById, rng
   };
 }
 
+export const ENHANCE_COMPARISON_MILESTONES = Object.freeze([9, 15, 20, 30]);
+export const FIELD_SCROLLS_PER_HOUR = 11;
+export const DUNGEON_SCROLLS_PER_HOUR = 30;
+
+export function buildEnhanceCatalystComparisonReport({
+  milestones = ENHANCE_COMPARISON_MILESTONES,
+  fieldScrollsPerHour = FIELD_SCROLLS_PER_HOUR,
+  dungeonScrollsPerHour = DUNGEON_SCROLLS_PER_HOUR,
+  requireCatalystFrom = 7
+} = {}) {
+  const cleanFieldRate = Math.max(0.1, Number(fieldScrollsPerHour) || FIELD_SCROLLS_PER_HOUR);
+  const cleanDungeonRate = Math.max(0.1, Number(dungeonScrollsPerHour) || DUNGEON_SCROLLS_PER_HOUR);
+  const cleanMilestones = (Array.isArray(milestones) ? milestones : ENHANCE_COMPARISON_MILESTONES)
+    .map((m) => Math.max(1, Math.min(MAX_ENHANCE_LEVEL, Math.floor(Number(m) || 1))));
+
+  const buildForCategory = (equipCategory) =>
+    cleanMilestones.map((targetEnchant) => {
+      const planA = calcExpectedEnchantCost(equipCategory, targetEnchant, {
+        useCatalyst: false,
+        requireCatalystFrom
+      });
+      const planB = calcExpectedEnchantCost(equipCategory, targetEnchant, {
+        useCatalyst: true,
+        requireCatalystFrom
+      });
+      return {
+        equipCategory,
+        targetEnchant,
+        expectedScrolls: planA.expectedScrolls,
+        expectedDestroyedItems: planA.expectedDestroyedItems,
+        planACatalysts: planA.expectedCatalysts,
+        planBCatalysts: planB.expectedCatalysts,
+        fieldHoursAt11PerHour: Number((planA.expectedScrolls / cleanFieldRate).toFixed(2)),
+        dungeonHoursAt30PerHour: Number((planA.expectedScrolls / cleanDungeonRate).toFixed(2)),
+        planBCatalystHoursAt30PerHour: Number((planB.expectedCatalysts / cleanDungeonRate).toFixed(2))
+      };
+    });
+
+  return {
+    fieldScrollsPerHour: cleanFieldRate,
+    dungeonScrollsPerHour: cleanDungeonRate,
+    requireCatalystFrom,
+    weapon: buildForCategory('weapon'),
+    armor: buildForCategory('armor')
+  };
+}
+
 export function calcLegendariesPerHour(simContext = {}) {
   const {
     bossMonster = null,
@@ -632,6 +680,8 @@ export function runBalanceSimulation(options = {}) {
     cooldownSeconds: LEGENDARY_COOLDOWN_SECONDS
   });
 
+  const enhanceComparison = buildEnhanceCatalystComparisonReport();
+
   return {
     seed,
     allPassed,
@@ -639,6 +689,7 @@ export function runBalanceSimulation(options = {}) {
     checks,
     classReports,
     legendarySupply,
+    enhanceComparison,
     bossSummary: bossMonster
       ? {
           id: bossMonster.id,

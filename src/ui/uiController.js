@@ -44,6 +44,7 @@ import {
 let lastPowerSaveRenderAt = 0; // OLED 절전 오버레이 갱신 스로틀
 import { createTalentPanelController, syncTalentHudBadge } from './talentPanel.js';
 import { createSkillBookPanelController } from './skillBookPanel.js';
+import { buildEnhanceAttemptViewModel } from './enhanceView.js';
 import {
   SKILL_QUICKSLOT_HOTKEYS,
   resolveSkillModalSplit,
@@ -56,9 +57,6 @@ import {
   RANKING_MAX_LIMIT,
   clampRankingLimit,
   isMaxLevel,
-  getEnchantTier,
-  getEnchantChance,
-  calcEnchantFee,
   clampAlignment,
   getAlignmentTier,
   SALVAGE_STAR_IRON_YIELD,
@@ -2108,32 +2106,18 @@ export function initUI() {
 
       let rateHtml = '';
       if (isValidEnchantTarget) {
-        const curEnc = Math.max(0, Math.floor(Number(item.enchant) || 0));
-        const maxEnc = Number(tpl.maxEnhance) || MAX_ENHANCE_LEVEL;
-        const atCap = curEnc >= maxEnc;
-        const tier = getEnchantTier(item.equipCategory, curEnc, maxEnc);
-        const rate = atCap
-          ? 0
-          : Number(
-              (
-                getEnchantChance(item.equipCategory, curEnc, Boolean(pendingScroll.blessed), maxEnc) * 100
-              ).toFixed(2)
-            );
-        const fee = atCap
-          ? 0
-          : calcEnchantFee(
-              { grade: tpl.grade || item.grade, rarity: tpl.rarity || item.rarity, enchant: curEnc },
-              Boolean(pendingScroll.blessed)
-            );
-        const safe = tier === 'safe';
-        const sprint = tier === 'sprint';
-        const jumpTxt = pendingScroll.blessed ? '+1~+3 도약' : '+1 상승';
-        const failLabel = sprint ? '실패시 단계유지' : '실패시 증발';
-        const tierColor = safe ? '#4ade80' : sprint ? '#fbbf24' : '#f87171';
-        rateHtml = atCap
-          ? `<div class="item-meta-line" style="color:#9ca3af; font-weight:800;">최대 상한 도달 (+${maxEnc} MAX)</div>`
-          : `<div class="item-meta-line" style="color:${tierColor}; font-weight:800;">
-              ${safe ? `안전 100% (${jumpTxt})` : `성공 ${rate}% (${jumpTxt} · ${failLabel})`} · 수수료 ${fee.toLocaleString()}
+        const vm = buildEnhanceAttemptViewModel({
+          item,
+          template: tpl,
+          isBlessed: Boolean(pendingScroll.blessed),
+          scrollCount: Math.max(0, Math.floor(Number(p.consumables[enchantPendingScrollId] || 0))),
+          curBalance: curVal,
+          scrollName: pendingScroll.name
+        });
+        rateHtml = vm.atCap
+          ? `<div class="item-meta-line" style="color:${vm.textColor}; font-weight:800;">${escapeHtml(vm.tierLabel)}</div>`
+          : `<div class="item-meta-line" style="color:${vm.textColor}; font-weight:800;">
+              ${escapeHtml(vm.tierLabel)} · 성공 ${vm.chancePctText} · ${escapeHtml(vm.statDelta.primaryStatText)} · 수수료 ${vm.fee.toLocaleString()}
             </div>`;
       }
 
@@ -2218,15 +2202,36 @@ export function initUI() {
         const scrollCount = p.consumables[scrollKey] || 0;
         const blessCount = p.consumables.blessed_scroll || 0;
 
+        const normalVm = buildEnhanceAttemptViewModel({
+          item,
+          template: tpl,
+          isBlessed: false,
+          scrollCount,
+          curBalance: curVal,
+          scrollName: item.equipCategory === 'weapon' ? '무기 강화 두루마리' : '방어구 강화 두루마리'
+        });
+        const blessVm = buildEnhanceAttemptViewModel({
+          item,
+          template: tpl,
+          isBlessed: true,
+          scrollCount: blessCount,
+          curBalance: curVal,
+          scrollName: '축복의 강화 서'
+        });
+        const detailTierHtml = normalVm.atCap
+          ? `<div style="font-size:11.5px; color:${normalVm.textColor}; font-weight:800; margin-top:4px;">${escapeHtml(normalVm.tierLabel)}</div>`
+          : `<div style="font-size:11.5px; color:${normalVm.textColor}; font-weight:800; margin-top:4px;">${escapeHtml(normalVm.tierLabel)} · 성공 ${normalVm.chancePctText} · ${escapeHtml(normalVm.statDelta.previewLine)}</div>`;
+
         detail.innerHTML = `
           <div class="item-detail-header">
             <strong style="color:#ffd86b; font-size:14px;">${enchPrefix}${item.name}</strong>
-            <span style="font-size:11px; color:#a99b84;">안전강화 +${item.equipCategory === 'weapon' ? 6 : 4}</span>
+            <span style="font-size:11px; color:#a99b84;">안전 +${item.equipCategory === 'weapon' ? 6 : 4} · 상한 +${normalVm.maxEnhance}</span>
           </div>
           <div style="font-size:12px; color:#d6cfc2; margin-bottom:5px;">${tpl.desc}</div>
           <div style="font-size:11.5px; color:#86efac;">
             공격력 +${(tpl.atk || 0) + bonus.atk} | 방어력 +${(tpl.def || 0) + bonus.def} | 추가 HP +${(tpl.bonusHp || 0) + bonus.hp}
           </div>
+          ${detailTierHtml}
           <div class="item-detail-actions" id="invDetailActions"></div>
         `;
         detailPane.appendChild(detail);
@@ -2254,21 +2259,15 @@ export function initUI() {
         }
 
         // 바로 강화 버튼 (무기/방어구 강화 두루마리 + 수수료 반영)
-        const curEnc = Math.max(0, Math.floor(Number(item.enchant) || 0));
-        const maxEnc = Number(tpl.maxEnhance) || MAX_ENHANCE_LEVEL;
-        const atCap = curEnc >= maxEnc;
-        const normalFee = atCap
-          ? 0
-          : calcEnchantFee({ grade: tpl.grade || item.grade, rarity: tpl.rarity || item.rarity, enchant: curEnc }, false);
-        const blessFee = atCap
-          ? 0
-          : calcEnchantFee({ grade: tpl.grade || item.grade, rarity: tpl.rarity || item.rarity, enchant: curEnc }, true);
+        const atCap = normalVm.atCap;
+        const normalFee = normalVm.fee;
+        const blessFee = blessVm.fee;
 
         const btnEnc = document.createElement('button');
         btnEnc.className = 'btn-classic';
-        btnEnc.disabled = atCap || scrollCount <= 0 || curVal < normalFee;
+        btnEnc.disabled = !normalVm.canAttempt;
         btnEnc.textContent = atCap
-          ? `최대 강화 (+${maxEnc} MAX)`
+          ? normalVm.tierLabel
           : `${item.equipCategory === 'weapon' ? '무기' : '방어구'} 강화 (${scrollCount}장 · ${normalFee.toLocaleString()} 크로니아)`;
         btnEnc.onclick = () => {
           const res = GameEngine.performEnchant(scrollKey, item.uid);
@@ -2512,87 +2511,44 @@ export function initUI() {
       : null;
     const scrollCnt = Math.max(0, Math.floor(Number(p.consumables[forgeScrollId] || 0)));
 
-    let curEnchant = 0;
-    let maxEnhance = MAX_ENHANCE_LEVEL;
-    let atCap = false;
-    let requiredFee = 0;
-    let rateBadge = '';
-    let feeLineHtml = '';
-    let disableReason = '';
-
-    if (targetItem) {
-      curEnchant = Math.max(0, Math.floor(Number(targetItem.enchant) || 0));
-      maxEnhance = Number(targetTpl?.maxEnhance) || MAX_ENHANCE_LEVEL;
-      atCap = curEnchant >= maxEnhance;
-      requiredFee = atCap
-        ? 0
-        : calcEnchantFee(
-            {
-              grade: targetTpl?.grade || targetItem.grade,
-              rarity: targetTpl?.rarity || targetItem.rarity,
-              enchant: curEnchant
-            },
-            isBlessed
-          );
-
-      if (atCap) {
-        rateBadge = `<div class="forge-rate-badge safe">
-          +${curEnchant} MAX | 최대 강화 상한(+${maxEnhance})에 도달한 장비입니다.
-        </div>`;
-      } else {
-        const tier = getEnchantTier(targetItem.equipCategory, curEnchant, maxEnhance);
-        const rate = Number(
-          (
-            getEnchantChance(targetItem.equipCategory, curEnchant, isBlessed, maxEnhance) * 100
-          ).toFixed(2)
-        );
-        const isSafe = tier === 'safe';
-        const isSprint = tier === 'sprint';
-        const minTarget = Math.min(maxEnhance, curEnchant + 1);
-        const maxTarget = Math.min(maxEnhance, curEnchant + (isBlessed ? 3 : 1));
-        const targetRangeLabel =
-          isBlessed && maxTarget > minTarget
-            ? `+${minTarget}~+${maxTarget} (축복 +1~+3 도약)`
-            : `+${minTarget} (${isBlessed ? '축복 상한 클램프' : '일반 +1 상승'})`;
-        const tierSummary = isSafe
-          ? '안전 구간 (성공률 100% · 파괴 없음)'
-          : isSprint
-            ? `질주 구간! 성공 확률 ${rate}% (실패 시 장비·단계 유지)`
-            : `도박 구간! 성공 확률 ${rate}% (실패 시 장비 증발)`;
-
-        rateBadge = `<div class="forge-rate-badge ${isSafe ? 'safe' : 'danger'}">
-          +${curEnchant} ➔ ${targetRangeLabel} |
-          ${tierSummary}
-        </div>`;
-        const shortOfFee = curVal < requiredFee;
-        feeLineHtml = `<div class="forge-fee-line ${shortOfFee ? 'insufficient' : ''}">
+    const forgeVm = buildEnhanceAttemptViewModel({
+      item: targetItem,
+      template: targetTpl,
+      isBlessed,
+      scrollCount: scrollCnt,
+      curBalance: curVal,
+      scrollName: scrollTpl.name
+    });
+    const curEnchant = forgeVm.curEnchant;
+    const maxEnhance = forgeVm.maxEnhance;
+    const atCap = forgeVm.atCap;
+    const requiredFee = forgeVm.fee;
+    const rateBadge = forgeVm.hasTarget
+      ? `<div class="forge-rate-badge ${forgeVm.badgeClass}">${escapeHtml(forgeVm.badgeText)}</div>`
+      : '';
+    const statPreviewHtml =
+      forgeVm.hasTarget && !atCap && forgeVm.statDelta?.previewLine
+        ? `<div class="forge-stat-preview">⚔ ${escapeHtml(forgeVm.statDelta.previewLine)}</div>`
+        : '';
+    const feeLineHtml =
+      forgeVm.hasTarget && !atCap
+        ? `<div class="forge-fee-line ${forgeVm.shortOfFee ? 'insufficient' : ''}">
           💰 강화 수수료: <strong>${requiredFee.toLocaleString()} 크로니아</strong> (보유: ${curVal.toLocaleString()} 크로니아)
-        </div>`;
-      }
-    }
-
-    if (!targetItem) {
-      disableReason = '강화할 대상 장비를 선택하세요.';
-    } else if (atCap) {
-      disableReason = `최대 강화 단계(+${maxEnhance})에 도달하여 더 이상 강화할 수 없습니다.`;
-    } else if (scrollCnt <= 0) {
-      disableReason = `[${scrollTpl.name}] 수량이 부족합니다. (잡화 상점 구매 가능)`;
-    } else if (curVal < requiredFee) {
-      disableReason = `강화 수수료 크로니아가 부족합니다. (필요: ${requiredFee.toLocaleString()} / 부족: ${(requiredFee - curVal).toLocaleString()} 크로니아)`;
-    }
-
-    const canStrike = Boolean(targetItem && !atCap && scrollCnt > 0 && curVal >= requiredFee);
+        </div>`
+        : '';
+    const disableReason = forgeVm.disableReason;
+    const canStrike = forgeVm.canAttempt;
 
     body.innerHTML = `<div class="inv-gold-bar"><span>보유 크로니아: <strong>${curVal.toLocaleString()} 크로니아</strong></span><span style="font-size:11px;color:#cbb894">축복의 강화 서 사용 시 성공 확률 보정 및 +1 ~ +3 도약!</span></div>` +
       `<div class="sub-tabs">` +
       `<button class="sub-tab-btn ${forgeScrollId === 'weapon_scroll' ? 'active' : ''}" data-fscroll="weapon_scroll">무기 강화 두루마리 (${p.consumables.weapon_scroll || 0})</button>` +
       `<button class="sub-tab-btn ${forgeScrollId === 'armor_scroll' ? 'active' : ''}" data-fscroll="armor_scroll">방어구 강화 두루마리 (${p.consumables.armor_scroll || 0})</button>` +
       `<button class="sub-tab-btn ${forgeScrollId === 'blessed_scroll' ? 'active' : ''}" data-fscroll="blessed_scroll">축복의 강화 서 (${p.consumables.blessed_scroll || 0})</button></div>` +
-      `<div class="forge-box"><div style="font-size:12px;color:#d6c39d">"무기는 +6, 방어구는 +4까지 내 이름을 걸고 안전하게 벼려주지. 그 이상은 운명에 맡기게!"</div>` +
+      `<div class="forge-box"><div style="font-size:12px;color:#d6c39d">"무기 +6·방어구 +4까진 안전 강화, +9까진 증발 각오! +10부터 +30까진 실패해도 장비와 강화가 그대로 유지된다네."</div>` +
       `<div class="forge-slots"><div class="forge-slot ${scrollCnt > 0 ? 'filled' : ''}"><span class="equip-icon-frame rarity-rare" id="forgeScrollIconSlot"></span><strong style="color:#f2c94c">${scrollTpl.name}</strong><span>보유: ${scrollCnt}장 · ${isBlessed ? '예상 +1~+3 도약' : '예상 +1 상승'}</span></div><span style="font-size:20px;color:#a66d46">+</span><div class="forge-slot ${targetItem ? 'filled' : ''}"><span class="equip-icon-frame rarity-${escapeHtml(targetItem?.rarity || 'common')}" id="forgeTargetIconSlot"></span><strong style="color:#fff7d6">${targetItem ? `+${curEnchant} ${targetItem.name}` : '대상 장비 없음'}</strong><span style="color:#9aa6b5">${targetItem ? `${targetItem.equipCategory === 'weapon' ? '무기' : '방어구'} (상한 +${maxEnhance})` : '-'}</span></div></div>` +
-      `${rateBadge}${feeLineHtml}${disableReason ? `<div class="forge-disable-reason">⚠ ${escapeHtml(disableReason)}</div>` : ''}` +
+      `${rateBadge}${statPreviewHtml}${feeLineHtml}${disableReason ? `<div class="forge-disable-reason">⚠ ${escapeHtml(disableReason)}</div>` : ''}` +
       `${lastEnchantFeedback ? `<div style="margin:8px 0;font-size:12.5px;font-weight:800;color:${lastEnchantFeedback.vaporized ? '#93c5fd' : '#ffd86b'}">${escapeHtml(lastEnchantFeedback.text)}</div>` : ''}` +
-      `<div><button class="btn-classic gold" id="btnStrikeAnvil" style="padding:10px 24px;font-size:14px" ${canStrike ? '' : 'disabled'}>🔨 모루 위에서 강화 시도${targetItem && !atCap ? ` (${requiredFee.toLocaleString()} 크로니아)` : ''}</button></div></div>` +
+      `<div><button class="btn-classic gold" id="btnStrikeAnvil" style="padding:10px 24px;font-size:14px" ${canStrike ? '' : 'disabled'}>${escapeHtml(forgeVm.buttonLabel)}</button></div></div>` +
       `<div style="font-size:12px;font-weight:800;color:#cfa863;margin-bottom:6px">강화할 장비 선택</div><div class="item-grid" id="forgeEquipGrid"></div>`;
 
     body.querySelectorAll('[data-fscroll]').forEach((btn) => {
@@ -2621,12 +2577,14 @@ export function initUI() {
       const eqTpl = GameData.EQUIP_TEMPLATES[eq.templateId || eq.itemId] || null;
       const eqLv = Math.max(0, Math.floor(Number(eq.enchant) || 0));
       const eqCap = Number(eqTpl?.maxEnhance) || MAX_ENHANCE_LEVEL;
-      const eqFee = eqLv >= eqCap
-        ? 0
-        : calcEnchantFee(
-            { grade: eqTpl?.grade || eq.grade, rarity: eqTpl?.rarity || eq.rarity, enchant: eqLv },
-            isBlessed
-          );
+      const eqVm = buildEnhanceAttemptViewModel({
+        item: eq,
+        template: eqTpl,
+        isBlessed,
+        scrollCount: scrollCnt,
+        curBalance: curVal,
+        scrollName: scrollTpl.name
+      });
       const card = document.createElement('div');
       card.className = `item-slot-card rarity-${eq.rarity} ${eq.uid === forgeTargetUid ? 'enchant-target-glow' : ''}`;
       const top = document.createElement('div');
@@ -2638,7 +2596,7 @@ export function initUI() {
       const txtBox = document.createElement('div');
       txtBox.innerHTML = `
         <div class="item-title ${eqLv >= 7 ? 'high-enchant' : ''}">+${eqLv} ${escapeHtml(eq.name)}</div>
-        <div class="item-meta-line">${eqLv >= eqCap ? `최대 강화 (+${eqCap} MAX)` : `수수료: ${eqFee.toLocaleString()} 크로니아`}</div>
+        <div class="item-meta-line">${eqVm.atCap ? escapeHtml(eqVm.tierLabel) : `${eqVm.chancePctText} · ${escapeHtml(eqVm.statDelta.primaryStatText)} · ${eqVm.fee.toLocaleString()} 크로니아`}</div>
       `;
       top.appendChild(cvs);
       top.appendChild(txtBox);

@@ -2213,6 +2213,22 @@ html, body {
   border: 1px solid #f87171;
   color: #fca5a5;
 }
+.forge-rate-badge.sprint {
+  background: rgba(245, 158, 11, 0.2);
+  border: 1px solid #fbbf24;
+  color: #fde68a;
+}
+.forge-rate-badge.max {
+  background: rgba(148, 163, 184, 0.18);
+  border: 1px solid #94a3b8;
+  color: #cbd5e1;
+}
+.forge-stat-preview {
+  margin: 4px 0 6px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #86efac;
+}
 
 /* 랭킹 테이블 (최대 20위 스크롤 지원) */
 .ranking-table-wrap {
