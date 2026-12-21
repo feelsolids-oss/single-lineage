@@ -1393,9 +1393,9 @@ export function runVerifySqlSettingsCli(argv = process.argv.slice(2), env = proc
   if (checkMode || migrationsDir === DEFAULT_MIGRATIONS_DIR) {
     passed =
       passed &&
-      summary.migrationCount >= 14 &&
+      summary.migrationCount >= 15 &&
       summary.tableCount === 16 &&
-      summary.rpcCount === 43 &&
+      summary.rpcCount === 44 &&
       summary.protectedTableCount === 8 &&
       result.securityWarningCount === 0;
   }
@@ -1404,7 +1404,7 @@ export function runVerifySqlSettingsCli(argv = process.argv.slice(2), env = proc
     console.log(JSON.stringify(summary, null, 2));
   } else {
     console.log(
-      `[SQL-SETTINGS] migrations=${summary.migrationCount} (0001~0014), tables=${summary.tableCount}, rpcs=${summary.rpcCount}, protected=${summary.protectedTableCount}, header0006=${summary.hasUntouchableHeaderIn0006}`
+      `[SQL-SETTINGS] migrations=${summary.migrationCount} (0001~0015), tables=${summary.tableCount}, rpcs=${summary.rpcCount}, protected=${summary.protectedTableCount}, header0006=${summary.hasUntouchableHeaderIn0006}`
     );
     console.log(
       `[SQL-SETTINGS] nonIdempotent=${summary.nonIdempotentDdlCount}, missingSearchPath=${summary.missingSearchPathCount}, protectedViolations=${summary.protectedViolationCount}, securityWarnings=${result.securityWarningCount}, pass1Errors=${summary.pass1Errors}, pass2Errors=${summary.pass2Errors}`

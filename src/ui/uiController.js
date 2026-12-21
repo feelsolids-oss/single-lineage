@@ -26,11 +26,21 @@ import {
   readLiveViewportMetrics
 } from '../game/viewportCamera.js';
 import {
+  LAYOUT_THRESHOLDS,
   MODAL_SPLIT_CLASSES,
   applyLayoutModeToRoot,
   createSplitModalContainer,
   resolveAdaptiveLayoutState
 } from './layoutMode.js';
+import {
+  SHOP_QUICK_DELTAS,
+  computeShopPurchaseBounds,
+  computeShopPurchaseSummary,
+  createShopKeypadState,
+  mapShopKeyboardEventToAction,
+  reduceShopKeypadState,
+  resolveShopModalSplit
+} from '../core/shopPurchase.js';
 let lastPowerSaveRenderAt = 0; // OLED 절전 오버레이 갱신 스로틀
 import { createTalentPanelController, syncTalentHudBadge } from './talentPanel.js';
 import {
@@ -90,6 +100,10 @@ export function initUI() {
   let selectedInvUid = null;
   let lastEnchantFeedback = null;
   let shopTab = 'consumables';
+  let shopSelectedItemId = null;
+  let shopKeypadState = null;
+  let shopBuyInFlight = false;
+  let shopFeedback = null; // { tone: 'ok' | 'err' | 'info', text: string }
   let forgeScrollId = 'weapon_scroll';
   let forgeTargetUid = null;
   let lastAvatarSpriteKey = '';
@@ -782,11 +796,18 @@ export function initUI() {
     });
 
     // 열려 있는 2단 공통 모달의 분할 상태도 리로드 없이 즉시 동기화 (오토 사냥·절전 상태 보존)
+    const shopSplitActive =
+      activeModalType === 'shop' &&
+      resolveShopModalSplit(nextState, { minSplitWidthPx: LAYOUT_THRESHOLDS.splitModalMinWidthPx });
+    if (els.classicModalBox) {
+      els.classicModalBox.classList.toggle('is-shop-split', shopSplitActive);
+    }
     if (els.modalBodyContent) {
       const splitNode = els.modalBodyContent.querySelector(`.${MODAL_SPLIT_CLASSES.container}`);
       if (splitNode) {
-        splitNode.classList.toggle(MODAL_SPLIT_CLASSES.splitState, nextState.isSplitModal);
-        splitNode.classList.toggle(MODAL_SPLIT_CLASSES.stackedState, !nextState.isSplitModal);
+        const useSplit = activeModalType === 'shop' ? shopSplitActive : nextState.isSplitModal;
+        splitNode.classList.toggle(MODAL_SPLIT_CLASSES.splitState, useSplit);
+        splitNode.classList.toggle(MODAL_SPLIT_CLASSES.stackedState, !useSplit);
       }
     }
     return nextState;
@@ -1688,7 +1709,10 @@ export function initUI() {
     }
     if (els.classicModalBox) {
       els.classicModalBox.classList.remove(MODAL_SPLIT_CLASSES.modalHost);
+      els.classicModalBox.classList.remove('is-shop-split');
     }
+    shopBuyInFlight = false;
+    shopFeedback = null;
     els.modalBackdrop.classList.add('hidden');
     GameEngine.resetMovementInputs?.({ clearTargets: true });
   }
@@ -2551,42 +2575,362 @@ export function initUI() {
   }
 
   // --------------------------------------------------------------------------
-  // [모달 5] 도라의 잡화 상점 (물약 / 강화 두루마리 / 장비 구매 & 전리품 판매 + 즉시 저장)
+  // [모달 5] 도라의 잡화 상점 (Phase 2: 1~999 대량 구매 · 터치 숫자 키패드 · 서버 권위 RPC)
   // --------------------------------------------------------------------------
-  function renderShopModal(st) {
+  function getShopCatalogItem(tab, itemId) {
+    if (!itemId) return null;
+    if (tab === 'consumables') return GameData.CONSUMABLES[itemId] || null;
+    if (tab === 'equipment') return GameData.EQUIP_TEMPLATES[itemId] || null;
+    return null;
+  }
+
+  function ensureShopSelection(tab) {
+    if (tab !== 'consumables' && tab !== 'equipment') {
+      shopSelectedItemId = null;
+      shopKeypadState = null;
+      return null;
+    }
+    const catalogIds =
+      tab === 'consumables'
+        ? GameData.SHOP_CATALOG.consumables
+        : GameData.SHOP_CATALOG.equipment;
+    if (!Array.isArray(catalogIds) || catalogIds.length === 0) {
+      shopSelectedItemId = null;
+      shopKeypadState = null;
+      return null;
+    }
+    if (!shopSelectedItemId || !catalogIds.includes(shopSelectedItemId)) {
+      shopSelectedItemId = catalogIds[0];
+      shopKeypadState = null;
+    }
+    return getShopCatalogItem(tab, shopSelectedItemId);
+  }
+
+  function translateShopBuyError(code, fallback) {
+    switch (code) {
+      case 'INSUFFICIENT_CUR':
+        return '보유 크로니아가 부족합니다.';
+      case 'STACK_LIMIT_EXCEEDED':
+        return '아이템 최대 보유 한도(9,999개)를 초과할 수 없습니다.';
+      case 'INVENTORY_FULL':
+        return '가방 빈 슬롯이 부족합니다.';
+      case 'QTY_LIMIT_EXCEEDED':
+        return '1회 최대 구매 수량은 999개입니다.';
+      case 'NON_STACKABLE_QTY_LIMIT':
+        return '장비 아이템은 1회 1개만 구매할 수 있습니다.';
+      case 'ITEM_NOT_IN_SHOP':
+        return '상점에서 판매하지 않는 상품입니다.';
+      case 'INVALID_SESSION':
+        return '세션이 만료되었습니다. 새로고침 후 다시 입장해주세요.';
+      case 'NETWORK_ERROR':
+        return '네트워크 오류로 구매를 완료하지 못했습니다.';
+      default:
+        return fallback || '구매 처리 중 오류가 발생했습니다.';
+    }
+  }
+
+  function renderShopDetailPanel(st) {
+    const detailSlot = els.modalBodyContent?.querySelector('#shopSplitDetailSlot');
+    if (!detailSlot || !st?.player) return;
+
     const p = st.player;
     const curVal = Math.floor(p.cur ?? p.gold ?? 0);
+
+    if (shopTab === 'sell') {
+      detailSlot.innerHTML = `
+        <div class="shop-gold-strip">
+          <span>보유 크로니아</span>
+          <strong>${curVal.toLocaleString()} 크로니아</strong>
+        </div>
+        <div class="modal-split-placeholder">
+          좌측 목록에서 미장착 가방 장비를 선택해 즉시 판매할 수 있습니다.<br/>
+          보유 미장착 장비: <strong>${p.bagEquips.length}개</strong> / 50칸
+        </div>
+      `;
+      return;
+    }
+
+    const tpl = ensureShopSelection(shopTab);
+    if (!tpl) {
+      detailSlot.innerHTML = `
+        <div class="shop-gold-strip">
+          <span>보유 크로니아</span>
+          <strong>${curVal.toLocaleString()} 크로니아</strong>
+        </div>
+        <div class="modal-split-placeholder">구매할 상품을 좌측 목록에서 선택해주세요.</div>
+      `;
+      return;
+    }
+
+    const bounds = computeShopPurchaseBounds({ item: tpl, player: p });
+    shopKeypadState = shopKeypadState
+      ? reduceShopKeypadState(shopKeypadState, { type: 'SYNC_BOUNDS' }, bounds)
+      : createShopKeypadState(bounds);
+    const summary = computeShopPurchaseSummary(shopKeypadState, bounds);
+    const keypadDisabled = !bounds.isStackable || !bounds.canBuy || shopBuyInFlight;
+    const isEquip = !bounds.isStackable;
+    const usable = isEquip ? (tpl.classes || []).includes(p.classId) : true;
+
+    const metaLine = isEquip
+      ? `공격 +${tpl.atk || 0} / 방어 +${tpl.def || 0} · ${usable ? '착용가능' : '타직업'}`
+      : `현재 보유: ${bounds.currentOwned.toLocaleString()}개 · 1회 최대 ${bounds.maxAffordableQty.toLocaleString()}개`;
+
+    const feedbackHtml = !summary.canBuy
+      ? `<div class="shop-feedback-line is-err">${escapeHtml(summary.disabledReason || '구매 불가')}</div>`
+      : shopFeedback
+        ? `<div class="shop-feedback-line is-${shopFeedback.tone === 'err' ? 'err' : 'ok'}">${escapeHtml(shopFeedback.text)}</div>`
+        : isEquip
+          ? `<div class="shop-feedback-line is-info">장비 아이템은 1회 1개 고정 구매 (키패드 비활성)</div>`
+          : `<div class="shop-feedback-line is-info">터치 키패드 또는 숫자키(0~9)·Enter로 대량 구매</div>`;
+
+    const buyLabel = shopBuyInFlight
+      ? '구매 처리 중...'
+      : summary.canBuy
+        ? `${summary.qty.toLocaleString()}개 구매 (${summary.totalCost.toLocaleString()} 크로니아)`
+        : '구매 불가';
+
+    detailSlot.innerHTML = `
+      <div class="shop-detail-panel" data-shop-stackable="${bounds.isStackable ? 'true' : 'false'}">
+        <div class="shop-gold-strip">
+          <span>보유 크로니아</span>
+          <strong>${curVal.toLocaleString()} 크로니아</strong>
+        </div>
+
+        <div class="shop-selected-card">
+          <canvas class="shop-selected-icon" id="shopSelectedIconCanvas" width="32" height="32"></canvas>
+          <div class="shop-selected-meta">
+            <div class="shop-selected-title">${escapeHtml(tpl.name)}</div>
+            <div class="shop-selected-sub">${escapeHtml(metaLine)}</div>
+            <div class="shop-selected-price">단가 ${bounds.unitPrice.toLocaleString()} 크로니아</div>
+          </div>
+          <span class="shop-cap-pill">${isEquip ? '1개 고정' : `MAX ${bounds.maxAffordableQty.toLocaleString()}`}</span>
+        </div>
+
+        <div class="shop-qty-summary">
+          <div class="shop-qty-display" id="shopQtyDisplay" role="status" aria-live="polite" aria-label="선택 구매 수량">
+            <span class="shop-qty-label">구매 수량</span>
+            <strong class="shop-qty-value">${summary.qty.toLocaleString()}<span>개</span></strong>
+          </div>
+          <div class="shop-cost-breakdown">
+            <div class="shop-cost-row">
+              <span>총 구매 가격</span>
+              <strong class="shop-cost-total">${summary.totalCost.toLocaleString()}</strong>
+            </div>
+            <div class="shop-cost-row">
+              <span>구매 후 잔여</span>
+              <strong class="shop-cost-remain ${summary.canBuy ? '' : 'is-warn'}">${summary.remainingGold.toLocaleString()}</strong>
+            </div>
+          </div>
+        </div>
+
+        <div class="shop-quick-row" role="group" aria-label="빠른 수량 추가">
+          ${SHOP_QUICK_DELTAS.map(
+            (delta) =>
+              `<button type="button" class="btn-classic shop-quick-btn" data-shop-add="${delta}" ${keypadDisabled ? 'disabled' : ''}>+${delta}</button>`
+          ).join('')}
+          <button type="button" class="btn-classic gold shop-quick-btn shop-max-btn" data-shop-action="MAX" ${keypadDisabled ? 'disabled' : ''}>최대(MAX)</button>
+        </div>
+
+        <div class="shop-keypad-grid ${keypadDisabled ? 'is-disabled' : ''}" role="group" aria-label="인게임 숫자 키패드">
+          ${['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(
+            (d) =>
+              `<button type="button" class="shop-key-btn" data-shop-digit="${d}" ${keypadDisabled ? 'disabled' : ''}>${d}</button>`
+          ).join('')}
+          <button type="button" class="shop-key-btn is-fn" data-shop-action="CLEAR" ${keypadDisabled ? 'disabled' : ''}>C</button>
+          <button type="button" class="shop-key-btn" data-shop-digit="0" ${keypadDisabled ? 'disabled' : ''}>0</button>
+          <button type="button" class="shop-key-btn is-fn" data-shop-action="BACKSPACE" ${keypadDisabled ? 'disabled' : ''} aria-label="한 자리 지우기">⌫</button>
+        </div>
+
+        ${feedbackHtml}
+
+        <button type="button" class="btn-classic gold shop-confirm-btn" id="btnShopConfirmBuy" ${summary.canBuy && !shopBuyInFlight ? '' : 'disabled'}>
+          ${escapeHtml(buyLabel)}
+        </button>
+      </div>
+    `;
+
+    const iconCvs = detailSlot.querySelector('#shopSelectedIconCanvas');
+    if (iconCvs) {
+      drawUiIconToCanvas(iconCvs, tpl.iconType || tpl.sprite || tpl.id);
+    }
+
+    detailSlot.querySelectorAll('[data-shop-digit]').forEach((btn) => {
+      btn.onclick = () => {
+        applyShopKeypadAction({ type: 'DIGIT', digit: Number(btn.dataset.shopDigit) });
+      };
+    });
+
+    detailSlot.querySelectorAll('[data-shop-add]').forEach((btn) => {
+      btn.onclick = () => {
+        applyShopKeypadAction({ type: 'ADD', delta: Number(btn.dataset.shopAdd) });
+      };
+    });
+
+    detailSlot.querySelectorAll('[data-shop-action]').forEach((btn) => {
+      btn.onclick = () => {
+        applyShopKeypadAction({ type: btn.dataset.shopAction });
+      };
+    });
+
+    const confirmBtn = detailSlot.querySelector('#btnShopConfirmBuy');
+    if (confirmBtn) {
+      confirmBtn.onclick = () => {
+        void executeShopPurchase();
+      };
+    }
+  }
+
+  function applyShopKeypadAction(action) {
+    if (shopBuyInFlight || activeModalType !== 'shop') return;
+    if (shopTab !== 'consumables' && shopTab !== 'equipment') return;
+    const st = GameEngine.getState();
+    if (!st?.player) return;
+    const tpl = ensureShopSelection(shopTab);
+    if (!tpl) return;
+    const bounds = computeShopPurchaseBounds({ item: tpl, player: st.player });
+    shopFeedback = null;
+    shopKeypadState = reduceShopKeypadState(shopKeypadState, action, bounds);
+    renderShopDetailPanel(st);
+  }
+
+  async function executeShopPurchase() {
+    if (shopBuyInFlight || activeModalType !== 'shop') return;
+    if (shopTab !== 'consumables' && shopTab !== 'equipment') return;
+    const st = GameEngine.getState();
+    const p = st?.player;
+    if (!p) return;
+
+    const tpl = ensureShopSelection(shopTab);
+    if (!tpl) return;
+    const itemId = tpl.id || tpl.templateId;
+    const bounds = computeShopPurchaseBounds({ item: tpl, player: p });
+    shopKeypadState = shopKeypadState
+      ? reduceShopKeypadState(shopKeypadState, { type: 'SYNC_BOUNDS' }, bounds)
+      : createShopKeypadState(bounds);
+    const summary = computeShopPurchaseSummary(shopKeypadState, bounds);
+
+    if (!summary.canBuy || summary.qty < 1) {
+      shopFeedback = { tone: 'err', text: summary.disabledReason || '구매할 수 없습니다.' };
+      renderShopDetailPanel(st);
+      return;
+    }
+
+    shopBuyInFlight = true;
+    shopFeedback = null;
+    renderShopDetailPanel(st);
+
+    try {
+      const activeToken = SessionManager.getToken() || StorageService.getSession()?.token || null;
+
+      if (activeToken && typeof StorageService.buyShopItem === 'function') {
+        // 사냥 직후 미저장 골드/인벤토리를 서버와 먼저 맞춘 뒤 서버 권위 구매 RPC 실행
+        await GameEngine.saveCurrentCharacter?.(true, { force: true });
+        const buyRes = await StorageService.buyShopItem(itemId, summary.qty);
+
+        if (!buyRes?.ok) {
+          const msg = translateShopBuyError(buyRes?.code, buyRes?.error);
+          shopFeedback = { tone: 'err', text: msg };
+          GameEngine.log(`[상점] 구매 실패: ${msg}`, 'warn');
+          return;
+        }
+
+        // 서버 권위 결과 즉시 반영 + 인벤토리/행 ID 정합 리로드
+        const reloadRes = await GameEngine.reloadAuthoritativeCharacter?.({
+          preserveLocalPosition: true
+        });
+        if (!reloadRes?.ok) {
+          const curAfter = Math.max(0, Math.floor(Number(buyRes.cur ?? (p.cur - buyRes.total_cost))));
+          p.cur = curAfter;
+          p.gold = curAfter;
+          if (bounds.isStackable) {
+            p.consumables[itemId] = Number(buyRes.new_qty ?? ((p.consumables[itemId] || 0) + buyRes.qty));
+          } else {
+            const inst = GameData.instantiateEquip(itemId, 0);
+            if (inst) p.bagEquips.push(inst);
+          }
+        }
+
+        SoundEngine.playGoldDrop();
+        const doneText = `${tpl.name} ${buyRes.qty.toLocaleString()}개 구매 완료 (-${buyRes.total_cost.toLocaleString()} 크로니아)`;
+        shopFeedback = { tone: 'ok', text: doneText };
+        GameEngine.log(
+          `[상점] ${tpl.name} ${buyRes.qty.toLocaleString()}개를 구매했습니다. (-${buyRes.total_cost.toLocaleString()} 크로니아)`,
+          bounds.isStackable ? 'gold' : 'drop'
+        );
+      } else {
+        // 오프라인/로컬 테스트 폴백
+        const nowCur = Math.floor(p.cur ?? p.gold ?? 0);
+        if (nowCur < summary.totalCost) {
+          shopFeedback = { tone: 'err', text: '보유 크로니아가 부족합니다.' };
+          return;
+        }
+        p.cur = nowCur - summary.totalCost;
+        p.gold = p.cur;
+        if (bounds.isStackable) {
+          p.consumables[itemId] = (p.consumables[itemId] || 0) + summary.qty;
+        } else {
+          const inst = GameData.instantiateEquip(itemId, 0);
+          if (inst) p.bagEquips.push(inst);
+        }
+        SoundEngine.playGoldDrop();
+        shopFeedback = {
+          tone: 'ok',
+          text: `${tpl.name} ${summary.qty.toLocaleString()}개 구매 완료 (-${summary.totalCost.toLocaleString()} 크로니아)`
+        };
+        GameEngine.log(
+          `[상점] ${tpl.name} ${summary.qty.toLocaleString()}개를 구매했습니다. (-${summary.totalCost.toLocaleString()} 크로니아)`,
+          bounds.isStackable ? 'gold' : 'drop'
+        );
+        GameEngine.saveCurrentCharacter?.(true);
+      }
+
+      const nextBounds = computeShopPurchaseBounds({ item: tpl, player: GameEngine.getState().player });
+      shopKeypadState = createShopKeypadState(nextBounds);
+      updateHud();
+    } finally {
+      shopBuyInFlight = false;
+      if (activeModalType === 'shop') {
+        renderShopModal(GameEngine.getState());
+      }
+    }
+  }
+
+  function renderShopModal(st) {
+    const p = st.player;
     const body = els.modalBodyContent;
-    const splitCls = currentLayoutState?.isSplitModal
+    const useShopSplit = resolveShopModalSplit(currentLayoutState, {
+      minSplitWidthPx: LAYOUT_THRESHOLDS.splitModalMinWidthPx
+    });
+    if (els.classicModalBox) {
+      els.classicModalBox.classList.toggle('is-shop-split', useShopSplit);
+    }
+    const splitCls = useShopSplit
       ? MODAL_SPLIT_CLASSES.splitState
       : MODAL_SPLIT_CLASSES.stackedState;
 
+    ensureShopSelection(shopTab);
+
     body.innerHTML = `
-      <div class="${MODAL_SPLIT_CLASSES.container} ${splitCls}" data-modal-split="true">
+      <div class="${MODAL_SPLIT_CLASSES.container} shop-split-layout ${splitCls}" data-modal-split="true" data-shop-split="${useShopSplit ? 'true' : 'false'}">
         <div class="${MODAL_SPLIT_CLASSES.leftPane}">
           <div class="sub-tabs">
-            <button class="sub-tab-btn ${shopTab === 'consumables' ? 'active' : ''}" data-stab="consumables">물약 · 두루마리 구매</button>
-            <button class="sub-tab-btn ${shopTab === 'equipment' ? 'active' : ''}" data-stab="equipment">무기 · 방어구 구매</button>
-            <button class="sub-tab-btn ${shopTab === 'sell' ? 'active' : ''}" data-stab="sell">가방 장비 판매 (${p.bagEquips.length})</button>
+            <button type="button" class="sub-tab-btn ${shopTab === 'consumables' ? 'active' : ''}" data-stab="consumables">물약 · 두루마리</button>
+            <button type="button" class="sub-tab-btn ${shopTab === 'equipment' ? 'active' : ''}" data-stab="equipment">무기 · 방어구</button>
+            <button type="button" class="sub-tab-btn ${shopTab === 'sell' ? 'active' : ''}" data-stab="sell">장비 판매 (${p.bagEquips.length})</button>
           </div>
           <div class="shop-list" id="shopItemsList"></div>
         </div>
-        <div class="${MODAL_SPLIT_CLASSES.rightPane}" id="shopSplitDetailSlot">
-          <div class="inv-gold-bar">
-            <span>보유 크로니아: <strong>${curVal.toLocaleString()} 크로니아</strong></span>
-            <span style="font-size:11px; color:#a99b84;">도라: "모험에 필요한 물약과 강화 두루마리가 준비되어 있어요!"</span>
-          </div>
-          <div class="modal-split-placeholder">
-            좌측 목록에서 물약·두루마리·장비를 선택해 즉시 구매하거나 보유 장비를 판매할 수 있습니다.<br/>
-            보유 미장착 장비: <strong>${p.bagEquips.length}개</strong>
-          </div>
-        </div>
+        <div class="${MODAL_SPLIT_CLASSES.rightPane}" id="shopSplitDetailSlot"></div>
       </div>
     `;
 
     body.querySelectorAll('[data-stab]').forEach((b) => {
       b.onclick = () => {
+        if (shopBuyInFlight) return;
         shopTab = b.dataset.stab;
+        shopSelectedItemId = null;
+        shopKeypadState = null;
+        shopFeedback = null;
         renderShopModal(GameEngine.getState());
       };
     });
@@ -2597,8 +2941,11 @@ export function initUI() {
       GameData.SHOP_CATALOG.consumables.forEach((id) => {
         const tpl = GameData.CONSUMABLES[id];
         if (!tpl) return;
-        const row = document.createElement('div');
-        row.className = 'shop-row';
+        const isSelected = id === shopSelectedItemId;
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = `shop-row shop-selectable ${isSelected ? 'selected' : ''}`;
+        row.dataset.shopItemId = id;
 
         const left = document.createElement('div');
         left.className = 'shop-item-left';
@@ -2608,39 +2955,39 @@ export function initUI() {
         drawUiIconToCanvas(cvs, tpl.iconType || tpl.sprite || id);
 
         const txt = document.createElement('div');
+        txt.className = 'shop-item-text';
         txt.innerHTML = `
-          <div class="item-title">${tpl.name} <span style="font-size:11px; color:#93c5fd;">(보유: ${p.consumables[id] || 0})</span></div>
-          <div class="item-meta-line">${tpl.desc}</div>
-          <div class="item-meta-line" style="color:#ffd86b; font-weight:700;">가격: ${tpl.price.toLocaleString()} 크로니아</div>
+          <div class="item-title">${escapeHtml(tpl.name)} <span style="font-size:11px; color:#93c5fd;">(보유: ${(p.consumables[id] || 0).toLocaleString()})</span></div>
+          <div class="item-meta-line">${escapeHtml(tpl.desc)}</div>
+          <div class="item-meta-line" style="color:#ffd86b; font-weight:700;">단가: ${tpl.price.toLocaleString()} 크로니아</div>
         `;
         left.appendChild(cvs);
         left.appendChild(txt);
 
-        const btns = document.createElement('div');
-        btns.className = 'shop-buy-btns';
-        [1, 10].forEach((qty) => {
-          const cost = tpl.price * qty;
-          const b = document.createElement('button');
-          b.className = 'btn-classic';
-          b.disabled = curVal < cost;
-          b.textContent = `${qty}개 구매`;
-          b.onclick = () => {
-            const nowCur = Math.floor(p.cur ?? p.gold ?? 0);
-            if (nowCur < cost) return;
-            p.cur = nowCur - cost;
-            p.gold = p.cur;
-            p.consumables[id] = (p.consumables[id] || 0) + qty;
-            SoundEngine.playGoldDrop();
-            GameEngine.log(`[상점] ${tpl.name} ${qty}개를 구매했습니다. (-${cost.toLocaleString()} 크로니아)`, 'gold');
-            GameEngine.saveCurrentCharacter(true);
-            updateHud();
-            renderShopModal(GameEngine.getState());
-          };
-          btns.appendChild(b);
-        });
+        const badge = document.createElement('span');
+        badge.className = `shop-select-badge ${isSelected ? 'active' : ''}`;
+        badge.textContent = isSelected ? '선택됨' : '선택';
 
         row.appendChild(left);
-        row.appendChild(btns);
+        row.appendChild(badge);
+        row.onclick = () => {
+          if (shopBuyInFlight) return;
+          if (shopSelectedItemId !== id) {
+            shopSelectedItemId = id;
+            shopKeypadState = null;
+            shopFeedback = null;
+            listEl.querySelectorAll('.shop-selectable').forEach((el) => {
+              const on = el.dataset.shopItemId === id;
+              el.classList.toggle('selected', on);
+              const b = el.querySelector('.shop-select-badge');
+              if (b) {
+                b.classList.toggle('active', on);
+                b.textContent = on ? '선택됨' : '선택';
+              }
+            });
+            renderShopDetailPanel(GameEngine.getState());
+          }
+        };
         listEl.appendChild(row);
       });
     } else if (shopTab === 'equipment') {
@@ -2648,8 +2995,11 @@ export function initUI() {
         const tpl = GameData.EQUIP_TEMPLATES[tplId];
         if (!tpl) return;
         const usable = tpl.classes.includes(p.classId);
-        const row = document.createElement('div');
-        row.className = 'shop-row';
+        const isSelected = tplId === shopSelectedItemId;
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = `shop-row shop-selectable ${isSelected ? 'selected' : ''}`;
+        row.dataset.shopItemId = tplId;
 
         const left = document.createElement('div');
         left.className = 'shop-item-left';
@@ -2659,86 +3009,86 @@ export function initUI() {
         drawUiIconToCanvas(cvs, tpl.iconType || tpl.sprite || tplId);
 
         const txt = document.createElement('div');
+        txt.className = 'shop-item-text';
         txt.innerHTML = `
-          <div class="item-title">[${tpl.rarity === 'rare' ? '희귀' : '일반'}] ${tpl.name} ${usable ? '<span style="color:#4ade80; font-size:10.5px;">(착용가능)</span>' : '<span style="color:#9ca3af; font-size:10.5px;">(타직업)</span>'}</div>
-          <div class="item-meta-line">공격 +${tpl.atk || 0} / 방어 +${tpl.def || 0} | ${tpl.desc}</div>
-          <div class="item-meta-line" style="color:#ffd86b; font-weight:700;">가격: ${tpl.price.toLocaleString()} 크로니아</div>
+          <div class="item-title">[${tpl.rarity === 'rare' ? '희귀' : '일반'}] ${escapeHtml(tpl.name)} ${usable ? '<span style="color:#4ade80; font-size:10.5px;">(착용가능)</span>' : '<span style="color:#9ca3af; font-size:10.5px;">(타직업)</span>'}</div>
+          <div class="item-meta-line">공격 +${tpl.atk || 0} / 방어 +${tpl.def || 0} | ${escapeHtml(tpl.desc)}</div>
+          <div class="item-meta-line" style="color:#ffd86b; font-weight:700;">가격: ${tpl.price.toLocaleString()} 크로니아 · 1개 고정</div>
         `;
         left.appendChild(cvs);
         left.appendChild(txt);
 
-        const b = document.createElement('button');
-        b.className = 'btn-classic gold';
-        b.disabled = curVal < tpl.price;
-        b.textContent = '구매';
-        b.onclick = () => {
-          const nowCur = Math.floor(p.cur ?? p.gold ?? 0);
-          if (nowCur < tpl.price) return;
-          p.cur = nowCur - tpl.price;
-          p.gold = p.cur;
-          p.bagEquips.push({
-            uid: `eq_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-            templateId: tpl.templateId,
-            name: tpl.name,
-            slot: tpl.slot,
-            equipCategory: tpl.equipCategory,
-            iconType: tpl.iconType,
-            rarity: tpl.rarity,
-            enchant: 0
-          });
-          SoundEngine.playGoldDrop();
-          GameEngine.log(`[상점] [${tpl.name}] 장비를 구매하여 인벤토리에 넣었습니다. (-${tpl.price.toLocaleString()} 크로니아)`, 'drop');
-          GameEngine.saveCurrentCharacter(true);
-          updateHud();
-          renderShopModal(GameEngine.getState());
-        };
+        const badge = document.createElement('span');
+        badge.className = `shop-select-badge ${isSelected ? 'active' : ''}`;
+        badge.textContent = isSelected ? '선택됨' : '선택';
 
         row.appendChild(left);
-        row.appendChild(b);
+        row.appendChild(badge);
+        row.onclick = () => {
+          if (shopBuyInFlight) return;
+          if (shopSelectedItemId !== tplId) {
+            shopSelectedItemId = tplId;
+            shopKeypadState = null;
+            shopFeedback = null;
+            listEl.querySelectorAll('.shop-selectable').forEach((el) => {
+              const on = el.dataset.shopItemId === tplId;
+              el.classList.toggle('selected', on);
+              const b = el.querySelector('.shop-select-badge');
+              if (b) {
+                b.classList.toggle('active', on);
+                b.textContent = on ? '선택됨' : '선택';
+              }
+            });
+            renderShopDetailPanel(GameEngine.getState());
+          }
+        };
         listEl.appendChild(row);
       });
     } else {
       // 가방 장비 판매
       if (p.bagEquips.length === 0) {
         listEl.innerHTML = `<div style="padding:20px; text-align:center; color:#9ca3af;">판매할 수 있는 미장착 가방 장비가 없습니다.</div>`;
-        return;
+      } else {
+        p.bagEquips.forEach((eq, idx) => {
+          const tpl = GameData.EQUIP_TEMPLATES[eq.templateId];
+          const sellVal = (tpl?.sellPrice || 100) + (eq.enchant || 0) * 250;
+          const row = document.createElement('div');
+          row.className = 'shop-row';
+          const left = document.createElement('div');
+          left.className = 'shop-item-left';
+          const cvs = document.createElement('canvas');
+          cvs.width = 32;
+          cvs.height = 32;
+          drawUiIconToCanvas(cvs, eq.iconType || tpl?.iconType || tpl?.sprite || eq.templateId);
+          const infoDiv = document.createElement('div');
+          infoDiv.innerHTML = `
+            <div class="item-title">${eq.enchant > 0 ? '+' + eq.enchant + ' ' : ''}${escapeHtml(eq.name)}</div>
+            <div class="item-meta-line" style="color:#f2c94c;">매입가: ${sellVal.toLocaleString()} 크로니아</div>
+          `;
+          left.appendChild(cvs);
+          left.appendChild(infoDiv);
+          const sellBtn = document.createElement('button');
+          sellBtn.type = 'button';
+          sellBtn.className = 'btn-classic danger';
+          sellBtn.textContent = '판매';
+          row.appendChild(left);
+          row.appendChild(sellBtn);
+          sellBtn.onclick = () => {
+            p.bagEquips.splice(idx, 1);
+            p.cur = Math.floor(p.cur ?? p.gold ?? 0) + sellVal;
+            p.gold = p.cur;
+            SoundEngine.playGoldDrop();
+            GameEngine.log(`[상점] ${eq.name}을(를) 판매하여 +${sellVal.toLocaleString()} 크로니아를 받았습니다.`, 'gold');
+            GameEngine.saveCurrentCharacter(true);
+            updateHud();
+            renderShopModal(GameEngine.getState());
+          };
+          listEl.appendChild(row);
+        });
       }
-      p.bagEquips.forEach((eq, idx) => {
-        const tpl = GameData.EQUIP_TEMPLATES[eq.templateId];
-        const sellVal = (tpl?.sellPrice || 100) + (eq.enchant || 0) * 250;
-        const row = document.createElement('div');
-        row.className = 'shop-row';
-        const left = document.createElement('div');
-        left.className = 'shop-item-left';
-        const cvs = document.createElement('canvas');
-        cvs.width = 32;
-        cvs.height = 32;
-        drawUiIconToCanvas(cvs, eq.iconType || tpl?.iconType || tpl?.sprite || eq.templateId);
-        const infoDiv = document.createElement('div');
-        infoDiv.innerHTML = `
-          <div class="item-title">${eq.enchant > 0 ? '+' + eq.enchant + ' ' : ''}${escapeHtml(eq.name)}</div>
-          <div class="item-meta-line" style="color:#f2c94c;">매입가: ${sellVal.toLocaleString()} 크로니아</div>
-        `;
-        left.appendChild(cvs);
-        left.appendChild(infoDiv);
-        const sellBtn = document.createElement('button');
-        sellBtn.className = 'btn-classic danger';
-        sellBtn.textContent = '판매';
-        row.appendChild(left);
-        row.appendChild(sellBtn);
-        row.querySelector('button').onclick = () => {
-          p.bagEquips.splice(idx, 1);
-          p.cur = Math.floor(p.cur ?? p.gold ?? 0) + sellVal;
-          p.gold = p.cur;
-          SoundEngine.playGoldDrop();
-          GameEngine.log(`[상점] ${eq.name}을(를) 판매하여 +${sellVal.toLocaleString()} 크로니아를 받았습니다.`, 'gold');
-          GameEngine.saveCurrentCharacter(true);
-          updateHud();
-          renderShopModal(GameEngine.getState());
-        };
-        listEl.appendChild(row);
-      });
     }
+
+    renderShopDetailPanel(st);
   }
 
   // --------------------------------------------------------------------------
@@ -4088,6 +4438,42 @@ export function initUI() {
       setEnchantPendingMode(null);
       if (activeModalType === 'inventory') renderInventoryModal(GameEngine.getState());
     });
+
+    // [P-Shop] 상점 모달 활성 시 PC 물리 키보드 입력(0~9, Backspace, Escape, Enter) 전용 라우팅 및 인게임 단축키 전파 차단
+    window.addEventListener(
+      'keydown',
+      (e) => {
+        const modalVisible =
+          Boolean(activeModalType) &&
+          els.modalBackdrop &&
+          !els.modalBackdrop.classList.contains('hidden');
+        if (!modalVisible) return;
+        const activeTag = document.activeElement?.tagName || '';
+        if (['INPUT', 'TEXTAREA', 'SELECT'].includes(activeTag)) return;
+
+        if (activeModalType === 'shop') {
+          const action = mapShopKeyboardEventToAction(e.key);
+          if (action) {
+            e.preventDefault();
+            e.stopPropagation();
+            e.stopImmediatePropagation();
+            if (action.type === 'CLOSE') {
+              closeModal();
+            } else if (action.type === 'CONFIRM') {
+              if (!e.repeat) void executeShopPurchase();
+            } else if (shopTab === 'consumables' || shopTab === 'equipment') {
+              applyShopKeypadAction(action);
+            }
+            return;
+          }
+          // 상점 모달이 열려 있는 동안 인게임 단축키(1~9, q, f, space, wasd 등) 전파 차단
+          if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+            e.stopPropagation();
+          }
+        }
+      },
+      true
+    );
 
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {

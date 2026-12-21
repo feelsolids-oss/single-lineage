@@ -3857,3 +3857,370 @@ html[data-layout-mode="landscape"][data-low-height="true"] .ps-hold-btn {
   min-height: var(--touch-min);
   height: var(--touch-min);
 }
+
+
+/* ==========================================================================
+   [P-Shop] Phase 2 상점 대량 구매 · 인게임 터치 숫자 키패드 · 3모드 적응형 배치
+   ========================================================================== */
+.classic-modal.has-split-layout.is-shop-split {
+  max-width: min(94dvw, 820px);
+  max-height: 86dvh;
+}
+.classic-modal.has-split-layout.is-shop-split .modal-body-content {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 8px 10px;
+}
+.modal-split-layout.shop-split-layout.is-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.06fr) minmax(248px, 0.94fr);
+  gap: 10px;
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+.modal-split-layout.shop-split-layout.is-split .modal-split-left {
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+}
+.modal-split-layout.shop-split-layout.is-split .modal-split-right {
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding-left: 10px;
+  border-left: 1px solid rgba(143, 111, 59, 0.36);
+}
+
+.shop-row.shop-selectable {
+  width: 100%;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+.shop-row.shop-selectable:hover {
+  border-color: rgba(212, 175, 55, 0.62);
+  background: #1c1711;
+}
+.shop-row.shop-selectable.selected {
+  border-color: #f0c252;
+  background: linear-gradient(180deg, rgba(66, 48, 22, 0.85), rgba(26, 20, 13, 0.95));
+  box-shadow: inset 0 0 0 1px rgba(240, 194, 82, 0.35);
+}
+.shop-item-text {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.shop-select-badge {
+  flex-shrink: 0;
+  padding: 4px 8px;
+  border-radius: 4px;
+  border: 1px solid #5a4830;
+  background: #1b1610;
+  color: #b7a890;
+  font-size: 11px;
+  font-weight: 700;
+}
+.shop-select-badge.active {
+  border-color: #f0c252;
+  background: rgba(212, 175, 55, 0.2);
+  color: #ffe28a;
+}
+
+.shop-detail-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+.shop-gold-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: rgba(18, 14, 10, 0.92);
+  border: 1px solid rgba(143, 111, 59, 0.55);
+  border-radius: 5px;
+  font-size: 12px;
+  color: #cbbda6;
+}
+.shop-gold-strip strong {
+  color: #ffd86b;
+  font-size: 13px;
+}
+
+.shop-selected-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  background: #17130e;
+  border: 1px solid #4e3f2a;
+  border-radius: 5px;
+}
+.shop-selected-icon {
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  image-rendering: pixelated;
+}
+.shop-selected-meta {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.shop-selected-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #f5ebd6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.shop-selected-sub {
+  font-size: 11px;
+  color: #a99b84;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.shop-selected-price {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #ffd86b;
+}
+.shop-cap-pill {
+  flex-shrink: 0;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: rgba(212, 175, 55, 0.16);
+  border: 1px solid rgba(212, 175, 55, 0.45);
+  color: #fde68a;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.shop-qty-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 6px;
+}
+.shop-qty-display {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 6px 10px;
+  background: #0d0a08;
+  border: 1.5px solid #8f6f3b;
+  border-radius: 5px;
+  user-select: none;
+}
+.shop-qty-label {
+  font-size: 10px;
+  color: #a99b84;
+}
+.shop-qty-value {
+  font-size: 20px;
+  line-height: 1.15;
+  color: #fff3c4;
+  font-variant-numeric: tabular-nums;
+}
+.shop-qty-value span {
+  margin-left: 3px;
+  font-size: 12px;
+  color: #cbbda6;
+}
+.shop-cost-breakdown {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  padding: 6px 9px;
+  background: rgba(16, 13, 10, 0.85);
+  border: 1px solid #453827;
+  border-radius: 5px;
+  font-size: 11px;
+  color: #cbbda6;
+}
+.shop-cost-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.shop-cost-total {
+  color: #ffd86b;
+}
+.shop-cost-remain {
+  color: #86efac;
+}
+.shop-cost-remain.is-warn {
+  color: #fca5a5;
+}
+
+.shop-quick-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.shop-quick-btn {
+  min-height: 40px;
+  padding: 4px 2px;
+  font-size: 12px;
+  font-weight: 700;
+  touch-action: manipulation;
+  user-select: none;
+}
+
+.shop-keypad-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.shop-keypad-grid.is-disabled {
+  opacity: 0.45;
+}
+.shop-key-btn {
+  min-height: var(--touch-min);
+  padding: 6px 0;
+  border-radius: 5px;
+  border: 1px solid #5f4b30;
+  background: linear-gradient(180deg, #2b2319, #19140e);
+  color: #f5ebd6;
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  transition: transform 0.06s ease, border-color 0.12s ease, background 0.12s ease;
+}
+.shop-key-btn:active:not(:disabled) {
+  transform: scale(0.97);
+  border-color: #f0c252;
+  background: #362a1c;
+}
+.shop-key-btn.is-fn {
+  color: #fde68a;
+  background: linear-gradient(180deg, #33261a, #211810);
+}
+.shop-key-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.shop-feedback-line {
+  padding: 5px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 1.3;
+  text-align: center;
+}
+.shop-feedback-line.is-info {
+  background: rgba(25, 20, 14, 0.78);
+  border: 1px solid rgba(143, 111, 59, 0.35);
+  color: #b7a890;
+}
+.shop-feedback-line.is-ok {
+  background: rgba(22, 65, 42, 0.55);
+  border: 1px solid rgba(74, 222, 128, 0.5);
+  color: #bbf7d0;
+}
+.shop-feedback-line.is-err {
+  background: rgba(88, 24, 24, 0.65);
+  border: 1px solid rgba(248, 113, 113, 0.55);
+  color: #fecaca;
+  font-weight: 700;
+}
+
+.shop-confirm-btn {
+  width: 100%;
+  min-height: var(--touch-min);
+  font-size: 13.5px;
+  font-weight: 700;
+  touch-action: manipulation;
+  user-select: none;
+}
+
+/* portrait 모드: 상단 컴팩트 목록 스크롤 + 하단 한 손 엄지 조작 키패드 */
+html[data-layout-mode="portrait"] .shop-split-layout.is-stacked .shop-list {
+  max-height: 28dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+}
+html[data-layout-mode="portrait"] .shop-quick-btn,
+html[data-layout-mode="portrait"] .shop-key-btn,
+html[data-layout-mode="portrait"] .shop-confirm-btn {
+  min-height: var(--touch-min);
+}
+
+/* 저높이 가로 모드(360~480px): 86dvh 안에서 상하 잘림 없이 2단 분할 키패드 전체 표시 */
+html[data-low-height="true"] .shop-detail-panel {
+  gap: 4px;
+}
+html[data-low-height="true"] .shop-gold-strip {
+  padding: 3px 8px;
+  font-size: 11px;
+}
+html[data-low-height="true"] .shop-gold-strip strong {
+  font-size: 11.5px;
+}
+html[data-low-height="true"] .shop-selected-card {
+  padding: 4px 7px;
+  gap: 6px;
+}
+html[data-low-height="true"] .shop-selected-icon {
+  width: 26px;
+  height: 26px;
+}
+html[data-low-height="true"] .shop-selected-title {
+  font-size: 12px;
+}
+html[data-low-height="true"] .shop-selected-sub,
+html[data-low-height="true"] .shop-selected-price {
+  font-size: 10.5px;
+}
+html[data-low-height="true"] .shop-qty-display {
+  padding: 3px 8px;
+}
+html[data-low-height="true"] .shop-qty-value {
+  font-size: 16px;
+}
+html[data-low-height="true"] .shop-cost-breakdown {
+  padding: 3px 7px;
+  gap: 1px;
+  font-size: 10.5px;
+}
+html[data-low-height="true"] .shop-quick-row {
+  gap: 4px;
+}
+html[data-low-height="true"] .shop-quick-btn {
+  min-height: 28px;
+  padding: 2px;
+  font-size: 11px;
+}
+html[data-low-height="true"] .shop-keypad-grid {
+  gap: 4px;
+}
+html[data-low-height="true"] .shop-key-btn {
+  min-height: 30px;
+  padding: 2px 0;
+  font-size: 13.5px;
+}
+html[data-low-height="true"] .shop-feedback-line {
+  padding: 2px 6px;
+  font-size: 10px;
+}
+html[data-low-height="true"] .shop-confirm-btn {
+  min-height: 34px;
+  padding: 4px 8px;
+  font-size: 12.5px;
+}

@@ -1151,6 +1151,90 @@ export const StorageService = (() => {
     };
   }
 
+  // ---- 공개 API 6: 서버 권위 상점 대량 구매 (Phase 2: 1~999개) ----
+  async function buyShopItem(itemId, qty = 1) {
+    const cleanItemId = String(itemId || '').trim();
+    const cleanQty = Math.floor(Number(qty));
+    if (!cleanItemId || !/^[a-z0-9_]+$/.test(cleanItemId)) {
+      return {
+        ok: false,
+        source: 'validation',
+        code: 'INVALID_ITEM_ID',
+        error: '유효하지 않은 상점 아이템입니다.'
+      };
+    }
+    if (!Number.isInteger(cleanQty) || cleanQty < 1 || cleanQty > 999) {
+      return {
+        ok: false,
+        source: 'validation',
+        code: cleanQty > 999 ? 'QTY_LIMIT_EXCEEDED' : 'INVALID_QTY',
+        error: '구매 수량은 1~999 사이의 정수여야 합니다.'
+      };
+    }
+
+    const activeToken = currentSession?.token || readSessionStorage()?.token || null;
+    if (!activeToken) {
+      return {
+        ok: false,
+        source: 'offline',
+        code: 'NO_SESSION',
+        error: '서버 세션이 없습니다.'
+      };
+    }
+
+    try {
+      const res = await callRpc('api_shop_buy', {
+        p_token: activeToken,
+        p_item_id: cleanItemId,
+        p_qty: cleanQty
+      });
+
+      if (res?.ok === false && res?.code === 'INVALID_SESSION') {
+        clearSession();
+        showSaveAlertBanner('INVALID_SESSION', '');
+      }
+
+      if (!res || res.ok !== true) {
+        return {
+          ok: false,
+          source: 'remote',
+          code: res?.code || 'SHOP_BUY_FAILED',
+          error: res?.error || '상점 구매 처리에 실패했습니다.',
+          cur: res?.cur,
+          required_cur: res?.required_cur,
+          max_qty: res?.max_qty,
+          current_qty: res?.current_qty,
+          max_stack: res?.max_stack,
+          remaining_capacity: res?.remaining_capacity
+        };
+      }
+
+      hideSaveAlertBanner();
+      return {
+        ok: true,
+        source: 'remote',
+        item_id: res.item_id || cleanItemId,
+        qty: Number(res.qty || cleanQty),
+        unit_price: Number(res.unit_price || 0),
+        total_cost: Number(res.total_cost || 0),
+        before_cur: Number(res.before_cur ?? 0),
+        cur: Number(res.cur ?? 0),
+        stackable: Boolean(res.stackable),
+        item_row_id: res.item_row_id ?? null,
+        bag_slot: res.bag_slot ?? null,
+        new_qty: Number(res.new_qty ?? cleanQty),
+        max_stack: Number(res.max_stack ?? 9999)
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        source: 'remote',
+        code: err?.code || 'NETWORK_ERROR',
+        error: '서버 통신 오류로 상점 구매를 완료하지 못했습니다.'
+      };
+    }
+  }
+
   return {
     MAX_CHARACTER_LEVEL,
     MAX_PLAYERS_PER_ROOM,
@@ -1173,9 +1257,11 @@ export const StorageService = (() => {
     getGlobalNotices,
     getRankings,
     getLegendaryCooldown,
-    claimLegendaryDrop
+    claimLegendaryDrop,
+    buyShopItem
   };
 })();
 
 export const getLegendaryCooldown = StorageService.getLegendaryCooldown;
 export const claimLegendaryDrop = StorageService.claimLegendaryDrop;
+export const buyShopItem = StorageService.buyShopItem;

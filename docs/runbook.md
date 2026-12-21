@@ -477,3 +477,19 @@ node scripts/sim-load-20p.mjs --check --json
   - `env(safe-area-inset-top/right/bottom/left)` 4방위 안전영역, 빈 HUD 래퍼 `pointer-events: none` 터치 투과, 주요 조작 버튼 최소 `44px × 44px` 터치 영역을 적용했습니다.
   - 공통 모달 `max-height: 86dvh` + 고정 헤더/닫기 + 재사용 가능한 2단 가로 분할 규격(`.modal-split-layout` / `.modal-split-left` / `.modal-split-right`)을 인벤토리·상점·오토 설정 모달에 적용했으며, 저높이 가로 회전 시에도 OLED 블랙 절전 오버레이(2단 컴팩트 카드 전환)·Wake Lock·오토 사냥 상태가 끊김 없이 보존됩니다.
 - **회귀 테스트**: `tests/unit/adaptive-viewport-p-layout-1.test.js`, `tests/unit/adaptive-layout-ui-p-layout-2.test.js`.
+
+
+---
+
+## Phase 2 — 상점 대량 구매 개편 (`P-Shop` 완료)
+
+- **서버 권위 대량 구매 RPC (`supabase/migrations/0015_shop_bulk_purchase.sql`, `src/net/storage.js`)**:
+  - 기존 1회 `10개` 단위 제한을 해제하고 `api_shop_buy(p_token, p_item_id, p_qty)` RPC를 신설했습니다(`SECURITY DEFINER`, `SET search_path = public, extensions`, `characters`→`character_items` `FOR UPDATE` 행 잠금, `bigint` 단가 × 수량 오버플로우 방지).
+  - 중첩 가능 소모품(9종)은 단일 트랜잭션으로 `1~999개`(스택 상한 `9,999`, `bag_slot 0..49`)까지 일괄 구매하며, 비중첩 장비(18종)는 인벤토리 슬롯 폭주 방지를 위해 1회 `1개` 고정(`bag_slot 50..99`)으로 제한합니다.
+  - 서버 권위 단가표(`data/items.json` `SHOP_CATALOG` 1:1 정합)로 비상점 아이템·단가 위변조를 차단하며, 클라이언트는 구매 직전 미저장 진행도를 먼저 플러시한 뒤 `api_shop_buy` 결과를 반영하고 권위 캐릭터 상태를 동기화합니다.
+- **인게임 터치 숫자 키패드 · 3모드 적응형 모달 · 단축키 간섭 차단 (`src/core/shopPurchase.js`, `src/ui/uiController.js`, `src/ui/style.css`, `src/game/input.js`)**:
+  - 브라우저 `<input>`에 의존하지 않는 전용 터치 숫자 키패드(`0~9`, `⌫`, `C`→`1`, `+10`, `+50`, `+100`, `최대(MAX)`)를 구현해 모바일/폴더블에서 OS 가상 키보드 팝업으로 캔버스가 밀리는 현상을 원천 차단했습니다.
+  - `MAX` 및 실시간 클램프는 `min(999, floor(보유 크로니아 / 단가), 인벤토리 잔여 수용 가능 수량)`으로 결정론 산출되며, 총 구매 가격·구매 후 예상 잔여 크로니아·구매 불가 사유를 실시간 표시합니다. 비중첩 장비 선택 시 키패드를 비활성화하고 수량을 `1`로 고정합니다.
+  - `landscape`(360~480px 저높이 포함) 및 `square` 모드에서는 2단 가로 분할 모달(`max-height: 86dvh`, 좌측 상품 목록 / 우측 요약·키패드·구매 버튼)로, `portrait` 모드에서는 상단 스크롤 목록 + 하단 엄지 조작 키패드로 배치했습니다.
+  - 상점 모달 활성 중 PC 물리 키보드(`0~9`, `Backspace`, `Delete`/`C`, `Enter`, `Escape`)를 전용 처리하고 인게임 전투·스킬·물약 퀵슬롯 단축키 전파를 차단합니다.
+- **회귀·백엔드 검증**: `tests/unit/shop-bulk-purchase-p-shop.test.js`, `scripts/verify-backend.mjs` (`V14_SHOP_BULK_PURCHASE`).

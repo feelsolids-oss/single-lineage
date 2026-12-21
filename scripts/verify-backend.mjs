@@ -2248,6 +2248,157 @@ async function main() {
     }
   });
 
+  // 14) V14_SHOP_BULK_PURCHASE (Phase 2 P-Shop: 1~999 대량 구매, 장비 1개 제한, 행 잠금 동시성, 단가 권위)
+  await runCheck('V14_SHOP_BULK_PURCHASE', async () => {
+    const shopHeroRes = await requestJson('POST', '/rest/v1/rpc/api_create_character', {
+      p_room: roomCode,
+      p_name: '상점검증기사',
+      p_class: 'knight',
+      p_pin: '4321'
+    });
+    if (shopHeroRes.status !== 200 || !shopHeroRes.json?.ok) {
+      throw new Error(`상점 검증 캐릭터 생성 실패: ${shopHeroRes.text}`);
+    }
+    const shopTok = shopHeroRes.json.session_token;
+
+    // 1. 미인증 호출 차단
+    const unauthBuy = await requestJson('POST', '/rest/v1/rpc/api_shop_buy', {
+      p_token: '',
+      p_item_id: 'red_potion',
+      p_qty: 1
+    });
+    if (unauthBuy.status !== 200 || unauthBuy.json?.ok !== false || unauthBuy.json?.code !== 'INVALID_SESSION') {
+      throw new Error(`미인증 상점 구매 미차단: ${unauthBuy.text}`);
+    }
+
+    // 2. 비상점 아이템(전설 장비) 및 잘못된 수량(0, 1000) 차단
+    const nonShop = await requestJson('POST', '/rest/v1/rpc/api_shop_buy', {
+      p_token: shopTok,
+      p_item_id: 'sword_judgment',
+      p_qty: 1
+    });
+    const zeroQty = await requestJson('POST', '/rest/v1/rpc/api_shop_buy', {
+      p_token: shopTok,
+      p_item_id: 'red_potion',
+      p_qty: 0
+    });
+    const overQty = await requestJson('POST', '/rest/v1/rpc/api_shop_buy', {
+      p_token: shopTok,
+      p_item_id: 'red_potion',
+      p_qty: 1000
+    });
+    if (
+      nonShop.json?.code !== 'ITEM_NOT_IN_SHOP' ||
+      zeroQty.json?.code !== 'INVALID_QTY' ||
+      overQty.json?.code !== 'QTY_LIMIT_EXCEEDED'
+    ) {
+      throw new Error(
+        `상점 입력 경계 차단 불일치: nonShop=${nonShop.text}, zero=${zeroQty.text}, over=${overQty.text}`
+      );
+    }
+
+    // 3. 보유 크로니아 세팅(60,000) 후 단일 트랜잭션 대량 구매 (red_potion × 999 = 44,955 크로니아)
+    const prepSave = await requestJson('POST', '/rest/v1/rpc/api_save_progress', {
+      p_token: shopTok,
+      p_patch: {
+        cur: 60000,
+        items: [
+          { item_id: 'wp_knight_1', enhance: 0, qty: 1, bag_slot: null, equip_slot: 'weapon', equipped: true },
+          { item_id: 'ar_helm_1',   enhance: 0, qty: 1, bag_slot: null, equip_slot: 'helm',   equipped: true },
+          { item_id: 'ar_chain_1',  enhance: 0, qty: 1, bag_slot: null, equip_slot: 'armor',  equipped: true },
+          { item_id: 'ar_shield_1', enhance: 0, qty: 1, bag_slot: null, equip_slot: 'sub',    equipped: true },
+          { item_id: 'red_potion',  enhance: 0, qty: 10, bag_slot: 0,   equip_slot: null,     equipped: false }
+        ]
+      }
+    });
+    if (!prepSave.json?.ok) {
+      throw new Error(`상점 검증 골드 세팅 실패: ${prepSave.text}`);
+    }
+
+    const bulk999 = await requestJson('POST', '/rest/v1/rpc/api_shop_buy', {
+      p_token: shopTok,
+      p_item_id: 'red_potion',
+      p_qty: 999
+    });
+    if (
+      bulk999.status !== 200 ||
+      bulk999.json?.ok !== true ||
+      Number(bulk999.json?.qty) !== 999 ||
+      Number(bulk999.json?.total_cost) !== 44955 ||
+      Number(bulk999.json?.cur) !== 15045 ||
+      Number(bulk999.json?.new_qty) !== 1009
+    ) {
+      throw new Error(`999개 대량 구매 결과 불일치: ${bulk999.text}`);
+    }
+
+    // 4. 골드 부족 차단 (blessed_scroll 13,500 × 2 = 27,000 > 15,045)
+    const tooExpensive = await requestJson('POST', '/rest/v1/rpc/api_shop_buy', {
+      p_token: shopTok,
+      p_item_id: 'blessed_scroll',
+      p_qty: 2
+    });
+    if (tooExpensive.json?.ok !== false || tooExpensive.json?.code !== 'INSUFFICIENT_CUR') {
+      throw new Error(`크로니아 부족 미차단: ${tooExpensive.text}`);
+    }
+
+    // 5. 비중첩 장비 2개 구매 차단 + 1개 구매 허용 (wp_knight_1 단가 650 -> 잔여 14,395)
+    const equipTwo = await requestJson('POST', '/rest/v1/rpc/api_shop_buy', {
+      p_token: shopTok,
+      p_item_id: 'wp_knight_1',
+      p_qty: 2
+    });
+    if (equipTwo.json?.ok !== false || equipTwo.json?.code !== 'NON_STACKABLE_QTY_LIMIT') {
+      throw new Error(`비중첩 장비 2개 구매 미차단: ${equipTwo.text}`);
+    }
+    const equipOne = await requestJson('POST', '/rest/v1/rpc/api_shop_buy', {
+      p_token: shopTok,
+      p_item_id: 'wp_knight_1',
+      p_qty: 1
+    });
+    if (
+      equipOne.json?.ok !== true ||
+      Number(equipOne.json?.cur) !== 14395 ||
+      Number(equipOne.json?.bag_slot) < 50 ||
+      Number(equipOne.json?.bag_slot) > 99
+    ) {
+      throw new Error(`비중첩 장비 1개 구매 불일치: ${equipOne.text}`);
+    }
+
+    // 6. 동시성 FOR UPDATE 행 잠금 경합 검증: 잔여 14,395로 blessed_scroll(13,500) 3건 동시 요청 -> 정확히 1건만 성공, 음수 방지
+    const raceBuys = await Promise.all([
+      requestJson('POST', '/rest/v1/rpc/api_shop_buy', { p_token: shopTok, p_item_id: 'blessed_scroll', p_qty: 1 }),
+      requestJson('POST', '/rest/v1/rpc/api_shop_buy', { p_token: shopTok, p_item_id: 'blessed_scroll', p_qty: 1 }),
+      requestJson('POST', '/rest/v1/rpc/api_shop_buy', { p_token: shopTok, p_item_id: 'blessed_scroll', p_qty: 1 })
+    ]);
+    const okBuys = raceBuys.filter((r) => r.json?.ok === true);
+    const insBuys = raceBuys.filter((r) => r.json?.ok === false && r.json?.code === 'INSUFFICIENT_CUR');
+    if (okBuys.length !== 1 || insBuys.length !== 2) {
+      throw new Error(
+        `동시 구매 행 잠금 정합 실패: ok=${okBuys.length}, ins=${insBuys.length}, raw=${JSON.stringify(raceBuys.map((r) => r.json))}`
+      );
+    }
+
+    // 최종 DB 상태 교차 검증 (잔여 14,395 - 13,500 = 895, red_potion=1009, blessed_scroll=1, 가방 wp_knight_1=1)
+    const finalChar = await requestJson('POST', '/rest/v1/rpc/api_get_character', { p_token: shopTok });
+    const finalCur = Number(finalChar.json?.character?.cur ?? -1);
+    const items = finalChar.json?.items || [];
+    const redQty = items
+      .filter((it) => !it.equipped && it.item_id === 'red_potion')
+      .reduce((s, it) => s + Number(it.qty || 0), 0);
+    const blessedQty = items
+      .filter((it) => !it.equipped && it.item_id === 'blessed_scroll')
+      .reduce((s, it) => s + Number(it.qty || 0), 0);
+    const bagSwords = items.filter((it) => !it.equipped && it.item_id === 'wp_knight_1').length;
+
+    if (finalCur !== 895 || redQty !== 1009 || blessedQty !== 1 || bagSwords !== 1) {
+      throw new Error(
+        `상점 구매 후 최종 DB 불일치: cur=${finalCur}, red=${redQty}, blessed=${blessedQty}, bagSwords=${bagSwords}`
+      );
+    }
+
+    return `bulk999=10->1009(cost=44955), equip_qty2=BLOCKED, equip_qty1=OK(slot=${equipOne.json.bag_slot}), race3=1ok/2ins, final_cur=${finalCur}`;
+  });
+
   console.log(`=== 검증 요약: ${passed} passed / ${failed} failed ===`);
   if (failed > 0) {
     process.exit(1);
