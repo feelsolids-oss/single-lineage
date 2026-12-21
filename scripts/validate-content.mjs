@@ -73,7 +73,8 @@ export function validateContentDir(dataDir = DEFAULT_DATA_DIR) {
       file: fileLabel,
       logger: null,
       strict: true,
-      requireEnhanceRules: spec.domain === 'items'
+      requireEnhanceRules: spec.domain === 'items',
+      requireLevelGrowthRules: spec.domain === 'classes'
     });
 
     for (const err of res.errors) {

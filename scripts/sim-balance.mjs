@@ -15,6 +15,7 @@ import {
   MAX_ENHANCE_LEVEL,
   LEGENDARY_COOLDOWN_SECONDS,
   calcExpNeeded,
+  calcClassBaseStatsAtLevel,
   calcMeleeDamage,
   getEnchantBonus,
   rollEnchantStep,
@@ -137,15 +138,8 @@ function selectLoadoutForLevel(cls, level, itemsById, equipItems) {
 }
 
 function computeCharacterCombatStats(cls, level, loadout) {
-  const hpPerLv = Number(cls.growth?.hpPerLevel) || 20;
-  const mpPerLv = Number(cls.growth?.mpPerLevel) || 8;
-  const atkPerLv = Number(cls.growth?.atkPerLevel) || 3;
-  const defPerLv = Number(cls.growth?.defPerLevel) || 0.8;
-
-  let maxHp = Math.floor(cls.baseHp + (level - 1) * hpPerLv);
-  let maxMp = Math.floor(cls.baseMp + (level - 1) * mpPerLv);
-  let atk = Math.floor(cls.baseAtk + (level - 1) * atkPerLv);
-  let def = Math.floor(cls.baseDef + (level - 1) * defPerLv);
+  const baseStats = calcClassBaseStatsAtLevel(cls, level);
+  let { maxHp, maxMp, atk, def } = baseStats;
   let crit = Number(cls.critChance) || 0;
 
   for (const slot of EQUIP_SLOTS) {
@@ -518,6 +512,8 @@ export function runBalanceSimulation(options = {}) {
   const dataDir = options.dataDir ? path.resolve(options.dataDir) : DEFAULT_DATA_DIR;
   const docs = options.docs || loadContentDocs(dataDir);
   const rng = createSeededRng(seed);
+  const lateRng = createSeededRng(((Number(seed) >>> 0) ^ 0x9e3779b9) >>> 0);
+  const LV40_BENCHMARK_CAP = 40;
 
   const itemsList = Array.isArray(docs.items?.items) ? docs.items.items : [];
   const itemsById = Object.fromEntries(itemsList.map((it) => [it.id, it]));
@@ -557,11 +553,11 @@ export function runBalanceSimulation(options = {}) {
     let currentTier = -1;
     let currentLoadout = null;
 
-    for (let lv = 1; lv < MAX_LEVEL; lv += 1) {
+    const advanceOneLevel = (lv, streamRng) => {
       const { tier, loadout } = selectLoadoutForLevel(cls, lv, itemsById, equipItems);
       if (tier !== currentTier) {
         if (currentTier >= 0) {
-          totalSpent += simulateUpgradeSink(currentLoadout, loadout, itemsById, rng);
+          totalSpent += simulateUpgradeSink(currentLoadout, loadout, itemsById, streamRng);
         }
         currentTier = tier;
         currentLoadout = loadout;
@@ -578,7 +574,7 @@ export function runBalanceSimulation(options = {}) {
         targetMob,
         dropEntries,
         itemsById,
-        rng
+        streamRng
       );
 
       const expNeeded = calcExpNeeded(lv);
@@ -610,17 +606,38 @@ export function runBalanceSimulation(options = {}) {
       if (reachedLevel === 25) {
         sinkRatioAtLv25 = totalSpent / Math.max(1, totalEarned);
       }
+    };
+
+    const tier1Cap = Math.min(LV40_BENCHMARK_CAP, MAX_LEVEL);
+    for (let lv = 1; lv < tier1Cap; lv += 1) {
+      advanceOneLevel(lv, rng);
     }
 
     const hoursToLv40 = elapsedSec / 3600;
+    const totalEarnedLv40 = Math.round(totalEarned);
+    const totalSpentLv40 = Math.round(totalSpent);
+
+    let hoursToLv50 = hoursToLv40;
+    for (let lv = tier1Cap; lv < MAX_LEVEL; lv += 1) {
+      advanceOneLevel(lv, lateRng);
+      if (lv + 1 === 50) {
+        hoursToLv50 = elapsedSec / 3600;
+      }
+    }
+    const hoursToLv60 = elapsedSec / 3600;
+
     classReports.push({
       classId: cls.id,
       className: cls.name,
       hoursToLv20: Number(hoursToLv20.toFixed(2)),
       hoursToLv40: Number(hoursToLv40.toFixed(2)),
+      hoursToLv50: Number(hoursToLv50.toFixed(2)),
+      hoursToLv60: Number(hoursToLv60.toFixed(2)),
       croniaSinkRatioLv25: Number(sinkRatioAtLv25.toFixed(4)),
-      totalEarnedLv40: Math.round(totalEarned),
-      totalSpentLv40: Math.round(totalSpent)
+      totalEarnedLv40,
+      totalSpentLv40,
+      totalEarnedLv60: Math.round(totalEarned),
+      totalSpentLv60: Math.round(totalSpent)
     });
   }
 
@@ -647,6 +664,8 @@ export function runBalanceSimulation(options = {}) {
   const metrics = {
     avgHoursToLv20: Number(avg(classReports.map((r) => r.hoursToLv20)).toFixed(2)),
     avgHoursToLv40: Number(avg(classReports.map((r) => r.hoursToLv40)).toFixed(2)),
+    avgHoursToLv50: Number(avg(classReports.map((r) => r.hoursToLv50)).toFixed(2)),
+    avgHoursToLv60: Number(avg(classReports.map((r) => r.hoursToLv60)).toFixed(2)),
     boss4pTtkSec,
     avgCroniaSinkRatio: Number(
       avg(classReports.map((r) => r.croniaSinkRatioLv25)).toFixed(4)
@@ -711,7 +730,7 @@ function formatReport(result, checkMode) {
   lines.push('[직업별 성장·경제 지표]');
   for (const r of result.classReports) {
     lines.push(
-      `  - ${r.className}(${r.classId.padEnd(6, ' ')}): Lv.20=${r.hoursToLv20.toFixed(2)}h | Lv.40=${r.hoursToLv40.toFixed(2)}h | Lv.25 크로니아 소각률=${(r.croniaSinkRatioLv25 * 100).toFixed(2)}%`
+      `  - ${r.className}(${r.classId.padEnd(6, ' ')}): Lv.20=${r.hoursToLv20.toFixed(2)}h | Lv.40=${r.hoursToLv40.toFixed(2)}h | Lv.50=${r.hoursToLv50.toFixed(2)}h | Lv.${MAX_LEVEL}=${r.hoursToLv60.toFixed(2)}h | Lv.25 크로니아 소각률=${(r.croniaSinkRatioLv25 * 100).toFixed(2)}%`
     );
   }
 

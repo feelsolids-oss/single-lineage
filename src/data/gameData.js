@@ -5,11 +5,17 @@
 
 import { loadAllContent } from './loader.js';
 import {
+  MAX_LEVEL,
+  LEVEL_GROWTH_RULES,
   MAX_ENHANCE_LEVEL,
   ENHANCE_TIERS,
   ENHANCE_RULES,
   MAX_TALENT_POINTS,
+  isMaxLevel,
+  getLevelGrowthTier,
   calcExpNeeded,
+  calcEffectiveStatGrowthUnits,
+  calcClassBaseStatsAtLevel,
   getEnchantTier,
   getEnchantTierMeta,
   getEnchantChance,
@@ -66,6 +72,7 @@ export const GameData = (() => {
   const content = loadAllContent();
   const {
     ENHANCE_RULES: LOADED_ENHANCE_RULES,
+    LEVEL_GROWTH_RULES: LOADED_LEVEL_GROWTH_RULES,
     ITEMS,
     MATERIALS,
     CONSUMABLES,
@@ -83,6 +90,7 @@ export const GameData = (() => {
 
   // 인챈트(강화) 3구간(안전/도박/질주) 및 확률·기대값 규칙
   const ACTIVE_ENHANCE_RULES = LOADED_ENHANCE_RULES || ENHANCE_RULES;
+  const ACTIVE_LEVEL_GROWTH_RULES = LOADED_LEVEL_GROWTH_RULES || LEVEL_GROWTH_RULES;
   const ENCHANT_RULES = {
     maxEnhance: ACTIVE_ENHANCE_RULES.maxEnhance,
     tiers: ACTIVE_ENHANCE_RULES.tiers,
@@ -180,7 +188,7 @@ export const GameData = (() => {
   });
 
   function getExpNeeded(level) {
-    return calcExpNeeded(level);
+    return calcExpNeeded(level, ACTIVE_LEVEL_GROWTH_RULES);
   }
 
   let uidCounter = Date.now();
@@ -203,12 +211,13 @@ export const GameData = (() => {
 
   function calcPlayerStats(player) {
     const cls = CLASSES[player?.classId] || CLASSES.knight;
-    const lv = Math.max(1, Math.floor(Number(player?.level) || 1));
+    const lv = Math.max(1, Math.min(ACTIVE_LEVEL_GROWTH_RULES.maxLevel, Math.floor(Number(player?.level) || 1)));
+    const baseStats = calcClassBaseStatsAtLevel(cls, lv, ACTIVE_LEVEL_GROWTH_RULES);
 
-    let maxHp = Math.floor(cls.baseHp + (lv - 1) * cls.hpPerLv);
-    let maxMp = Math.floor(cls.baseMp + (lv - 1) * cls.mpPerLv);
-    let atk = Math.floor(cls.baseAtk + (lv - 1) * cls.atkPerLv);
-    let def = Math.floor(cls.baseDef + (lv - 1) * cls.defPerLv);
+    let maxHp = baseStats.maxHp;
+    let maxMp = baseStats.maxMp;
+    let atk = baseStats.atk;
+    let def = baseStats.def;
     let crit = cls.critChance;
     let weaponEnchant = 0;
 
@@ -400,10 +409,16 @@ export const GameData = (() => {
   }
 
   const RULES = {
+    MAX_LEVEL: ACTIVE_LEVEL_GROWTH_RULES.maxLevel,
+    LEVEL_GROWTH_RULES: ACTIVE_LEVEL_GROWTH_RULES,
     MAX_ENHANCE_LEVEL,
     ENHANCE_TIERS,
     ENHANCE_RULES: ACTIVE_ENHANCE_RULES,
+    isMaxLevel,
+    getLevelGrowthTier,
     calcExpNeeded,
+    calcEffectiveStatGrowthUnits,
+    calcClassBaseStatsAtLevel,
     getEnchantTier,
     getEnchantTierMeta,
     getEnchantChance,
@@ -471,6 +486,8 @@ export const GameData = (() => {
     TALENT_CONFIG,
     TALENT_TREES,
     TALENTS,
+    MAX_LEVEL: ACTIVE_LEVEL_GROWTH_RULES.maxLevel,
+    LEVEL_GROWTH_RULES: ACTIVE_LEVEL_GROWTH_RULES,
     MAX_TALENT_POINTS,
     RULES,
     REGISTRY: content.registry,

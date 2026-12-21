@@ -9,10 +9,14 @@
 import { GameData } from '../data/gameData.js';
 
 import {
+  MAX_LEVEL,
   LEGENDARY_COOLDOWN_SECONDS,
   WORLD_MAX_CAPACITY,
   RANKING_DEFAULT_LIMIT,
   RANKING_MAX_LIMIT,
+  isMaxLevel,
+  calcExpNeeded,
+  calcClassBaseStatsAtLevel,
   clampRankingLimit,
   normalizeAutoSettings,
   sanitizePlayerTalents
@@ -24,7 +28,7 @@ export const StorageService = (() => {
 
   const SESSION_STORAGE_KEY = 'valtra_session_v2';
   const LOCAL_LEGENDARY_CLAIM_KEY = 'valtra_legendary_claim_utc_v1';
-  const MAX_CHARACTER_LEVEL = 40;
+  const MAX_CHARACTER_LEVEL = MAX_LEVEL;
   const MAX_EQUIP_ENHANCE = 30;
   const MAX_PLAYERS_PER_ROOM = WORLD_MAX_CAPACITY;
   const DEFAULT_SECRET_CODE = '1234';
@@ -208,8 +212,7 @@ export const StorageService = (() => {
 
   function fallbackExpNeeded(level) {
     const lv = clampInt(level || 1, 1, MAX_CHARACTER_LEVEL);
-    const lateMult = lv >= 20 ? 1 + (lv - 19) * 0.06 : 1;
-    return Math.floor(110 * Math.pow(lv, 2.35) * lateMult);
+    return calcExpNeeded(lv);
   }
 
   function serializeCharacterItems(characterData) {
@@ -297,13 +300,15 @@ export const StorageService = (() => {
     const d = characterData || {};
     const cur = Math.max(0, Math.floor(Number(d.cur ?? d.gold ?? 0)));
     const warehouseCur = Math.max(0, Math.floor(Number(d.warehouse?.cur ?? d.warehouse?.gold ?? 0)));
+    const clampedLevel = clampInt(d.level || 1, 1, MAX_CHARACTER_LEVEL);
+    const clampedExp = isMaxLevel(clampedLevel) ? 0 : Math.max(0, Math.floor(Number(d.exp || 0)));
 
     return {
-      level: clampInt(d.level || 1, 1, MAX_CHARACTER_LEVEL),
-      exp: Math.max(0, Math.floor(Number(d.exp || 0))),
+      level: clampedLevel,
+      exp: clampedExp,
       cur,
       warehouse_cur: warehouseCur,
-      stat_points: clampInt(d.statPoints ?? d.stat_points ?? 0, 0, 400),
+      stat_points: clampInt(d.statPoints ?? d.stat_points ?? 0, 0, 600),
       alignment: clampInt(d.alignment ?? 500, 0, 1000),
       last_map: String(d.mapId || d.last_map || 'whisper_isle').slice(0, 32),
       last_x: clampInt(d.x ?? d.last_x ?? 13, 0, 200),
@@ -354,7 +359,7 @@ export const StorageService = (() => {
     const classId = c.class_id || 'knight';
     const cls = gd?.CLASSES?.[classId] || null;
     const level = clampInt(c.level || 1, 1, MAX_CHARACTER_LEVEL);
-    const exp = Math.max(0, Number(c.exp || 0));
+    const exp = isMaxLevel(level) ? 0 : Math.max(0, Number(c.exp || 0));
     const curVal = Math.max(0, Number(c.cur ?? 5000));
     const whCurVal = Math.max(0, Number(c.warehouse_cur ?? 0));
 
@@ -397,11 +402,12 @@ export const StorageService = (() => {
     });
 
     const expNeeded = gd?.getExpNeeded ? gd.getExpNeeded(level) : fallbackExpNeeded(level);
-    const computedExpPct = Number(((exp / Math.max(1, expNeeded)) * 100).toFixed(2));
-    const hpGrowth = cls?.hpPerLv ?? cls?.growth?.hpPerLevel ?? 20;
-    const mpGrowth = cls?.mpPerLv ?? cls?.growth?.mpPerLevel ?? 6;
-    const defaultHp = (cls?.baseHp || 200) + (level - 1) * hpGrowth + 40;
-    const defaultMp = (cls?.baseMp || 50) + (level - 1) * mpGrowth + 20;
+    const computedExpPct = isMaxLevel(level)
+      ? 100
+      : Number(Math.min(100, (exp / Math.max(1, expNeeded)) * 100).toFixed(2));
+    const baseStats = calcClassBaseStatsAtLevel(cls, level);
+    const defaultHp = baseStats.maxHp + 40;
+    const defaultMp = baseStats.maxMp + 20;
 
     return {
       id: c.id,
@@ -850,9 +856,11 @@ export const StorageService = (() => {
       if (res?.ok && Array.isArray(res.rankings)) {
         return res.rankings.slice(0, safeLimit).map((r) => {
           const level = clampInt(r.level || 1, 1, MAX_CHARACTER_LEVEL);
-          const exp = Math.max(0, Number(r.exp || 0));
+          const exp = isMaxLevel(level) ? 0 : Math.max(0, Number(r.exp || 0));
           const expNeeded = gd?.getExpNeeded ? gd.getExpNeeded(level) : fallbackExpNeeded(level);
-          const expPct = Number(((exp / Math.max(1, expNeeded)) * 100).toFixed(2));
+          const expPct = isMaxLevel(level)
+            ? 100
+            : Number(Math.min(100, (exp / Math.max(1, expNeeded)) * 100).toFixed(2));
           const classId = r.class_id || 'knight';
           const className = gd?.CLASSES?.[classId]?.name || CLASS_LABELS[classId] || '철갑기사';
 

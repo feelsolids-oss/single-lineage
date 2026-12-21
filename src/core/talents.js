@@ -7,8 +7,9 @@
 import talentsDocDefault from '../../data/talents.json' with { type: 'json' };
 import classesDocDefault from '../../data/classes.json' with { type: 'json' };
 import itemsDocDefault from '../../data/items.json' with { type: 'json' };
+import { MAX_LEVEL, calcClassBaseStatsAtLevel } from './levelCurve.js';
 
-const TALENT_MAX_CHAR_LEVEL = 40;
+const TALENT_MAX_CHAR_LEVEL = MAX_LEVEL;
 
 export const MAX_TALENT_POINTS = Number(talentsDocDefault?.maxTalentPoints) || 15;
 export const TALENT_UNLOCK_START_LEVEL = Number(talentsDocDefault?.unlockStartLevel) || 4;
@@ -173,10 +174,9 @@ function estimateUntalentedMaxCaps(player) {
     return null;
   }
 
-  const hpPerLv = Number(cls.hpPerLv ?? cls.growth?.hpPerLevel ?? 20);
-  const mpPerLv = Number(cls.mpPerLv ?? cls.growth?.mpPerLevel ?? 6);
-  let maxHp = Math.floor(cls.baseHp + (lv - 1) * hpPerLv);
-  let maxMp = Math.floor(cls.baseMp + (lv - 1) * mpPerLv);
+  const baseStats = calcClassBaseStatsAtLevel(cls, lv);
+  let maxHp = baseStats.maxHp;
+  let maxMp = baseStats.maxMp;
 
   if (player?.equipment && typeof player.equipment === 'object') {
     for (const inst of Object.values(player.equipment)) {

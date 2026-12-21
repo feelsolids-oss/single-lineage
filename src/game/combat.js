@@ -47,6 +47,7 @@ import {
   MAX_ENHANCE_LEVEL,
   isMaxLevel,
   calcExpNeeded,
+  calcClassBaseStatsAtLevel,
   calcMeleeDamage,
   evaluateEnchantCatalyst,
   rollEnchantStep,
@@ -430,12 +431,13 @@ export function createCombatDomain(ctx = {}) {
     const player = state.player;
     if (!player) return null;
     const cls = GameData.CLASSES[player.classId] || GameData.CLASSES.knight;
-    const lv = player.level;
+    const lv = Math.max(1, Math.min(MAX_LEVEL, Math.floor(Number(player.level) || 1)));
+    const baseStats = calcClassBaseStatsAtLevel(cls, lv);
 
-    let maxHp = Math.floor(cls.baseHp + (lv - 1) * cls.hpPerLv);
-    let maxMp = Math.floor(cls.baseMp + (lv - 1) * cls.mpPerLv);
-    let atk = Math.floor(cls.baseAtk + (lv - 1) * cls.atkPerLv);
-    let def = Math.floor(cls.baseDef + (lv - 1) * cls.defPerLv);
+    let maxHp = baseStats.maxHp;
+    let maxMp = baseStats.maxMp;
+    let atk = baseStats.atk;
+    let def = baseStats.def;
     let crit = cls.critChance;
     let weaponEnchant = 0;
 
@@ -3889,7 +3891,7 @@ export function createCombatDomain(ctx = {}) {
       attacker: { id: myId, level: player.level, hp: player.hp },
       target: {
         id: cleanTargetId,
-        level: peer?.level ? Number(peer.level) : 40,
+        level: peer?.level ? Number(peer.level) : MAX_LEVEL,
         hp: 100
       },
       attackerZone: myZone,

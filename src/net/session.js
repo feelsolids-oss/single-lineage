@@ -6,7 +6,14 @@
 
 import { StorageService } from './storage.js';
 import { GameData } from '../data/gameData.js';
-import { normalizeAutoSettings, sanitizePlayerTalents } from '../core/rules.js';
+import {
+  MAX_LEVEL,
+  isMaxLevel,
+  calcExpNeeded,
+  calcClassBaseStatsAtLevel,
+  normalizeAutoSettings,
+  sanitizePlayerTalents
+} from '../core/rules.js';
 import { SUPABASE_URL, SUPABASE_ANON_KEY, NET_CONFIG } from './netConfig.js';
 
 const SESSION_STORAGE_KEY = 'valtra_session_v2';
@@ -78,8 +85,8 @@ function hydrateRestoredCharacter(rpcPayload) {
   const prefs = c.client_prefs && typeof c.client_prefs === 'object' ? c.client_prefs : {};
   const classId = c.class_id || 'knight';
   const cls = GameData?.CLASSES?.[classId] || null;
-  const level = Number(c.level || 1);
-  const exp = Number(c.exp || 0);
+  const level = Math.max(1, Math.min(MAX_LEVEL, Math.floor(Number(c.level || 1))));
+  const exp = isMaxLevel(level) ? 0 : Math.max(0, Number(c.exp || 0));
   const curVal = Number(c.cur ?? 5000);
   const whCurVal = Number(c.warehouse_cur ?? 0);
 
@@ -123,10 +130,13 @@ function hydrateRestoredCharacter(rpcPayload) {
 
   const expNeeded = GameData?.getExpNeeded
     ? GameData.getExpNeeded(level)
-    : Math.floor(90 * Math.pow(level, 1.55));
-  const computedExpPct = Number(((exp / Math.max(1, expNeeded)) * 100).toFixed(2));
-  const defaultHp = (cls?.baseHp || 200) + (level - 1) * (cls?.hpPerLv || 20) + 40;
-  const defaultMp = (cls?.baseMp || 50) + (level - 1) * (cls?.mpPerLv || 6) + 20;
+    : calcExpNeeded(level);
+  const computedExpPct = isMaxLevel(level)
+    ? 100
+    : Number(Math.min(100, (exp / Math.max(1, expNeeded)) * 100).toFixed(2));
+  const baseStats = calcClassBaseStatsAtLevel(cls, level);
+  const defaultHp = baseStats.maxHp + 40;
+  const defaultMp = baseStats.maxMp + 20;
 
   return {
     id: c.id,

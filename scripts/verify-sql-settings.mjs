@@ -1404,7 +1404,7 @@ export function runVerifySqlSettingsCli(argv = process.argv.slice(2), env = proc
     console.log(JSON.stringify(summary, null, 2));
   } else {
     console.log(
-      `[SQL-SETTINGS] migrations=${summary.migrationCount} (0001~0016), tables=${summary.tableCount}, rpcs=${summary.rpcCount}, protected=${summary.protectedTableCount}, header0006=${summary.hasUntouchableHeaderIn0006}`
+      `[SQL-SETTINGS] migrations=${summary.migrationCount} (0001~20261221+), tables=${summary.tableCount}, rpcs=${summary.rpcCount}, protected=${summary.protectedTableCount}, header0006=${summary.hasUntouchableHeaderIn0006}`
     );
     console.log(
       `[SQL-SETTINGS] nonIdempotent=${summary.nonIdempotentDdlCount}, missingSearchPath=${summary.missingSearchPathCount}, protectedViolations=${summary.protectedViolationCount}, securityWarnings=${result.securityWarningCount}, pass1Errors=${summary.pass1Errors}, pass2Errors=${summary.pass2Errors}`

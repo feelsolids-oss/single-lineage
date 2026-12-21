@@ -73,10 +73,10 @@ describe('[P73-1] SQL 설정 고정 — 0001~0012 무결성(5건) 및 합성 위
     expect(tokens[1].sql).toContain('return jsonb_build_object');
   });
 
-  // 2) 실제 마이그레이션 검증 2: 0001~0016 전체 DDL 멱등성 정적 감사
-  it('2) 실제 0001~0016 마이그레이션 전체 파일은 비멱등 DDL이 0건이어야 한다', () => {
+  // 2) 실제 마이그레이션 검증 2: 0001~20261221+ 전체 DDL 멱등성 정적 감사
+  it('2) 실제 0001~20261221+ 마이그레이션 전체 파일은 비멱등 DDL이 0건이어야 한다', () => {
     const res = simulateTwoPassExecution(MIGRATIONS_DIR);
-    expect(res.migrationCount).toBe(16);
+    expect(res.migrationCount).toBe(17);
     expect(res.nonIdempotentDdlCount).toBe(0);
     expect(res.nonIdempotentDdl).toEqual([]);
     expect(res.securityWarningCount).toBe(0);
@@ -119,7 +119,7 @@ describe('[P73-1] SQL 설정 고정 — 0001~0012 무결성(5건) 및 합성 위
 
     const parsedJson = JSON.parse(logs.join('\n'));
     expect(parsedJson).toEqual({
-      migrationCount: 16,
+      migrationCount: 17,
       tableCount: 16,
       rpcCount: 44,
       protectedTableCount: 8,

@@ -208,8 +208,20 @@ const distributePartyExp = (baseOrObj, mobOrOpts = null, maybeOpts = {}) => {
     const n = ls.party ? Math.max(1, ls.party.members.length) : 1;
     const bonus = 100 + (n - 1) * 10;
     const each = Math.max(1, Math.floor(Math.floor((exp * bonus) / 100) / n));
-    a.exp += each;
-    while (a.level < MAX_LEVEL && a.exp >= calcExpNeeded(a.level)) { a.exp -= calcExpNeeded(a.level); a.level += 1; }
+    if (a.level >= MAX_LEVEL) {
+      a.level = MAX_LEVEL;
+      a.exp = 0;
+    } else {
+      a.exp += each;
+      while (a.level < MAX_LEVEL && a.exp >= calcExpNeeded(a.level)) {
+        a.exp -= calcExpNeeded(a.level);
+        a.level += 1;
+      }
+      if (a.level >= MAX_LEVEL) {
+        a.level = MAX_LEVEL;
+        a.exp = 0;
+      }
+    }
     return ok({ party_id: ls.party?.id || null, member_count: n, bonus_pct: bonus, base_exp: exp, each_exp: each, exp_per_member: each });
   });
 };

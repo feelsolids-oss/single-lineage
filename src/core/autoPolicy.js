@@ -6,6 +6,7 @@
      기존 공격·시전 쿨다운 및 AUTO_POLICY.tickIntervalSec 게이트에 맞춰 결과만 실행한다.
    ========================================================================== */
 
+import { MAX_LEVEL } from './levelCurve.js';
 import {
   isSkillUnlocked,
   resolveManaBoltBasicReplacement
@@ -286,7 +287,7 @@ export function decideAutoActions(snap = {}) {
   } = snap;
 
   const hasExplicitLevel = snap.level !== undefined && snap.level !== null;
-  const effLevel = hasExplicitLevel ? Math.max(1, Math.floor(Number(snap.level) || 1)) : 40;
+  const effLevel = hasExplicitLevel ? Math.max(1, Math.floor(Number(snap.level) || 1)) : MAX_LEVEL;
   const checkUnlock = Boolean(enforceUnlockLevel && hasExplicitLevel);
 
   const reserveRatio = Number.isFinite(Number(snap.reserveRatio))

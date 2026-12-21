@@ -6,6 +6,8 @@
    - 3) 3계열 모션(이동 walk / 물리공격 attack / 마법시전 cast + 대기 idle) 무중첩 상태 머신
    ========================================================================== */
 
+import { MAX_LEVEL, calcClassBaseStatsAtLevel } from './levelCurve.js';
+
 export const COMBAT_FRAME_HZ = 60;
 export const MIN_ATTACK_INTERVAL_SEC = 0.24;
 export const MIN_ATTACK_FRAMES = 15; // ceil(0.24 * 60) -> 14.4 => 15f 기준 하한(0.24s 실수 클램프 병행)
@@ -506,7 +508,7 @@ export function getSkillUnlockLevel(skill) {
   if (!skill || typeof skill !== 'object') return 1;
   const lv = Math.floor(Number(skill.unlockLevel));
   if (!Number.isFinite(lv) || lv < 1) return 1;
-  return Math.min(40, lv);
+  return Math.min(MAX_LEVEL, lv);
 }
 
 export function isSkillUnlocked(skill, level = 1, { bypassUnlock = false } = {}) {
@@ -1191,9 +1193,8 @@ export function buildClassWeaponDpsMatrix({
           ? POLYMORPH_SPEED_BASELINES[polymorphId]
           : POLYMORPH_SPEED_BASELINES.none;
 
-      const hpPerLv = Number(cls.growth?.hpPerLevel ?? cls.hpPerLv) || 20;
-      const atkPerLv = Number(cls.growth?.atkPerLevel ?? cls.atkPerLv) || 3;
-      const baseAtk = Math.floor(cls.baseAtk + (level - 1) * atkPerLv);
+      const baseStats = calcClassBaseStatsAtLevel(cls, level);
+      const baseAtk = baseStats.atk;
       const totalAtk = baseAtk + (Number(weapon.atk) || 0) + (enchBonus.atk || 0) + polyBase.bonusAtk;
       const crit = Math.min(
         0.78,
@@ -1211,7 +1212,7 @@ export function buildClassWeaponDpsMatrix({
       });
 
       const stats = {
-        maxHp: Math.floor(cls.baseHp + (level - 1) * hpPerLv),
+        maxHp: baseStats.maxHp,
         atk: totalAtk,
         crit,
         hitRate: Number(cls.hitRate) || 0.9,

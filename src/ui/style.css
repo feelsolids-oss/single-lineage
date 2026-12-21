@@ -658,6 +658,7 @@ html, body {
   position: absolute;
   bottom: -4px;
   right: -4px;
+  z-index: 2;
   padding: 0 4px;
   background: #13100c;
   border: 1px solid var(--gold-glow);
@@ -666,6 +667,13 @@ html, body {
   font-weight: 800;
   color: var(--gold-glow);
   line-height: 1.3;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.profile-lv-badge.is-max {
+  border-color: #fde047;
+  color: #fef08a;
+  box-shadow: 0 0 6px rgba(250, 204, 21, 0.45);
 }
 
 .profile-meta {
@@ -775,9 +783,14 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: 0 4px;
   font-size: 9px;
   font-weight: 800;
   color: #fff7d6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
   text-shadow: -1px 0 0 #090b08, 1px 0 0 #090b08, 0 -1px 0 #090b08, 0 1px 0 #090b08;
 }
 
@@ -1544,9 +1557,14 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: 0 4px;
   font-size: var(--hud-font-xs);
   font-weight: 800;
   color: #fff7d6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
   text-shadow: -1px 0 0 #090b08, 1px 0 0 #090b08, 0 -1px 0 #090b08, 0 1px 0 #090b08;
 }
 
@@ -1708,10 +1726,18 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: 0 4px;
   font-size: 8px;
   font-weight: 800;
   color: #fff7d6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
   text-shadow: -1px 0 0 #090b08, 1px 0 0 #090b08, 0 -1px 0 #090b08, 0 1px 0 #090b08;
+}
+.exp-strip-text.is-max {
+  color: #fde047;
 }
 
 /* 강화 주문서 선택 모드 상단 안내 배너 */
@@ -2083,11 +2109,22 @@ html, body {
 }
 .stats-summary-box .stat-line {
   display: flex;
+  align-items: center;
   justify-content: space-between;
+  gap: 8px;
   border-bottom: 1px dashed rgba(143, 111, 59, 0.2);
+}
+.stats-summary-box .stat-line > span {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 .stats-summary-box .stat-line strong {
   color: var(--gold-glow);
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
 }
 
 /* 변신 카드 */
@@ -2233,6 +2270,7 @@ html, body {
 /* 랭킹 테이블 (최대 20위 스크롤 지원) */
 .ranking-table-wrap {
   max-height: 360px;
+  overflow-x: auto;
   overflow-y: auto;
   border: 1px solid rgba(143, 111, 59, 0.25);
   border-radius: 4px;
@@ -2247,6 +2285,13 @@ html, body {
   padding: 8px 7px;
   border-bottom: 1px solid rgba(143, 111, 59, 0.28);
   text-align: center;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.lv-nowrap {
+  display: inline-block;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 .ranking-table th {
   color: var(--gold-glow);

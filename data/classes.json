@@ -1,5 +1,39 @@
 {
   "schemaVersion": 1,
+  "levelGrowthRules": {
+    "maxLevel": 60,
+    "tiers": [
+      {
+        "id": "tier1_base",
+        "minLevel": 1,
+        "maxLevel": 40,
+        "expFormula": "legacy_power",
+        "expBase": 110,
+        "expPower": 2.35,
+        "lateStartLevel": 20,
+        "lateSlope": 0.06,
+        "statGrowthMult": 1.0
+      },
+      {
+        "id": "tier2_mid_high",
+        "minLevel": 41,
+        "maxLevel": 50,
+        "expFormula": "compound_from_anchor",
+        "anchorLevel": 40,
+        "expStepRate": 0.01,
+        "statGrowthMult": 1.6
+      },
+      {
+        "id": "tier3_master",
+        "minLevel": 51,
+        "maxLevel": 60,
+        "expFormula": "compound_from_anchor",
+        "anchorLevel": 50,
+        "expStepRate": 0.07,
+        "statGrowthMult": 1.4
+      }
+    ]
+  },
   "classes": [
     {
       "id": "knight",

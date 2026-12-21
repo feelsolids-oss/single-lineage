@@ -4,8 +4,11 @@
    - 필수 필드 누락·타입 불일치 시 크래시(throw) 없이 경고 출력 후 불량 항목만 건너뜀
    ========================================================================== */
 
+import { MAX_LEVEL } from '../core/levelCurve.js';
+
 export const SUPPORTED_SCHEMA_VERSION = 1;
 export const EXPECTED_MAX_ENHANCE = 30;
+export const EXPECTED_MAX_LEVEL = MAX_LEVEL;
 
 export const VALID_ITEM_SLOTS = Object.freeze([
   'weapon',
@@ -395,6 +398,18 @@ export function validateItemsDoc(
       fail('equipSlot', `Optional field "equipSlot" must be one of [${VALID_EQUIP_SLOTS.join(', ')}].`);
     }
 
+    if (
+      item.requiredLevel !== undefined &&
+      (!Number.isInteger(item.requiredLevel) ||
+        item.requiredLevel < 1 ||
+        item.requiredLevel > EXPECTED_MAX_LEVEL)
+    ) {
+      fail(
+        'requiredLevel',
+        `Optional field "requiredLevel" must be an integer in [1, ${EXPECTED_MAX_LEVEL}].`
+      );
+    }
+
     if (enforceEnhanceContract && item.stackable === false) {
       if (item.maxEnhance !== EXPECTED_MAX_ENHANCE) {
         fail(
@@ -418,9 +433,122 @@ export function validateItemsDoc(
   };
 }
 
+export function validateLevelGrowthRules(
+  levelGrowthRules,
+  { file = 'data/classes.json', logger = console.warn } = {}
+) {
+  const errors = [];
+  const report = createReporter(file, logger, errors);
+
+  if (!isPlainObject(levelGrowthRules)) {
+    report('$levelGrowthRules', 'levelGrowthRules', 'Required object "levelGrowthRules" in classes.json.');
+    return { ok: false, valid: null, errors };
+  }
+
+  const maxLevel = levelGrowthRules.maxLevel;
+  if (!Number.isInteger(maxLevel) || maxLevel !== EXPECTED_MAX_LEVEL) {
+    report(
+      '$levelGrowthRules',
+      'maxLevel',
+      `Expected levelGrowthRules.maxLevel === ${EXPECTED_MAX_LEVEL}, received ${JSON.stringify(maxLevel)}.`
+    );
+  }
+
+  const tiers = levelGrowthRules.tiers;
+  if (!Array.isArray(tiers) || tiers.length !== 3) {
+    report('$levelGrowthRules', 'tiers', 'Field "levelGrowthRules.tiers" must be an array of 3 contiguous tiers.');
+  } else {
+    const expectedTiers = [
+      { minLevel: 1, maxLevel: 40, expFormula: 'legacy_power', statGrowthMult: 1.0 },
+      { minLevel: 41, maxLevel: 50, expFormula: 'compound_from_anchor', anchorLevel: 40, expStepRate: 0.01, statGrowthMult: 1.6 },
+      { minLevel: 51, maxLevel: EXPECTED_MAX_LEVEL, expFormula: 'compound_from_anchor', anchorLevel: 50, expStepRate: 0.07, statGrowthMult: 1.4 }
+    ];
+
+    tiers.forEach((tier, idx) => {
+      const exp = expectedTiers[idx];
+      const prefix = `tiers[${idx}]`;
+      if (!isPlainObject(tier)) {
+        report('$levelGrowthRules', prefix, 'Tier entry must be an object.');
+        return;
+      }
+      if (!isNonEmptyString(tier.id) || !ID_PATTERN.test(tier.id)) {
+        report('$levelGrowthRules', `${prefix}.id`, 'Required lowercase alphanumeric/underscore tier id.');
+      }
+      if (!Number.isInteger(tier.minLevel) || tier.minLevel !== exp.minLevel) {
+        report(
+          '$levelGrowthRules',
+          `${prefix}.minLevel`,
+          `Expected minLevel === ${exp.minLevel}, received ${JSON.stringify(tier.minLevel)}.`
+        );
+      }
+      if (!Number.isInteger(tier.maxLevel) || tier.maxLevel !== exp.maxLevel) {
+        report(
+          '$levelGrowthRules',
+          `${prefix}.maxLevel`,
+          `Expected maxLevel === ${exp.maxLevel}, received ${JSON.stringify(tier.maxLevel)}.`
+        );
+      }
+      if (tier.expFormula !== exp.expFormula) {
+        report(
+          '$levelGrowthRules',
+          `${prefix}.expFormula`,
+          `Expected expFormula === "${exp.expFormula}", received ${JSON.stringify(tier.expFormula)}.`
+        );
+      }
+      if (!isFiniteNumber(tier.statGrowthMult) || Math.abs(tier.statGrowthMult - exp.statGrowthMult) > 1e-9) {
+        report(
+          '$levelGrowthRules',
+          `${prefix}.statGrowthMult`,
+          `Expected statGrowthMult === ${exp.statGrowthMult}, received ${JSON.stringify(tier.statGrowthMult)}.`
+        );
+      }
+      if (exp.expFormula === 'legacy_power') {
+        if (!isFiniteNumber(tier.expBase) || tier.expBase <= 0) {
+          report('$levelGrowthRules', `${prefix}.expBase`, 'Required positive number expBase.');
+        }
+        if (!isFiniteNumber(tier.expPower) || tier.expPower <= 0) {
+          report('$levelGrowthRules', `${prefix}.expPower`, 'Required positive number expPower.');
+        }
+        if (!Number.isInteger(tier.lateStartLevel) || tier.lateStartLevel < 2 || tier.lateStartLevel > exp.maxLevel) {
+          report('$levelGrowthRules', `${prefix}.lateStartLevel`, `Required integer lateStartLevel in [2, ${exp.maxLevel}].`);
+        }
+        if (!isFiniteNumber(tier.lateSlope) || tier.lateSlope < 0) {
+          report('$levelGrowthRules', `${prefix}.lateSlope`, 'Required finite number lateSlope >= 0.');
+        }
+      } else {
+        if (!Number.isInteger(tier.anchorLevel) || tier.anchorLevel !== exp.anchorLevel) {
+          report(
+            '$levelGrowthRules',
+            `${prefix}.anchorLevel`,
+            `Expected anchorLevel === ${exp.anchorLevel}, received ${JSON.stringify(tier.anchorLevel)}.`
+          );
+        }
+        if (!isFiniteNumber(tier.expStepRate) || Math.abs(tier.expStepRate - exp.expStepRate) > 1e-9) {
+          report(
+            '$levelGrowthRules',
+            `${prefix}.expStepRate`,
+            `Expected expStepRate === ${exp.expStepRate}, received ${JSON.stringify(tier.expStepRate)}.`
+          );
+        }
+      }
+    });
+  }
+
+  return {
+    ok: errors.length === 0,
+    valid: errors.length === 0 ? levelGrowthRules : null,
+    errors
+  };
+}
+
 export function validateClassesDoc(
   doc,
-  { file = 'data/classes.json', logger = console.warn, strict = false } = {}
+  {
+    file = 'data/classes.json',
+    logger = console.warn,
+    strict = false,
+    requireLevelGrowthRules = false
+  } = {}
 ) {
   const errors = [];
   const report = createReporter(file, logger, errors);
@@ -431,6 +559,15 @@ export function validateClassesDoc(
   if (!Array.isArray(doc.classes)) {
     report('$root', 'classes', 'Field "classes" must be an array.');
     return { ok: false, valid: [], errors };
+  }
+
+  const enforceLevelGrowthContract =
+    requireLevelGrowthRules || doc.levelGrowthRules !== undefined;
+  let validLevelGrowthRules = null;
+  if (enforceLevelGrowthContract) {
+    const lgRes = validateLevelGrowthRules(doc.levelGrowthRules, { file, logger });
+    errors.push(...lgRes.errors);
+    validLevelGrowthRules = lgRes.valid;
   }
 
   const valid = [];
@@ -525,9 +662,12 @@ export function validateClassesDoc(
           if (
             !Number.isInteger(sk.unlockLevel) ||
             sk.unlockLevel < 1 ||
-            sk.unlockLevel > 40
+            sk.unlockLevel > EXPECTED_MAX_LEVEL
           ) {
-            fail(sField('unlockLevel'), 'Required integer unlockLevel in [1, 40].');
+            fail(
+              sField('unlockLevel'),
+              `Required integer unlockLevel in [1, ${EXPECTED_MAX_LEVEL}].`
+            );
           }
           if (!isFiniteNumber(sk.mpCost) || sk.mpCost < 0) {
             fail(sField('mpCost'), 'Required finite number mpCost >= 0.');
@@ -548,6 +688,18 @@ export function validateClassesDoc(
       }
     }
 
+    for (const skKey of ['primarySkill', 'secondarySkill']) {
+      if (isPlainObject(cls[skKey]) && cls[skKey].unlockLevel !== undefined) {
+        const ul = cls[skKey].unlockLevel;
+        if (!Number.isInteger(ul) || ul < 1 || ul > EXPECTED_MAX_LEVEL) {
+          fail(
+            `${skKey}.unlockLevel`,
+            `Optional integer unlockLevel must be in [1, ${EXPECTED_MAX_LEVEL}].`
+          );
+        }
+      }
+    }
+
     if (!isNonEmptyString(cls.spriteSet)) {
       fail('spriteSet', 'Required non-empty string.');
     }
@@ -561,6 +713,7 @@ export function validateClassesDoc(
   return {
     ok: strict ? errors.length === 0 : true,
     valid,
+    levelGrowthRules: validLevelGrowthRules,
     errors
   };
 }
@@ -684,8 +837,8 @@ export function validateMonstersDoc(
       fail('name', 'Required non-empty string.');
     }
 
-    if (!isFiniteNumber(mob.level) || mob.level < 1) {
-      fail('level', 'Required finite number >= 1.');
+    if (!isFiniteNumber(mob.level) || mob.level < 1 || mob.level > EXPECTED_MAX_LEVEL) {
+      fail('level', `Required finite number in [1, ${EXPECTED_MAX_LEVEL}].`);
     }
 
     if (!isFiniteNumber(mob.hp) || mob.hp <= 0) {
@@ -988,14 +1141,28 @@ export function validateTalentsDoc(
   }
 
   const maxTalentPoints = Number(doc.maxTalentPoints);
-  if (!Number.isInteger(maxTalentPoints) || maxTalentPoints < 3 || maxTalentPoints > 40) {
-    report('$root', 'maxTalentPoints', 'Required integer maxTalentPoints in [3, 40].');
+  if (
+    !Number.isInteger(maxTalentPoints) ||
+    maxTalentPoints < 3 ||
+    maxTalentPoints > EXPECTED_MAX_LEVEL
+  ) {
+    report(
+      '$root',
+      'maxTalentPoints',
+      `Required integer maxTalentPoints in [3, ${EXPECTED_MAX_LEVEL}].`
+    );
   }
   if (
     doc.unlockStartLevel !== undefined &&
-    (!Number.isInteger(doc.unlockStartLevel) || doc.unlockStartLevel < 1 || doc.unlockStartLevel > 40)
+    (!Number.isInteger(doc.unlockStartLevel) ||
+      doc.unlockStartLevel < 1 ||
+      doc.unlockStartLevel > EXPECTED_MAX_LEVEL)
   ) {
-    report('$root', 'unlockStartLevel', 'Optional integer unlockStartLevel must be in [1, 40].');
+    report(
+      '$root',
+      'unlockStartLevel',
+      `Optional integer unlockStartLevel must be in [1, ${EXPECTED_MAX_LEVEL}].`
+    );
   }
   if (
     doc.levelStep !== undefined &&

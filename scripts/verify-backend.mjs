@@ -116,10 +116,10 @@ async function main() {
   // 1) V1_HEALTH
   await runCheck('V1_HEALTH', async () => {
     const { status, json } = await requestJson('POST', '/rest/v1/rpc/api_health', {});
-    if (status !== 200 || json?.ok !== true) {
-      throw new Error(`예상 HTTP 200 & ok=true, 실제 HTTP ${status}, 응답=${JSON.stringify(json)}`);
+    if (status !== 200 || json?.ok !== true || Number(json?.max_level) !== 60) {
+      throw new Error(`예상 HTTP 200 & ok=true & max_level=60, 실제 HTTP ${status}, 응답=${JSON.stringify(json)}`);
     }
-    return `HTTP=${status}, ok=${json.ok}, schema_version=${json.schema_version}`;
+    return `HTTP=${status}, ok=${json.ok}, max_level=${json.max_level}, schema_version=${json.schema_version}`;
   });
 
   // 2) V2_ANON_TABLE_BLOCKED (T0-1)
@@ -512,7 +512,46 @@ async function main() {
       );
     }
 
-    return `level=${c30.level}, exp=${c30.exp}, cur=${c30.cur}, warehouse_cur=${c30.warehouse_cur}, weapon=${weapon30.item_id}+${weapon30.enhance}, power_score=${c30.power_score}, reject31=items`;
+    // [G2-1] Lv.60 만렙 저장·EXP=0 클램핑·3구간 서버 스탯 정합 및 Lv.61 상한 초과 거부 검증
+    const save60 = await requestJson('POST', '/rest/v1/rpc/api_save_progress', {
+      p_token: sessionToken,
+      p_patch: {
+        level: 60,
+        exp: 999999,
+        stat_points: 177
+      }
+    });
+    if (save60.status !== 200 || save60.json?.ok !== true || (save60.json.rejected || []).length !== 0) {
+      throw new Error(`Lv.60 저장 실패: ${save60.text}`);
+    }
+
+    const reject61 = await requestJson('POST', '/rest/v1/rpc/api_save_progress', {
+      p_token: sessionToken,
+      p_patch: { level: 61 }
+    });
+    if (reject61.status !== 200 || !(reject61.json?.rejected || []).includes('level')) {
+      throw new Error(`Lv.61 상한 초과 거부 실패: ${reject61.text}`);
+    }
+
+    const get60 = await requestJson('POST', '/rest/v1/rpc/api_get_character', {
+      p_token: sessionToken
+    });
+    const c60 = get60.json?.character || {};
+    const expectedPower60 = 60 * 120 + (30 + 30 + 20 + 15) * 45; // 11475
+    const expectedMaxHp60 = 4716; // knight Lv.60(2310) + 장착 +30/+30/+20/+15 보너스(2406)
+    if (
+      c60.level !== 60 ||
+      Number(c60.exp) !== 0 ||
+      Number(c60.stat_points) !== 177 ||
+      c60.power_score !== expectedPower60 ||
+      Number(c60.max_hp) !== expectedMaxHp60
+    ) {
+      throw new Error(
+        `Lv.60 복원 불일치: level=${c60.level}, exp=${c60.exp}, stat_points=${c60.stat_points}, max_hp=${c60.max_hp}(expected=${expectedMaxHp60}), power=${c60.power_score}(expected=${expectedPower60})`
+      );
+    }
+
+    return `lv40_power=${c30.power_score}, lv60=(exp=${c60.exp}, max_hp=${c60.max_hp}, power=${c60.power_score}), weapon=${weapon30.item_id}+${weapon30.enhance}, reject31=items, reject61=level`;
   });
 
   // 9) V9_PARTY_4P_LIFECYCLE_CAP_EXP_AND_DELEGATION (Stage 4 / P4-1)

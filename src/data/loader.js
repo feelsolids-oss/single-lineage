@@ -21,7 +21,11 @@ import {
 } from './schema.js';
 import { createContentRegistry } from './registry.js';
 import { buildMapFromDefinition } from '../world/mapGen.js';
-import { normalizeEnhanceRules } from '../core/rules.js';
+import {
+  MAX_LEVEL,
+  normalizeEnhanceRules,
+  normalizeLevelGrowthRules
+} from '../core/rules.js';
 
 export const DEFAULT_CONTENT_DOCS = Object.freeze({
   items: itemsDocDefault,
@@ -179,7 +183,7 @@ export function loadAllContent(
       .map((sk) => ({
         ...sk,
         classId: cls.id,
-        unlockLevel: Math.max(1, Math.min(40, Math.floor(Number(sk.unlockLevel) || 1))),
+        unlockLevel: Math.max(1, Math.min(MAX_LEVEL, Math.floor(Number(sk.unlockLevel) || 1))),
         isBasicReplace: Boolean(sk.isBasicReplace)
       }))
       .sort((a, b) => a.unlockLevel - b.unlockLevel || String(a.id).localeCompare(String(b.id)));
@@ -286,11 +290,13 @@ export function loadAllContent(
   }
 
   const ENHANCE_RULES = normalizeEnhanceRules(sourceDocs.items?.enhanceRules);
+  const LEVEL_GROWTH_RULES = normalizeLevelGrowthRules(sourceDocs.classes?.levelGrowthRules);
 
   return {
     registry,
     errors,
     ENHANCE_RULES,
+    LEVEL_GROWTH_RULES,
     ITEMS,
     MATERIALS,
     CONSUMABLES,

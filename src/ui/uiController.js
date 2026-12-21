@@ -88,7 +88,7 @@ export function buildRankingRowsModel(
     isMe: Boolean(myNickname && r?.nickname === myNickname),
     nickname: String(r?.nickname || r?.name || ''),
     className: String(r?.className || ''),
-    level: Number(r?.level || 1),
+    level: Math.max(1, Math.min(MAX_LEVEL, Math.floor(Number(r?.level) || 1))),
     weaponText: String(r?.weaponText || '맨손'),
     bossKills: Number(r?.bossKills || 0),
     powerScore: Number(r?.powerScore || 0)
@@ -1454,7 +1454,9 @@ export function initUI() {
       lastAvatarSpriteKey = avatarKey;
     }
 
-    els.hudLevelBadge.textContent = `Lv.${p.level}`;
+    const safeHeroLv = Math.max(1, Math.min(MAX_LEVEL, Math.floor(Number(p.level) || 1)));
+    els.hudLevelBadge.textContent = `Lv.${safeHeroLv}`;
+    els.hudLevelBadge.classList.toggle('is-max', isMaxLevel(safeHeroLv));
     els.hudNickname.textContent = p.nickname;
     els.hudClassName.textContent = p.className;
 
@@ -1484,27 +1486,29 @@ export function initUI() {
     const mpPct = Math.max(0, Math.min(100, (mpCur / d.maxMp) * 100));
 
     els.topHpFill.style.width = `${hpPct}%`;
-    els.topHpText.textContent = `${hpCur} / ${d.maxHp}`;
+    els.topHpText.textContent = `${hpCur.toLocaleString()} / ${d.maxHp.toLocaleString()}`;
     els.topMpFill.style.width = `${mpPct}%`;
-    els.topMpText.textContent = `${mpCur} / ${d.maxMp}`;
+    els.topMpText.textContent = `${mpCur.toLocaleString()} / ${d.maxMp.toLocaleString()}`;
 
     els.orbHpFill.style.height = `${hpPct}%`;
     els.orbMpFill.style.height = `${mpPct}%`;
     els.hudHpBarFill.style.width = `${hpPct}%`;
-    els.hudHpBarText.textContent = `HP ${hpCur} / ${d.maxHp}`;
+    els.hudHpBarText.textContent = `HP ${hpCur.toLocaleString()} / ${d.maxHp.toLocaleString()}`;
     els.hudMpBarFill.style.width = `${mpPct}%`;
-    els.hudMpBarText.textContent = `MP ${mpCur} / ${d.maxMp}`;
+    els.hudMpBarText.textContent = `MP ${mpCur.toLocaleString()} / ${d.maxMp.toLocaleString()}`;
 
-    // 경험치 바 (Lv.40 만렙 도달 시 MAX 100% 깔끔 렌더링)
-    if (isMaxLevel(p.level)) {
+    // 경험치 바 (Lv.60 만렙 도달 시 MAX 100% 깔끔 렌더링)
+    const atMaxHeroLv = isMaxLevel(safeHeroLv);
+    els.hudExpText.classList.toggle('is-max', atMaxHeroLv);
+    if (atMaxHeroLv) {
       els.hudExpFill.style.width = '100%';
       els.hudExpText.textContent = `Lv.${MAX_LEVEL} EXP MAX (100%)`;
     } else {
-      const expNeeded = Math.max(1, GameData.getExpNeeded(p.level));
+      const expNeeded = Math.max(1, GameData.getExpNeeded(safeHeroLv));
       const curExp = Math.max(0, Math.floor(Number(p.exp) || 0));
       const expPct = Math.max(0, Math.min(100, (curExp / expNeeded) * 100));
       els.hudExpFill.style.width = `${expPct}%`;
-      els.hudExpText.textContent = `Lv.${p.level} EXP ${expPct.toFixed(2)}% (${curExp.toLocaleString()} / ${expNeeded.toLocaleString()})`;
+      els.hudExpText.textContent = `Lv.${safeHeroLv} EXP ${expPct.toFixed(2)}% (${curExp.toLocaleString()} / ${expNeeded.toLocaleString()})`;
     }
 
     renderLegendaryCooldownBadge(st.legendaryCooldown || null);
@@ -2435,6 +2439,17 @@ export function initUI() {
       `;
     });
 
+    const safeModalLv = Math.max(1, Math.min(MAX_LEVEL, Math.floor(Number(p.level) || 1)));
+    const atMaxModalLv = isMaxLevel(safeModalLv);
+    const expNeededModal = Math.max(1, GameData.getExpNeeded(safeModalLv));
+    const curExpModal = atMaxModalLv ? 0 : Math.max(0, Math.floor(Number(p.exp) || 0));
+    const expPctModal = atMaxModalLv
+      ? 100
+      : Math.max(0, Math.min(100, (curExpModal / expNeededModal) * 100));
+    const expSummaryText = atMaxModalLv
+      ? 'MAX (100%)'
+      : `${curExpModal.toLocaleString()} / ${expNeededModal.toLocaleString()} (${expPctModal.toFixed(1)}%)`;
+
     body.innerHTML = `
       <div class="equip-layout">
         <div>
@@ -2449,15 +2464,16 @@ export function initUI() {
         <div>
           <div style="font-size:12.5px; font-weight:800; color:#cfa863; margin-bottom:7px;">영웅 전투 능력치</div>
           <div class="stats-summary-box">
-            <div class="stat-line"><span>직업 / 레벨</span><strong>${p.className} (Lv.${p.level})</strong></div>
-            <div class="stat-line"><span>최대 HP / MP</span><strong>${d.maxHp} / ${d.maxMp}</strong></div>
-            <div class="stat-line"><span>공격력 (ATK)</span><strong>${d.atk}</strong></div>
-            <div class="stat-line"><span>방어력 (AC)</span><strong>${d.def}</strong></div>
+            <div class="stat-line"><span>직업 / 레벨</span><strong>${p.className} (Lv.${safeModalLv}${atMaxModalLv ? ' MAX' : ''})</strong></div>
+            <div class="stat-line"><span>경험치 (EXP)</span><strong>${expSummaryText}</strong></div>
+            <div class="stat-line"><span>최대 HP / MP</span><strong>${d.maxHp.toLocaleString()} / ${d.maxMp.toLocaleString()}</strong></div>
+            <div class="stat-line"><span>공격력 (ATK)</span><strong>${d.atk.toLocaleString()}</strong></div>
+            <div class="stat-line"><span>방어력 (AC)</span><strong>${d.def.toLocaleString()}</strong></div>
             <div class="stat-line"><span>치명타 확률</span><strong>${Math.round(d.crit * 100)}%</strong></div>
             <div class="stat-line"><span>공격 속도</span><strong>${d.atkSpeedMult.toFixed(2)}배</strong></div>
             <div class="stat-line"><span>이동 속도</span><strong>${d.moveSpeedMult.toFixed(2)}배</strong></div>
-            <div class="stat-line"><span>몬스터 처치</span><strong>${p.stats.kills || 0}마리</strong></div>
-            <div class="stat-line"><span>보스 토벌</span><strong>${p.stats.bossKills || 0}회</strong></div>
+            <div class="stat-line"><span>몬스터 처치</span><strong>${(p.stats.kills || 0).toLocaleString()}마리</strong></div>
+            <div class="stat-line"><span>보스 토벌</span><strong>${(p.stats.bossKills || 0).toLocaleString()}회</strong></div>
           </div>
         </div>
       </div>
@@ -3460,7 +3476,7 @@ export function initUI() {
     },
     hellfire_plain: {
       order: 5,
-      lvLabel: 'Lv.24~40',
+      lvLabel: `Lv.24~${MAX_LEVEL}`,
       desc: '상급 화염 사냥터 · 불꽃 임프/잿빛 강령술사 서식 및 고효율 성장·재화 획득'
     }
   });
@@ -3939,7 +3955,8 @@ export function initUI() {
           .map((pr) => {
             const pv = pr.canPvp ? '⚔ PvP 공격' : `🛡 PvP (${escapeHtml(pr.pvpBlockLabel || '보호')})`;
             const da = `data-peer-id="${escapeHtml(pr.character_id)}" data-peer-name="${escapeHtml(pr.name)}"`;
-            return `<div class="social-row"><div><strong>${escapeHtml(pr.name)}</strong> <span class="social-sub">(${escapeHtml(pr.className)} · Lv.${pr.level} · ${escapeHtml(pr.mapName)})</span>${pr.sameParty ? ' ' + pillHtml('ok', '파티원') : ''}${pr.sameGuild ? ' ' + pillHtml('ok', '결의단원') : ''}</div><div class="social-flex">${btnHtml('btn-peer-party', da, '파티 초대')}${btnHtml('btn-peer-trade', da, '1:1 거래')}${btnHtml('btn-peer-mail', `data-peer-name="${escapeHtml(pr.name)}"`, '우편 쓰기')}${btnHtml(`${pr.canPvp ? 'danger ' : ''}btn-peer-pvp`, da, pv)}</div></div>`;
+            const peerLv = Math.max(1, Math.min(MAX_LEVEL, Math.floor(Number(pr.level) || 1)));
+            return `<div class="social-row"><div><strong>${escapeHtml(pr.name)}</strong> <span class="social-sub">(${escapeHtml(pr.className)} · <span class="lv-nowrap">Lv.${peerLv}</span> · ${escapeHtml(pr.mapName)})</span>${pr.sameParty ? ' ' + pillHtml('ok', '파티원') : ''}${pr.sameGuild ? ' ' + pillHtml('ok', '결의단원') : ''}</div><div class="social-flex">${btnHtml('btn-peer-party', da, '파티 초대')}${btnHtml('btn-peer-trade', da, '1:1 거래')}${btnHtml('btn-peer-mail', `data-peer-name="${escapeHtml(pr.name)}"`, '우편 쓰기')}${btnHtml(`${pr.canPvp ? 'danger ' : ''}btn-peer-pvp`, da, pv)}</div></div>`;
           })
           .join('')
       : '<div class="social-muted">현재 감지된 다른 온라인 동료가 없습니다. 아래 입력란으로 닉네임·ID를 지정할 수 있습니다.</div>';
@@ -4050,7 +4067,10 @@ export function initUI() {
           `활성 파티원 목록 (${cnt} / 4명)`,
           pillHtml('ok', `협동 EXP 보너스 ${100 + (cnt - 1) * 10}%`),
           `<div class="social-sub" style="margin-bottom:6px">보너스율: 1인 100% · 2인 110% · 3인 120% · 4인 130%</div>` +
-            members.map((m) => `<div class="social-row"><div>${pillHtml(m.is_leader ? 'warn' : '', m.is_leader ? '👑 파티장' : '파티원')} <strong>${escapeHtml(m.name || '모험가')}</strong> <span class="social-sub">(${escapeHtml(formatClassLabel(m.class_id))} · Lv.${Number(m.level || 1)})</span></div>${pillHtml('ok', '참여 중')}</div>`).join('') +
+            members.map((m) => {
+              const memLv = Math.max(1, Math.min(MAX_LEVEL, Math.floor(Number(m.level) || 1)));
+              return `<div class="social-row"><div>${pillHtml(m.is_leader ? 'warn' : '', m.is_leader ? '👑 파티장' : '파티원')} <strong>${escapeHtml(m.name || '모험가')}</strong> <span class="social-sub">(${escapeHtml(formatClassLabel(m.class_id))} · <span class="lv-nowrap">Lv.${memLv}</span>)</span></div>${pillHtml('ok', '참여 중')}</div>`;
+            }).join('') +
             `<div class="social-flex" style="margin-top:8px"><input type="text" id="inputPartyInviteTarget" class="social-input" style="flex:1 1 180px" placeholder="초대할 동료 닉네임 또는 ID" value="${escapeHtml(partyInviteTargetDraft)}" ${!isLeader || cnt >= 4 ? 'disabled' : ''}/>${btnHtml('gold', `id="btnPartyInvite" ${!isLeader || cnt >= 4 ? 'disabled' : ''}`, cnt >= 4 ? '정원 마감(4/4)' : isLeader ? '파티 초대' : '파티장 전용')}${btnHtml('danger', 'id="btnPartyLeave"', '파티 탈퇴')}</div>`
         );
 
@@ -4312,7 +4332,8 @@ export function initUI() {
         const btns = amLeader && mid && mid !== myId
           ? `${btnHtml('btn-guild-role', `data-target-id="${escapeHtml(mid)}" data-role="${nxt}"`, m.role === 'officer' ? '단원 변경' : '간부 임명')}${btnHtml('gold btn-guild-role', `data-target-id="${escapeHtml(mid)}" data-role="leader"`, '단장 위임')}`
           : '';
-        return `<div class="social-row"><div>${pillHtml(m.role === 'leader' ? 'warn' : m.role === 'officer' ? 'ok' : '', rl)} <strong>${escapeHtml(m.name || '단원')}</strong> <span class="social-sub">(${escapeHtml(formatClassLabel(m.class_id || m.class))} · Lv.${Number(m.level || 1)})</span></div><div class="social-flex">${btns}</div></div>`;
+        const gMemLv = Math.max(1, Math.min(MAX_LEVEL, Math.floor(Number(m.level) || 1)));
+        return `<div class="social-row"><div>${pillHtml(m.role === 'leader' ? 'warn' : m.role === 'officer' ? 'ok' : '', rl)} <strong>${escapeHtml(m.name || '단원')}</strong> <span class="social-sub">(${escapeHtml(formatClassLabel(m.class_id || m.class))} · <span class="lv-nowrap">Lv.${gMemLv}</span>)</span></div><div class="social-flex">${btns}</div></div>`;
       }).join('');
       const depOpts = '<option value="">-- 입고 아이템 선택 --</option>' + collectTradeableInventoryEntries(st.player).tradeable.map((e) => `<option value="${escapeHtml(e.key)}" ${guildDepDraft.itemKey === e.key ? 'selected' : ''}>${escapeHtml(e.label)}</option>`).join('');
       const wdOpts = '<option value="">-- 출고 아이템 선택 --</option>' + whItems.map((w) => `<option value="${escapeHtml(String(w.id || ''))}" ${guildWdDraft.whId === String(w.id || '') ? 'selected' : ''}>${escapeHtml(formatSocialItemLabel(w.item_id, w.enhance ?? 0, w.qty ?? 1))}</option>`).join('');

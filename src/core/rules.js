@@ -1,12 +1,35 @@
 /* ==========================================================================
-   rules.js - 발트라 연대기 순수 전투·성장·강화·드롭 공식 모듈 (Stage 3 v2 / G1-1)
+   rules.js - 발트라 연대기 순수 전투·성장·강화·드롭 공식 모듈 (Stage 3 v2 / G1-1 / G2-1)
    - DOM / Canvas / 브라우저 전역 객체 의존 0건 (Node Vitest·시뮬레이터·브라우저 공용)
-   - 비율 방어 감산(DEFENSE_CONSTANT=65), Lv.1~40 성장 곡선, 3구간(+1~+30) 데이터 기반 강화 규칙
+   - 비율 방어 감산(DEFENSE_CONSTANT=65), Lv.1~60 3구간 성장 곡선, 3구간(+1~+30) 데이터 기반 강화 규칙
    ========================================================================== */
 
 import itemsDocDefault from '../../data/items.json' with { type: 'json' };
+import {
+  DEFAULT_LEVEL_GROWTH_SPEC,
+  LEVEL_GROWTH_RULES,
+  MAX_LEVEL,
+  normalizeLevelGrowthRules,
+  clampCharacterLevel,
+  isMaxLevel,
+  getLevelGrowthTier,
+  calcExpNeeded,
+  calcEffectiveStatGrowthUnits,
+  calcClassBaseStatsAtLevel
+} from './levelCurve.js';
 
-export const MAX_LEVEL = 40;
+export {
+  DEFAULT_LEVEL_GROWTH_SPEC,
+  LEVEL_GROWTH_RULES,
+  MAX_LEVEL,
+  normalizeLevelGrowthRules,
+  clampCharacterLevel,
+  isMaxLevel,
+  getLevelGrowthTier,
+  calcExpNeeded,
+  calcEffectiveStatGrowthUnits,
+  calcClassBaseStatsAtLevel
+};
 export const DEFENSE_CONSTANT = 65;
 
 // 전설 아이템 드랍 쿨다운 (일시 완화 10초 | 기존 운영값: 86400초 / UTC 1일 1회)
@@ -125,17 +148,6 @@ const GRADE_BASE_FEES = Object.freeze({
   legendary: 2800,
   legend: 2800
 });
-
-export function isMaxLevel(level) {
-  return Math.floor(Number(level) || 1) >= MAX_LEVEL;
-}
-
-export function calcExpNeeded(level) {
-  const rawLv = Math.max(1, Math.floor(Number(level) || 1));
-  const lv = Math.min(MAX_LEVEL, rawLv);
-  const lateMult = lv >= 20 ? 1 + (lv - 19) * 0.06 : 1;
-  return Math.floor(110 * Math.pow(lv, 2.35) * lateMult);
-}
 
 export function calcArmorMitigation(targetDef = 0, k = DEFENSE_CONSTANT) {
   const def = Number(targetDef) || 0;

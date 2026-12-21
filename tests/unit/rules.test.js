@@ -61,13 +61,15 @@ import { createRendererDomain } from '../../src/game/renderer.js';
 import { createInputDomain } from '../../src/game/input.js';
 import { createLoopDomain } from '../../src/game/loop.js';
 
-describe('MAX_LEVEL & calcExpNeeded (Lv.1~40 성장 곡선)', () => {
-  it('MAX_LEVEL은 40이며 isMaxLevel이 경계값을 정확히 판정해야 한다', () => {
-    expect(MAX_LEVEL).toBe(40);
+describe('MAX_LEVEL & calcExpNeeded (Lv.1~60 3구간 성장 곡선)', () => {
+  it('MAX_LEVEL은 60이며 isMaxLevel이 경계값을 정확히 판정해야 한다', () => {
+    expect(MAX_LEVEL).toBe(60);
     expect(isMaxLevel(1)).toBe(false);
     expect(isMaxLevel(39)).toBe(false);
-    expect(isMaxLevel(40)).toBe(true);
-    expect(isMaxLevel(45)).toBe(true);
+    expect(isMaxLevel(40)).toBe(false);
+    expect(isMaxLevel(59)).toBe(false);
+    expect(isMaxLevel(60)).toBe(true);
+    expect(isMaxLevel(65)).toBe(true);
   });
 
   it('1레벨 필요 경험치는 정확히 110이어야 한다', () => {
@@ -76,30 +78,38 @@ describe('MAX_LEVEL & calcExpNeeded (Lv.1~40 성장 곡선)', () => {
     expect(GameData.RULES.calcExpNeeded(1)).toBe(110);
   });
 
-  it('Lv.19와 후반 가중치(lateMult)가 시작되는 Lv.20, 만렙 Lv.40 수식이 정확해야 한다', () => {
+  it('구간 1(Lv.1~40 동결) 및 구간 2(Lv.41~50 +1%) · 구간 3(Lv.51~60 +7%) 수식이 정확해야 한다', () => {
     const expected19 = Math.floor(110 * Math.pow(19, 2.35));
     const expected20 = Math.floor(110 * Math.pow(20, 2.35) * 1.06);
     const expected40 = Math.floor(110 * Math.pow(40, 2.35) * (1 + 21 * 0.06));
+    const expected41 = Math.floor(expected40 * 1.01);
+    const expected50 = Math.floor(expected40 * Math.pow(1.01, 10));
+    const expected51 = Math.floor(expected50 * 1.07);
+    const expected60 = Math.floor(expected50 * Math.pow(1.07, 10));
     expect(calcExpNeeded(19)).toBe(expected19);
     expect(calcExpNeeded(20)).toBe(expected20);
     expect(calcExpNeeded(40)).toBe(expected40);
+    expect(calcExpNeeded(41)).toBe(expected41);
+    expect(calcExpNeeded(50)).toBe(expected50);
+    expect(calcExpNeeded(51)).toBe(expected51);
+    expect(calcExpNeeded(60)).toBe(expected60);
   });
 
-  it('Lv.1부터 Lv.40까지 모든 구간에서 엄격하게 단조 증가해야 한다', () => {
+  it('Lv.1부터 Lv.60까지 모든 구간에서 엄격하게 단조 증가해야 한다', () => {
     for (let lv = 1; lv < MAX_LEVEL; lv += 1) {
       expect(calcExpNeeded(lv + 1)).toBeGreaterThan(calcExpNeeded(lv));
     }
   });
 
-  it('0 이하, 만렙 초과(45), null/NaN 입력에서도 0이나 NaN 없이 양의 유한 정수를 반환해야 한다', () => {
+  it('0 이하, 만렙 초과(65), null/NaN 입력에서도 0이나 NaN 없이 양의 유한 정수를 반환해야 한다', () => {
     expect(calcExpNeeded(0)).toBe(110);
     expect(calcExpNeeded(-5)).toBe(110);
     expect(calcExpNeeded(null)).toBe(110);
     expect(calcExpNeeded(NaN)).toBe(110);
-    const atCap = calcExpNeeded(40);
+    const atCap = calcExpNeeded(60);
     expect(Number.isInteger(atCap)).toBe(true);
     expect(atCap).toBeGreaterThan(0);
-    expect(calcExpNeeded(45)).toBe(atCap);
+    expect(calcExpNeeded(65)).toBe(atCap);
     expect(calcExpNeeded(999)).toBe(atCap);
   });
 });

@@ -6,6 +6,7 @@
    - 법사 마력 탄환(mana_bolt) 평타 대체 활성 / 최소 보존 MP 폴백 상태 산출
    ========================================================================== */
 
+import { MAX_LEVEL } from './levelCurve.js';
 import {
   getClassSkillDefs,
   findClassSkill,
@@ -84,7 +85,7 @@ export function getDefaultSkillQuickslots(cls, { level = null } = {}) {
   }
 
   const filterByLevel = level !== null && level !== undefined;
-  const effLv = filterByLevel ? Math.max(1, Math.floor(Number(level) || 1)) : 40;
+  const effLv = filterByLevel ? Math.max(1, Math.floor(Number(level) || 1)) : MAX_LEVEL;
 
   let cursor = 0;
   for (const sk of orderedDefs) {
@@ -104,7 +105,7 @@ export function sanitizeSkillQuickslots(rawSlots, { cls = null, level = null, fa
     return fallbackToDefault ? getDefaultSkillQuickslots(cls, { level }) : new Array(SKILL_QUICKSLOT_COUNT).fill(null);
   }
   const enforceLevel = level !== null && level !== undefined;
-  const effLv = enforceLevel ? Math.max(1, Math.floor(Number(level) || 1)) : 40;
+  const effLv = enforceLevel ? Math.max(1, Math.floor(Number(level) || 1)) : MAX_LEVEL;
   const seen = new Set();
   const out = new Array(SKILL_QUICKSLOT_COUNT).fill(null);
 
