@@ -76,7 +76,7 @@ describe('[P73-1] SQL 설정 고정 — 0001~0012 무결성(5건) 및 합성 위
   // 2) 실제 마이그레이션 검증 2: 0001~0013 전체 DDL 멱등성 정적 감사
   it('2) 실제 0001~0013 마이그레이션 전체 파일은 비멱등 DDL이 0건이어야 한다', () => {
     const res = simulateTwoPassExecution(MIGRATIONS_DIR);
-    expect(res.migrationCount).toBe(13);
+    expect(res.migrationCount).toBe(14);
     expect(res.nonIdempotentDdlCount).toBe(0);
     expect(res.nonIdempotentDdl).toEqual([]);
     expect(res.securityWarningCount).toBe(0);
@@ -103,7 +103,7 @@ describe('[P73-1] SQL 설정 고정 — 0001~0012 무결성(5건) 및 합성 위
     const sim = simulateTwoPassExecution(MIGRATIONS_DIR);
     expect(sim.ok).toBe(true);
     expect(sim.tableCount).toBe(16);
-    expect(sim.rpcCount).toBe(41);
+    expect(sim.rpcCount).toBe(43);
     expect(sim.pass1Errors).toBe(0);
     expect(sim.pass2Errors).toBe(0);
 
@@ -119,9 +119,9 @@ describe('[P73-1] SQL 설정 고정 — 0001~0012 무결성(5건) 및 합성 위
 
     const parsedJson = JSON.parse(logs.join('\n'));
     expect(parsedJson).toEqual({
-      migrationCount: 13,
+      migrationCount: 14,
       tableCount: 16,
-      rpcCount: 41,
+      rpcCount: 43,
       protectedTableCount: 8,
       hasUntouchableHeaderIn0006: true,
       nonIdempotentDdlCount: 0,

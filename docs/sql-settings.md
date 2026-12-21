@@ -1,6 +1,6 @@
 # 발트라 연대기 — SQL 마이그레이션 설정 표준 (P73-1)
 
-본 문서는 공유 Supabase 프로젝트(`GOWON`) 위에서 운영되는 **발트라 연대기**의 현행 마이그레이션(`0001_schema_v2.sql` ~ `0013_capacity_20_and_ranking.sql`, 총 13개)과 향후 추가될 `0014+` 마이그레이션이 반드시 준수해야 할 **타 앱 테이블 8종 불가침**, **멱등(Idempotent) DDL 8대 규칙**, **`SECURITY DEFINER` 함수 `search_path` 고정**, **권위·저장·전설 쿨다운·20인 정원 불변 계약**, **사전 `pg_dump` 의무 기록 절차**를 고정한다.
+본 문서는 공유 Supabase 프로젝트(`GOWON`) 위에서 운영되는 **발트라 연대기**의 현행 마이그레이션(`0001_schema_v2.sql` ~ `0014_db_load_relief.sql`, 총 14개)과 향후 추가될 `0015+` 마이그레이션이 반드시 준수해야 할 **타 앱 테이블 8종 불가침**, **멱등(Idempotent) DDL 8대 규칙**, **`SECURITY DEFINER` 함수 `search_path` 고정**, **권위·저장·전설 쿨다운·20인 정원 불변 계약**, **사전 `pg_dump` 의무 기록 절차**를 고정한다.
 
 모든 규칙은 `scripts/verify-sql-settings.mjs` 정적 감사 및 2회 연속 카탈로그 실행 시뮬레이터로 자동 강제된다.
 
@@ -21,15 +21,15 @@
 7. `public.user_coupons`
 8. `public.eosa_players`
 
-### 1-2. 발트라 연대기 전용 스키마 경계 (`16` 코어 테이블 + `3` 보조 테이블 / `41` 공개 RPC)
+### 1-2. 발트라 연대기 전용 스키마 경계 (`16` 코어 테이블 + `3` 보조 테이블 / `43` 공개 RPC)
 
 - **코어 v2 정규화 테이블 (16종, `0001_schema_v2.sql`)**:
   `accounts`, `characters`, `character_items`, `sessions`, `chat_logs`, `notices`, `guilds`, `guild_members`, `parties`, `party_members`, `trades`, `trade_items`, `mails`, `mail_items`, `alignments`, `audit_log`
 - **확장·보조 물리 테이블 (3종, `0004`·`0006`·`0007`)**:
   `legacy_key_map`(식별자 매핑), `legendary_drop_claims`(전설 드롭 쿨다운 이력), `guild_warehouse_items`(결의단 공용 창고 슬롯)
   *(물리 백업 `ops/backup.md` 실행 시에는 총 19개 테이블을 `-t`로 개별 열거한다.)*
-- **공개 `api_` RPC 함수 (41종, `0002`~`0013`)**:
-  코어 6종(`api_health`, `api_room_summary`, `api_create_character`, `api_get_character`, `api_save_progress`, `api_ranking_top`), 인증·공지 3종(`api_auth_character`, `api_notice_post`, `api_notice_list`), 채팅 2종(`api_chat_post`, `api_chat_list`), 전설 쿨다운 2종(`api_get_legendary_cooldown`, `api_claim_legendary_drop`), 파티 6종(`api_party_*`), 거래 6종(`api_trade_*`), 우편 5종(`api_mail_*`), 결의단·공용 창고 8종(`api_guild_*`), 성향·PvP 3종(`api_alignment_get`, `api_alignment_recover`, `api_pvp_attack`).
+- **공개 `api_` RPC 함수 (43종, `0002`~`0014`)**:
+  코어 6종(`api_health`, `api_room_summary`, `api_create_character`, `api_get_character`, `api_save_progress`, `api_ranking_top`), 인증·공지 3종(`api_auth_character`, `api_notice_post`, `api_notice_list`), 채팅 2종(`api_chat_post`, `api_chat_list`), 전설 쿨다운 2종(`api_get_legendary_cooldown`, `api_claim_legendary_drop`), 파티 6종(`api_party_*`), 거래 6종(`api_trade_*`), 우편 5종(`api_mail_*`), 결의단·공용 창고 8종(`api_guild_*`), 성향·PvP 3종(`api_alignment_get`, `api_alignment_recover`, `api_pvp_attack`), 20인 무료 티어 부하 완화 2종(`api_session_heartbeat`, `api_social_snapshot`).
 
 ### 1-3. 신규 마이그레이션(`0013+`) 상단 머리말 주석 표준 템플릿
 
@@ -99,7 +99,7 @@ REVOKE ALL ON FUNCTION public.api_example_action(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.api_example_action(text) TO anon, authenticated;
 ```
 
-- 내부 전용 보조·트리거 함수(`migrate_legacy_keys()`, `trg_sync_alignments_score()`, `calc_level_exp_needed(integer)`, `get_alignment_tier(integer)`, `is_safe_zone_id(text)`, `calc_character_combat_stats(uuid)`)는 외부 RPC 노출을 막기 위해 `REVOKE ALL ON FUNCTION ... FROM PUBLIC, anon, authenticated;` 상태를 유지한다.
+- 내부 전용 보조·트리거·정리 함수(`migrate_legacy_keys()`, `trg_sync_alignments_score()`, `calc_level_exp_needed(integer)`, `get_alignment_tier(integer)`, `is_safe_zone_id(text)`, `calc_character_combat_stats(uuid)`, `maint_purge_stale_game_data(interval, interval, interval, interval, integer)`)는 외부 RPC 노출을 막기 위해 `REVOKE ALL ON FUNCTION ... FROM PUBLIC, anon, authenticated;` 상태를 유지한다.
 
 ---
 
@@ -115,7 +115,7 @@ GRANT EXECUTE ON FUNCTION public.api_example_action(text) TO anon, authenticated
    - 저장 실패 시 무증상 `localStorage` 자동 폴백은 금지하며 상단 경고 배너(`#saveAlertBanner`)로 즉시 알린다.
 3. **전설 드롭 10초 슬라이딩 쿨다운 및 Stage 9 20인 정원·랭킹 20위 계약 (`0012`·`0013`)**:
    - `0012_legendary_cooldown_10s.sql`에 정의된 **`interval '10 seconds'` 슬라이딩 쿨다운 + `pg_advisory_xact_lock` 원자성 보장**을 유지한다.
-   - `0013_capacity_20_and_ranking.sql`에 정의된 **월드 동시접속 정원 20인 상한(`last_seen_at >= now() - interval '90 seconds'`, 21번째 신규 진입 시 `ROOM_FULL`, 기존 활성 세션 재접속 허용)**, **랭킹 조회 `api_ranking_top` 기본·최대 20위 클램프(`1..20`)**, 그리고 `api_health()`의 `schema_version = '0013_capacity_20_and_ranking'` (`max_players = 20`, `active_session_ttl_sec = 90`, `ranking_max_limit = 20`)를 현행 운영 표준으로 유지한다.
+   - `0013_capacity_20_and_ranking.sql` 및 `0014_db_load_relief.sql`에 정의된 **월드 동시접속 정원 20인 상한(`last_seen_at >= now() - interval '90 seconds'`, 21번째 신규 진입 시 `ROOM_FULL`, 기존 활성 세션 재접속 허용)**, **랭킹 조회 `api_ranking_top` 기본·최대 20위 클램프(`1..20`)**, **25초 경량 하트비트(`api_session_heartbeat`) 및 소셜 5종 통합 조회(`api_social_snapshot`)**, 그리고 `api_health()`의 `schema_version = '0014_db_load_relief'` (`max_players = 20`, `active_session_ttl_sec = 90`, `heartbeat_interval_sec = 25`)를 현행 운영 표준으로 유지한다.
    - 기존 UTC 1일 1회 상한 복구 SQL이나 20인 비공개 서버 정책에서 폐기된 강제 시즌 초기화 SQL은 추가하지 않는다.
 
 ---

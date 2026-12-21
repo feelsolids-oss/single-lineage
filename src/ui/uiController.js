@@ -18,6 +18,7 @@ import { GameEngine } from '../core/gameEngine.js';
 import { PowerSaveManager } from '../core/powerSave.js';
 import { resolveAutoAlerts } from '../core/autoPolicy.js';
 import { saveStoredAutoSettings } from '../core/autoSettingsStore.js';
+import { POLL_POLICY, createJitteredPoller, resolvePollMode } from '../core/pollPolicy.js';
 import { buildAutoPolicyPanelHtml, bindAutoPolicyPanel } from './autoPolicyPanel.js';
 let lastPowerSaveRenderAt = 0; // OLED 절전 오버레이 갱신 스로틀
 import { createTalentPanelController, syncTalentHudBadge } from './talentPanel.js';
@@ -1001,14 +1002,24 @@ export function initUI() {
       lastSeenNoticeId = notices[0].id;
       displayMarqueeNotice(notices[0].message, notices[0].tone);
     }
-    if (noticePollTimer) clearInterval(noticePollTimer);
-    noticePollTimer = setInterval(async () => {
-      const latest = await StorageService.getGlobalNotices(secretCode);
-      if (latest.length > 0 && latest[0].id !== lastSeenNoticeId) {
-        lastSeenNoticeId = latest[0].id;
-        displayMarqueeNotice(latest[0].message, latest[0].tone);
+    if (noticePollTimer) noticePollTimer.stop();
+    // [P12-3] 공지 안전망 폴링: 60초(백그라운드·절전 중 180초) ±지터, 즉시 전달은 global:notice 실시간 채널이 담당
+    noticePollTimer = createJitteredPoller({
+      kind: 'notice',
+      seed: `${secretCode}:${els.hudNickname?.textContent || ''}`,
+      getMode: () =>
+        resolvePollMode({
+          hidden: typeof document !== 'undefined' && document.hidden === true,
+          powerSave: PowerSaveManager.isPowerSaveActive()
+        }),
+      task: async () => {
+        const latest = await StorageService.getGlobalNotices(secretCode);
+        if (latest.length > 0 && latest[0].id !== lastSeenNoticeId) {
+          lastSeenNoticeId = latest[0].id;
+          displayMarqueeNotice(latest[0].message, latest[0].tone);
+        }
       }
-    }, 12000);
+    });
   }
 
   function scheduleIdleMarqueeCompact(delayMs = 5000) {
@@ -1597,7 +1608,7 @@ export function initUI() {
       socialModalPollTimer = setInterval(() => {
         if (!SOCIAL_MODAL_TYPES.has(activeModalType)) return;
         GameEngine.refreshSocialState?.({ silent: true }).catch(() => {});
-      }, 3500);
+      }, POLL_POLICY.socialSec.modalOpen * 1000);
     }
     renderActiveModal();
   }

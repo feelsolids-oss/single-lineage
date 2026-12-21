@@ -192,6 +192,11 @@ const leaveParty = (o = {}) =>
   });
 const getPartyState = (o = {}) =>
   exec(null, 'api_party_get_state', {}, o, () => ok({ party: ls.party ? { ...ls.party, member_count: ls.party.members.length } : null, members: ls.party?.members || [], invites: [], pending_invites: [] }));
+// [P12-3] 소셜 5종 통합 조회(1회 요청) 및 세션 하트비트(초경량). 오프라인 대체 동작 없이 실패 시 원 응답을 그대로 반환한다.
+const getSocialSnapshot = (o = {}) =>
+  exec(null, 'api_social_snapshot', { p_mail_limit: Math.min(100, Math.max(1, Math.floor(Number(o?.mailLimit) || 30))) }, { ...o, allowOfflineFallback: false }, () => null);
+const sessionHeartbeat = (o = {}) =>
+  exec(null, 'api_session_heartbeat', {}, { ...o, allowOfflineFallback: false }, () => null);
 const distributePartyExp = (baseOrObj, mobOrOpts = null, maybeOpts = {}) => {
   const isO = baseOrObj && typeof baseOrObj === 'object';
   const exp = Math.floor(Number(isO ? baseOrObj.baseExp ?? baseOrObj.exp ?? 0 : baseOrObj));
@@ -505,6 +510,8 @@ export const SocialService = Object.freeze({
   acceptPartyInvite,
   leaveParty,
   getPartyState,
+  getSocialSnapshot,
+  sessionHeartbeat,
   distributePartyExp,
   requestTrade,
   respondTrade,

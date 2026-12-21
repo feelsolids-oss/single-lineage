@@ -9,6 +9,13 @@ import { SessionManager } from '../net/session.js';
 import { AOI_RADIUS_TILES, isWithinAoiRadius } from '../net/netConfig.js';
 import { RemotePlayers } from './remotePlayers.js';
 import { PowerSaveManager } from '../core/powerSave.js';
+import { SocialService } from '../net/social.js';
+import {
+  autosaveIntervalSec,
+  createJitteredPoller,
+  resolvePollMode
+} from '../core/pollPolicy.js';
+import { buildSaveSignature, createSaveGate } from '../core/saveGate.js';
 import { calcMpRegenPerSec } from '../core/autoPolicy.js';
 import { applyStoredAutoSettings } from '../core/autoSettingsStore.js';
 import {
@@ -44,6 +51,9 @@ export function createLoopDomain(ctx = {}) {
   if (!state.netUnsubs) state.netUnsubs = [];
   if (state.presenceHeartbeatTimer === undefined) state.presenceHeartbeatTimer = null;
   if (state.socialPollTimer === undefined) state.socialPollTimer = null;
+  if (!Array.isArray(state.pollers)) state.pollers = [];
+  if (!state.saveGate) state.saveGate = createSaveGate();
+  if (state.autoSaveIntervalSec === undefined) state.autoSaveIntervalSec = 30;
   if (state.activeCharacterId === undefined) state.activeCharacterId = '';
   if (state.mpConnectSeq === undefined) state.mpConnectSeq = 0;
   if (state.mapHandoffSeq === undefined) state.mapHandoffSeq = 0;
@@ -124,7 +134,7 @@ export function createLoopDomain(ctx = {}) {
     player.mp = Math.min(state.derivedStats.maxMp, player.mp + mpRegen * dt);
 
     state.autoSaveTimer += dt;
-    if (state.autoSaveTimer >= 15) {
+    if (state.autoSaveTimer >= state.autoSaveIntervalSec) {
       state.autoSaveTimer = 0;
       saveCurrentCharacter(true);
     }
@@ -375,9 +385,70 @@ export function createLoopDomain(ctx = {}) {
     });
   }
 
+  // [P12-3] DB 폴링 스케줄러: 하트비트(25s) / 소셜 통합 스냅샷(45s) / 정원 조회(60s), 클라이언트별 지터 분산
+  // 백그라운드 탭·OLED 절전 중에는 비필수 조회만 120~180초로 완화(하트비트는 정원 슬롯 유지를 위해 항상 25초)
+  function getPollSeed() {
+    return `${state.session?.secretCode || ''}:${state.session?.nickname || ''}`;
+  }
+
+  function getCurrentPollMode() {
+    return resolvePollMode({
+      hidden: typeof document !== 'undefined' && document.hidden === true,
+      powerSave: Boolean(state.powerSaveActive || PowerSaveManager.isPowerSaveActive()),
+      socialModalOpen: Boolean(state.socialModalOpen)
+    });
+  }
+
+  function stopPollers() {
+    for (const p of state.pollers) {
+      try {
+        p.stop();
+      } catch (_) {}
+    }
+    state.pollers = [];
+  }
+
+  function startPollers() {
+    stopPollers();
+    const seed = getPollSeed();
+    const make = (kind, task) =>
+      createJitteredPoller({ kind, seed, getMode: getCurrentPollMode, task });
+    state.pollers = [
+      make('heartbeat', async () => {
+        if (state.player && SessionManager.getToken()) await SocialService.sessionHeartbeat();
+      }),
+      make('social', async () => {
+        if (state.player && state.running) await actions.refreshSocialState?.({ silent: true });
+      }),
+      make('capacity', async () => {
+        if (state.player && state.running && SessionManager.getToken()) {
+          await StorageService.getRoomCapacityAsync?.(state.session.secretCode);
+        }
+      })
+    ];
+  }
+
+  function bindPageExitFlush() {
+    if (state.pageExitBound || typeof window === 'undefined' || !window.addEventListener) return;
+    state.pageExitBound = true;
+    const flush = () => {
+      actions.flushPartyExpBatchNow?.('PAGE_EXIT');
+    };
+    window.addEventListener('pagehide', flush);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) flush();
+      });
+    }
+  }
+
   async function disconnectMultiplayer() {
     state.mpConnectSeq += 1;
     state.mapHandoffSeq += 1;
+    stopPollers();
+    try {
+      await actions.flushPartyExpBatchNow?.('DISCONNECT');
+    } catch (_) {}
     if (state.presenceHeartbeatTimer) {
       clearInterval(state.presenceHeartbeatTimer);
       state.presenceHeartbeatTimer = null;
@@ -584,6 +655,8 @@ export function createLoopDomain(ctx = {}) {
     actions.ensureDisplayReady?.();
 
     state.session = { secretCode, nickname, pin };
+    state.saveGate = createSaveGate();
+    state.autoSaveIntervalSec = autosaveIntervalSec(`${secretCode}:${nickname}`);
     state.player = characterData;
     const player = state.player;
 
@@ -668,14 +741,8 @@ export function createLoopDomain(ctx = {}) {
       StorageService.getRoomCapacityAsync?.(state.session.secretCode).catch(() => {});
     }
     if (state.socialPollTimer) clearInterval(state.socialPollTimer);
-    state.socialPollTimer = setInterval(() => {
-      if (state.player && state.running) {
-        actions.refreshSocialState?.({ silent: true }).catch(() => {});
-        if (SessionManager.getToken()) {
-          StorageService.getRoomCapacityAsync?.(state.session.secretCode).catch(() => {});
-        }
-      }
-    }, 10000);
+    startPollers();
+    bindPageExitFlush();
     state.callbacks?.onHudUpdate?.();
     connectMultiplayer().catch(() => {});
   }
@@ -684,6 +751,24 @@ export function createLoopDomain(ctx = {}) {
     if (!state.player || !state.session?.nickname) return;
     if (!force && state.socialMutationLockCount > 0) {
       return { ok: true, skipped: 'SOCIAL_MUTATION_IN_FLIGHT' };
+    }
+    const gateNowSec = Number(state.worldTime) || 0;
+    let gateSig = null;
+    try {
+      const patch = StorageService.buildProgressPatch?.(state.player);
+      if (patch) gateSig = buildSaveSignature(patch);
+    } catch (_) {
+      gateSig = null;
+    }
+    if (gateSig !== null && !force && silent) {
+      const verdict = state.saveGate.evaluate({
+        signature: gateSig,
+        x: state.player.x,
+        y: state.player.y,
+        mapId: state.player.mapId,
+        nowSec: gateNowSec
+      });
+      if (!verdict.shouldSave) return { ok: true, skipped: 'UNCHANGED' };
     }
     const res = await StorageService.saveGame(
       state.session.secretCode,
@@ -695,6 +780,15 @@ export function createLoopDomain(ctx = {}) {
       actions.log?.('⚠ 서버 저장에 실패했습니다. 상단 경고 배너와 네트워크 상태를 확인해주세요.', 'warn');
     } else {
       state.autoSaveTimer = 0;
+      if (gateSig !== null) {
+        state.saveGate.markSaved({
+          signature: gateSig,
+          x: state.player?.x,
+          y: state.player?.y,
+          mapId: state.player?.mapId,
+          nowSec: gateNowSec
+        });
+      }
       if (!silent) {
         actions.log?.('💾 캐릭터 상태가 안전하게 저장되었습니다.', 'exp');
       }

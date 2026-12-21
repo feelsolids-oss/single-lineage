@@ -10,6 +10,8 @@ import { AOI_RADIUS_TILES, isWithinAoiRadius } from '../net/netConfig.js';
 import { SoundEngine } from '../audio/soundEngine.js';
 import { GameData } from '../data/gameData.js';
 import { PowerSaveManager } from '../core/powerSave.js';
+import { createPartyExpBatcher } from '../core/expBatcher.js';
+import { POLL_POLICY } from '../core/pollPolicy.js';
 import {
   decideAutoActions,
   createAutoTickGate,
@@ -2392,19 +2394,42 @@ export function createCombatDomain(ctx = {}) {
     return { ok: true, character: c };
   }
 
+  // [P12-3] 소셜 5종을 api_social_snapshot 1회 요청으로 조회. 미배포·실패 시 기존 5회 개별 호출로 자동 폴백
+  async function fetchSocialBundle() {
+    if (!state.socialSnapshotUnsupported && typeof SocialService.getSocialSnapshot === 'function') {
+      try {
+        const snap = await SocialService.getSocialSnapshot({ mailLimit: 30 });
+        if (snap?.ok === true) {
+          const wrap = (value) => ({ status: 'fulfilled', value });
+          return [
+            wrap(snap.alignment),
+            wrap(snap.party),
+            wrap(snap.trade),
+            wrap(snap.mail),
+            wrap(snap.guild)
+          ];
+        }
+        if (snap && (snap.code === 'PGRST202' || snap.code === 'HTTP_404')) {
+          state.socialSnapshotUnsupported = true;
+        }
+      } catch (_) {}
+    }
+    return Promise.allSettled([
+      SocialService.getAlignment(),
+      SocialService.getPartyState(),
+      SocialService.getTradeState(),
+      SocialService.listMails('inbox', 30),
+      SocialService.getGuildState()
+    ]);
+  }
+
   async function refreshSocialState({ silent = true } = {}) {
     if (!state.player || state.socialSyncInFlight) return getSocialState();
     state.socialSyncInFlight = true;
 
     try {
       const prevActiveTradeId = state.lastTrackedActiveTradeId;
-      const [alignRes, partyRes, tradeRes, mailRes, guildRes] = await Promise.allSettled([
-        SocialService.getAlignment(),
-        SocialService.getPartyState(),
-        SocialService.getTradeState(),
-        SocialService.listMails('inbox', 30),
-        SocialService.getGuildState()
-      ]);
+      const [alignRes, partyRes, tradeRes, mailRes, guildRes] = await fetchSocialBundle();
 
       if (alignRes.status === 'fulfilled' && alignRes.value?.ok && state.player) {
         const sc = clampAlignment(alignRes.value.alignment_score);
@@ -2490,6 +2515,7 @@ export function createCombatDomain(ctx = {}) {
     emitSocialStateEvent();
     try {
       if (flushBefore && state.player && SessionManager.getToken()) {
+        await flushPartyExpBatchNow('FLUSH_BEFORE_MUTATION');
         await actions.saveCurrentCharacter?.(true, { force: true });
       }
       const res = await actionFn();
@@ -2517,20 +2543,19 @@ export function createCombatDomain(ctx = {}) {
     }
   }
 
-  async function distributePartyKillExp(mobTpl) {
-    if (!state.player || !mobTpl) return null;
+  // [P12-3] 파티 경험치는 20초 시간창(최대 8킬)으로 합산해 api_party_distribute_exp 1회로 처리 (서버 권위 분배는 그대로)
+  async function flushPartyExpBatch({ baseExp, kills, monsterId, monsterName }) {
+    if (!state.player) return null;
+    const label = kills > 1 ? `${monsterName} 외 ${kills - 1}회` : monsterName;
     try {
-      const distRes = await SocialService.distributePartyExp({
-        baseExp: mobTpl.exp,
-        monsterId: mobTpl.id
-      });
+      const distRes = await SocialService.distributePartyExp({ baseExp, monsterId });
       if (distRes?.ok) {
         const share = Number(distRes.exp_per_member || 0);
         if (share > 0) {
-          grantExp(share, mobTpl.name);
+          grantExp(share, label);
         }
         actions.log?.(
-          `🤝 [파티 협동 ${distRes.member_count}인 · ${distRes.bonus_pct}%] ${mobTpl.name} 처치 경험치 +${share.toLocaleString()} EXP 분배!`,
+          `🤝 [파티 협동 ${distRes.member_count}인 · ${distRes.bonus_pct}%] ${label} 처치 경험치 +${share.toLocaleString()} EXP 분배!`,
           'exp'
         );
         state.net?.RealtimeClient?.sendState({
@@ -2542,12 +2567,27 @@ export function createCombatDomain(ctx = {}) {
         });
         return distRes;
       }
-      grantExp(mobTpl.exp, mobTpl.name);
+      grantExp(baseExp, label);
       return distRes;
     } catch (_) {
-      grantExp(mobTpl.exp, mobTpl.name);
+      grantExp(baseExp, label);
       return null;
     }
+  }
+
+  const partyExpBatcher = createPartyExpBatcher({
+    ...POLL_POLICY.partyExpBatch,
+    flushFn: flushPartyExpBatch
+  });
+
+  async function distributePartyKillExp(mobTpl) {
+    if (!state.player || !mobTpl) return null;
+    partyExpBatcher.add({ baseExp: mobTpl.exp, monsterId: mobTpl.id, name: mobTpl.name });
+    return { ok: true, queued: true };
+  }
+
+  function flushPartyExpBatchNow(reason = 'EXTERNAL') {
+    return partyExpBatcher.flush(reason);
   }
 
   function getOnlinePeers() {
@@ -2824,6 +2864,7 @@ export function createCombatDomain(ctx = {}) {
     refreshSocialState,
     runSocialAssetMutation,
     distributePartyKillExp,
+    flushPartyExpBatchNow,
     getOnlinePeers,
     attackPlayerTarget,
     getTalentState,
