@@ -1,0 +1,174 @@
+/* ==========================================================================
+   layoutMode.js - [P-Layout-2] 3모드 적응형 UI 판별·안전영역·2단 공통 모달 규격
+   - 뷰포트 비율과 크기에 따라 portrait / square / landscape 결정론적 산출
+   - 루트 속성(data-layout-mode, data-low-height, data-modal-layout) 즉시 동기화
+   - 가로 저높이(360~480px) 대응 2단 분할 공통 모달 및 최소 44px 터치 규격 상수
+   ========================================================================== */
+
+export const LAYOUT_MODES = Object.freeze({
+  PORTRAIT: 'portrait',
+  SQUARE: 'square',
+  LANDSCAPE: 'landscape'
+});
+
+export const LAYOUT_THRESHOLDS = Object.freeze({
+  squareMinAspect: 0.85,
+  squareMaxAspect: 1.22,
+  lowHeightMaxPx: 500,
+  splitModalMinWidthPx: 560,
+  minTouchTargetPx: 44,
+  squareMaxDockWidthPx: 560,
+  modalMaxHeightDvh: 86
+});
+
+export const MODAL_SPLIT_CLASSES = Object.freeze({
+  modalHost: 'has-split-layout',
+  container: 'modal-split-layout',
+  splitState: 'is-split',
+  stackedState: 'is-stacked',
+  leftPane: 'modal-split-left',
+  rightPane: 'modal-split-right'
+});
+
+/**
+ * 뷰포트 CSS 크기(width, height)를 기반으로 3모드(portrait / square / landscape)를 결정론적으로 판별한다.
+ * - portrait : aspect < 0.85 (스마트폰 세로 한 손 조작: 360×740, 390×844 등)
+ * - square   : 0.85 <= aspect <= 1.22 (폴더블 펼침·태블릿 준정방형: 768×820, 800×800 등)
+ * - landscape: aspect > 1.22 (스마트폰 가로 양손·PC 와이드: 844×390, 915×412, 1280×720 등)
+ */
+export function classifyLayoutMode({ width = 1280, height = 720 } = {}) {
+  const w = Math.max(1, Number(width) || 1280);
+  const h = Math.max(1, Number(height) || 720);
+  const aspect = w / h;
+
+  if (aspect >= LAYOUT_THRESHOLDS.squareMinAspect && aspect <= LAYOUT_THRESHOLDS.squareMaxAspect) {
+    return LAYOUT_MODES.SQUARE;
+  }
+  return aspect > LAYOUT_THRESHOLDS.squareMaxAspect
+    ? LAYOUT_MODES.LANDSCAPE
+    : LAYOUT_MODES.PORTRAIT;
+}
+
+/**
+ * 현재 뷰포트에 대한 전체 적응형 UI 상태(3모드, 저높이 여부, 공통 모달 분할 여부, HUD 정책)를 산출한다.
+ */
+export function resolveAdaptiveLayoutState({ width = 1280, height = 720 } = {}) {
+  const w = Math.max(1, Math.round(Number(width) || 1280));
+  const h = Math.max(1, Math.round(Number(height) || 720));
+  const aspect = Number((w / h).toFixed(4));
+  const mode = classifyLayoutMode({ width: w, height: h });
+  const lowHeight = h <= LAYOUT_THRESHOLDS.lowHeightMaxPx;
+  const isSplitModal =
+    mode === LAYOUT_MODES.LANDSCAPE && w >= LAYOUT_THRESHOLDS.splitModalMinWidthPx;
+  const modalLayout = isSplitModal ? 'split' : 'stacked';
+
+  return {
+    width: w,
+    height: h,
+    aspect,
+    mode,
+    lowHeight,
+    modalLayout,
+    isSplitModal,
+    minTouchTargetPx: LAYOUT_THRESHOLDS.minTouchTargetPx,
+    modalMaxHeightCss: `${LAYOUT_THRESHOLDS.modalMaxHeightDvh}dvh`,
+    dockStrategy:
+      mode === LAYOUT_MODES.LANDSCAPE
+        ? 'corner-split'
+        : mode === LAYOUT_MODES.SQUARE
+          ? 'balanced-bounded'
+          : 'bottom-thumb-dock'
+  };
+}
+
+/**
+ * 공통 모달 2단 분할 규격 계산기 (Phase 2 상점 키패드 · Phase 3 전용 스킬창 재사용 계약)
+ */
+export function resolveModalSplitContract({
+  width = 1280,
+  height = 720,
+  supportsSplit = true
+} = {}) {
+  const layout = resolveAdaptiveLayoutState({ width, height });
+  const activeSplit = Boolean(supportsSplit && layout.isSplitModal);
+  return {
+    mode: layout.mode,
+    lowHeight: layout.lowHeight,
+    isSplit: activeSplit,
+    modalLayout: activeSplit ? 'split' : 'stacked',
+    maxModalHeightCss: layout.modalMaxHeightCss,
+    containerClass: `${MODAL_SPLIT_CLASSES.container} ${
+      activeSplit ? MODAL_SPLIT_CLASSES.splitState : MODAL_SPLIT_CLASSES.stackedState
+    }`,
+    leftPaneClass: MODAL_SPLIT_CLASSES.leftPane,
+    rightPaneClass: MODAL_SPLIT_CLASSES.rightPane,
+    independentScroll: activeSplit
+  };
+}
+
+/**
+ * DOM 루트 요소(document.documentElement 및 선택적 HUD 컨테이너)에 data-layout-mode 등 속성을 반영한다.
+ * 리로드 없이 회전/리사이즈 즉시 CSS 레이아웃을 전환하며, 실제 상태가 바뀐 경우에만 변경 플래그를 true로 반환한다.
+ */
+export function applyLayoutModeToRoot(
+  rootEl,
+  layoutState,
+  { hudEl = null, modalBoxEl = null, win = null } = {}
+) {
+  if (!layoutState) return { changed: false, state: null };
+
+  const prevMode = rootEl?.getAttribute?.('data-layout-mode') || '';
+  const prevLow = rootEl?.getAttribute?.('data-low-height') || '';
+  const prevModal = rootEl?.getAttribute?.('data-modal-layout') || '';
+
+  const nextMode = String(layoutState.mode || LAYOUT_MODES.LANDSCAPE);
+  const nextLow = layoutState.lowHeight ? 'true' : 'false';
+  const nextModal = String(layoutState.modalLayout || 'stacked');
+
+  if (rootEl && typeof rootEl.setAttribute === 'function') {
+    rootEl.setAttribute('data-layout-mode', nextMode);
+    rootEl.setAttribute('data-low-height', nextLow);
+    rootEl.setAttribute('data-modal-layout', nextModal);
+  }
+  if (hudEl && typeof hudEl.setAttribute === 'function') {
+    hudEl.setAttribute('data-layout-mode', nextMode);
+    hudEl.setAttribute('data-low-height', nextLow);
+  }
+  if (modalBoxEl && typeof modalBoxEl.setAttribute === 'function') {
+    modalBoxEl.setAttribute('data-modal-layout', nextModal);
+  }
+
+  const changed = prevMode !== nextMode || prevLow !== nextLow || prevModal !== nextModal;
+  if (changed && win && typeof win.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+    win.dispatchEvent(
+      new CustomEvent('valtra-layout-mode-changed', {
+        detail: { ...layoutState, prevMode: prevMode || null }
+      })
+    );
+  }
+  return { changed, state: layoutState };
+}
+
+/**
+ * 2단 가로 분할 공통 모달 DOM 스캐폴드 생성기
+ * - 좌측(.modal-split-left): 목록/탭 스크롤 영역
+ * - 우측(.modal-split-right): 상세 정보·조작 패널
+ */
+export function createSplitModalContainer(doc, { isSplit = false } = {}) {
+  if (!doc || typeof doc.createElement !== 'function') return null;
+  const wrap = doc.createElement('div');
+  wrap.className = `${MODAL_SPLIT_CLASSES.container} ${
+    isSplit ? MODAL_SPLIT_CLASSES.splitState : MODAL_SPLIT_CLASSES.stackedState
+  }`;
+  wrap.setAttribute('data-modal-split', 'true');
+
+  const left = doc.createElement('div');
+  left.className = MODAL_SPLIT_CLASSES.leftPane;
+
+  const right = doc.createElement('div');
+  right.className = MODAL_SPLIT_CLASSES.rightPane;
+
+  wrap.appendChild(left);
+  wrap.appendChild(right);
+  return { wrap, left, right };
+}

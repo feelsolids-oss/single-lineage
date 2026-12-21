@@ -20,7 +20,17 @@ import { resolveAutoAlerts } from '../core/autoPolicy.js';
 import { saveStoredAutoSettings } from '../core/autoSettingsStore.js';
 import { POLL_POLICY, createJitteredPoller, resolvePollMode } from '../core/pollPolicy.js';
 import { buildAutoPolicyPanelHtml, bindAutoPolicyPanel } from './autoPolicyPanel.js';
-import { CAMERA_FOV_PRESETS } from '../game/viewportCamera.js';
+import {
+  CAMERA_FOV_PRESETS,
+  bindUnifiedViewportResize,
+  readLiveViewportMetrics
+} from '../game/viewportCamera.js';
+import {
+  MODAL_SPLIT_CLASSES,
+  applyLayoutModeToRoot,
+  createSplitModalContainer,
+  resolveAdaptiveLayoutState
+} from './layoutMode.js';
 let lastPowerSaveRenderAt = 0; // OLED 절전 오버레이 갱신 스로틀
 import { createTalentPanelController, syncTalentHudBadge } from './talentPanel.js';
 import {
@@ -232,6 +242,7 @@ export function initUI() {
     hudExpText: document.getElementById('hudExpText'),
 
     modalBackdrop: document.getElementById('modalBackdrop'),
+    classicModalBox: document.getElementById('classicModalBox'),
     modalTitleText: document.getElementById('modalTitleText'),
     modalTabsSlot: document.getElementById('modalTabsSlot'),
     modalBodyContent: document.getElementById('modalBodyContent'),
@@ -751,9 +762,41 @@ export function initUI() {
     scheduleHudLayoutSync();
   }
 
+  let currentLayoutState = null;
+
+  function syncAdaptiveLayoutMode(metrics = null) {
+    if (typeof document === 'undefined' || typeof window === 'undefined') return null;
+    const live =
+      metrics && Number(metrics.cssWidth) > 0 && Number(metrics.cssHeight) > 0
+        ? metrics
+        : readLiveViewportMetrics(window, document.getElementById('gameCanvas'));
+    const nextState = resolveAdaptiveLayoutState({
+      width: live.cssWidth || window.innerWidth || 1280,
+      height: live.cssHeight || window.innerHeight || 720
+    });
+    currentLayoutState = nextState;
+    applyLayoutModeToRoot(document.documentElement, nextState, {
+      hudEl: els.hudLayer,
+      modalBoxEl: els.classicModalBox,
+      win: window
+    });
+
+    // 열려 있는 2단 공통 모달의 분할 상태도 리로드 없이 즉시 동기화 (오토 사냥·절전 상태 보존)
+    if (els.modalBodyContent) {
+      const splitNode = els.modalBodyContent.querySelector(`.${MODAL_SPLIT_CLASSES.container}`);
+      if (splitNode) {
+        splitNode.classList.toggle(MODAL_SPLIT_CLASSES.splitState, nextState.isSplitModal);
+        splitNode.classList.toggle(MODAL_SPLIT_CLASSES.stackedState, !nextState.isSplitModal);
+      }
+    }
+    return nextState;
+  }
+
   function syncHudLayoutVars() {
     hudLayoutRaf = 0;
-    if (typeof document === 'undefined' || !els.hudLayer || els.hudLayer.classList.contains('hidden')) return;
+    if (typeof document === 'undefined') return;
+    const layoutState = syncAdaptiveLayoutMode();
+    if (!els.hudLayer || els.hudLayer.classList.contains('hidden')) return;
     const root = document.documentElement;
     const leftEl = document.querySelector('.top-left-profile');
     const rightEl = document.querySelector('.top-right-cluster');
@@ -789,10 +832,15 @@ export function initUI() {
       Math.round(window.innerHeight * 0.34),
       Math.ceil(Math.max(leftBottom, topCenterBottom))
     );
+    // landscape 모드에서는 하단 중앙이 비어 있으므로 하단 오프셋을 경량 보정해 중앙 시야 유지
+    const effectiveBottomInset =
+      layoutState?.mode === 'landscape'
+        ? Math.min(36, Math.round(bottomH * 0.45))
+        : bottomH;
     if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
       window.dispatchEvent(
         new CustomEvent('valtra-hud-insets', {
-          detail: { top: effectiveTopInset, bottom: bottomH }
+          detail: { top: effectiveTopInset, bottom: effectiveBottomInset }
         })
       );
     }
@@ -808,6 +856,8 @@ export function initUI() {
   }
 
   function initCompactHudStateAndObserver() {
+    syncAdaptiveLayoutMode();
+
     let savedSocial = null;
     let savedMinimap = null;
     let savedSysLog = null;
@@ -840,8 +890,14 @@ export function initUI() {
         if (node) ro.observe(node);
       });
     }
-    window.addEventListener('resize', scheduleHudLayoutSync, { passive: true });
-    window.addEventListener('orientationchange', scheduleHudLayoutSync, { passive: true });
+    bindUnifiedViewportResize({
+      win: window,
+      canvasEl: document.getElementById('gameCanvas'),
+      onResize: (metrics) => {
+        syncAdaptiveLayoutMode(metrics);
+        scheduleHudLayoutSync();
+      }
+    });
   }
 
   function bootIntoWorld(code, nickname, pin, charData) {
@@ -1630,14 +1686,27 @@ export function initUI() {
       els.modalTabsSlot.innerHTML = '';
       els.modalTabsSlot.classList.add('hidden');
     }
+    if (els.classicModalBox) {
+      els.classicModalBox.classList.remove(MODAL_SPLIT_CLASSES.modalHost);
+    }
     els.modalBackdrop.classList.add('hidden');
     GameEngine.resetMovementInputs?.({ clearTargets: true });
   }
+
+  const SPLIT_CAPABLE_MODALS = new Set(['inventory', 'shop', 'autosetting']);
 
   function renderActiveModal() {
     if (!activeModalType) return;
     const st = GameEngine.getState();
     if (!st.player) return;
+
+    syncAdaptiveLayoutMode();
+    if (els.classicModalBox) {
+      els.classicModalBox.classList.toggle(
+        MODAL_SPLIT_CLASSES.modalHost,
+        SPLIT_CAPABLE_MODALS.has(activeModalType)
+      );
+    }
 
     if (els.modalTabsSlot && !SOCIAL_MODAL_TYPES.has(activeModalType)) {
       els.modalTabsSlot.innerHTML = '';
@@ -1714,14 +1783,21 @@ export function initUI() {
     const body = els.modalBodyContent;
     body.innerHTML = '';
 
-    // 상단 보유 크로니아 & 안내 바
+    const split = createSplitModalContainer(document, {
+      isSplit: Boolean(currentLayoutState?.isSplitModal)
+    });
+    const listPane = split ? split.left : body;
+    const detailPane = split ? split.right : body;
+    if (split) body.appendChild(split.wrap);
+
+    // 상단 보유 크로니아 & 안내 바 (우측 상세·조작 영역 상단 배치)
     const goldBar = document.createElement('div');
     goldBar.className = 'inv-gold-bar';
     goldBar.innerHTML = `
       <span>보유 크로니아: <strong>${curVal.toLocaleString()} 크로니아</strong></span>
       <span style="font-size:11px; color:#cbb894;">💡 무기/방어구/축복 강화 두루마리 클릭 후 장비를 누르면 즉시 강화됩니다.</span>
     `;
-    body.appendChild(goldBar);
+    detailPane.appendChild(goldBar);
 
     // 직전 강화 결과 피드백 배너
     if (lastEnchantFeedback) {
@@ -1733,14 +1809,14 @@ export function initUI() {
       fb.style.fontWeight = '800';
       fb.style.textAlign = 'center';
       fb.textContent = lastEnchantFeedback.text;
-      body.appendChild(fb);
+      detailPane.appendChild(fb);
     }
 
     // 1) 소모품 & 강화 두루마리 섹션
     const sec1Title = document.createElement('div');
     sec1Title.style.cssText = 'font-size:12px; font-weight:800; color:#cfa863; margin: 4px 0 6px;';
     sec1Title.textContent = '📜 소모품 및 강화 두루마리 (클릭하여 사용 / 강화 시작)';
-    body.appendChild(sec1Title);
+    listPane.appendChild(sec1Title);
 
     const consGrid = document.createElement('div');
     consGrid.className = 'item-grid';
@@ -1793,7 +1869,7 @@ export function initUI() {
 
       consGrid.appendChild(card);
     });
-    body.appendChild(consGrid);
+    listPane.appendChild(consGrid);
 
     // 2) 장비 목록 (장착 중 장비 + 가방 보유 장비 모두 강화/착용 가능!)
     const sec2Title = document.createElement('div');
@@ -1801,7 +1877,7 @@ export function initUI() {
     sec2Title.textContent = enchantPendingScrollId
       ? '⚡ 강화할 대상 장비를 클릭하세요! (무기 +6, 방어구 +4까지 100% 안전 강화)'
       : '⚔ 보유 장비 (착용 중 장비 및 가방 장비)';
-    body.appendChild(sec2Title);
+    listPane.appendChild(sec2Title);
 
     const allEquips = [];
     Object.values(p.equipment).forEach((eq) => {
@@ -1930,12 +2006,14 @@ export function initUI() {
       eqGrid.appendChild(card);
     });
 
-    body.appendChild(eqGrid);
+    listPane.appendChild(eqGrid);
 
-    // 선택된 장비 상세 정보 및 장착/강화 버튼 패널
+    // 선택된 장비 상세 정보 및 장착/강화 버튼 패널 (우측 상세 패널)
+    let renderedDetail = false;
     if (selectedInvUid && !enchantPendingScrollId) {
       const found = allEquips.find((x) => x.item.uid === selectedInvUid);
       if (found) {
+        renderedDetail = true;
         const { item, isEquipped } = found;
         const tpl = GameData.EQUIP_TEMPLATES[item.templateId];
         const bonus = GameData.ENCHANT_RULES.getBonusStats(item);
@@ -1957,7 +2035,7 @@ export function initUI() {
           </div>
           <div class="item-detail-actions" id="invDetailActions"></div>
         `;
-        body.appendChild(detail);
+        detailPane.appendChild(detail);
 
         const actWrap = detail.querySelector('#invDetailActions');
         if (!isEquipped) {
@@ -2104,6 +2182,15 @@ export function initUI() {
           actWrap.appendChild(btnSalvage);
         }
       }
+    }
+
+    if (!renderedDetail && split) {
+      const hint = document.createElement('div');
+      hint.className = 'modal-split-placeholder';
+      hint.textContent = enchantPendingScrollId
+        ? '좌측 장비 목록에서 강화할 대상을 선택하세요.'
+        : '좌측 목록에서 장비를 선택하면 상세 능력치·장착·강화 조작이 이곳에 표시됩니다.';
+      detailPane.appendChild(hint);
     }
   }
 
@@ -2470,18 +2557,31 @@ export function initUI() {
     const p = st.player;
     const curVal = Math.floor(p.cur ?? p.gold ?? 0);
     const body = els.modalBodyContent;
+    const splitCls = currentLayoutState?.isSplitModal
+      ? MODAL_SPLIT_CLASSES.splitState
+      : MODAL_SPLIT_CLASSES.stackedState;
 
     body.innerHTML = `
-      <div class="inv-gold-bar">
-        <span>보유 크로니아: <strong>${curVal.toLocaleString()} 크로니아</strong></span>
-        <span style="font-size:11px; color:#a99b84;">도라: "모험에 필요한 물약과 강화 두루마리가 준비되어 있어요!"</span>
+      <div class="${MODAL_SPLIT_CLASSES.container} ${splitCls}" data-modal-split="true">
+        <div class="${MODAL_SPLIT_CLASSES.leftPane}">
+          <div class="sub-tabs">
+            <button class="sub-tab-btn ${shopTab === 'consumables' ? 'active' : ''}" data-stab="consumables">물약 · 두루마리 구매</button>
+            <button class="sub-tab-btn ${shopTab === 'equipment' ? 'active' : ''}" data-stab="equipment">무기 · 방어구 구매</button>
+            <button class="sub-tab-btn ${shopTab === 'sell' ? 'active' : ''}" data-stab="sell">가방 장비 판매 (${p.bagEquips.length})</button>
+          </div>
+          <div class="shop-list" id="shopItemsList"></div>
+        </div>
+        <div class="${MODAL_SPLIT_CLASSES.rightPane}" id="shopSplitDetailSlot">
+          <div class="inv-gold-bar">
+            <span>보유 크로니아: <strong>${curVal.toLocaleString()} 크로니아</strong></span>
+            <span style="font-size:11px; color:#a99b84;">도라: "모험에 필요한 물약과 강화 두루마리가 준비되어 있어요!"</span>
+          </div>
+          <div class="modal-split-placeholder">
+            좌측 목록에서 물약·두루마리·장비를 선택해 즉시 구매하거나 보유 장비를 판매할 수 있습니다.<br/>
+            보유 미장착 장비: <strong>${p.bagEquips.length}개</strong>
+          </div>
+        </div>
       </div>
-      <div class="sub-tabs">
-        <button class="sub-tab-btn ${shopTab === 'consumables' ? 'active' : ''}" data-stab="consumables">물약 · 두루마리 구매</button>
-        <button class="sub-tab-btn ${shopTab === 'equipment' ? 'active' : ''}" data-stab="equipment">무기 · 방어구 구매</button>
-        <button class="sub-tab-btn ${shopTab === 'sell' ? 'active' : ''}" data-stab="sell">가방 장비 판매 (${p.bagEquips.length})</button>
-      </div>
-      <div class="shop-list" id="shopItemsList"></div>
     `;
 
     body.querySelectorAll('[data-stab]').forEach((b) => {
@@ -2976,70 +3076,80 @@ export function initUI() {
       )
       .join('');
 
+    const splitCls = currentLayoutState?.isSplitModal
+      ? MODAL_SPLIT_CLASSES.splitState
+      : MODAL_SPLIT_CLASSES.stackedState;
+
     body.innerHTML = `
-      <div class="setting-group">
-        <div style="font-size:13px; font-weight:800; color:#ffd86b; margin-bottom:6px;">🔭 카메라 시야 설정</div>
-        <div class="setting-row">
-          <span>사냥터 카메라 시야 배율 (짧은 축 기준 · 12타일 경계 보호)</span>
-          <select id="selCameraFovPreset" class="social-select">${fovOptionsHtml}</select>
-        </div>
-      </div>
+      <div class="${MODAL_SPLIT_CLASSES.container} ${splitCls}" data-modal-split="true">
+        <div class="${MODAL_SPLIT_CLASSES.leftPane}">
+          <div class="setting-group">
+            <div style="font-size:13px; font-weight:800; color:#ffd86b; margin-bottom:6px;">🔭 카메라 시야 설정</div>
+            <div class="setting-row">
+              <span>사냥터 카메라 시야 배율 (짧은 축 기준 · 12타일 경계 보호)</span>
+              <select id="selCameraFovPreset" class="social-select">${fovOptionsHtml}</select>
+            </div>
+          </div>
 
-      <div class="setting-group">
-        <div style="font-size:13px; font-weight:800; color:#ffd86b; margin-bottom:6px;">🧪 자동 생존 설정</div>
-        <div class="setting-row">
-          <span>붉은 회복약 자동 복용 HP 기준: <strong id="lblAutoPot" style="color:#4ade80;">${cfg.autoPotionPct}%</strong> 이하</span>
-          <input type="range" id="rngAutoPot" min="20" max="90" step="5" value="${cfg.autoPotionPct}" />
-        </div>
-        <div class="setting-row">
-          <span>귀환 두루마리 긴급 사용 HP 기준: <strong id="lblAutoRet" style="color:#f87171;">${cfg.autoReturnPct}%</strong> 이하</span>
-          <input type="range" id="rngAutoRet" min="0" max="50" step="5" value="${cfg.autoReturnPct}" />
-        </div>
-      </div>
+          <div class="setting-group">
+            <div style="font-size:13px; font-weight:800; color:#ffd86b; margin-bottom:6px;">🧪 자동 생존 설정</div>
+            <div class="setting-row">
+              <span>붉은 회복약 자동 복용 HP 기준: <strong id="lblAutoPot" style="color:#4ade80;">${cfg.autoPotionPct}%</strong> 이하</span>
+              <input type="range" id="rngAutoPot" min="20" max="90" step="5" value="${cfg.autoPotionPct}" />
+            </div>
+            <div class="setting-row">
+              <span>귀환 두루마리 긴급 사용 HP 기준: <strong id="lblAutoRet" style="color:#f87171;">${cfg.autoReturnPct}%</strong> 이하</span>
+              <input type="range" id="rngAutoRet" min="0" max="50" step="5" value="${cfg.autoReturnPct}" />
+            </div>
+          </div>
 
-      <div class="setting-group">
-        <div style="font-size:13px; font-weight:800; color:#ffd86b; margin-bottom:6px;">⚡ 자동 버프 유지 (자동사냥 · 교전 중 만료 시)</div>
-        <div class="setting-row">
-          <span>초록물약(속도 향상) 자동 재사용 (보유: ${p.consumables.haste_potion || 0}개)</span>
-          <input type="checkbox" id="chkAutoGreenPotion" ${cfg.autoGreenPotion ? 'checked' : ''} />
-        </div>
-        <div class="setting-row">
-          <span>변신 두루마리 자동 재변신 (보유: ${p.consumables.poly_scroll || 0}장)</span>
-          <input type="checkbox" id="chkAutoPolymorph" ${cfg.autoPolymorph ? 'checked' : ''} />
-        </div>
-        <div class="setting-row">
-          <span>자동 변신 외형 선택</span>
-          <select id="selAutoPolymorphForm" class="social-select">${polyOptionsHtml}</select>
-        </div>
-      </div>
+          <div class="setting-group">
+            <div style="font-size:13px; font-weight:800; color:#ffd86b; margin-bottom:6px;">⚡ 자동 버프 유지 (자동사냥 · 교전 중 만료 시)</div>
+            <div class="setting-row">
+              <span>초록물약(속도 향상) 자동 재사용 (보유: ${p.consumables.haste_potion || 0}개)</span>
+              <input type="checkbox" id="chkAutoGreenPotion" ${cfg.autoGreenPotion ? 'checked' : ''} />
+            </div>
+            <div class="setting-row">
+              <span>변신 두루마리 자동 재변신 (보유: ${p.consumables.poly_scroll || 0}장)</span>
+              <input type="checkbox" id="chkAutoPolymorph" ${cfg.autoPolymorph ? 'checked' : ''} />
+            </div>
+            <div class="setting-row">
+              <span>자동 변신 외형 선택</span>
+              <select id="selAutoPolymorphForm" class="social-select">${polyOptionsHtml}</select>
+            </div>
+          </div>
 
-      <div class="setting-group">
-        <div style="font-size:13px; font-weight:800; color:#ffd86b; margin-bottom:6px;">⚔ [AUTO] 자동사냥 세부 동작</div>
-        ${buildAutoPolicyPanelHtml(cfg)}
-        <div class="setting-row">
-          <span>주변 크로니아 및 드롭 아이템 자동 줍기</span>
-          <input type="checkbox" id="chkAutoLoot" ${cfg.autoLoot ? 'checked' : ''} />
+          <div class="setting-group">
+            <div style="font-size:13px; font-weight:800; color:#ffd86b; margin-bottom:6px;">⚔ [AUTO] 자동사냥 세부 동작</div>
+            ${buildAutoPolicyPanelHtml(cfg)}
+            <div class="setting-row">
+              <span>주변 크로니아 및 드롭 아이템 자동 줍기</span>
+              <input type="checkbox" id="chkAutoLoot" ${cfg.autoLoot ? 'checked' : ''} />
+            </div>
+          </div>
         </div>
-      </div>
 
-      <div class="setting-group">
-        <div style="font-size:13px; font-weight:800; color:#ffd86b; margin-bottom:6px;">🌀 사냥터 선택 및 즉시 이동</div>
-        ${buildZoneTravelListHtml(p)}
-      </div>
+        <div class="${MODAL_SPLIT_CLASSES.rightPane}">
+          <div class="setting-group">
+            <div style="font-size:13px; font-weight:800; color:#ffd86b; margin-bottom:6px;">🌀 사냥터 선택 및 즉시 이동</div>
+            ${buildZoneTravelListHtml(p)}
+          </div>
 
-      <div class="setting-group" style="display:flex; flex-wrap:wrap; gap:8px; justify-content:space-between;">
-        <button class="btn-classic gold" id="btnQuickPortal">
-          🌀 ${
-            p.mapId === 'whisper_isle'
-              ? p.level <= 8 && GameData.MAPS.dawn_meadow
-                ? '새벽 수련 평원(초보 안전파밍) 즉시 이동'
-                : '잿빛 숲(사냥터) 즉시 이동'
-              : '속삭임 섬(안전지대) 즉시 이동'
-          }
-        </button>
-        <button class="btn-classic" id="btnSwitchChar">
-          🚪 저장 후 캐릭터 변경(성문으로)
-        </button>
+          <div class="setting-group" style="display:flex; flex-wrap:wrap; gap:8px; justify-content:space-between;">
+            <button class="btn-classic gold" id="btnQuickPortal">
+              🌀 ${
+                p.mapId === 'whisper_isle'
+                  ? p.level <= 8 && GameData.MAPS.dawn_meadow
+                    ? '새벽 수련 평원(초보 안전파밍) 즉시 이동'
+                    : '잿빛 숲(사냥터) 즉시 이동'
+                  : '속삭임 섬(안전지대) 즉시 이동'
+              }
+            </button>
+            <button class="btn-classic" id="btnSwitchChar">
+              🚪 저장 후 캐릭터 변경(성문으로)
+            </button>
+          </div>
+        </div>
       </div>
     `;
 

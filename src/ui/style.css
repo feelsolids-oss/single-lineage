@@ -30,6 +30,11 @@
   --hud-font-sm: clamp(10px, 2.45vw, 11.5px);
   --hud-font-md: clamp(10.5px, 2.75vw, 12.5px);
   --hud-font-lg: clamp(12.5px, 3.2vw, 15px);
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --touch-min: 44px;
 }
 
 * {
@@ -1751,14 +1756,18 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: clamp(8px, 2.2vw, 14px);
+  padding:
+    max(8px, var(--safe-top))
+    max(8px, var(--safe-right))
+    max(8px, var(--safe-bottom))
+    max(8px, var(--safe-left));
 }
 
 .classic-modal {
   width: 100%;
-  max-width: min(92vw, 680px);
-  max-height: min(76vh, 540px);
-  max-height: min(76dvh, 540px);
+  max-width: min(94vw, 720px);
+  max-height: min(86vh, 600px);
+  max-height: min(86dvh, 600px);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1776,7 +1785,7 @@ html, body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: clamp(7px, 1.8vw, 10px) clamp(10px, 2.5vw, 14px);
+  padding: clamp(5px, 1.4vw, 8px) clamp(8px, 2.2vw, 12px);
   background: linear-gradient(180deg, #332a1f 0%, #1d1812 100%);
   border-bottom: 1.5px solid var(--bronze-mid);
 }
@@ -1791,15 +1800,20 @@ html, body {
 }
 
 .modal-close-btn {
-  width: 32px;
-  height: 32px;
+  min-width: var(--touch-min);
+  min-height: var(--touch-min);
+  width: var(--touch-min);
+  height: var(--touch-min);
   flex-shrink: 0;
   background: #231c15;
   border: 1px solid var(--bronze-mid);
   border-radius: 4px;
   color: var(--text-main);
-  font-size: 14px;
+  font-size: 15px;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 .modal-close-btn:hover {
   border-color: var(--gold-glow);
@@ -3438,4 +3452,408 @@ html, body {
 }
 .ps-alert.hidden {
   display: none;
+}
+
+/* ==========================================================================
+   [P-Layout-2] 3모드(portrait / square / landscape) 적응형 HUD · 2단 공통 모달 · 안전영역
+   ========================================================================== */
+
+/* 1. 빈 HUD 래퍼 터치 투과 및 최소 터치 영역(44×44px) 보장 */
+.hud-layer,
+.hud-layer .top-center-wrap,
+.hud-layer .top-right-cluster,
+.hud-layer .top-menu-grid,
+.hud-layer .top-menu-core-row,
+.hud-layer .hud-social-bar,
+.hud-layer .social-chips-list,
+.hud-layer .bottom-right-actions,
+.hud-layer .action-circle-row,
+.hud-layer .auto-buff-strip,
+.hud-layer .hud-main-deck {
+  pointer-events: none;
+}
+
+.hud-layer .top-left-profile,
+.hud-layer .minimap-panel,
+.hud-layer .bottom-classic-hud,
+.hud-layer .hud-settings-popover,
+.hud-layer .action-circle-btn,
+.hud-layer .auto-buff-pill,
+.hud-layer .quickslot,
+.hud-layer .menu-icon-btn,
+.hud-layer .social-bar-toggle,
+.hud-layer .log-header,
+.hud-layer .pwa-install-btn {
+  pointer-events: auto;
+}
+
+.action-circle-btn {
+  min-width: var(--touch-min);
+  min-height: var(--touch-min);
+}
+.action-circle-btn.auto-btn {
+  min-width: 48px;
+  min-height: 48px;
+}
+.quickslot {
+  min-height: var(--touch-min);
+}
+
+/* 2. 재사용 가능한 2단 가로 분할 공통 모달 규격 (상점·인벤토리·오토설정 · Phase 2 키패드 · Phase 3 스킬창 공용) */
+.modal-split-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  min-height: 0;
+}
+
+.modal-split-left,
+.modal-split-right {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.modal-split-placeholder {
+  padding: 12px 10px;
+  background: rgba(16, 13, 10, 0.72);
+  border: 1px dashed rgba(143, 111, 59, 0.48);
+  border-radius: 5px;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+  text-align: center;
+}
+
+html[data-modal-layout="split"] .classic-modal {
+  max-width: min(94dvw, 780px);
+  max-height: 86dvh;
+}
+
+html[data-modal-layout="split"] .classic-modal.has-split-layout .modal-body-content {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 8px 10px;
+}
+
+html[data-modal-layout="split"] .modal-split-layout,
+.modal-split-layout.is-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.18fr) minmax(220px, 0.82fr);
+  gap: 10px;
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+html[data-modal-layout="split"] .modal-split-left,
+.modal-split-layout.is-split .modal-split-left {
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+}
+
+html[data-modal-layout="split"] .modal-split-right,
+.modal-split-layout.is-split .modal-split-right {
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding-left: 10px;
+  border-left: 1px solid rgba(143, 111, 59, 0.36);
+}
+
+/* 3. portrait 모드 (스마트폰 세로 한 손 조작: 상단 요약 + 중앙 시야 최대 개방 + 하단 엄지 독) */
+html[data-layout-mode="portrait"] .top-left-profile {
+  top: max(6px, var(--safe-top));
+  left: max(6px, var(--safe-left));
+  width: clamp(142px, 44vw, 174px);
+  padding: 3px 6px;
+}
+html[data-layout-mode="portrait"] .top-left-profile .profile-bars {
+  display: none;
+}
+html[data-layout-mode="portrait"] .top-right-cluster {
+  top: max(6px, var(--safe-top));
+  right: max(6px, var(--safe-right));
+}
+html[data-layout-mode="portrait"] .top-center-wrap {
+  top: calc(var(--hud-left-bottom, 58px) + 4px);
+  left: max(6px, var(--safe-left));
+  transform: none;
+  width: min(210px, calc(100vw - 168px - var(--safe-left) - var(--safe-right)));
+  min-width: 0;
+  align-items: flex-start;
+}
+html[data-layout-mode="portrait"] .bottom-classic-hud {
+  left: 0;
+  right: 0;
+  transform: none;
+  width: 100%;
+  max-width: 100%;
+  padding:
+    4px
+    max(6px, var(--safe-right))
+    calc(4px + var(--safe-bottom))
+    max(6px, var(--safe-left));
+  border-left: none;
+  border-right: none;
+  border-radius: 6px 6px 0 0;
+}
+html[data-layout-mode="portrait"] .bottom-classic-hud .hud-main-deck {
+  flex-direction: column;
+  gap: 3px;
+}
+html[data-layout-mode="portrait"] .bottom-classic-hud .hud-vitals-cluster {
+  flex: none;
+  width: 100%;
+}
+html[data-layout-mode="portrait"] .bottom-classic-hud .vital-orb {
+  display: none;
+}
+html[data-layout-mode="portrait"] .bottom-classic-hud .vital-bar-stack {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+html[data-layout-mode="portrait"] .bottom-classic-hud .quickslot {
+  height: var(--touch-min);
+  min-height: var(--touch-min);
+}
+html[data-layout-mode="portrait"] .bottom-classic-hud .qs-name {
+  display: none;
+}
+html[data-layout-mode="portrait"] .bottom-right-actions {
+  right: max(6px, var(--safe-right));
+  bottom: calc(var(--hud-bottom-h, 74px) + 8px + var(--safe-bottom));
+}
+html[data-layout-mode="portrait"] .system-log-box {
+  left: max(6px, var(--safe-left));
+  bottom: calc(var(--hud-bottom-h, 74px) + 8px + var(--safe-bottom));
+}
+html[data-layout-mode="portrait"] .system-log-box:not(.collapsed) {
+  width: min(192px, calc(100vw - 208px - var(--safe-left) - var(--safe-right)));
+}
+
+/* 4. square 모드 (폴더블 펼침 · 태블릿 준정방형: 하단 독 최대폭 제한 + 좌우 하단 균형 배치) */
+html[data-layout-mode="square"] .top-left-profile {
+  top: max(8px, var(--safe-top));
+  left: max(8px, var(--safe-left));
+  width: 192px;
+}
+html[data-layout-mode="square"] .top-left-profile .profile-bars {
+  display: flex;
+}
+html[data-layout-mode="square"] .top-right-cluster {
+  top: max(8px, var(--safe-top));
+  right: max(8px, var(--safe-right));
+}
+html[data-layout-mode="square"] .top-center-wrap {
+  top: max(8px, var(--safe-top));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(290px, calc(100vw - 410px));
+  min-width: 160px;
+  align-items: center;
+}
+html[data-layout-mode="square"] .bottom-classic-hud {
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  width: min(560px, calc(100vw - 24px - var(--safe-left) - var(--safe-right)));
+  max-width: 560px;
+  padding: 5px 8px calc(5px + var(--safe-bottom));
+  border-radius: 8px 8px 0 0;
+}
+html[data-layout-mode="square"] .bottom-classic-hud .hud-main-deck {
+  flex-direction: row;
+  gap: 8px;
+}
+html[data-layout-mode="square"] .bottom-classic-hud .hud-vitals-cluster {
+  flex: 0 0 156px;
+}
+html[data-layout-mode="square"] .bottom-classic-hud .vital-orb {
+  display: none;
+}
+html[data-layout-mode="square"] .bottom-classic-hud .quickslot {
+  height: var(--touch-min);
+  min-height: var(--touch-min);
+}
+html[data-layout-mode="square"] .bottom-right-actions {
+  right: max(10px, var(--safe-right));
+  bottom: calc(var(--hud-bottom-h, 72px) + 10px + var(--safe-bottom));
+}
+html[data-layout-mode="square"] .system-log-box {
+  left: max(10px, var(--safe-left));
+  bottom: calc(var(--hud-bottom-h, 72px) + 10px + var(--safe-bottom));
+}
+html[data-layout-mode="square"] .system-log-box:not(.collapsed) {
+  width: min(240px, 34vw);
+}
+
+/* 5. landscape 모드 (스마트폰 가로 양손 · PC 와이드: 중앙 시야 완전 개방 코너 분할 오버레이) */
+html[data-layout-mode="landscape"] .top-left-profile {
+  top: max(6px, var(--safe-top));
+  left: max(8px, var(--safe-left));
+  width: clamp(160px, 22vw, 198px);
+  padding: 4px 7px;
+}
+html[data-layout-mode="landscape"] .top-left-profile .profile-bars {
+  display: flex;
+}
+html[data-layout-mode="landscape"] .top-right-cluster {
+  top: max(6px, var(--safe-top));
+  right: max(8px, var(--safe-right));
+  flex-direction: row-reverse;
+  align-items: flex-start;
+  gap: 6px;
+}
+html[data-layout-mode="landscape"] .top-center-wrap {
+  top: max(6px, var(--safe-top));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(300px, calc(100vw - 440px - var(--safe-left) - var(--safe-right)));
+  min-width: 150px;
+  align-items: center;
+}
+/* 좌하단: 컴팩트 시스템 로그(및 채팅) 영역 */
+html[data-layout-mode="landscape"] .system-log-box {
+  left: max(8px, var(--safe-left));
+  bottom: max(6px, var(--safe-bottom));
+}
+html[data-layout-mode="landscape"] .system-log-box:not(.collapsed) {
+  width: min(236px, calc(30vw - var(--safe-left)));
+}
+/* 우하단: 양손 엄지 동선용 스킬 퀵슬롯·물약·오토 코너 클러스터 (하단 중앙 시야 개방) */
+html[data-layout-mode="landscape"] .bottom-classic-hud {
+  left: auto;
+  right: max(8px, var(--safe-right));
+  bottom: max(4px, var(--safe-bottom));
+  transform: none;
+  width: min(444px, calc(100vw - 260px - var(--safe-left) - var(--safe-right)));
+  min-width: 320px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  border-bottom: 1.5px solid var(--bronze-mid);
+}
+html[data-layout-mode="landscape"] .bottom-classic-hud .hud-main-deck {
+  flex-direction: row;
+  gap: 4px;
+}
+html[data-layout-mode="landscape"] .bottom-classic-hud .hud-vitals-cluster {
+  display: none;
+}
+html[data-layout-mode="landscape"] .bottom-classic-hud .quickslots-bar {
+  width: 100%;
+  gap: 3px;
+}
+html[data-layout-mode="landscape"] .bottom-classic-hud .quickslot {
+  height: var(--touch-min);
+  min-height: var(--touch-min);
+}
+html[data-layout-mode="landscape"] .bottom-classic-hud .qs-name {
+  display: none;
+}
+html[data-layout-mode="landscape"] .bottom-classic-hud .exp-strip-wrap {
+  margin-top: 3px;
+  height: 7px;
+}
+html[data-layout-mode="landscape"] .bottom-right-actions {
+  right: max(8px, var(--safe-right));
+  bottom: calc(var(--hud-bottom-h, 62px) + 10px + var(--safe-bottom));
+  gap: 4px;
+}
+
+/* 6. 저높이 가로(360~480px) 전용 모달·메뉴·OLED 절전 오버레이 무잘림 규격 */
+html[data-low-height="true"] .top-left-profile {
+  padding: 3px 6px;
+}
+html[data-low-height="true"] .top-left-profile .profile-footer-stats {
+  font-size: 9px;
+}
+html[data-low-height="true"] .menu-icon-btn {
+  min-height: 36px;
+  height: 36px;
+}
+html[data-low-height="true"] .action-circle-btn {
+  width: var(--touch-min);
+  height: var(--touch-min);
+  min-width: var(--touch-min);
+  min-height: var(--touch-min);
+}
+html[data-low-height="true"] .action-circle-btn.auto-btn {
+  width: 48px;
+  height: 48px;
+  min-width: 48px;
+  min-height: 48px;
+}
+html[data-low-height="true"] .classic-modal {
+  max-width: min(96dvw, 760px);
+  max-height: 86dvh;
+}
+html[data-low-height="true"] .modal-titlebar {
+  padding: 3px 10px;
+}
+html[data-low-height="true"] .modal-tabs-slot {
+  padding: 4px 8px;
+}
+
+/* OLED 블랙 절전 오버레이: 세로↔가로(저높이) 회전 시 텍스트 잘림 없이 2단 컴팩트 카드 전환 */
+.power-save-overlay {
+  padding:
+    max(10px, var(--safe-top))
+    max(12px, var(--safe-right))
+    max(10px, var(--safe-bottom))
+    max(12px, var(--safe-left));
+}
+html[data-layout-mode="landscape"][data-low-height="true"] .power-save-card {
+  max-width: min(640px, calc(100dvw - 24px - var(--safe-left) - var(--safe-right)));
+  max-height: 92dvh;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 6px 14px;
+  padding: 10px 14px;
+}
+html[data-layout-mode="landscape"][data-low-height="true"] .ps-top-row {
+  grid-column: 1 / -1;
+}
+html[data-layout-mode="landscape"][data-low-height="true"] .ps-clock-wrap {
+  grid-column: 1;
+  padding: 0;
+}
+html[data-layout-mode="landscape"][data-low-height="true"] .ps-clock {
+  font-size: 24px;
+}
+html[data-layout-mode="landscape"][data-low-height="true"] .ps-status-row,
+html[data-layout-mode="landscape"][data-low-height="true"] .ps-alert,
+html[data-layout-mode="landscape"][data-low-height="true"] .ps-vitals {
+  grid-column: 1;
+}
+html[data-layout-mode="landscape"][data-low-height="true"] .ps-stats-grid,
+html[data-layout-mode="landscape"][data-low-height="true"] .ps-top-items,
+html[data-layout-mode="landscape"][data-low-height="true"] .ps-unlock-zone {
+  grid-column: 2;
+}
+html[data-layout-mode="landscape"][data-low-height="true"] .ps-stats-grid {
+  grid-row: 2;
+}
+html[data-layout-mode="landscape"][data-low-height="true"] .ps-top-items {
+  grid-row: 3;
+}
+html[data-layout-mode="landscape"][data-low-height="true"] .ps-unlock-zone {
+  grid-row: 4 / span 2;
+  border-top: none;
+  padding-top: 0;
+}
+html[data-layout-mode="landscape"][data-low-height="true"] .ps-slider-wrap,
+html[data-layout-mode="landscape"][data-low-height="true"] .ps-hold-btn {
+  min-height: var(--touch-min);
+  height: var(--touch-min);
 }

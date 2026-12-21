@@ -43,6 +43,17 @@ function injectChatPanelStyles() {
       border-color: rgba(143, 111, 59, 0.45);
     }
 
+    html[data-layout-mode="landscape"] #chatPanel {
+      left: max(8px, env(safe-area-inset-left, 0px));
+      bottom: calc(var(--syslog-h, 30px) + 12px + env(safe-area-inset-bottom, 0px));
+      width: min(236px, calc(30vw - env(safe-area-inset-left, 0px)));
+    }
+
+    html[data-layout-mode="square"] #chatPanel {
+      left: max(10px, env(safe-area-inset-left, 0px));
+      width: min(240px, 34vw);
+    }
+
     .chat-panel-header {
       display: flex;
       align-items: center;

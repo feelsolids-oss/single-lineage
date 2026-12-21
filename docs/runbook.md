@@ -463,3 +463,17 @@ node scripts/sim-load-20p.mjs --check --json
 - **엣지 케이스 및 가드 보강 (`src/game/combat.js`, `src/game/entities.js`)**: 오토 사냥 중 사망·자동/수동 안전지대 귀환(`return_scroll`)·포탈 이동 시 타겟·지연 시전 타이머·모션 상태를 즉시 초기화하고, `autoSurvivalSkill` 개별 OFF 및 행동 불능(스턴) 구간에서의 불필요한 자동 시전 재시도를 차단했습니다.
 - **자동저장 `dirty` 게이트 · 20인 혼합 부하 · 밸런스 정합성**: 단순 틱·쿨다운·HP/MP 재생 구간에서는 저장 RPC가 생략되고 의미 있는 진행도 변경 시에만 지터 주기로 저장됨을 검증했으며, `sim-balance.mjs --check`(4/4 PASS) 및 `sim-load-20p.mjs --check`(정원 20인 `ROOM_FULL`, 12타일 컬링, 누수 `0건`) 전수 통과를 확인했습니다.
 - **본체 로드맵 완료 상태**: **Stage 1 ~ Stage 12 (본체 프레임워크 전 단계) 최종 완료**.
+
+---
+
+## Phase 1 — 적응형 뷰포트·카메라 시야 확장 및 3모드 가로·세로 UI 마감 (`P-Layout-1 ~ P-Layout-2` 완료)
+
+- **`P-Layout-1` 적응형 뷰포트·카메라·가독성 기반 (`src/game/viewportCamera.js`, `src/game/renderer.js`, `src/game/input.js`)**:
+  - `ResizeObserver` + `window.resize` + `orientationchange` + `visualViewport(resize/scroll)`을 단일 리사이즈 파이프라인(`bindUnifiedViewportResize`)으로 통합하고 `devicePixelRatio` 상한을 최대 `2`로 클램프했습니다.
+  - 뷰포트 짧은 축(`min(width, height)`) 기준으로 기본 월드 스케일을 산출해 세로·정방형·가로 모두 넓은 사냥터 시야(`넓은 시야(기본)` / `표준 시야` 전환 가능)를 확보하고, 12타일 AOI 및 확장 코너 여유 마진(`>= 1.25`타일)을 정합해 화면 안쪽 엔티티 팝인(pop-in)을 차단했습니다.
+  - 화면 픽셀 기준 최소 가독성 하한선(이름표 `>= 11 CSS px` + 반투명 다크 필 배경, HP 바 `>= 32×4 CSS px`, 데미지 플로터 `>= 13/18 CSS px`, 타겟 링 `>= 18 CSS px`)과 정수 픽셀 스냅, 밀집 엔티티 HUD 수직 스태거 분산을 적용했습니다.
+- **`P-Layout-2` 3모드 적응형 컴팩트 HUD 및 저높이 가로 2단 공통 모달 (`src/ui/layoutMode.js`, `src/ui/style.css`, `src/ui/uiController.js`, `src/ui/chatPanel.js`)**:
+  - 뷰포트 비율 기반으로 `portrait`(aspect `< 0.85`), `square`(`0.85..1.22`), `landscape`(`> 1.22`) 3모드와 저높이(`<= 500px`) 상태를 결정론적으로 산출해 루트 속성(`data-layout-mode`, `data-low-height`, `data-modal-layout`)을 리로드 없이 즉시 동기화합니다.
+  - `env(safe-area-inset-top/right/bottom/left)` 4방위 안전영역, 빈 HUD 래퍼 `pointer-events: none` 터치 투과, 주요 조작 버튼 최소 `44px × 44px` 터치 영역을 적용했습니다.
+  - 공통 모달 `max-height: 86dvh` + 고정 헤더/닫기 + 재사용 가능한 2단 가로 분할 규격(`.modal-split-layout` / `.modal-split-left` / `.modal-split-right`)을 인벤토리·상점·오토 설정 모달에 적용했으며, 저높이 가로 회전 시에도 OLED 블랙 절전 오버레이(2단 컴팩트 카드 전환)·Wake Lock·오토 사냥 상태가 끊김 없이 보존됩니다.
+- **회귀 테스트**: `tests/unit/adaptive-viewport-p-layout-1.test.js`, `tests/unit/adaptive-layout-ui-p-layout-2.test.js`.

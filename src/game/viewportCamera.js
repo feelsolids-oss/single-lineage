@@ -6,6 +6,7 @@
    ========================================================================== */
 
 import { AOI_RADIUS_TILES } from '../net/netConfig.js';
+import { classifyLayoutMode } from '../ui/layoutMode.js';
 
 export const VIEWPORT_TILE_W = 84;
 export const VIEWPORT_TILE_H = 42;
@@ -246,12 +247,7 @@ export function computeAdaptiveViewport({
     ).toFixed(2)
   );
 
-  const orientation =
-    Math.abs(w - h) <= Math.max(w, h) * 0.12
-      ? 'square'
-      : w > h
-        ? 'landscape'
-        : 'portrait';
+  const orientation = classifyLayoutMode({ width: w, height: h });
 
   return {
     cssWidth: w,
