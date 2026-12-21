@@ -17,6 +17,7 @@ import {
   validatePaletteCompliance
 } from '../ui/spriteAtlas.js';
 import { AOI_RADIUS_TILES, isWithinAoiRadius } from '../net/netConfig.js';
+import { resolveFloaterCanvasFontPx } from '../game/viewportCamera.js';
 
 export const DEFAULT_MAX_PARTICLES = 64;
 export const DEFAULT_MAX_FLOATERS = 24;
@@ -952,8 +953,8 @@ function createDeterministicPrng(initialSeed = 0x56414c54) {
   };
 }
 
-const STAGGER_X_PATTERN = Object.freeze([0, -15, 15, -8, 21, -21, 9, -18]);
-const STAGGER_Y_PATTERN = Object.freeze([0, -11, -22, -14, -26, -8, -19, -30]);
+  const STAGGER_X_PATTERN = Object.freeze([0, -18, 18, -10, 25, -25, 12, -22]);
+  const STAGGER_Y_PATTERN = Object.freeze([0, -14, -28, -18, -34, -10, -24, -38]);
 
 export function computeCritBounceScale(normProgress) {
   const t = Math.max(0, Math.min(1, Number(normProgress) || 0));
@@ -1526,6 +1527,7 @@ export function createCombatFxManager(options = {}) {
     const aoiRadius = Number.isFinite(Number(renderOpts.aoiRadius))
       ? Number(renderOpts.aoiRadius)
       : defaultAoiRadius;
+    const zoom = Math.max(0.25, Number(renderOpts.zoom) || 1);
     ctx.imageSmoothingEnabled = false;
 
     for (let i = 0; i < floaterPool.length; i += 1) {
@@ -1538,10 +1540,11 @@ export function createCombatFxManager(options = {}) {
 
       const pos = worldToScreen(fl.wx, fl.wy);
       const easeLift = 1 - (1 - t) * (1 - t);
-      const px = Math.round(pos.sx + fl.staggerX + fl.driftX * t);
-      const py = Math.round(pos.sy - 58 + fl.staggerY - easeLift * fl.liftPx);
+      const staggerScale = Math.max(1, 1 / Math.max(0.55, zoom));
+      const px = Math.round(pos.sx + fl.staggerX * staggerScale + fl.driftX * t);
+      const py = Math.round(pos.sy - 58 + fl.staggerY * staggerScale - easeLift * fl.liftPx);
       const scale = fl.bounce ? computeCritBounceScale(t) : 1;
-      const fontSize = Math.max(11, Math.round(fl.baseFontSize * scale));
+      const fontSize = resolveFloaterCanvasFontPx(fl.baseFontSize, scale, fl.style, zoom);
 
       ctx.save?.();
       ctx.imageSmoothingEnabled = false;

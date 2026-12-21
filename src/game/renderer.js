@@ -34,6 +34,20 @@ import {
   buildFrameRequest,
   drawActorAtlasFrame
 } from '../gfx/atlasDrawPipeline.js';
+import {
+  CAMERA_FOV_PRESETS,
+  DEFAULT_CAMERA_FOV_PRESET,
+  SCREEN_READABILITY_SPEC,
+  bindUnifiedViewportResize,
+  computeAdaptiveViewport,
+  computeReadabilityMetrics,
+  loadStoredCameraFovPreset,
+  normalizeFovPreset,
+  readLiveViewportMetrics,
+  resolveDenseHudClusterOffsets,
+  resolveFloaterCanvasFontPx,
+  saveStoredCameraFovPreset
+} from './viewportCamera.js';
 
 export const TILE_W = 84;
 export const TILE_H = 42;
@@ -41,31 +55,21 @@ export const TILE_H = 42;
 export function computeViewportLayout({
   cssWidth = 1280,
   cssHeight = 720,
+  dpr = 1,
+  fovPreset = DEFAULT_CAMERA_FOV_PRESET,
   topInset = 0,
   bottomInset = 0
 } = {}) {
-  const w = Math.max(240, Number(cssWidth) || 1280);
-  const h = Math.max(200, Number(cssHeight) || 720);
-  const wZoom = w <= 380 ? 0.78 : w <= 440 ? 0.82 : w < 780 ? 0.9 : 1.0;
-  const hZoom = h <= 420 ? 0.78 : h < 560 ? 0.86 : 1.0;
-  const zoom = Math.min(wZoom, hZoom);
-
-  const canvasWidth = Math.max(240, Math.round(w / zoom));
-  const canvasHeight = Math.max(200, Math.round(h / zoom));
-
-  const safeTop = Math.max(0, Number(topInset) || 0);
-  const safeBottom = Math.max(0, Number(bottomInset) || 0);
-  const rawShift = ((safeTop - safeBottom) * 0.5) / zoom;
-  const centerOffsetY = Math.round(Math.max(-48, Math.min(24, rawShift)));
-
-  return {
-    cssWidth: w,
-    cssHeight: h,
-    zoom,
-    canvasWidth,
-    canvasHeight,
-    centerOffsetY
-  };
+  return computeAdaptiveViewport({
+    cssWidth,
+    cssHeight,
+    dpr,
+    fovPreset,
+    topInset,
+    bottomInset,
+    tileW: TILE_W,
+    tileH: TILE_H
+  });
 }
 
 export function createRendererDomain(ctx = {}) {
@@ -88,13 +92,19 @@ export function createRendererDomain(ctx = {}) {
       offsetY: 0,
       centerOffsetY: 0,
       zoom: 1,
+      dpr: 1,
+      fovPreset: loadStoredCameraFovPreset(),
       flashColor: null,
       flashAlpha: 0
     };
+  } else if (!state.camera.fovPreset) {
+    state.camera.fovPreset = loadStoredCameraFovPreset();
   }
   if (!state.hudInsets) {
     state.hudInsets = { top: 0, bottom: 0 };
   }
+
+  let viewportResizeBinding = null;
 
   let prevPlayerRenderTrack = {
     mapId: '',
@@ -191,6 +201,73 @@ export function createRendererDomain(ctx = {}) {
     );
   }
 
+  function applyViewportLayout(metrics = null) {
+    if (!state.canvas) return null;
+    const live =
+      metrics && Number(metrics.cssWidth) > 0 && Number(metrics.cssHeight) > 0
+        ? metrics
+        : readLiveViewportMetrics(typeof window !== 'undefined' ? window : null, state.canvas);
+    const layout = computeViewportLayout({
+      cssWidth: live.cssWidth,
+      cssHeight: live.cssHeight,
+      dpr: live.dpr,
+      fovPreset: state.camera?.fovPreset || DEFAULT_CAMERA_FOV_PRESET,
+      topInset: state.hudInsets?.top || 0,
+      bottomInset: state.hudInsets?.bottom || 0
+    });
+    if (state.canvas.width !== layout.canvasWidth) {
+      state.canvas.width = layout.canvasWidth;
+    }
+    if (state.canvas.height !== layout.canvasHeight) {
+      state.canvas.height = layout.canvasHeight;
+    }
+    state.camera.zoom = layout.zoom;
+    state.camera.dpr = layout.dpr;
+    state.camera.centerOffsetY = layout.centerOffsetY;
+    state.camera.cullRadiusTiles = layout.effectiveRenderCullRadiusTiles;
+    state.viewportLayout = layout;
+    applyCrispPixelContext(state.ctx);
+    return layout;
+  }
+
+  function syncViewportNow(reason = 'manual') {
+    if (viewportResizeBinding) {
+      return viewportResizeBinding.syncNow(reason);
+    }
+    return null;
+  }
+
+  function getCameraFovPreset() {
+    return normalizeFovPreset(state.camera?.fovPreset);
+  }
+
+  function setCameraFovPreset(nextPreset, { persist = true } = {}) {
+    const norm = normalizeFovPreset(nextPreset);
+    if (!state.camera) state.camera = { zoom: 1, centerOffsetY: 0 };
+    state.camera.fovPreset = norm;
+    if (persist) {
+      saveStoredCameraFovPreset(norm);
+    }
+    applyViewportLayout();
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+      window.dispatchEvent(
+        new CustomEvent('valtra-camera-fov-changed', {
+          detail: {
+            preset: norm,
+            label: CAMERA_FOV_PRESETS[norm]?.label || norm,
+            zoom: state.camera.zoom
+          }
+        })
+      );
+    }
+    return norm;
+  }
+
+  function toggleCameraFovPreset() {
+    const cur = getCameraFovPreset();
+    return setCameraFovPreset(cur === 'wide' ? 'standard' : 'wide');
+  }
+
   function initCanvas() {
     if (typeof document === 'undefined') return;
     const canvasEl = document.getElementById?.('gameCanvas');
@@ -202,39 +279,29 @@ export function createRendererDomain(ctx = {}) {
     applyCrispPixelContext(state.ctx);
     applyCrispPixelContext(state.minimapCtx);
 
-    const resize = () => {
-      if (!state.canvas || !state.ctx || typeof window === 'undefined') return;
-      const layout = computeViewportLayout({
-        cssWidth: window.innerWidth,
-        cssHeight: window.innerHeight,
-        topInset: state.hudInsets?.top || 0,
-        bottomInset: state.hudInsets?.bottom || 0
-      });
-      state.canvas.width = layout.canvasWidth;
-      state.canvas.height = layout.canvasHeight;
-      state.camera.zoom = layout.zoom;
-      state.camera.centerOffsetY = layout.centerOffsetY;
-      applyCrispPixelContext(state.ctx);
-    };
+    if (viewportResizeBinding) {
+      viewportResizeBinding.destroy();
+      viewportResizeBinding = null;
+    }
+
+    viewportResizeBinding = bindUnifiedViewportResize({
+      win: typeof window !== 'undefined' ? window : null,
+      canvasEl,
+      onResize: (liveMetrics) => applyViewportLayout(liveMetrics)
+    });
+
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-      window.addEventListener('resize', resize);
       window.addEventListener('valtra-hud-insets', (e) => {
         if (e?.detail) {
           state.hudInsets = {
             top: Number(e.detail.top) || 0,
             bottom: Number(e.detail.bottom) || 0
           };
-          const layout = computeViewportLayout({
-            cssWidth: window.innerWidth,
-            cssHeight: window.innerHeight,
-            topInset: state.hudInsets.top,
-            bottomInset: state.hudInsets.bottom
-          });
-          state.camera.centerOffsetY = layout.centerOffsetY;
+          syncViewportNow('hud_insets');
         }
       });
     }
-    resize();
+    syncViewportNow('init');
 
     actions.bindInputEvents?.();
   }
@@ -375,6 +442,10 @@ export function createRendererDomain(ctx = {}) {
     }
     const currentAliveUids = new Set();
     const nowWorldSec = Number(state.worldTime) || 0;
+    const activeCullRadius = Math.max(
+      AOI_RADIUS_TILES,
+      Number(state.camera?.cullRadiusTiles) || AOI_RADIUS_TILES
+    );
 
     (state.monsters || []).forEach((mob) => {
       if (!mob) return;
@@ -385,10 +456,10 @@ export function createRendererDomain(ctx = {}) {
             snap: prevSnap,
             startWorldSec: nowWorldSec
           });
-          if (isWithinAoiRadius(player, prevSnap, AOI_RADIUS_TILES)) {
+          if (isWithinAoiRadius(player, prevSnap, activeCullRadius)) {
             combatFx.spawnDeathBurst(prevSnap.x, prevSnap.y, Boolean(prevSnap.tpl?.isBoss), {
               aoiOrigin: player,
-              aoiRadius: AOI_RADIUS_TILES
+              aoiRadius: activeCullRadius
             });
           }
           liveMonstersLastFrame.delete(mob.uid);
@@ -409,6 +480,8 @@ export function createRendererDomain(ctx = {}) {
           maxHp: mob.maxHp
         });
       }
+      // 9단계 12타일 AOI 및 확장 뷰포트 코너 여유 마진 컬링 경계 준수 (화면 안쪽 팝인 방지)
+      if (!isWithinAoiRadius(player, mob, activeCullRadius)) return;
       const pos = worldToScreen(mob.x, mob.y);
       if (pos.sx < -180 || pos.sx > W + 180 || pos.sy < -180 || pos.sy > H + 180) return;
       const arch = resolveMonsterArchetype(mob);
@@ -447,6 +520,7 @@ export function createRendererDomain(ctx = {}) {
         dyingMonsterFades.delete(uid);
         continue;
       }
+      if (!isWithinAoiRadius(player, fadeEntry.snap, activeCullRadius)) continue;
       const pos = worldToScreen(fadeEntry.snap.x, fadeEntry.snap.y);
       if (pos.sx < -180 || pos.sx > W + 180 || pos.sy < -180 || pos.sy > H + 180) continue;
       const arch = resolveMonsterArchetype(fadeEntry.snap);
@@ -465,11 +539,14 @@ export function createRendererDomain(ctx = {}) {
       });
     }
 
-    // 동일 맵 원격 플레이어 캐릭터 (12타일 AOI 컬링 + 120ms 보간 + Y-깊이정렬)
+    // 동일 맵 원격 플레이어 캐릭터 (12타일 AOI + 와이드 코너 팝인 보호 여유 마진 + 120ms 보간 + Y-깊이정렬)
+    const currentZoom = Math.max(0.25, Number(state.camera?.zoom) || 1);
     entityList.push(
       ...RemotePlayers.collectRenderables(player.mapId, worldToScreen, gCtx, Date.now(), {
         origin: player,
-        radius: AOI_RADIUS_TILES
+        radius: activeCullRadius,
+        zoom: currentZoom,
+        hudQueue: worldTopHudQueue
       })
     );
 
@@ -506,9 +583,17 @@ export function createRendererDomain(ctx = {}) {
     // 레이어 4 & 5 - 타격 이펙트 아틀라스 & 픽셀 파티클 풀 -> 고가시성 데미지 플로터
     renderParticlesAndDamagePopups();
 
-    // 레이어 6 - 월드 상단 HUD/UI (체력바·상태이상·이름표 및 화면 플래시)
-    for (let i = 0; i < worldTopHudQueue.length; i++) {
-      worldTopHudQueue[i]();
+    // 레이어 6 - 월드 상단 HUD/UI (밀집 시 체력바·이름표 겹침 완화 스태거 + 정수 픽셀 스냅)
+    const hudEntries = worldTopHudQueue.map((entry) =>
+      typeof entry === 'function' ? { sx: 0, sy: 0, priority: 50, noStack: true, draw: entry } : entry
+    );
+    const stackableList = hudEntries.filter((e) => !e.noStack);
+    const stackOffsets = resolveDenseHudClusterOffsets(stackableList, currentZoom);
+    let stackCursor = 0;
+    for (let i = 0; i < hudEntries.length; i++) {
+      const entry = hudEntries[i];
+      const shiftY = entry.noStack ? 0 : stackOffsets[stackCursor++] || 0;
+      entry.draw(shiftY);
     }
 
     if (state.camera.flashAlpha > 0 && state.camera.flashColor) {
@@ -806,12 +891,21 @@ export function createRendererDomain(ctx = {}) {
     if (actorState?.targetMonster && actorState.targetMonster.hp > 0) {
       const m = actorState.targetMonster;
       const { sx, sy } = worldToScreen(m.x, m.y);
-      const r = m.tpl.isBoss ? 34 : 22;
+      const readMetrics = computeReadabilityMetrics(state.camera?.zoom || 1);
+      const r = m.tpl.isBoss ? readMetrics.bossTargetRingRxPx : readMetrics.targetRingRxPx;
+      const snapTx = Math.round(sx);
+      const snapTy = Math.round(sy);
       gCtx.save();
-      gCtx.strokeStyle = m.tpl.isBoss ? '#facc15' : '#ef4444';
-      gCtx.lineWidth = 2.2;
+      gCtx.strokeStyle = 'rgba(0, 0, 0, 0.72)';
+      gCtx.lineWidth = readMetrics.targetLineWidthPx + 2;
       gCtx.beginPath();
-      gCtx.ellipse(sx, sy, r, r * 0.5, 0, 0, Math.PI * 2);
+      gCtx.ellipse(snapTx, snapTy, r, Math.round(r * 0.5), 0, 0, Math.PI * 2);
+      gCtx.stroke();
+
+      gCtx.strokeStyle = m.tpl.isBoss ? '#facc15' : '#ef4444';
+      gCtx.lineWidth = readMetrics.targetLineWidthPx;
+      gCtx.beginPath();
+      gCtx.ellipse(snapTx, snapTy, r, Math.round(r * 0.5), 0, 0, Math.PI * 2);
       gCtx.stroke();
       gCtx.restore();
     }
@@ -858,9 +952,14 @@ export function createRendererDomain(ctx = {}) {
     gCtx.restore();
 
     if (p.label) {
-      const renderLabel = () => drawNameTag(snapX, snapY - h + 14, p.label, '#d6c39d', null);
-      if (Array.isArray(hudQueue)) hudQueue.push(renderLabel);
-      else renderLabel();
+      const labelY = Math.round(snapY - h + 14);
+      const renderLabel = (shiftY = 0) =>
+        drawNameTag(snapX, labelY + shiftY, p.label, '#d6c39d', null);
+      if (Array.isArray(hudQueue)) {
+        hudQueue.push({ sx: snapX, sy: labelY, priority: 30, noStack: true, draw: renderLabel });
+      } else {
+        renderLabel(0);
+      }
     }
   }
 
@@ -884,9 +983,14 @@ export function createRendererDomain(ctx = {}) {
     gCtx.fillRect(snapX - 22, snapY - 76, 44, 76);
     gCtx.restore();
 
-    const renderPortalTag = () => drawNameTag(snapX, snapY - 72, `🌀 ${portal.name}`, '#93c5fd', portal.subLabel);
-    if (Array.isArray(hudQueue)) hudQueue.push(renderPortalTag);
-    else renderPortalTag();
+    const portalTagY = snapY - 72;
+    const renderPortalTag = (shiftY = 0) =>
+      drawNameTag(snapX, portalTagY + shiftY, `🌀 ${portal.name}`, '#93c5fd', portal.subLabel);
+    if (Array.isArray(hudQueue)) {
+      hudQueue.push({ sx: snapX, sy: portalTagY, priority: 85, noStack: true, draw: renderPortalTag });
+    } else {
+      renderPortalTag(0);
+    }
   }
 
   function drawHeadlessDropFallback(gCtx, drop, snapX, snapBobY) {
@@ -962,9 +1066,19 @@ export function createRendererDomain(ctx = {}) {
       drop.rarity === 'rare' ? '#93c5fd' :
       drop.rarity === 'uncommon' ? '#86efac' :
       drop.kind === 'gold' ? '#fde047' : '#e5e7eb';
-    const renderDropTag = () => drawNameTag(snapX, snapBobY - 28, drop.name, nameColor, null, true);
-    if (Array.isArray(hudQueue)) hudQueue.push(renderDropTag);
-    else renderDropTag();
+    const dropTagY = snapBobY - 28;
+    const renderDropTag = (shiftY = 0) =>
+      drawNameTag(snapX, dropTagY + shiftY, drop.name, nameColor, null, true);
+    if (Array.isArray(hudQueue)) {
+      hudQueue.push({
+        sx: snapX,
+        sy: dropTagY,
+        priority: drop.rarity === 'legend' ? 88 : drop.rarity === 'hero' ? 72 : 35,
+        draw: renderDropTag
+      });
+    } else {
+      renderDropTag(0);
+    }
   }
 
   function drawNpcEntity(npc, sx, sy, renderOpts = {}) {
@@ -1010,9 +1124,19 @@ export function createRendererDomain(ctx = {}) {
       }
     }
 
-    const renderNpcTag = () => drawNameTag(snapX, tagBaseY, npc.name, '#4ade80', npc.roleTitle);
-    if (Array.isArray(renderOpts.hudQueue)) renderOpts.hudQueue.push(renderNpcTag);
-    else renderNpcTag();
+    const renderNpcTag = (shiftY = 0) =>
+      drawNameTag(snapX, Math.round(tagBaseY + shiftY), npc.name, '#4ade80', npc.roleTitle);
+    if (Array.isArray(renderOpts.hudQueue)) {
+      renderOpts.hudQueue.push({
+        sx: snapX,
+        sy: Math.round(tagBaseY),
+        priority: 82,
+        noStack: true,
+        draw: renderNpcTag
+      });
+    } else {
+      renderNpcTag(0);
+    }
     return drawnByExternal;
   }
 
@@ -1148,13 +1272,16 @@ export function createRendererDomain(ctx = {}) {
       return drawnByAtlas;
     }
 
-    // 3) 기절 표시, HP 바 및 이름표 (월드 상단 HUD 레이어 또는 즉시 렌더링)
-    const renderMonsterHud = () => {
+    // 3) 기절 표시, HP 바 및 이름표 (화면 픽셀 기준 최소 크기 하한선 + 밀집 겹침 완화)
+    const isTargeted = state.actorState?.targetMonster === mob;
+    const renderMonsterHud = (stackShiftY = 0) => {
+      const readMetrics = computeReadabilityMetrics(state.camera?.zoom || 1);
+      const shiftY = Math.round(Number(stackShiftY) || 0);
       if (Number(mob.stunTimer) > 0) {
         for (let s = 0; s < 3; s++) {
           const ang = (state.worldTime || 0) * 7 + (s * Math.PI * 2) / 3;
           const starX = snapX + Math.cos(ang) * 16;
-          const starY = snapY - arch.hudOffsetY + 6 + Math.sin(ang) * 5;
+          const starY = snapY - arch.hudOffsetY + shiftY + 6 + Math.sin(ang) * 5;
           gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.gold_legend;
           gCtx.fillRect(Math.round(starX - 2), Math.round(starY - 2), 5, 5);
         }
@@ -1163,16 +1290,19 @@ export function createRendererDomain(ctx = {}) {
       const maxHp = Math.max(1, Number(mob.maxHp ?? tpl?.hp) || 1);
       const curHp = Math.max(0, Number(mob.hp) || 0);
       const hpRatio = Math.min(1, curHp / maxHp);
-      const barW = arch.hpBarWidth;
-      const barY = snapY - arch.hudOffsetY;
+      const minBarW = arch.isBoss ? readMetrics.minBossHpBarWidthPx : readMetrics.minHpBarWidthPx;
+      const barW = Math.max(arch.hpBarWidth, minBarW);
+      const barH = readMetrics.hpBarHeightPx;
+      const barY = Math.round(snapY - arch.hudOffsetY + shiftY);
+      const barX = Math.round(snapX - barW * 0.5);
 
-      if (curHp < maxHp || arch.isBoss || state.actorState?.targetMonster === mob) {
-        gCtx.fillStyle = 'rgba(0,0,0,0.82)';
-        gCtx.fillRect(Math.round(snapX - barW * 0.5 - 1), barY - 1, barW + 2, 6);
+      if (curHp < maxHp || arch.isBoss || isTargeted) {
+        gCtx.fillStyle = 'rgba(0,0,0,0.88)';
+        gCtx.fillRect(barX - 1, barY - 1, barW + 2, barH + 2);
         gCtx.fillStyle = arch.isBoss
           ? VALTRA_PALETTE_BY_KEY.flame_amber
           : VALTRA_PALETTE_BY_KEY.blood_scarlet;
-        gCtx.fillRect(Math.round(snapX - barW * 0.5), barY, Math.round(barW * hpRatio), 4);
+        gCtx.fillRect(barX, barY, Math.round(barW * hpRatio), barH);
       }
 
       const mobName = tpl?.name || arch.label;
@@ -1186,20 +1316,28 @@ export function createRendererDomain(ctx = {}) {
         ? VALTRA_PALETTE_BY_KEY.gold_legend
         : mob.isSummonedMinion
           ? '#d8b4fe'
-          : '#fca5a5';
+          : isTargeted
+            ? '#fef08a'
+            : '#fca5a5';
 
       const castSubLabel =
         mob.patternState?.state === 'telegraph' && mob.patternState.activeTelegraph?.name
           ? `⚠ ${mob.patternState.activeTelegraph.name}`
           : null;
 
-      drawNameTag(snapX, barY - 6, mobLabel, mobColor, castSubLabel, !arch.isBoss);
+      const nameGap = Math.max(6, Math.round(readMetrics.compactNameFontPx * 0.45));
+      drawNameTag(snapX, barY - nameGap, mobLabel, mobColor, castSubLabel, !arch.isBoss);
     };
 
     if (Array.isArray(renderOpts.hudQueue)) {
-      renderOpts.hudQueue.push(renderMonsterHud);
+      renderOpts.hudQueue.push({
+        sx: snapX,
+        sy: snapY - arch.hudOffsetY,
+        priority: arch.isBoss ? 95 : isTargeted ? 90 : 50,
+        draw: renderMonsterHud
+      });
     } else {
-      renderMonsterHud();
+      renderMonsterHud(0);
     }
     return drawnByAtlas;
   }
@@ -1507,56 +1645,114 @@ export function createRendererDomain(ctx = {}) {
       }
     }
 
-    // 4) 캐릭터 머리 위 체력바·이름표 (월드 상단 HUD 레이어 또는 즉시 렌더링)
-    const renderPlayerHud = () => {
+    // 4) 캐릭터 머리 위 체력바·이름표 (화면 픽셀 기준 최소 크기 하한선 + 최우선 위치 고정)
+    const renderPlayerHud = (stackShiftY = 0) => {
+      const readMetrics = computeReadabilityMetrics(state.camera?.zoom || 1);
       const maxHp = Math.max(1, Number(derivedStats.maxHp ?? player.maxHp ?? player.hp) || 1);
       const curHp = Math.max(0, Math.min(maxHp, Number(player.hp) || 0));
       const hpRatio = curHp / maxHp;
-      const barW = visual.hpBarWidth;
-      const barY = snapY - visual.hudOffsetY;
+      const barW = Math.max(visual.hpBarWidth, readMetrics.minHpBarWidthPx);
+      const barH = readMetrics.hpBarHeightPx;
+      const barY = Math.round(snapY - visual.hudOffsetY + (Number(stackShiftY) || 0));
+      const barX = Math.round(snapX - barW * 0.5);
 
       gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.abyss_void;
-      gCtx.fillRect(Math.round(snapX - barW * 0.5 - 1), barY - 1, barW + 2, 6);
+      gCtx.fillRect(barX - 1, barY - 1, barW + 2, barH + 2);
       gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.shadow_umbral;
-      gCtx.fillRect(Math.round(snapX - barW * 0.5), barY, barW, 4);
+      gCtx.fillRect(barX, barY, barW, barH);
       gCtx.fillStyle =
         hpRatio <= 0.3
           ? VALTRA_PALETTE_BY_KEY.blood_scarlet
           : visual.isPolymorphed
             ? VALTRA_PALETTE_BY_KEY.gold_legend
             : VALTRA_PALETTE_BY_KEY.venom_emerald;
-      gCtx.fillRect(Math.round(snapX - barW * 0.5), barY, Math.round(barW * hpRatio), 4);
+      gCtx.fillRect(barX, barY, Math.round(barW * hpRatio), barH);
 
       const alignVal = player.alignment ?? 500;
       const nameCol = alignVal >= 600 ? '#93c5fd' : alignVal < 400 ? '#f87171' : '#f8fafc';
       const titlePrefix = wpEnchant >= 7 ? `[+${wpEnchant}] ` : '';
-      drawNameTag(snapX, barY - 6, `${titlePrefix}${player.nickname || '모험가'}`, nameCol, null);
+      const nameGap = Math.max(6, Math.round(readMetrics.nameFontPx * 0.45));
+      drawNameTag(snapX, barY - nameGap, `${titlePrefix}${player.nickname || '모험가'}`, nameCol, null);
     };
 
     if (Array.isArray(renderOpts.hudQueue)) {
-      renderOpts.hudQueue.push(renderPlayerHud);
+      renderOpts.hudQueue.push({
+        sx: snapX,
+        sy: snapY - visual.hudOffsetY,
+        priority: 100,
+        draw: renderPlayerHud
+      });
     } else {
-      renderPlayerHud();
+      renderPlayerHud(0);
     }
     return drawnByAtlas;
   }
 
   function drawNameTag(sx, sy, text, color, subText = null, compact = false) {
     const gCtx = state.ctx;
+    if (!gCtx) return;
+    const readMetrics = computeReadabilityMetrics(state.camera?.zoom || 1);
+    const fontPx = compact ? readMetrics.compactNameFontPx : readMetrics.nameFontPx;
+    const snapX = Math.round(Number(sx) || 0);
+    const snapY = Math.round(Number(sy) || 0);
+
     gCtx.save();
-    gCtx.font = compact ? 'bold 11px "Malgun Gothic", sans-serif' : 'bold 12px "Malgun Gothic", sans-serif';
+    gCtx.font = `bold ${fontPx}px "Malgun Gothic", sans-serif`;
     gCtx.textAlign = 'center';
-    gCtx.fillStyle = 'rgba(0, 0, 0, 0.85)';
-    gCtx.fillText(text, Math.round(sx + 1), Math.round(sy + 1));
+
+    const labelStr = String(text ?? '');
+    const estWidth =
+      typeof gCtx.measureText === 'function'
+        ? Number(gCtx.measureText(labelStr)?.width) || labelStr.length * fontPx * 0.62
+        : labelStr.length * fontPx * 0.62;
+    const padX = compact ? 5 : 6;
+    const pillW = Math.max(20, Math.round(estWidth + padX * 2));
+    const pillH = Math.round(fontPx + (compact ? 4 : 5));
+    const pillX = Math.round(snapX - pillW * 0.5);
+    const pillY = Math.round(snapY - fontPx + 1);
+
+    // 반투명 어두운 필(Pill) 배경으로 어떤 바닥 타일 위에서도 고대비 가독성 확보
+    if (typeof gCtx.fillRect === 'function') {
+      gCtx.fillStyle = SCREEN_READABILITY_SPEC.namePillBg;
+      gCtx.fillRect(pillX, pillY, pillW, pillH);
+    }
+
+    if (typeof gCtx.strokeText === 'function') {
+      gCtx.lineWidth = 3;
+      gCtx.strokeStyle = 'rgba(0, 0, 0, 0.92)';
+      gCtx.strokeText(labelStr, snapX, snapY);
+    } else {
+      gCtx.fillStyle = 'rgba(0, 0, 0, 0.92)';
+      gCtx.fillText(labelStr, snapX + 1, snapY + 1);
+    }
     gCtx.fillStyle = color;
-    gCtx.fillText(text, Math.round(sx), Math.round(sy));
+    gCtx.fillText(labelStr, snapX, snapY);
 
     if (subText) {
-      gCtx.font = 'bold 10px "Malgun Gothic", sans-serif';
-      gCtx.fillStyle = '#000';
-      gCtx.fillText(subText, Math.round(sx + 1), Math.round(sy - 13));
+      const subFontPx = readMetrics.subLabelFontPx;
+      const subStr = String(subText);
+      const subY = Math.round(snapY - fontPx - 4);
+      gCtx.font = `bold ${subFontPx}px "Malgun Gothic", sans-serif`;
+      const subEstW =
+        typeof gCtx.measureText === 'function'
+          ? Number(gCtx.measureText(subStr)?.width) || subStr.length * subFontPx * 0.62
+          : subStr.length * subFontPx * 0.62;
+      const subPillW = Math.max(18, Math.round(subEstW + 8));
+      const subPillH = Math.round(subFontPx + 4);
+      if (typeof gCtx.fillRect === 'function') {
+        gCtx.fillStyle = SCREEN_READABILITY_SPEC.namePillBg;
+        gCtx.fillRect(Math.round(snapX - subPillW * 0.5), Math.round(subY - subFontPx + 1), subPillW, subPillH);
+      }
+      if (typeof gCtx.strokeText === 'function') {
+        gCtx.lineWidth = 2.5;
+        gCtx.strokeStyle = '#000000';
+        gCtx.strokeText(subStr, snapX, subY);
+      } else {
+        gCtx.fillStyle = '#000000';
+        gCtx.fillText(subStr, snapX + 1, subY + 1);
+      }
       gCtx.fillStyle = '#fde047';
-      gCtx.fillText(subText, Math.round(sx), Math.round(sy - 14));
+      gCtx.fillText(subStr, snapX, subY);
     }
     gCtx.restore();
   }
@@ -1687,33 +1883,40 @@ export function createRendererDomain(ctx = {}) {
     const fxAtlas = getOrBakeCombatFxAtlas();
     const atlasReady = fxAtlas.isBaked('slash');
     const aoiPlayer = state.player || null;
+    const currentZoom = Math.max(0.25, Number(state.camera?.zoom) || 1);
 
     if (atlasReady) {
-      // 레이어 4 - 32색 오프스크린 베이킹 타격 이펙트 아틀라스 & 64 상한 픽셀 파티클 풀 (12타일 AOI 컬링)
+      // 레이어 4 - 32색 오프스크린 베이킹 타격 이펙트 아틀라스 & 64 상한 픽셀 파티클 풀
       combatFx.renderHitEffectsAndParticles(gCtx, worldToScreen, {
         atlas: fxAtlas,
         aoiOrigin: aoiPlayer,
-        aoiRadius: AOI_RADIUS_TILES
+        aoiRadius: Math.max(AOI_RADIUS_TILES, Number(state.camera?.cullRadiusTiles) || AOI_RADIUS_TILES)
       });
-      // 레이어 5 - 1px 다크 아웃라인 고가시성 데미지 플로터 풀 (12타일 AOI 컬링)
+      // 레이어 5 - 1px 다크 아웃라인 고가시성 데미지 플로터 풀 (화면 픽셀 최소 하한선)
       combatFx.renderDamageFloaters(gCtx, worldToScreen, {
         aoiOrigin: aoiPlayer,
-        aoiRadius: AOI_RADIUS_TILES
+        aoiRadius: Math.max(AOI_RADIUS_TILES, Number(state.camera?.cullRadiusTiles) || AOI_RADIUS_TILES),
+        zoom: currentZoom
       });
       return;
     }
 
     // 아틀라스 미준비(헤드리스/오프스크린 미지원) 시 즉시 도형·텍스트 안전 폴백
+    const activeFxRadius = Math.max(
+      AOI_RADIUS_TILES,
+      Number(state.camera?.cullRadiusTiles) || AOI_RADIUS_TILES
+    );
     combatFx.renderHitEffectsAndParticles(gCtx, worldToScreen, {
       atlas: fxAtlas,
       aoiOrigin: aoiPlayer,
-      aoiRadius: AOI_RADIUS_TILES
+      aoiRadius: activeFxRadius
     });
 
     if (combatFx.getStats().activeFloaters > 0) {
       combatFx.renderDamageFloaters(gCtx, worldToScreen, {
         aoiOrigin: aoiPlayer,
-        aoiRadius: AOI_RADIUS_TILES
+        aoiRadius: activeFxRadius,
+        zoom: currentZoom
       });
       return;
     }
@@ -1743,22 +1946,24 @@ export function createRendererDomain(ctx = {}) {
       gCtx.globalAlpha = t > 0.7 ? Math.max(0, (1 - t) / 0.3) : 1;
       gCtx.textAlign = 'center';
 
-      let fontSize = 15;
+      let baseFontSize = 15;
+      let popScale = 1;
       let color = VALTRA_PALETTE_BY_KEY.holy_ivory;
       if (ft.style === 'crit') {
-        const popScale = t < 0.18 ? 1 + (0.18 - t) * 2.2 : 1;
-        fontSize = Math.round(22 * popScale);
+        popScale = t < 0.18 ? 1 + (0.18 - t) * 2.2 : 1;
+        baseFontSize = 22;
         color = VALTRA_PALETTE_BY_KEY.gold_legend;
       } else if (ft.style === 'miss') {
-        fontSize = 13;
+        baseFontSize = 13;
         color = VALTRA_PALETTE_BY_KEY.steel_blade;
       } else if (ft.style === 'heal') {
-        fontSize = 16;
+        baseFontSize = 16;
         color = VALTRA_PALETTE_BY_KEY.venom_emerald;
       } else if (ft.style === 'player_hit') {
-        fontSize = 16;
+        baseFontSize = 16;
         color = VALTRA_PALETTE_BY_KEY.blood_scarlet;
       }
+      const fontSize = resolveFloaterCanvasFontPx(baseFontSize, popScale, ft.style, currentZoom);
 
       gCtx.font = `900 ${fontSize}px "Malgun Gothic", sans-serif`;
       gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.abyss_void;
@@ -1846,6 +2051,11 @@ export function createRendererDomain(ctx = {}) {
     screenToWorld,
     triggerShake,
     triggerScreenFlash,
+    applyViewportLayout,
+    syncViewportNow,
+    getCameraFovPreset,
+    setCameraFovPreset,
+    toggleCameraFovPreset,
     initCanvas,
     ensureDisplayReady,
     updateCamera,

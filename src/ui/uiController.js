@@ -20,6 +20,7 @@ import { resolveAutoAlerts } from '../core/autoPolicy.js';
 import { saveStoredAutoSettings } from '../core/autoSettingsStore.js';
 import { POLL_POLICY, createJitteredPoller, resolvePollMode } from '../core/pollPolicy.js';
 import { buildAutoPolicyPanelHtml, bindAutoPolicyPanel } from './autoPolicyPanel.js';
+import { CAMERA_FOV_PRESETS } from '../game/viewportCamera.js';
 let lastPowerSaveRenderAt = 0; // OLED 절전 오버레이 갱신 스로틀
 import { createTalentPanelController, syncTalentHudBadge } from './talentPanel.js';
 import {
@@ -172,6 +173,8 @@ export function initUI() {
     hudBadgeTalent: document.getElementById('hudBadgeTalent'),
     btnHudSettingsToggle: document.getElementById('btnHudSettingsToggle'),
     hudSettingsPopover: document.getElementById('hud-settings-popover'),
+    btnFovToggle: document.getElementById('btnFovToggle'),
+    fovToggleLabel: document.getElementById('fovToggleLabel'),
     btnSoundToggle: document.getElementById('btnSoundToggle'),
     soundToggleIcon: document.getElementById('soundToggleIcon'),
     soundToggleLabel: document.getElementById('soundToggleLabel'),
@@ -2965,7 +2968,23 @@ export function initUI() {
         `<option value="${poly.id}" ${poly.id === curPolyId ? 'selected' : ''}>${poly.name} (공속 ${poly.atkSpeedMult.toFixed(2)}x)</option>`
     ).join('');
 
+    const curFov = GameEngine.getCameraFovPreset?.() || 'wide';
+    const fovOptionsHtml = Object.values(CAMERA_FOV_PRESETS)
+      .map(
+        (preset) =>
+          `<option value="${preset.id}" ${preset.id === curFov ? 'selected' : ''}>${preset.label}</option>`
+      )
+      .join('');
+
     body.innerHTML = `
+      <div class="setting-group">
+        <div style="font-size:13px; font-weight:800; color:#ffd86b; margin-bottom:6px;">🔭 카메라 시야 설정</div>
+        <div class="setting-row">
+          <span>사냥터 카메라 시야 배율 (짧은 축 기준 · 12타일 경계 보호)</span>
+          <select id="selCameraFovPreset" class="social-select">${fovOptionsHtml}</select>
+        </div>
+      </div>
+
       <div class="setting-group">
         <div style="font-size:13px; font-weight:800; color:#ffd86b; margin-bottom:6px;">🧪 자동 생존 설정</div>
         <div class="setting-row">
@@ -3023,6 +3042,20 @@ export function initUI() {
         </button>
       </div>
     `;
+
+    const selFov = body.querySelector('#selCameraFovPreset');
+    if (selFov) {
+      selFov.onchange = (e) => {
+        const nextPreset = GameEngine.setCameraFovPreset?.(e.target.value) || 'wide';
+        if (els.fovToggleLabel) {
+          els.fovToggleLabel.textContent = CAMERA_FOV_PRESETS[nextPreset]?.shortLabel || '넓은 시야';
+        }
+        GameEngine.log(
+          `[카메라 시야] '${CAMERA_FOV_PRESETS[nextPreset]?.label || nextPreset}'로 전환되었습니다.`,
+          'info'
+        );
+      };
+    }
 
     const persistAuto = () => saveStoredAutoSettings(cfg);
     const rngPot = body.querySelector('#rngAutoPot');
@@ -3846,6 +3879,27 @@ export function initUI() {
       setSettingsPopoverOpen(false);
       GameEngine.saveCurrentCharacter(false);
     });
+
+    const syncFovToggleLabel = () => {
+      if (!els.fovToggleLabel) return;
+      const cur = GameEngine.getCameraFovPreset?.() || 'wide';
+      els.fovToggleLabel.textContent = CAMERA_FOV_PRESETS[cur]?.shortLabel || '넓은 시야';
+    };
+    syncFovToggleLabel();
+    if (els.btnFovToggle) {
+      els.btnFovToggle.addEventListener('click', () => {
+        SoundEngine.unlock();
+        const nextPreset = GameEngine.toggleCameraFovPreset?.() || 'wide';
+        syncFovToggleLabel();
+        if (activeModalType === 'autosetting') {
+          renderActiveModal();
+        }
+        GameEngine.log(
+          `[카메라 시야] '${CAMERA_FOV_PRESETS[nextPreset]?.label || nextPreset}'로 전환되었습니다.`,
+          'info'
+        );
+      });
+    }
 
     els.btnSoundToggle.addEventListener('click', () => {
       const muted = SoundEngine.toggleMute();

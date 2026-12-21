@@ -6,6 +6,7 @@
 import { GameData } from '../data/gameData.js';
 import { SoundEngine } from '../audio/soundEngine.js';
 import { PowerSaveManager } from '../core/powerSave.js';
+import { mapClientPointerToCanvas } from './viewportCamera.js';
 
 export function createInputDomain(ctx = {}) {
   const state = ctx.state || {};
@@ -146,11 +147,16 @@ export function createInputDomain(ctx = {}) {
         const modalOpen = backdrop ? !backdrop.classList.contains('hidden') : false;
         if (modalOpen) return;
 
+        // 화면 회전·모바일 주소창 개폐 직후에도 최신 레이아웃과 즉시 동기화 후 역투영 수행
+        actions.syncViewportNow?.('pointerdown');
         const rect = canvas.getBoundingClientRect();
-        const scaleX = rect.width > 0 ? canvas.width / rect.width : 1;
-        const scaleY = rect.height > 0 ? canvas.height / rect.height : 1;
-        const sx = (e.clientX - rect.left) * scaleX;
-        const sy = (e.clientY - rect.top) * scaleY;
+        const { sx, sy } = mapClientPointerToCanvas(
+          e.clientX,
+          e.clientY,
+          rect,
+          canvas.width,
+          canvas.height
+        );
         handleCanvasClick(sx, sy);
       });
     }

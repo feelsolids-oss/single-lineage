@@ -133,7 +133,11 @@ function assembleGameEngine() {
     getTalentState: { value: combat.getTalentState },
     allocateTalent: { value: combat.allocateTalent },
     resetTalents: { value: combat.resetTalents },
-    handoffMultiplayerMap: { value: loop.handoffMultiplayerMap }
+    handoffMultiplayerMap: { value: loop.handoffMultiplayerMap },
+    getCameraFovPreset: { value: renderer.getCameraFovPreset },
+    setCameraFovPreset: { value: renderer.setCameraFovPreset },
+    toggleCameraFovPreset: { value: renderer.toggleCameraFovPreset },
+    syncViewportNow: { value: renderer.syncViewportNow }
   });
 }
 

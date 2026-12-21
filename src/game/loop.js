@@ -254,9 +254,13 @@ export function createLoopDomain(ctx = {}) {
         const skipCanvasRender = Boolean(
           state.powerSaveActive || PowerSaveManager.isPowerSaveActive()
         );
+        const activeCullRadius = Math.max(
+          AOI_RADIUS_TILES,
+          Number(state.camera?.cullRadiusTiles) || AOI_RADIUS_TILES
+        );
         RemotePlayers.update(dt, wallNow, {
           origin: player,
-          radius: AOI_RADIUS_TILES,
+          radius: activeCullRadius,
           powerSave: skipCanvasRender
         });
         actions.updateCamera?.(dt);

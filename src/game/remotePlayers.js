@@ -9,6 +9,10 @@ import {
   calcTileDistance,
   isWithinAoiRadius
 } from '../net/netConfig.js';
+import {
+  SCREEN_READABILITY_SPEC,
+  computeReadabilityMetrics
+} from './viewportCamera.js';
 import { SpriteBank } from '../render/spriteBank.js';
 import { VALTRA_PALETTE_BY_KEY } from '../ui/palette.js';
 import { SpriteAtlas } from '../ui/spriteAtlas.js';
@@ -427,7 +431,7 @@ export function createRemotePlayersTracker(interpOptions = {}) {
     }
   }
 
-  function drawRemoteActor(ctx, peer, sample, sx, sy) {
+  function drawRemoteActor(ctx, peer, sample, sx, sy, zoom = 1, hudQueue = null) {
     if (!ctx) return false;
     ctx.imageSmoothingEnabled = false;
 
@@ -558,35 +562,66 @@ export function createRemotePlayersTracker(interpOptions = {}) {
       drawMotionCueOverlay(ctx, motionDesc, drawX, drawY, meta);
     }
 
-    // 머리 위 체력바(선택적) 및 직업별 색상 이름표 (스프라이트 높이에 맞춰 오프셋 정렬)
-    const hasRemoteHp =
-      Number.isFinite(Number(sample.hp)) &&
-      Number.isFinite(Number(sample.maxHp)) &&
-      Number(sample.maxHp) > 0;
-    let tagY = snapY - visual.hudOffsetY;
-    if (hasRemoteHp) {
-      const ratio = Math.max(0, Math.min(1, Number(sample.hp) / Number(sample.maxHp)));
-      const barW = visual.hpBarWidth;
-      ctx.fillStyle = VALTRA_PALETTE_BY_KEY.abyss_void;
-      ctx.fillRect(Math.round(snapX - barW * 0.5 - 1), tagY - 1, barW + 2, 6);
-      ctx.fillStyle = VALTRA_PALETTE_BY_KEY.venom_emerald;
-      ctx.fillRect(Math.round(snapX - barW * 0.5), tagY, Math.round(barW * ratio), 4);
-      tagY -= 6;
+    // 머리 위 체력바(선택적) 및 직업별 색상 이름표 (화면 기준 최소 가독성 픽셀 하한선 + 필 배경)
+    const renderRemoteHud = (stackShiftY = 0) => {
+      const readMetrics = computeReadabilityMetrics(zoom);
+      const hasRemoteHp =
+        Number.isFinite(Number(sample.hp)) &&
+        Number.isFinite(Number(sample.maxHp)) &&
+        Number(sample.maxHp) > 0;
+      let tagY = Math.round(snapY - visual.hudOffsetY + (Number(stackShiftY) || 0));
+      if (hasRemoteHp) {
+        const ratio = Math.max(0, Math.min(1, Number(sample.hp) / Number(sample.maxHp)));
+        const barW = Math.max(visual.hpBarWidth, readMetrics.minHpBarWidthPx);
+        const barH = readMetrics.hpBarHeightPx;
+        const barX = Math.round(snapX - barW * 0.5);
+        ctx.fillStyle = VALTRA_PALETTE_BY_KEY.abyss_void;
+        ctx.fillRect(barX - 1, tagY - 1, barW + 2, barH + 2);
+        ctx.fillStyle = VALTRA_PALETTE_BY_KEY.venom_emerald;
+        ctx.fillRect(barX, tagY, Math.round(barW * ratio), barH);
+        tagY -= Math.max(6, Math.round(readMetrics.nameFontPx * 0.45));
+      }
+
+      const levelVal = Number(sample.level || peer.level || 1);
+      const displayName = `Lv.${levelVal} ${sample.name || peer.name || '영웅'}`;
+      const nameColor = CLASS_NAME_COLORS[visual.classId] || '#e2e8f0';
+      const fontPx = readMetrics.nameFontPx;
+
+      ctx.save();
+      ctx.font = `bold ${fontPx}px "Malgun Gothic", sans-serif`;
+      ctx.textAlign = 'center';
+      const measuredW =
+        typeof ctx.measureText === 'function'
+          ? Number(ctx.measureText(displayName)?.width) || displayName.length * fontPx * 0.62
+          : displayName.length * fontPx * 0.62;
+      const pillW = Math.max(24, Math.round(measuredW + 10));
+      const pillH = Math.round(fontPx + 5);
+      const pillX = Math.round(snapX - pillW * 0.5);
+      const pillY = Math.round(tagY - fontPx + 1);
+      if (typeof ctx.fillRect === 'function') {
+        ctx.fillStyle = SCREEN_READABILITY_SPEC.namePillBg;
+        ctx.fillRect(pillX, pillY, pillW, pillH);
+      }
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.92)';
+      if (typeof ctx.strokeText === 'function') {
+        ctx.strokeText(displayName, snapX, tagY);
+      }
+      ctx.fillStyle = nameColor;
+      ctx.fillText(displayName, snapX, tagY);
+      ctx.restore();
+    };
+
+    if (Array.isArray(hudQueue)) {
+      hudQueue.push({
+        sx: snapX,
+        sy: snapY - visual.hudOffsetY,
+        priority: 75,
+        draw: renderRemoteHud
+      });
+    } else {
+      renderRemoteHud(0);
     }
-
-    const levelVal = Number(sample.level || peer.level || 1);
-    const displayName = `Lv.${levelVal} ${sample.name || peer.name || '영웅'}`;
-    const nameColor = CLASS_NAME_COLORS[visual.classId] || '#e2e8f0';
-
-    ctx.save();
-    ctx.font = 'bold 12px "Malgun Gothic", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.9)';
-    ctx.strokeText(displayName, snapX, tagY);
-    ctx.fillStyle = nameColor;
-    ctx.fillText(displayName, snapX, tagY);
-    ctx.restore();
     return drawnByAtlas;
   }
 
@@ -628,6 +663,8 @@ export function createRemotePlayersTracker(interpOptions = {}) {
         continue;
       }
 
+      const zoom = Number(aoiOpts?.zoom) || 1;
+      const hudQueue = Array.isArray(aoiOpts?.hudQueue) ? aoiOpts.hudQueue : null;
       renderables.push({
         id,
         depthY: pos.iy,
@@ -635,7 +672,7 @@ export function createRemotePlayersTracker(interpOptions = {}) {
         y: sample.y,
         actionKey: toActionRenderKey(sample.anim),
         snapped: Boolean(sample.snapped),
-        draw: () => drawRemoteActor(ctx, peer, sample, pos.sx, pos.sy)
+        draw: () => drawRemoteActor(ctx, peer, sample, pos.sx, pos.sy, zoom, hudQueue)
       });
     }
 
