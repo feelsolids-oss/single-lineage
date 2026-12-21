@@ -19,6 +19,7 @@ import {
   computeTelegraphEscapePlan
 } from '../ai/bossPattern.js';
 import { PowerSaveManager } from '../core/powerSave.js';
+import { selectAutoTarget } from '../core/autoPolicy.js';
 import { triggerMotionAction, resolveEntityMotionPose } from '../core/rules.js';
 
 export const PLAYER_COLLISION_RADIUS = 0.34;
@@ -1189,29 +1190,14 @@ export function createEntitiesDomain(ctx = {}) {
       }
     }
 
-    let bestMob = null;
-    let bestScore = Infinity;
-    let fallbackMob = null;
-    let fallbackScore = Infinity;
-    for (const mob of state.monsters) {
-      if (mob.hp <= 0) continue;
-      const dist = Math.hypot(mob.x - player.x, mob.y - player.y);
-      let score = dist;
-      if (mob.tpl.isBoss && player.level < 4 && dist > 4.5) {
-        score += 25;
-      }
-      if (score < fallbackScore) {
-        fallbackScore = score;
-        fallbackMob = mob;
-      }
-      if (!isTemporarilyExcluded(mob) && score < bestScore) {
-        bestScore = score;
-        bestMob = mob;
-      }
-    }
-
-    if (bestMob || fallbackMob) {
-      actorState.targetMonster = bestMob || fallbackMob;
+    // 타겟 우선순위: 교전 중인 적 > 탐색 반경 내 최단거리 > (데드락 방지) 최단거리 폴백
+    const picked = selectAutoTarget({
+      player,
+      monsters: state.monsters,
+      isExcluded: isTemporarilyExcluded
+    });
+    if (picked.target) {
+      actorState.targetMonster = picked.target;
     }
   }
 

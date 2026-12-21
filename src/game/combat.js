@@ -11,6 +11,11 @@ import { SoundEngine } from '../audio/soundEngine.js';
 import { GameData } from '../data/gameData.js';
 import { PowerSaveManager } from '../core/powerSave.js';
 import {
+  decideAutoActions,
+  createAutoTickGate,
+  isEngagedMonster
+} from '../core/autoPolicy.js';
+import {
   isPointInTelegraph,
   calcBossPatternDamage,
   cancelBossTelegraph
@@ -625,25 +630,67 @@ export function createCombatDomain(ctx = {}) {
     return true;
   }
 
+  // 오토 스킬 의사결정은 0.25초 틱 게이트로 제한하여 프레임당 중복 시전·RPC·브로드캐스트를 방지
+  const autoCastGate = createAutoTickGate();
+
   function tryAutoCastSkills() {
     const player = state.player;
     const derivedStats = state.derivedStats;
     const actorState = state.actorState;
-    if ((actorState?.skillGcdTimer || 0) > 0) return;
+    if (!player || !derivedStats || !actorState) return;
+    if ((actorState.skillGcdTimer || 0) > 0) return;
     const cls = GameData.CLASSES[player.classId];
-    if ((player.hp / derivedStats.maxHp) < 0.60 && Number(cls?.secondarySkill?.healBase) > 0) {
-      if (actorState.secondarySkillCd <= 0 && player.mp >= cls.secondarySkill.mpCost) {
-        useSecondarySkill();
-        return;
-      }
-    }
-    if (
-      actorState.primarySkillCd <= 0 &&
-      player.mp >= cls.primarySkill.mpCost * 1.4 &&
-      actorState.targetMonster
-    ) {
-      usePrimarySkill();
-    }
+    if (!cls) return;
+    if (!autoCastGate.shouldRun(Number(state.worldTime) || 0)) return;
+
+    const sec = cls.secondarySkill || null;
+    const engagedCount = (state.monsters || []).reduce(
+      (n, m) =>
+        n + (isEngagedMonster(m) && Math.hypot(m.x - player.x, m.y - player.y) <= 8 ? 1 : 0),
+      0
+    );
+    const stanceActive =
+      sec?.id === 'counter_stance'
+        ? (player.buffs?.counterStanceRemainSec || 0) > 0
+        : sec?.id === 'shadow_evasion'
+          ? (player.buffs?.shadowEvasionRemainSec || 0) > 0
+          : false;
+
+    const plan = decideAutoActions({
+      autoHunt: Boolean(actorState.autoHunt),
+      hp: player.hp,
+      maxHp: derivedStats.maxHp,
+      mp: player.mp,
+      maxMp: derivedStats.maxMp,
+      level: player.level,
+      inSafeZone: Boolean(GameData.MAPS[player.mapId]?.isSafeZone),
+      settings: player.autoSettings || {},
+      cooldowns: {
+        gcd: actorState.skillGcdTimer,
+        primary: actorState.primarySkillCd,
+        secondary: actorState.secondarySkillCd,
+        potion: actorState.potionCd
+      },
+      buffs: { secondaryActive: stanceActive },
+      primary: cls.primarySkill
+        ? { id: cls.primarySkill.id, mpCost: cls.primarySkill.mpCost }
+        : null,
+      secondary: sec
+        ? {
+            id: sec.id,
+            mpCost: sec.mpCost,
+            hpCost: sec.hpCost,
+            minSurviveHp: sec.minSurviveHp
+          }
+        : null,
+      engagedCount,
+      hasTarget: Boolean(actorState.targetMonster)
+    });
+
+    // 소모품(물약·버프)은 updateAutoPotionAndReturn / updateAutoBuffs 경로가 단독 처리 (중복 소모 금지)
+    if (plan.halted || !plan.skill) return;
+    if (plan.skill.slot === 'secondary') useSecondarySkill();
+    else usePrimarySkill();
   }
 
   function performNormalAttack(mob) {

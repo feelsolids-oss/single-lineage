@@ -9,6 +9,7 @@ import { SessionManager } from '../net/session.js';
 import { AOI_RADIUS_TILES, isWithinAoiRadius } from '../net/netConfig.js';
 import { RemotePlayers } from './remotePlayers.js';
 import { PowerSaveManager } from '../core/powerSave.js';
+import { calcMpRegenPerSec } from '../core/autoPolicy.js';
 import {
   MAX_LEVEL,
   isMaxLevel,
@@ -111,9 +112,12 @@ export function createLoopDomain(ctx = {}) {
 
     const map = GameData.MAPS[player.mapId];
     const hpRegen = map.isSafeZone ? state.derivedStats.maxHp * 0.10 : state.derivedStats.maxHp * 0.008;
-    const mpRegen = map.isSafeZone
-      ? state.derivedStats.maxMp * 0.14
-      : (player.classId === 'wizard' ? 3.2 : 1.4);
+    const mpRegen = calcMpRegenPerSec({
+      classId: player.classId,
+      maxMp: state.derivedStats.maxMp,
+      inSafeZone: Boolean(map.isSafeZone),
+      inCombat: Boolean(actions.isPlayerInActualCombat?.() || state.actorState?.autoHunt)
+    });
 
     player.hp = Math.min(state.derivedStats.maxHp, player.hp + hpRegen * dt);
     player.mp = Math.min(state.derivedStats.maxMp, player.mp + mpRegen * dt);
