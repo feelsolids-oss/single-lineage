@@ -18,6 +18,7 @@ import {
 import { buildSaveSignature, createSaveGate } from '../core/saveGate.js';
 import { calcMpRegenPerSec } from '../core/autoPolicy.js';
 import { applyStoredAutoSettings } from '../core/autoSettingsStore.js';
+import { applyStoredSkillBookToPlayer } from '../core/skillBook.js';
 import {
   MAX_LEVEL,
   isMaxLevel,
@@ -708,6 +709,7 @@ export function createLoopDomain(ctx = {}) {
 
     player.autoSettings = normalizeAutoSettings(player.autoSettings);
     applyStoredAutoSettings(player); // [P12-2] 로컬 저장 오토 정책(버전 키) 복원, 손상 시 기본값 폴백
+    applyStoredSkillBookToPlayer(player, { cls: GameData.CLASSES[player.classId] }); // [P-Skill-2] 캐릭터·클래스별 스킬 퀵슬롯/오토 설정 로컬 복원
     player.talents = sanitizePlayerTalents(player, GameData.TALENT_TREES);
     if (!player.polymorph || typeof player.polymorph !== 'object') {
       player.polymorph = { activeId: null, remainSec: 0 };

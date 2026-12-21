@@ -4224,3 +4224,490 @@ html[data-low-height="true"] .shop-confirm-btn {
   padding: 4px 8px;
   font-size: 12.5px;
 }
+
+/* ==========================================================================
+   [P-Skill-2] Phase 3-2 전용 스킬창(마법서) 3모드 적응형 UI · 메인 HUD 배지
+   ========================================================================== */
+.buff-pill.gale {
+  background: rgba(20, 83, 45, 0.86);
+  border-color: rgba(74, 222, 128, 0.65);
+  color: #bbf7d0;
+}
+.buff-pill.shield {
+  background: rgba(12, 74, 110, 0.86);
+  border-color: rgba(56, 189, 248, 0.65);
+  color: #bae6fd;
+}
+.buff-pill.basic-replace {
+  cursor: pointer;
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.55);
+  background: rgba(30, 41, 59, 0.85);
+  color: #cbd5e1;
+  touch-action: manipulation;
+}
+.buff-pill.basic-replace.is-active {
+  border-color: rgba(56, 189, 248, 0.85);
+  background: rgba(14, 116, 144, 0.85);
+  color: #e0f2fe;
+}
+.buff-pill.basic-replace.is-fallback {
+  border-color: rgba(251, 191, 36, 0.85);
+  background: rgba(120, 53, 15, 0.88);
+  color: #fef08a;
+}
+
+.quickslot.is-empty-skill {
+  border-style: dashed;
+  border-color: rgba(143, 111, 59, 0.52);
+  opacity: 0.78;
+}
+.quickslot.is-empty-skill .qs-name {
+  color: #9f927e;
+}
+
+.classic-modal.has-split-layout.is-skill-split {
+  max-width: min(94dvw, 840px);
+  max-height: 86dvh;
+}
+.classic-modal.has-split-layout.is-skill-split .modal-body-content {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 8px 10px;
+}
+.modal-split-layout.skillbook-split-layout.is-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.04fr) minmax(260px, 0.96fr);
+  gap: 10px;
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+.modal-split-layout.skillbook-split-layout.is-split .modal-split-left {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+}
+.modal-split-layout.skillbook-split-layout.is-split .modal-split-right {
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding-left: 10px;
+  border-left: 1px solid rgba(143, 111, 59, 0.36);
+}
+
+.sb-left-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.sb-class-pill {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12px;
+  color: #cbbda6;
+}
+.sb-class-pill strong {
+  color: #ffd86b;
+  font-size: 13px;
+}
+.sb-reset-btn {
+  min-height: 30px;
+  padding: 3px 9px;
+  font-size: 11px;
+}
+
+.sb-quickslot-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+.sb-slot-chip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 7px;
+  border-radius: 5px;
+  border: 1px solid #4e3f2a;
+  background: #17130e;
+  color: #e9dec8;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  touch-action: manipulation;
+  min-width: 0;
+}
+.sb-slot-chip.empty {
+  border-style: dashed;
+  color: #8f826f;
+}
+.sb-slot-chip.is-selected {
+  border-color: #f0c252;
+  background: rgba(74, 54, 24, 0.8);
+}
+.sb-slot-key {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(212, 175, 55, 0.2);
+  color: #fde68a;
+  font-weight: 700;
+  font-size: 10.5px;
+}
+.sb-slot-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sb-skill-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.sb-skill-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border-radius: 5px;
+  border: 1px solid #453827;
+  background: #16120d;
+  color: #f5ebd6;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+.sb-skill-row:hover {
+  border-color: rgba(212, 175, 55, 0.62);
+  background: #1e1811;
+}
+.sb-skill-row.selected {
+  border-color: #f0c252;
+  background: linear-gradient(180deg, rgba(66, 48, 22, 0.85), rgba(26, 20, 13, 0.95));
+  box-shadow: inset 0 0 0 1px rgba(240, 194, 82, 0.35);
+}
+.sb-skill-row.is-locked {
+  opacity: 0.72;
+}
+.sb-row-icon {
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  image-rendering: pixelated;
+}
+.sb-row-body {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.sb-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.sb-row-name {
+  font-size: 12.5px;
+  color: #f7eedb;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sb-row-cost {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  color: #93c5fd;
+  font-variant-numeric: tabular-nums;
+}
+.sb-row-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.sb-tag {
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 700;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  color: #cbd5e1;
+  background: rgba(30, 41, 59, 0.55);
+}
+.sb-tag.is-unlocked {
+  border-color: rgba(143, 111, 59, 0.5);
+  color: #e5d5b7;
+  background: rgba(45, 35, 22, 0.7);
+}
+.sb-tag.is-locked {
+  border-color: rgba(248, 113, 113, 0.5);
+  color: #fecaca;
+  background: rgba(88, 24, 24, 0.6);
+}
+.sb-tag.is-slot {
+  border-color: rgba(240, 194, 82, 0.65);
+  color: #fde68a;
+  background: rgba(120, 82, 20, 0.55);
+}
+.sb-tag.is-replace {
+  border-color: rgba(56, 189, 248, 0.65);
+  color: #bae6fd;
+  background: rgba(12, 74, 110, 0.6);
+}
+.sb-tag.is-auto-on {
+  border-color: rgba(74, 222, 128, 0.55);
+  color: #bbf7d0;
+  background: rgba(20, 83, 45, 0.55);
+}
+.sb-tag.is-auto-off {
+  border-color: rgba(148, 163, 184, 0.35);
+  color: #94a3b8;
+  background: rgba(30, 41, 59, 0.45);
+}
+
+.sb-detail-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sb-detail-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 8px;
+  border-radius: 5px;
+  border: 1px solid #4e3f2a;
+  background: #17130e;
+}
+.sb-detail-icon {
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  image-rendering: pixelated;
+}
+.sb-detail-title-wrap {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.sb-detail-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 3px;
+}
+.sb-detail-title-row strong {
+  font-size: 14px;
+  color: #fff3c4;
+}
+.sb-kind-pill {
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(212, 175, 55, 0.16);
+  border: 1px solid rgba(212, 175, 55, 0.42);
+  color: #fde68a;
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.sb-detail-desc {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: #d6c8b0;
+}
+
+.sb-metrics-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.sb-metric {
+  padding: 4px 7px;
+  border-radius: 4px;
+  background: rgba(16, 13, 10, 0.88);
+  border: 1px solid #453827;
+  font-size: 11px;
+  color: #b7a890;
+}
+.sb-metric strong {
+  color: #f5ebd6;
+  margin-left: 3px;
+}
+
+.sb-control-section,
+.sb-basic-replace-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(143, 111, 59, 0.42);
+  background: rgba(18, 14, 10, 0.85);
+}
+.sb-section-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #e5d5b7;
+}
+.sb-slot-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.sb-slot-assign-btn,
+.sb-slot-clear-btn {
+  min-height: 38px;
+  font-size: 11.5px;
+  font-weight: 700;
+  touch-action: manipulation;
+}
+.sb-slot-assign-btn.is-active {
+  border-color: #f0c252;
+  background: linear-gradient(180deg, rgba(110, 78, 28, 0.9), rgba(56, 39, 15, 0.95));
+  color: #fff3c4;
+}
+
+.sb-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.sb-toggle-row strong {
+  font-size: 12px;
+  color: #f5ebd6;
+}
+.sb-toggle-sub {
+  font-size: 10.5px;
+  color: #a99b84;
+  margin-top: 2px;
+}
+.sb-toggle-btn {
+  flex-shrink: 0;
+  min-width: 82px;
+  min-height: 38px;
+  font-size: 12px;
+  font-weight: 700;
+  touch-action: manipulation;
+}
+.sb-toggle-btn.is-on {
+  border-color: rgba(74, 222, 128, 0.72);
+  background: linear-gradient(180deg, rgba(22, 101, 52, 0.9), rgba(15, 62, 34, 0.95));
+  color: #dcfce7;
+}
+.sb-toggle-btn.is-off {
+  border-color: #5a4a34;
+  background: linear-gradient(180deg, #272018, #19140e);
+  color: #b7a890;
+}
+
+.sb-replace-status {
+  padding: 5px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.sb-replace-status.is-active {
+  background: rgba(14, 116, 144, 0.35);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  color: #bae6fd;
+}
+.sb-replace-status.is-fallback {
+  background: rgba(120, 53, 15, 0.45);
+  border: 1px solid rgba(251, 191, 36, 0.6);
+  color: #fef08a;
+}
+.sb-replace-status.is-off {
+  background: rgba(30, 41, 59, 0.45);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  color: #cbd5e1;
+}
+
+.sb-feedback {
+  padding: 5px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 1.35;
+}
+.sb-feedback.is-info {
+  background: rgba(25, 20, 14, 0.78);
+  border: 1px solid rgba(143, 111, 59, 0.35);
+  color: #b7a890;
+}
+.sb-feedback.is-ok {
+  background: rgba(22, 65, 42, 0.55);
+  border: 1px solid rgba(74, 222, 128, 0.5);
+  color: #bbf7d0;
+}
+.sb-feedback.is-err {
+  background: rgba(88, 24, 24, 0.65);
+  border: 1px solid rgba(248, 113, 113, 0.55);
+  color: #fecaca;
+  font-weight: 700;
+}
+.sb-cast-now-btn {
+  width: 100%;
+  min-height: var(--touch-min);
+  font-size: 13px;
+  font-weight: 700;
+  touch-action: manipulation;
+}
+
+/* portrait 모드: 상단 컴팩트 스크롤 목록 + 하단 한 손 엄지 조작 */
+html[data-layout-mode="portrait"] .skillbook-split-layout.is-stacked .sb-skill-list {
+  max-height: 29dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+}
+html[data-layout-mode="portrait"] .sb-slot-assign-btn,
+html[data-layout-mode="portrait"] .sb-slot-clear-btn,
+html[data-layout-mode="portrait"] .sb-toggle-btn,
+html[data-layout-mode="portrait"] .sb-cast-now-btn {
+  min-height: var(--touch-min);
+}
+
+/* 저높이 가로 모드(360~480px): 86dvh 내 2단 분할 컴팩트 밀도 */
+html[data-low-height="true"] .sb-detail-panel {
+  gap: 5px;
+}
+html[data-low-height="true"] .sb-detail-head,
+html[data-low-height="true"] .sb-control-section,
+html[data-low-height="true"] .sb-basic-replace-box {
+  padding: 5px 7px;
+  gap: 4px;
+}
+html[data-low-height="true"] .sb-detail-icon {
+  width: 30px;
+  height: 30px;
+}
+html[data-low-height="true"] .sb-skill-row {
+  padding: 5px 7px;
+}
+html[data-low-height="true"] .sb-slot-assign-btn,
+html[data-low-height="true"] .sb-slot-clear-btn,
+html[data-low-height="true"] .sb-toggle-btn {
+  min-height: 32px;
+  font-size: 11px;
+}
+html[data-low-height="true"] .sb-cast-now-btn {
+  min-height: 34px;
+  font-size: 12px;
+}

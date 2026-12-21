@@ -429,11 +429,13 @@ export function mapShopKeyboardEventToAction(key) {
 export function shouldBlockInGameHotkey({
   modalOpen = false,
   activeModalType = null,
+  skillBookOpen = false,
   activeTag = '',
   powerSaveActive = false
 } = {}) {
   if (powerSaveActive) return true;
   if (modalOpen) return true;
+  if (skillBookOpen) return true;
   if (typeof activeModalType === 'string' && activeModalType.trim().length > 0) return true;
   const tag = String(activeTag || '').toUpperCase();
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;

@@ -493,3 +493,18 @@ node scripts/sim-load-20p.mjs --check --json
   - `landscape`(360~480px 저높이 포함) 및 `square` 모드에서는 2단 가로 분할 모달(`max-height: 86dvh`, 좌측 상품 목록 / 우측 요약·키패드·구매 버튼)로, `portrait` 모드에서는 상단 스크롤 목록 + 하단 엄지 조작 키패드로 배치했습니다.
   - 상점 모달 활성 중 PC 물리 키보드(`0~9`, `Backspace`, `Delete`/`C`, `Enter`, `Escape`)를 전용 처리하고 인게임 전투·스킬·물약 퀵슬롯 단축키 전파를 차단합니다.
 - **회귀·백엔드 검증**: `tests/unit/shop-bulk-purchase-p-shop.test.js`, `scripts/verify-backend.mjs` (`V14_SHOP_BULK_PURCHASE`).
+
+---
+
+## Phase 3 — 비대칭 고유 스킬트리 확장 및 전용 스킬창(마법서) UI 마감 (`P-Skill-1 ~ P-Skill-2` 완료)
+
+- **`P-Skill-1` 4클래스 비대칭 고유 스킬트리(`2 / 4 / 2 / 6`, 총 14종) · 법사 단일 평타 복귀 · 스마트 오토 연동 (`data/classes.json`, `src/core/combatContract.js`, `src/core/autoPolicy.js`, `src/game/combat.js`, `src/ai/monsterAI.js`, `scripts/sim-balance.mjs`)**:
+  - 기존 10단계 8종 스킬 ID(`shock_stun`, `counter_stance`, `triple_arrow`, `soul_convert`, `shadow_strike`, `shadow_evasion`, `meteor_strike`, `mass_heal`)의 하위 호환을 유지한 채 신규 6종(`질풍의 활(gale_bow)`, `속박 화살(bind_arrow)`, `마력 탄환(mana_bolt)`, `생명 치유(single_heal)`, `마력 보호막(mana_shield)`, `마력 흡수(mana_drain)`)과 Lv.1~40 기준 단계별 해금 레벨(`unlockLevel`) 메타데이터·분리 판정 함수(`getSkillUnlockLevel`, `isSkillUnlocked`, `evaluateSkillUnlock`)를 추가했습니다.
+  - 법사 기본 공격을 MP 0 단일 대상 마법 투사체로 복귀시키고, `마력 탄환(mana_bolt)`의 `평타 대체(basicReplaceEnabled)` 토글이 켜져 있을 때 기본 공격 주기(`attackInterval`)를 1회 소비해 치환(이중 타격·공속 우회 차단)하며, 현재 MP가 최소 보존 MP(기본 20%) 이하이거나 시전 후 보존선 미만일 때 토글을 끄지 않아도 즉시 MP 0 단일 평타로 자동 폴백되도록 고정했습니다.
+  - 스마트 오토 의사결정 엔진(`decideAutoActions`)이 스킬별 개별 `autoEnabled`(`skillAuto`) 및 `basicReplaceEnabled`를 읽도록 확장하고, 중경상 `생명 치유` vs 위급/다수 부상 `광역 치유` 분기, 미적용 자가 버프(`질풍의 활`/`마력 보호막`) 선제 갱신, `마력 흡수`/`영혼 전환` 마나 순환, `속박 화살` 거리 유지 견제 우선순위를 연결했습니다.
+- **`P-Skill-2` 메인 HUD 컴팩트 3칸 스킬 퀵슬롯 분리 · 3모드 적응형 전용 스킬창 · 무부하 로컬 저장 (`src/core/skillBook.js`, `src/ui/skillBookPanel.js`, `src/ui/uiController.js`, `src/ui/style.css`, `src/game/input.js`, `index.html`)**:
+  - 메인 전투 HUD의 액티브 스킬 퀵슬롯을 **3칸 고정(`8` / `Q·9` / `0`)** 구조로 유지해 사냥터 시야 가림을 차단하고, 법사 `마력 탄환`은 좌상단 기본 공격 상태 배지(`마력탄 MP5` / `MP폴백→평타` / `평타 MP0`)로 활성·폴백 상태를 즉시 확인할 수 있게 분리했습니다.
+  - 메인 HUD `스킬` 버튼 및 PC 단축키 `K`로 여닫는 전용 스킬창(마법서) 모달을 구현하고 `shouldBlockInGameHotkey` 통합 가드(`skillBookOpen`, `activeModalType: 'skills'`)로 모달 활성 중 인게임 전투·이동·물약·스킬 단축키 오발동을 차단했습니다.
+  - `landscape`(360~480px 저높이 포함) 및 `square` 모드에서는 2단 가로 분할(`max-height: 86dvh`, 좌측 전체 스킬 목록 스크롤 / 우측 상세 수치·3칸 퀵슬롯 배정·오토 ON/OFF·평타 대체 ON/OFF)을, `portrait` 모드에서는 상단 컴팩트 스크롤 목록 + 하단 한 손 엄지 조작 패널을 적용했습니다.
+  - 퀵슬롯 배정·오토·평타 대체 설정 변경 시 서버 DB RPC를 호출하지 않고 버전 키가 포함된 캐릭터·클래스별 로컬 저장소(`valtra.skillBook.v1.<scope>.<classId>`)에 즉시 보관·손상 폴백하여 `0014` 폴링 절감 계약을 유지했습니다.
+- **회귀·검증**: `tests/unit/asymmetric-skills-p-skill-1.test.js`, `tests/unit/skill-book-p-skill-2.test.js`, `scripts/sim-balance.mjs --check`, `scripts/sim-load-20p.mjs --check`, `scripts/verify-backend.mjs` (14/14 PASS).

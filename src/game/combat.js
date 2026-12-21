@@ -21,6 +21,12 @@ import {
   saveStoredAutoSettings
 } from '../core/autoSettingsStore.js';
 import {
+  getDefaultSkillQuickslots,
+  sanitizeSkillQuickslots,
+  reduceSkillQuickslots,
+  saveStoredSkillBook
+} from '../core/skillBook.js';
+import {
   isPointInTelegraph,
   calcBossPatternDamage,
   cancelBossTelegraph
@@ -1483,15 +1489,41 @@ export function createCombatDomain(ctx = {}) {
     return { ok: true, code: CAST_REJECT_CODES.OK, spec, pose: nextPose, healAmt };
   }
 
+  function persistLocalSkillBook(player, cls) {
+    if (!player || !cls) return false;
+    const quickslots = Array.isArray(player.skillQuickslots)
+      ? sanitizeSkillQuickslots(player.skillQuickslots, { cls, level: null, fallbackToDefault: true })
+      : getDefaultSkillQuickslots(cls, { level: player.level });
+    player.skillQuickslots = quickslots;
+    return saveStoredSkillBook(
+      player,
+      {
+        classId: cls.id,
+        quickslots,
+        skillAuto: player.autoSettings?.skillAuto || {},
+        basicReplaceEnabled: Boolean(player.autoSettings?.basicReplaceEnabled)
+      },
+      { cls, level: null }
+    );
+  }
+
+  function setUiModalState(open, modalType = null) {
+    state.uiModalOpen = Boolean(open);
+    state.activeModalType = open && modalType ? String(modalType) : null;
+    return { uiModalOpen: state.uiModalOpen, activeModalType: state.activeModalType };
+  }
+
   function setBasicReplaceEnabled(enabled) {
     const player = state.player;
     if (!player) return { ok: false, code: 'NO_PLAYER' };
+    const cls = GameData.CLASSES[player.classId];
     if (!player.autoSettings || typeof player.autoSettings !== 'object') {
       player.autoSettings = normalizeAutoSettings(null);
     }
     const nextFlag = Boolean(enabled);
     player.autoSettings.basicReplaceEnabled = nextFlag;
     saveStoredAutoSettings(player.autoSettings);
+    if (cls) persistLocalSkillBook(player, cls);
     state.callbacks?.onHudUpdate?.();
     return { ok: true, basicReplaceEnabled: nextFlag };
   }
@@ -1512,8 +1544,65 @@ export function createCombatDomain(ctx = {}) {
     const nextFlag = Boolean(enabled);
     player.autoSettings.skillAuto[cleanId] = nextFlag;
     saveStoredAutoSettings(player.autoSettings);
+    persistLocalSkillBook(player, cls);
     state.callbacks?.onHudUpdate?.();
     return { ok: true, skillId: cleanId, autoEnabled: nextFlag };
+  }
+
+  function assignSkillQuickslot(slotIndex, skillId) {
+    const player = state.player;
+    if (!player) return { ok: false, code: 'NO_PLAYER' };
+    const cls = GameData.CLASSES[player.classId];
+    if (!cls) return { ok: false, code: 'NO_CLASS' };
+    const current = Array.isArray(player.skillQuickslots)
+      ? player.skillQuickslots
+      : getDefaultSkillQuickslots(cls, { level: player.level });
+    const res = reduceSkillQuickslots(
+      current,
+      { type: 'ASSIGN', slotIndex, skillId },
+      { cls, level: player.level }
+    );
+    if (!res.ok) return res;
+    player.skillQuickslots = [...res.slots];
+    persistLocalSkillBook(player, cls);
+    state.callbacks?.onHudUpdate?.();
+    return res;
+  }
+
+  function clearSkillQuickslot(slotIndex) {
+    const player = state.player;
+    if (!player) return { ok: false, code: 'NO_PLAYER' };
+    const cls = GameData.CLASSES[player.classId];
+    if (!cls) return { ok: false, code: 'NO_CLASS' };
+    const current = Array.isArray(player.skillQuickslots)
+      ? player.skillQuickslots
+      : getDefaultSkillQuickslots(cls, { level: player.level });
+    const res = reduceSkillQuickslots(
+      current,
+      { type: 'CLEAR', slotIndex },
+      { cls, level: player.level }
+    );
+    if (!res.ok) return res;
+    player.skillQuickslots = [...res.slots];
+    persistLocalSkillBook(player, cls);
+    state.callbacks?.onHudUpdate?.();
+    return res;
+  }
+
+  function resetSkillQuickslots() {
+    const player = state.player;
+    if (!player) return { ok: false, code: 'NO_PLAYER' };
+    const cls = GameData.CLASSES[player.classId];
+    if (!cls) return { ok: false, code: 'NO_CLASS' };
+    const res = reduceSkillQuickslots(
+      player.skillQuickslots,
+      { type: 'RESET_DEFAULT' },
+      { cls, level: player.level }
+    );
+    player.skillQuickslots = [...res.slots];
+    persistLocalSkillBook(player, cls);
+    state.callbacks?.onHudUpdate?.();
+    return res;
   }
 
   function getSkillTreeState() {
@@ -1523,9 +1612,13 @@ export function createCombatDomain(ctx = {}) {
     if (!cls) return null;
     const defs = getClassSkillDefs(cls);
     const settings = player.autoSettings || {};
+    const quickslots = Array.isArray(player.skillQuickslots)
+      ? sanitizeSkillQuickslots(player.skillQuickslots, { cls, level: null, fallbackToDefault: true })
+      : getDefaultSkillQuickslots(cls, { level: player.level });
     return {
       classId: cls.id,
       level: player.level,
+      quickslots,
       basicReplaceEnabled: Boolean(settings.basicReplaceEnabled),
       skills: defs.map((sk) => {
         const unlock = evaluateSkillUnlock(sk, player.level);
@@ -2430,10 +2523,25 @@ export function createCombatDomain(ctx = {}) {
     };
 
     if (slotNum === 8) {
+      if (Array.isArray(state.player.skillQuickslots)) {
+        const sid = state.player.skillQuickslots[0];
+        return sid ? useClassSkill(sid, { enforceUnlockLevel: true }) : { ok: false, code: 'EMPTY_SLOT' };
+      }
       return usePrimarySkill();
     }
     if (slotNum === 9 || slotNum === 'q' || slotNum === 'Q') {
+      if (Array.isArray(state.player.skillQuickslots)) {
+        const sid = state.player.skillQuickslots[1];
+        return sid ? useClassSkill(sid, { enforceUnlockLevel: true }) : { ok: false, code: 'EMPTY_SLOT' };
+      }
       return useSecondarySkill();
+    }
+    if (slotNum === 10 || slotNum === 0) {
+      if (Array.isArray(state.player.skillQuickslots)) {
+        const sid = state.player.skillQuickslots[2];
+        return sid ? useClassSkill(sid, { enforceUnlockLevel: true }) : { ok: false, code: 'EMPTY_SLOT' };
+      }
+      return { ok: false, code: 'EMPTY_SLOT' };
     }
 
     const itemId = slotMap[slotNum];
@@ -3409,6 +3517,10 @@ export function createCombatDomain(ctx = {}) {
     getSkillTreeState,
     setBasicReplaceEnabled,
     setSkillAutoEnabled,
+    assignSkillQuickslot,
+    clearSkillQuickslot,
+    resetSkillQuickslots,
+    setUiModalState,
     executeMonsterAttack,
     executeBossPattern,
     applyDamageToPlayer,

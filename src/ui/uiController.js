@@ -43,6 +43,12 @@ import {
 } from '../core/shopPurchase.js';
 let lastPowerSaveRenderAt = 0; // OLED 절전 오버레이 갱신 스로틀
 import { createTalentPanelController, syncTalentHudBadge } from './talentPanel.js';
+import { createSkillBookPanelController } from './skillBookPanel.js';
+import {
+  SKILL_QUICKSLOT_HOTKEYS,
+  resolveSkillModalSplit,
+  resolveBasicReplaceHudStatus
+} from '../core/skillBook.js';
 import {
   MAX_LEVEL,
   WORLD_MAX_CAPACITY,
@@ -111,6 +117,8 @@ export function initUI() {
   let wasLegendaryOnCooldown = false;
   let deathToastHideTimer = null;
   let lastTalentModalSignature = '';
+  let lastSkillBookModalSignature = '';
+  let lastQuickslotsSignature = '';
 
   const talentPanel = createTalentPanelController({
     engine: GameEngine,
@@ -120,6 +128,28 @@ export function initUI() {
     },
     onSwitchModal: (nextModal) => {
       openModal(nextModal);
+    }
+  });
+
+  const skillBookPanel = createSkillBookPanelController({
+    getState: () => GameEngine.getState(),
+    getLayoutState: () => currentLayoutState,
+    getSkillTreeState: () => GameEngine.getSkillTreeState?.(),
+    assignQuickslot: (slotIdx, skillId) => GameEngine.assignSkillQuickslot?.(slotIdx, skillId),
+    clearQuickslot: (slotIdx) => GameEngine.clearSkillQuickslot?.(slotIdx),
+    resetQuickslots: () => GameEngine.resetSkillQuickslots?.(),
+    setSkillAutoEnabled: (skillId, enabled) => GameEngine.setSkillAutoEnabled?.(skillId, enabled),
+    setBasicReplaceEnabled: (enabled) => GameEngine.setBasicReplaceEnabled?.(enabled),
+    useClassSkill: (skillId, opts) => GameEngine.useClassSkill?.(skillId, opts),
+    drawIconToCanvas: (cvs, iconKey) => drawUiIconToCanvas(cvs, iconKey),
+    onAfterMutate: () => {
+      const stNow = GameEngine.getState();
+      if (stNow?.player?.classId) {
+        buildQuickslotsUI(stNow.player.classId);
+        setupSecondarySkillButton(stNow.player.classId);
+      }
+      lastSkillBookModalSignature = skillBookPanel.getLiveSignature();
+      updateHud();
     }
   });
 
@@ -186,6 +216,9 @@ export function initUI() {
     hudHasteBadge: document.getElementById('hudHasteBadge'),
     hudCounterBadge: document.getElementById('hudCounterBadge'),
     hudEvasionBadge: document.getElementById('hudEvasionBadge'),
+    hudGaleBadge: document.getElementById('hudGaleBadge'),
+    hudShieldBadge: document.getElementById('hudShieldBadge'),
+    hudBasicReplaceBadge: document.getElementById('hudBasicReplaceBadge'),
     hudLegendaryBadge: document.getElementById('hudLegendaryBadge'),
     deathPenaltyToast: document.getElementById('deathPenaltyToast'),
 
@@ -195,6 +228,7 @@ export function initUI() {
     hudOnlineBadge: document.getElementById('hudOnlineBadge'),
     btnHudTalent: document.getElementById('btnHudTalent'),
     hudBadgeTalent: document.getElementById('hudBadgeTalent'),
+    btnHudSkills: document.getElementById('btnHudSkills'),
     btnHudSettingsToggle: document.getElementById('btnHudSettingsToggle'),
     hudSettingsPopover: document.getElementById('hud-settings-popover'),
     btnFovToggle: document.getElementById('btnFovToggle'),
@@ -548,6 +582,7 @@ export function initUI() {
       inventory: 'ui_inventory',
       equipment: 'ui_equipment',
       talent: 'ui_talent',
+      skills: 'ui_skill',
       shop: 'ui_shop',
       worldmap: 'ui_worldmap',
       polymorph: 'ui_polymorph',
@@ -799,13 +834,22 @@ export function initUI() {
     const shopSplitActive =
       activeModalType === 'shop' &&
       resolveShopModalSplit(nextState, { minSplitWidthPx: LAYOUT_THRESHOLDS.splitModalMinWidthPx });
+    const skillSplitActive =
+      activeModalType === 'skills' &&
+      resolveSkillModalSplit(nextState, { minSplitWidthPx: LAYOUT_THRESHOLDS.splitModalMinWidthPx });
     if (els.classicModalBox) {
       els.classicModalBox.classList.toggle('is-shop-split', shopSplitActive);
+      els.classicModalBox.classList.toggle('is-skill-split', skillSplitActive);
     }
     if (els.modalBodyContent) {
       const splitNode = els.modalBodyContent.querySelector(`.${MODAL_SPLIT_CLASSES.container}`);
       if (splitNode) {
-        const useSplit = activeModalType === 'shop' ? shopSplitActive : nextState.isSplitModal;
+        const useSplit =
+          activeModalType === 'shop'
+            ? shopSplitActive
+            : activeModalType === 'skills'
+              ? skillSplitActive
+              : nextState.isSplitModal;
         splitNode.classList.toggle(MODAL_SPLIT_CLASSES.splitState, useSplit);
         splitNode.classList.toggle(MODAL_SPLIT_CLASSES.stackedState, !useSplit);
       }
@@ -1208,8 +1252,28 @@ export function initUI() {
     return `MP${skill.mpCost ?? 0}`;
   }
 
+  function resolveQuickslotSkillId(classId, slotIdx) {
+    const tree = GameEngine.getSkillTreeState?.();
+    if (Array.isArray(tree?.quickslots)) {
+      return tree.quickslots[slotIdx] || null;
+    }
+    const cls = GameData.CLASSES[classId] || GameData.CLASSES.knight;
+    if (slotIdx === 0) return cls?.primarySkill?.id || null;
+    if (slotIdx === 1) return cls?.secondarySkill?.id || null;
+    return null;
+  }
+
+  function resolveSkillIconKey(cls, sk) {
+    if (!sk) return 'ui_skill';
+    if (sk.icon) return sk.icon;
+    if (SECONDARY_SKILL_ICON_BY_ID[sk.id]) return SECONDARY_SKILL_ICON_BY_ID[sk.id];
+    return `skill_${cls?.id || 'knight'}`;
+  }
+
   function buildQuickslotsUI(classId) {
     const cls = GameData.CLASSES[classId] || GameData.CLASSES.knight;
+    const tree = GameEngine.getSkillTreeState?.();
+    const skillMap = new Map((tree?.skills || cls.skillTree || []).map((s) => [s.id, s]));
     const defs = [
       { key: 1, keyBadge: '1', id: 'red_potion', label: '붉은물약', icon: 'potion_red' },
       { key: 2, keyBadge: '2', id: 'conc_potion', label: '농축물약', icon: 'potion_orange' },
@@ -1217,40 +1281,56 @@ export function initUI() {
       { key: 4, keyBadge: '4', id: 'return_scroll', label: '귀환서', icon: 'scroll_return' },
       { key: 5, keyBadge: '5', id: 'weapon_scroll', label: '무기강화', icon: 'scroll_weapon' },
       { key: 6, keyBadge: '6', id: 'armor_scroll', label: '갑주강화', icon: 'scroll_armor' },
-      { key: 7, keyBadge: '7', id: 'haste_potion', label: '초록물약', icon: 'potion_green' },
-      {
-        key: 8,
-        keyBadge: '8',
-        id: 'class_skill',
-        label: cls.primarySkill.name,
-        icon: `skill_${cls.id}`,
-        isSkill: true,
-        costText: formatSkillCostBadge(cls.primarySkill),
-        titleText: `${cls.primarySkill.name} (${formatSkillCostBadge(cls.primarySkill)} / 단축키 8)`
-      }
+      { key: 7, keyBadge: '7', id: 'haste_potion', label: '초록물약', icon: 'potion_green' }
     ];
 
-    if (cls.secondarySkill) {
-      const secIcon = SECONDARY_SKILL_ICON_BY_ID[cls.secondarySkill.id] || 'skill_heal';
-      const costText = formatSkillCostBadge(cls.secondarySkill);
-      defs.push({
-        key: 9,
-        keyBadge: 'Q',
-        id: 'class_sub_skill',
-        label: cls.secondarySkill.name,
-        icon: secIcon,
-        isSkill: true,
-        costText,
-        titleText: `${cls.secondarySkill.name} (${costText} / 단축키 Q · 9)`
-      });
-    }
+    // 메인 HUD 컴팩트 액티브 스킬 퀵슬롯 3칸 고정 (8 / Q·9 / 0)
+    SKILL_QUICKSLOT_HOTKEYS.forEach((slotMeta) => {
+      const assignedId = resolveQuickslotSkillId(classId, slotMeta.index);
+      const sk = assignedId ? skillMap.get(assignedId) || cls.skillsById?.[assignedId] || null : null;
+      if (sk) {
+        const costText = formatSkillCostBadge(sk);
+        defs.push({
+          key: slotMeta.slotNum,
+          keyBadge: slotMeta.keyBadge,
+          id: `class_skill_${slotMeta.index}`,
+          skillId: sk.id,
+          label: sk.name,
+          icon: resolveSkillIconKey(cls, sk),
+          isSkill: true,
+          isEmptySkill: false,
+          autoEnabled: sk.autoEnabled !== false,
+          costText,
+          titleText: `${sk.name} (${costText} / 단축키 ${slotMeta.keyBadge})`
+        });
+      } else {
+        defs.push({
+          key: slotMeta.slotNum,
+          keyBadge: slotMeta.keyBadge,
+          id: `class_skill_${slotMeta.index}`,
+          skillId: null,
+          label: '스킬배정',
+          icon: 'ui_skill',
+          isSkill: true,
+          isEmptySkill: true,
+          costText: '+',
+          titleText: `비어 있는 스킬 슬롯 (${slotMeta.label}) — 클릭해 스킬창(K)에서 배정`
+        });
+      }
+    });
+
+    lastQuickslotsSignature = JSON.stringify([
+      classId,
+      SKILL_QUICKSLOT_HOTKEYS.map((m) => resolveQuickslotSkillId(classId, m.index))
+    ]);
 
     els.quickslotsBar.innerHTML = '';
     defs.forEach((slot) => {
       const div = document.createElement('div');
-      div.className = 'quickslot';
+      div.className = `quickslot${slot.isSkill ? ' is-skill-slot' : ''}${slot.isEmptySkill ? ' is-empty-skill' : ''}`;
       div.dataset.slotKey = slot.key;
       div.dataset.itemId = slot.id;
+      if (slot.skillId) div.dataset.skillId = slot.skillId;
       if (slot.titleText) div.title = slot.titleText;
 
       const keySpan = document.createElement('span');
@@ -1292,6 +1372,10 @@ export function initUI() {
 
       div.addEventListener('click', () => {
         SoundEngine.unlock();
+        if (slot.isEmptySkill) {
+          openModal('skills');
+          return;
+        }
         div.classList.add('pressed');
         setTimeout(() => div.classList.remove('pressed'), 120);
         GameEngine.useQuickslot(slot.key);
@@ -1303,9 +1387,10 @@ export function initUI() {
 
   function setupSecondarySkillButton(classId) {
     const cls = GameData.CLASSES[classId];
-    if (cls?.secondarySkill) {
-      const sk = cls.secondarySkill;
-      const iconKey = SECONDARY_SKILL_ICON_BY_ID[sk.id] || 'skill_heal';
+    const slot2Id = resolveQuickslotSkillId(classId, 1);
+    const sk = (slot2Id && cls?.skillsById?.[slot2Id]) || cls?.secondarySkill || null;
+    if (sk) {
+      const iconKey = resolveSkillIconKey(cls, sk);
       const subSkillIco = els.btnSubSkill?.querySelector('.ac-icon');
       if (subSkillIco) mountPixelIconInElement(subSkillIco, iconKey, 15);
       els.btnSubSkill.classList.remove('hidden');
@@ -1343,6 +1428,12 @@ export function initUI() {
     if (activeModalType === 'talent' && !talentPanel.isMutating()) {
       const liveSig = talentPanel.getLiveSignature();
       if (liveSig && liveSig !== lastTalentModalSignature) {
+        renderActiveModal();
+      }
+    }
+    if (activeModalType === 'skills') {
+      const liveSkillSig = skillBookPanel.getLiveSignature();
+      if (liveSkillSig && liveSkillSig !== lastSkillBookModalSignature) {
         renderActiveModal();
       }
     }
@@ -1449,6 +1540,42 @@ export function initUI() {
         els.hudEvasionBadge.textContent = `회피 ${Math.ceil(p.buffs.shadowEvasionRemainSec)}s`;
       } else {
         els.hudEvasionBadge.classList.add('hidden');
+      }
+    }
+
+    if (els.hudGaleBadge) {
+      if ((p.buffs?.galeBowRemainSec || 0) > 0) {
+        els.hudGaleBadge.classList.remove('hidden');
+        els.hudGaleBadge.textContent = `질풍 ${Math.ceil(p.buffs.galeBowRemainSec)}s`;
+      } else {
+        els.hudGaleBadge.classList.add('hidden');
+      }
+    }
+
+    if (els.hudShieldBadge) {
+      if ((p.buffs?.manaShieldRemainSec || 0) > 0) {
+        els.hudShieldBadge.classList.remove('hidden');
+        els.hudShieldBadge.textContent = `보호막 ${Math.ceil(p.buffs.manaShieldRemainSec)}s`;
+      } else {
+        els.hudShieldBadge.classList.add('hidden');
+      }
+    }
+
+    if (els.hudBasicReplaceBadge) {
+      const basicStatus = resolveBasicReplaceHudStatus({
+        cls: GameData.CLASSES[p.classId],
+        player: p,
+        derivedStats: d
+      });
+      if (basicStatus?.visible) {
+        els.hudBasicReplaceBadge.classList.remove('hidden');
+        els.hudBasicReplaceBadge.textContent = basicStatus.shortLabel;
+        els.hudBasicReplaceBadge.title = `${basicStatus.detailText} (클릭해 스킬창 열기)`;
+        els.hudBasicReplaceBadge.classList.toggle('is-active', basicStatus.mode === 'active');
+        els.hudBasicReplaceBadge.classList.toggle('is-fallback', basicStatus.mode === 'fallback');
+        els.hudBasicReplaceBadge.classList.toggle('is-off', basicStatus.mode === 'off');
+      } else {
+        els.hudBasicReplaceBadge.classList.add('hidden');
       }
     }
 
@@ -1601,30 +1728,47 @@ export function initUI() {
     });
 
     const cls = GameData.CLASSES[p.classId];
-    const gcdRatio = a.skillGcdTimer > 0 ? (a.skillGcdTimer / 0.3) * 100 : 0;
-    const skCdEl = document.getElementById('qsCd_8');
-    if (skCdEl && cls?.primarySkill) {
-      const cdRatio =
-        a.primarySkillCd > 0 ? (a.primarySkillCd / Math.max(0.1, cls.primarySkill.cooldown)) * 100 : 0;
-      const ratio = Math.min(100, Math.max(cdRatio, gcdRatio));
-      skCdEl.style.height = `${ratio}%`;
+    const currentQuickslotsSig = JSON.stringify([
+      p.classId,
+      SKILL_QUICKSLOT_HOTKEYS.map((m) => resolveQuickslotSkillId(p.classId, m.index))
+    ]);
+    if (currentQuickslotsSig !== lastQuickslotsSignature) {
+      buildQuickslotsUI(p.classId);
+      setupSecondarySkillButton(p.classId);
     }
 
-    const secCdEl = document.getElementById('qsCd_9');
-    if (cls?.secondarySkill) {
-      const secCdRatio =
-        a.secondarySkillCd > 0
-          ? (a.secondarySkillCd / Math.max(0.1, cls.secondarySkill.cooldown)) * 100
-          : 0;
-      const secRatio = Math.min(100, Math.max(secCdRatio, gcdRatio));
-      if (secCdEl) secCdEl.style.height = `${secRatio}%`;
-      if (els.subSkillCdOverlay) els.subSkillCdOverlay.style.height = `${secRatio}%`;
-      const isBuffActive = Boolean(
-        (cls.secondarySkill.id === 'counter_stance' && (p.buffs?.counterStanceRemainSec || 0) > 0) ||
-          (cls.secondarySkill.id === 'shadow_evasion' && (p.buffs?.shadowEvasionRemainSec || 0) > 0)
-      );
-      els.btnSubSkill?.classList.toggle('buff-active', isBuffActive);
-    }
+    const gcdRatio = a.skillGcdTimer > 0 ? (a.skillGcdTimer / 0.3) * 100 : 0;
+    const getLiveSkillCd = (sid) => {
+      if (!sid) return 0;
+      if (sid === cls?.primarySkill?.id) return Math.max(0, Number(a.primarySkillCd) || 0);
+      if (sid === cls?.secondarySkill?.id) return Math.max(0, Number(a.secondarySkillCd) || 0);
+      return Math.max(0, Number(a.skillCooldowns?.[sid]) || 0);
+    };
+
+    SKILL_QUICKSLOT_HOTKEYS.forEach((slotMeta) => {
+      const sid = resolveQuickslotSkillId(p.classId, slotMeta.index);
+      const sk = sid ? cls?.skillsById?.[sid] || null : null;
+      const cdEl = document.getElementById(`qsCd_${slotMeta.slotNum}`);
+      if (!sk) {
+        if (cdEl) cdEl.style.height = '0%';
+        return;
+      }
+      const cdRem = getLiveSkillCd(sid);
+      const cdRatio = cdRem > 0 ? (cdRem / Math.max(0.1, Number(sk.cooldown) || 1)) * 100 : 0;
+      const ratio = Math.min(100, Math.max(cdRatio, gcdRatio));
+      if (cdEl) cdEl.style.height = `${ratio}%`;
+
+      if (slotMeta.index === 1) {
+        if (els.subSkillCdOverlay) els.subSkillCdOverlay.style.height = `${ratio}%`;
+        const isBuffActive = Boolean(
+          (sid === 'counter_stance' && (p.buffs?.counterStanceRemainSec || 0) > 0) ||
+            (sid === 'shadow_evasion' && (p.buffs?.shadowEvasionRemainSec || 0) > 0) ||
+            (sid === 'gale_bow' && (p.buffs?.galeBowRemainSec || 0) > 0) ||
+            (sid === 'mana_shield' && (p.buffs?.manaShieldRemainSec || 0) > 0)
+        );
+        els.btnSubSkill?.classList.toggle('buff-active', isBuffActive);
+      }
+    });
   }
 
   // ==========================================================================
@@ -1669,6 +1813,7 @@ export function initUI() {
 
     setSettingsPopoverOpen(false);
     els.modalBackdrop.classList.remove('hidden');
+    GameEngine.setUiModalState?.(true, activeModalType);
     GameEngine.resetMovementInputs?.({ clearTargets: true });
     if (socialModalPollTimer) {
       clearInterval(socialModalPollTimer);
@@ -1696,7 +1841,9 @@ export function initUI() {
   function closeModal() {
     activeModalType = null;
     talentPanel.close();
+    skillBookPanel.close();
     lastTalentModalSignature = '';
+    lastSkillBookModalSignature = '';
     if (socialModalPollTimer) {
       clearInterval(socialModalPollTimer);
       socialModalPollTimer = null;
@@ -1710,14 +1857,16 @@ export function initUI() {
     if (els.classicModalBox) {
       els.classicModalBox.classList.remove(MODAL_SPLIT_CLASSES.modalHost);
       els.classicModalBox.classList.remove('is-shop-split');
+      els.classicModalBox.classList.remove('is-skill-split');
     }
     shopBuyInFlight = false;
     shopFeedback = null;
     els.modalBackdrop.classList.add('hidden');
+    GameEngine.setUiModalState?.(false, null);
     GameEngine.resetMovementInputs?.({ clearTargets: true });
   }
 
-  const SPLIT_CAPABLE_MODALS = new Set(['inventory', 'shop', 'autosetting']);
+  const SPLIT_CAPABLE_MODALS = new Set(['inventory', 'shop', 'autosetting', 'skills']);
 
   function renderActiveModal() {
     if (!activeModalType) return;
@@ -1751,6 +1900,14 @@ export function initUI() {
         talentPanel.render(els.modalBodyContent);
         lastTalentModalSignature = talentPanel.getLiveSignature();
         break;
+      case 'skills': {
+        const cls = GameData.CLASSES[st.player.classId];
+        const cnt = cls?.skillTree?.length || cls?.skills?.length || 0;
+        els.modalTitleText.textContent = `📖 전용 스킬창 · ${cls?.name || '모험가'} (${cnt}종)`;
+        skillBookPanel.render(els.modalBodyContent);
+        lastSkillBookModalSignature = skillBookPanel.getLiveSignature();
+        break;
+      }
       case 'forge':
         els.modalTitleText.textContent = '🔨 강화의 대장장이 철루';
         renderForgeModal(st);
@@ -4414,8 +4571,16 @@ export function initUI() {
 
     els.btnSubSkill.addEventListener('click', () => {
       SoundEngine.unlock();
-      GameEngine.useSecondarySkill();
+      GameEngine.useQuickslot(9);
     });
+
+    if (els.hudBasicReplaceBadge) {
+      els.hudBasicReplaceBadge.addEventListener('click', () => {
+        SoundEngine.unlock();
+        skillBookPanel.setSelectedSkillId('mana_bolt');
+        openModal('skills');
+      });
+    }
 
     els.btnCloseModal.addEventListener('click', closeModal);
     let backdropTouchStarted = false;
@@ -4467,6 +4632,19 @@ export function initUI() {
             return;
           }
           // 상점 모달이 열려 있는 동안 인게임 단축키(1~9, q, f, space, wasd 등) 전파 차단
+          if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+            e.stopPropagation();
+          }
+        } else if (activeModalType === 'skills') {
+          const lower = String(e.key || '').toLowerCase();
+          if (e.key === 'Escape' || (lower === 'k' && !e.ctrlKey && !e.metaKey && !e.altKey)) {
+            e.preventDefault();
+            e.stopPropagation();
+            e.stopImmediatePropagation();
+            closeModal();
+            return;
+          }
+          // 스킬창이 열려 있는 동안 인게임 전투·스킬·물약·이동 단축키 전파 차단
           if (!e.ctrlKey && !e.metaKey && !e.altKey) {
             e.stopPropagation();
           }

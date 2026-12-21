@@ -174,6 +174,7 @@ export function createInputDomain(ctx = {}) {
           shouldBlockInGameHotkey({
             modalOpen,
             activeModalType: state.activeModalType || null,
+            skillBookOpen: state.activeModalType === 'skills',
             activeTag,
             powerSaveActive: Boolean(state.powerSaveActive || PowerSaveManager.isPowerSaveActive())
           })
@@ -188,6 +189,9 @@ export function createInputDomain(ctx = {}) {
           e.preventDefault();
           // 키 자동반복(e.repeat)으로 인한 1·2번 고유스킬(8·9) 연타 입력 차단 (물약 등 소비 슬롯은 기존 동작 유지)
           if (!(e.repeat && (k === '8' || k === '9'))) actions.useQuickslot?.(Number(k));
+        } else if (k === '0') {
+          e.preventDefault();
+          if (!e.repeat) actions.useQuickslot?.(10);
         } else if (k === 'q') {
           e.preventDefault();
           if (!e.repeat) actions.useSecondarySkill?.();
@@ -213,6 +217,9 @@ export function createInputDomain(ctx = {}) {
           state.callbacks?.onOpenModal?.('worldmap');
         } else if (k === 't' && !e.ctrlKey && !e.metaKey && !e.altKey) {
           state.callbacks?.onOpenModal?.('talent');
+        } else if (k === 'k' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault();
+          state.callbacks?.onOpenModal?.('skills');
         }
       });
 
