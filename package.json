@@ -9,7 +9,9 @@
     "preview": "vite preview --port 4173",
     "test": "vitest run --passWithNoTests",
     "check:names": "node scripts/check-names.mjs",
-    "verify:backend": "node scripts/verify-backend.mjs"
+    "verify:backend": "node scripts/verify-backend.mjs",
+    "db:backup": "node scripts/backup-db.mjs",
+    "db:verify-restore": "node scripts/verify-restore.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.49.1"

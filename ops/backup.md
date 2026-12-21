@@ -274,3 +274,13 @@ COMMIT;
    npm run verify:backend
    ```
    - 기대 결과: `V1_HEALTH` ~ `V13_ALIGNMENT_PVP_GUARDS_RACE_AND_CHAOTIC_DROP_CONSERVATION` 전 항목 **`13 passed / 0 failed`**
+
+---
+
+## 7. 자동화 백업·복원 드라이런 (P-O-BACKUP-REHEARSAL)
+
+- **백업**: `npm run db:backup -- --tag <이름> [--out-dir <경로>]` — `.env.local`/`.env` 의 `SUPABASE_DB_URL` 또는 `DATABASE_URL` 사용. 기본 출력 `~/.valtra-backups`(`VALTRA_BACKUP_DIR` 로 변경), Git 작업 트리 내부 경로는 거부됩니다. plain 포맷 + `--no-owner --no-privileges --encoding=UTF8`, 매니페스트(`rowCounts`·커밋·SHA-256)와 `latest.json` 생성. 대상은 발트라 16종 + 마이그레이션 탐지 테이블이며 타 앱 보호 8종은 제외, 덤프에 누출되면 파일 폐기 후 `exit 1`.
+- **복원 드라이런**: `npm run db:verify-restore [-- --manifest <경로> | --backup-dir <경로>] [--no-db]` — 게이트1 SHA-256, 게이트2 정적 감사(타 앱 참조·`COMMIT`/`ROLLBACK`/`DROP SCHEMA`/`\connect`), 게이트3 `BEGIN … ROLLBACK` 내 `_valtra_dryrun_*` 스키마 격리 복원·행 수 대조·잔류 검사. `--no-db` 는 게이트 1~2만 수행.
+- **세션 풀러 주의**: `:6543` 트랜잭션 풀러는 `pg_dump`/`psql` 에 부적합합니다(경고 출력). `:5432` 세션 풀러 또는 직접 접속을 사용하세요. `pg_dump`/`psql` 은 `PG_BIN_DIR` 또는 `C:\Program Files\PostgreSQL\*\bin` 에서 자동 탐색됩니다.
+- **리허설 기록 규칙**: 마이그레이션 반영 전·시즌 전환 전·분기 1회 실행 후 `ops/restore-rehearsal.md` 0절에 일시·커밋·매니페스트·SHA-256·게이트 결과·행 수 대조표를 갱신합니다.
+- **장애 복구 순서**: (1) 게이트 1~3 통과한 최신 백업 선정 → (2) 점검 공지 → (3) 본 문서 5절 단일 트랜잭션 복원(이상 시 `ROLLBACK`) → (4) `api_health` / `npm run verify:backend` 확인. 대시보드 전체 `Restore` 는 금지.

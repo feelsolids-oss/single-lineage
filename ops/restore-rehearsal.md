@@ -1,6 +1,49 @@
-# 발트라 연대기 — 백업·복구 왕복 리허설 실측 기록 (P7-2)
+# 발트라 연대기 — 백업·복구 왕복 리허설 실측 기록 (P7-2 / P-O-BACKUP-REHEARSAL)
 
-## 1. 리허설 환경 판별 및 수행 방식
+## 0. [P-O-BACKUP-REHEARSAL] `pg_dump` 백업 + 비파괴 복원 드라이런 리허설 기록
+
+### 0-1. 실행 상태: **DB 직접 접속 리허설 대기 (PENDING)**
+
+| 항목 | 기록 |
+| :--- | :--- |
+| **점검 일시 (KST)** | `2026-12-21 20:01` |
+| **기준 커밋** | `023e68a` (G3-2 마감) 위에서 도구 구현 |
+| **대상 태그** | `post-g3` (예정) |
+| **미실행 사유** | 로컬 환경에 `pg_dump` / `psql` 미설치(`Get-Command` 실패, `C:\Program Files\PostgreSQL` 없음)이며 `SUPABASE_DB_URL` / `DATABASE_URL` 이 `.env.local` / `.env` / 환경변수 어디에도 없음. `node scripts/backup-db.mjs --tag post-g3` 는 `exit 2`(URL 없음)로 즉시 중단됨. 비밀 키·접속 문자열은 임의로 생성/사용하지 않음 |
+| **대상 테이블 수** | 마이그레이션 합집합 **19종** (`node scripts/backup-db.mjs --list-tables`: 기본 16종 + `legacy_key_map`, `legendary_drop_claims`, `guild_warehouse_items`) |
+| **보호 8종 미침범** | 하드코딩 제외(`player_saves`, `player_profiles`, `score_submissions`, `player_recovery_pins`, `cheer_messages`, `marble_rooms`, `coffeebrew_rooms`, `eosa_players`) + 기존 0006 헤더 8종 합집합 제외. 대상 목록에 0건 포함됨(단위 테스트로 검증). 덤프 본문 누출 검사·게이트 2 로직은 단위 테스트로 검증 완료, **실제 덤프 대상 확인은 대기** |
+| **매니페스트 / SHA-256** | 미생성 (대기) |
+| **게이트 1 (SHA-256)** | 로직 단위 테스트 통과 / 실덤프 대기 |
+| **게이트 2 (정적 감사)** | 로직 단위 테스트 통과 / 실덤프 대기 |
+| **게이트 3 (BEGIN…ROLLBACK 격리 복원)** | SQL 생성 로직 단위 테스트 통과 / 실DB 실행 대기 |
+
+### 0-2. 리허설 수행 절차 (접속 가능 단말에서 실행 후 아래 표 갱신)
+
+```bash
+# .env.local 에 SUPABASE_DB_URL=postgresql://<user>:<pw>@<host>:5432/postgres?sslmode=require  (세션 풀러 :5432)
+npm run db:backup -- --tag post-g3        # 기본 출력: ~/.valtra-backups (VALTRA_BACKUP_DIR 로 변경)
+npm run db:verify-restore                 # latest.json 기준, 게이트 1~3
+```
+
+기록 규칙: 실행 일시, 커밋 해시, 매니페스트 파일명, SHA-256, 대상 테이블 수, 보호 8종 미침범 여부, 게이트 1~3 결과, 아래 행 수 대조표를 채운다. **덤프·매니페스트·접속 문자열은 저장소에 커밋하지 않는다.**
+
+### 0-3. 테이블별 행 수 대조표 (실행 후 기입)
+
+| 테이블 | manifest 행 수 | 격리 복원 행 수 | 일치 |
+| :--- | :---: | :---: | :---: |
+| (대기) | - | - | - |
+
+### 0-4. 장애 시 롤백 체크리스트
+
+1. 게이트 1 실패 → 덤프 변조/손상: 해당 백업 폐기, 직전 정상 백업으로 재시도, 원인 조사 전 복원 금지
+2. 게이트 2 실패 → 타 앱 참조·`COMMIT`/`DROP SCHEMA` 등 감지: 파일 격리 보관 후 즉시 사용 중단, 덤프 명령(`-t` 목록) 점검
+3. 게이트 3 실패 → 드라이런은 `ROLLBACK` 되어 운영 데이터 무변경. `_valtra_dryrun_*` 잔류 스키마가 있으면 소유자 확인 후 해당 스키마만 `DROP SCHEMA <이름>`(공유 `public` 절대 금지)
+4. 실복원이 필요한 경우 `ops/backup.md` 5절(단일 트랜잭션, 이상 시 `ROLLBACK`)만 사용하고 대시보드 전체 `Restore` 금지
+5. 복원 후 `api_health`·`npm run verify:backend` 로 스키마 버전과 14개 검증 항목 확인
+
+---
+
+## 1. 리허설 환경 판별 및 수행 방식 (P7-2 RPC 왕복 리허설)
 
 - **실행 일시 (KST)**: `2026-12-20 22:26:45 KST` (`2026-12-20T13:26:45.036Z`)
 - **환경 진단 결과**:
