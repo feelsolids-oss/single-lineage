@@ -421,3 +421,10 @@ node scripts/sim-load-20p.mjs --check --json
   - 외부 PNG 파일이 아직 없는 현 단계 및 Node/Vitest 헤드리스 환경에서도 콘솔 에러 `0건`, 프레임 드롭 `0건`으로 기존 절차적 도트 렌더러로 즉시 폴백되며, 추후 지정 경로에 PNG 투입 시 코드 수정 없이 즉시 외부 시트 렌더링으로 전환됩니다.
 
 
+
+### Stage 11 마감 (`P11-3` 완료)
+
+- 아틀라스 매니페스트 정적 감사(`auditAtlasManifestStatic`)를 `scripts/validate-content.mjs` 게이트에 연동했습니다.
+- 20인이 동일·상이 외형 키로 진입·맵 이동을 반복해도 로더 요청이 고유 키당 1회이며 캐시·모션 추적기 잔류가 없음을 `tests/unit/atlas-static-cache-p11-3.test.js`로 고정했습니다.
+- PNG 제작용 에셋 규격표는 `docs/art-direction.md` 6.3 ~ 6.5절을 따릅니다.
+- **다음 단계**: Stage 12(마나·오토 정책) 진입 준비 완료.

@@ -18,6 +18,7 @@ import {
   validateTalentsDoc
 } from '../src/data/schema.js';
 import { createContentRegistry } from '../src/data/registry.js';
+import { auditAtlasManifestStatic, ATLAS_MANIFEST } from '../src/gfx/atlasManifest.js';
 
 const SELF_PATH = path.resolve(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(path.dirname(SELF_PATH), '..');
@@ -177,7 +178,14 @@ export function validateContentDir(dataDir = DEFAULT_DATA_DIR) {
     });
   }
 
+  // P11-3: 아틀라스 매니페스트 정적 검증 (12조합 키·4액션·타일 유효성·경로 규칙)
+  const atlasAudit = auditAtlasManifestStatic();
+  for (const msg of atlasAudit.errors) {
+    allErrors.push({ file: 'src/gfx/atlasManifest.js', id: 'atlas', field: 'manifest', message: msg });
+  }
+
   const counts = {
+    atlasSheets: Object.keys(ATLAS_MANIFEST.sheets).length,
     items: registry.count('items'),
     classes: registry.count('classes'),
     drops: registry.count('drops'),
@@ -204,7 +212,7 @@ function runCli() {
   const res = validateContentDir(targetDir);
   if (res.ok) {
     console.log(
-      `PASSED: Validated content JSON (items=${res.counts.items}, classes=${res.counts.classes}, drops=${res.counts.drops}, monsters=${res.counts.monsters}, maps=${res.counts.maps}, talents=${res.counts.talents}, errors=0)`
+      `PASSED: Validated content JSON (items=${res.counts.items}, classes=${res.counts.classes}, drops=${res.counts.drops}, monsters=${res.counts.monsters}, maps=${res.counts.maps}, talents=${res.counts.talents}, atlasSheets=${res.counts.atlasSheets}, errors=0)`
     );
     process.exit(0);
   }

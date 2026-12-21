@@ -763,3 +763,43 @@ export function validateAtlasManifest(manifest = ATLAS_MANIFEST) {
     errors
   };
 }
+
+const ATLAS_PATH_RULE = /^sprites\/(characters|polymorphs|monsters|npcs)\/[a-z0-9_]+\.png$/;
+
+/**
+ * P11-3 정적 감사: 12조합 키 누락, 4액션 프레임/타일 유효성(0 이하·음수 좌표), 경로 규칙, 시트 픽셀 크기 정합.
+ * 반환: { ok, errors: string[] }
+ */
+export function auditAtlasManifestStatic(manifest = ATLAS_MANIFEST) {
+  const base = validateAtlasManifest(manifest);
+  const errors = [...base.errors];
+  const expectedCombos = [];
+  for (const c of ATLAS_CLASS_IDS) for (const t of ATLAS_VISUAL_TIERS) expectedCombos.push(`char_${c}_${t}`);
+  for (const key of expectedCombos) {
+    if (!manifest.sheets?.[key]) errors.push(`Missing 12-combo key: ${key}`);
+  }
+  for (const [key, e] of Object.entries(manifest.sheets || {})) {
+    if (!ATLAS_PATH_RULE.test(e.relativePath || '')) errors.push(`Path rule violation: ${key} -> ${e.relativePath}`);
+    for (const f of ['cellWidth', 'cellHeight', 'columns', 'rows', 'renderScale']) {
+      if (!Number.isInteger(e[f]) || e[f] <= 0) errors.push(`Non-positive ${f} on ${key}`);
+    }
+    if (e.anchorX < 0 || e.anchorY < 0 || e.anchorX > e.cellWidth || e.anchorY > e.cellHeight) {
+      errors.push(`Anchor out of cell on ${key}`);
+    }
+    if (e.sheetWidth !== e.cellWidth * e.columns || e.sheetHeight !== e.cellHeight * e.rows) {
+      errors.push(`Sheet pixel size mismatch on ${key}`);
+    }
+    for (const act of ATLAS_ACTION_ORDER) {
+      const s = e.actions?.[act];
+      if (!s) continue;
+      if (!Number.isInteger(s.frames) || s.frames <= 0) errors.push(`Non-positive frames ${act} on ${key}`);
+      if (s.row < 0 || s.startCol < 0) errors.push(`Negative coordinate ${act} on ${key}`);
+      for (const kf of [s.hitKeyframe, s.castKeyframe]) {
+        if (kf !== null && kf !== undefined && (kf < 0 || kf >= s.frames)) {
+          errors.push(`Keyframe out of range ${act} on ${key}`);
+        }
+      }
+    }
+  }
+  return { ok: errors.length === 0, errors };
+}
