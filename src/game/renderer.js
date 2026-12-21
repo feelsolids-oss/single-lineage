@@ -28,6 +28,12 @@ import {
 } from '../gfx/combatFx.js';
 import { AtlasLoader } from '../gfx/atlasLoader.js';
 import { resolveEntityAtlasKey } from '../gfx/atlasManifest.js';
+import {
+  resolveActorAtlasKey,
+  createAtlasMotionTracker,
+  buildFrameRequest,
+  drawActorAtlasFrame
+} from '../gfx/atlasDrawPipeline.js';
 
 export const TILE_W = 84;
 export const TILE_H = 42;
@@ -100,6 +106,7 @@ export function createRendererDomain(ctx = {}) {
   const liveMonstersLastFrame = new Map();
   const dyingMonsterFades = new Map();
   const combatFx = createCombatFxManager();
+  const atlasMotionTracker = createAtlasMotionTracker();
 
   function worldToIso(wx, wy) {
     return {
@@ -1349,25 +1356,29 @@ export function createRendererDomain(ctx = {}) {
 
     // 2) Stage 11 외부 PNG 아틀라스(12조합·변신) 우선 → 미존재 시 절차적 픽셀 스프라이트 즉시 폴백
     applyCrispPixelContext(gCtx);
-    const playerAtlasKey = resolveEntityAtlasKey({
-      ...player,
+    const playerAtlasKey = resolveActorAtlasKey({
+      classId: player.classId,
+      polymorph: player.polymorph,
+      polyId: player.polyId,
+      equipment: player.equipment,
       weaponEnchant: derivedStats.weaponEnchant
     });
-    const drawnByExternal = AtlasLoader.drawReadyEntityFrame(gCtx, playerAtlasKey, {
-      action: motionDesc.actionKey,
-      elapsedMs: Math.max(0, (Number(actorState.animTimer) || 0) * 1000),
-      progress:
-        motionDesc.actionKey === 'attack' || motionDesc.actionKey === 'cast'
-          ? motionDesc.progress
-          : null,
-      speedMult:
-        motionDesc.actionKey === 'move'
-          ? Number(derivedStats.moveSpeedMult) || 1
-          : Number(derivedStats.atkSpeedMult) || 1,
-      direction: visual.direction,
-      dx: drawX,
-      dy: drawY
+    const playerFrameReq = buildFrameRequest({
+      motionDesc,
+      tracker: atlasMotionTracker,
+      entityId: 'local_player',
+      nowSec: Number(state.worldTime) || 0,
+      derived: derivedStats
     });
+    const playerDraw = drawActorAtlasFrame(
+      gCtx,
+      AtlasLoader,
+      playerAtlasKey,
+      playerFrameReq,
+      { direction: visual.direction, dx: drawX, dy: drawY },
+      { powerSave: Boolean(state.powerSaveActive || PowerSaveManager.isPowerSaveActive()) }
+    );
+    const drawnByExternal = playerDraw.drawn;
     const drawnByProceduralAtlas =
       !drawnByExternal && visual.sheetId
         ? drawAtlasSprite(
@@ -1459,12 +1470,10 @@ export function createRendererDomain(ctx = {}) {
       const flashAlpha = hitVisual.active ? hitVisual.flashAlpha : 0.68;
       if (drawnByExternal) {
         AtlasLoader.drawReadyEntityFrame(gCtx, playerAtlasKey, {
-          action: motionDesc.actionKey,
-          elapsedMs: Math.max(0, (Number(actorState.animTimer) || 0) * 1000),
-          progress:
-            motionDesc.actionKey === 'attack' || motionDesc.actionKey === 'cast'
-              ? motionDesc.progress
-              : null,
+          action: playerFrameReq.action,
+          elapsedMs: playerFrameReq.elapsedMs,
+          progress: playerFrameReq.progress,
+          speedMult: playerFrameReq.speedMult,
           direction: visual.direction,
           dx: drawX,
           dy: drawY,

@@ -409,7 +409,9 @@ node scripts/sim-load-20p.mjs --check --json
 
 ---
 
-## Stage 11 — 시각 파이프라인 아틀라스 로더 (`P11-1` 진행 현황)
+## Stage 11 — 시각 파이프라인 아틀라스 로더 (`P11-1 ~ P11-2` 진행 현황)
+
+- **`P11-2` 드로우 파이프라인 (`src/gfx/atlasDrawPipeline.js`)**: 로컬·원격 플레이어의 클래스·장비 티어·변신 상태에서 12조합 키를 도출(`resolveActorAtlasKey`)하고, 액션 전환 추적기(`createAtlasMotionTracker`)로 `idle`/`move`/`attack`/`cast` 전환 시 프레임을 0부터 재생하며, 12타일 컬링·절전 모드에서는 프레임 연산과 드로우를 생략합니다. 시트 미로드 시 기존 절차적 렌더러로 자동 폴백합니다.
 
 - **매니페스트 단일 계약 고정 (`src/gfx/atlasManifest.js`)**:
   - 12조합 캐릭터(`char_<knight|elf|wizard|dark>_<base|hero|legend>`) + 변신 3종(`poly_*`) + 몬스터/보스 11종(`mob_*`, `boss_ember_tomb_lord`) + 마을 NPC 3종(`npc_*`) 총 **29종** 시트 키와 무코드 드롭인 경로(`public/sprites/<category>/<atlasKey>.png`)를 고정했습니다.

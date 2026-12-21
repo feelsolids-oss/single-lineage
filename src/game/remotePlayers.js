@@ -19,7 +19,12 @@ import {
   drawMotionCueOverlay
 } from '../gfx/motionRenderer.js';
 import { AtlasLoader } from '../gfx/atlasLoader.js';
-import { resolveEntityAtlasKey } from '../gfx/atlasManifest.js';
+import {
+  resolveActorAtlasKey,
+  createAtlasMotionTracker,
+  buildFrameRequest,
+  drawActorAtlasFrame
+} from '../gfx/atlasDrawPipeline.js';
 
 export const CLASS_NAME_COLORS = Object.freeze({
   knight: '#fbbf24', // 철갑기사 - 호박금
@@ -35,6 +40,7 @@ function normalizeMapId(mapId) {
 }
 
 export function createRemotePlayersTracker(interpOptions = {}) {
+  const atlasMotionTracker = createAtlasMotionTracker();
   const interp = createInterpBuffer(interpOptions);
   const peers = new Map();
   let activeMapId = '';
@@ -363,6 +369,7 @@ export function createRemotePlayersTracker(interpOptions = {}) {
     const id = String(characterId || '').trim();
     if (!id) return false;
     const existed = peers.delete(id);
+    atlasMotionTracker.forget(id);
     interp.remove(id);
     return existed;
   }
@@ -488,24 +495,27 @@ export function createRemotePlayersTracker(interpOptions = {}) {
     }
 
     // Stage 11 외부 PNG 아틀라스(12조합·변신) 우선 → 미존재 시 16비트 절차적 아틀라스 즉시 폴백
-    const peerAtlasKey = resolveEntityAtlasKey({
+    const peerAtlasKey = resolveActorAtlasKey({
       classId,
       polyId,
       visualTier: sample.visualTier ?? peer.visualTier ?? null,
       weaponGrade: sample.weaponGrade ?? peer.weaponGrade ?? null,
       weaponEnchant: sample.weaponEnchant ?? peer.weaponEnchant ?? 0
     });
-    const drawnByExternal = AtlasLoader.drawReadyEntityFrame(ctx, peerAtlasKey, {
-      action: motionDesc.actionKey,
-      elapsedMs: Math.max(0, (Number(peer.animTimer) || 0) * 1000),
-      progress:
-        motionDesc.actionKey === 'attack' || motionDesc.actionKey === 'cast'
-          ? motionDesc.progress
-          : null,
-      direction: visual.direction,
-      dx: drawX,
-      dy: drawY
+    const peerFrameReq = buildFrameRequest({
+      motionDesc,
+      tracker: atlasMotionTracker,
+      entityId: peer.id,
+      nowSec: Date.now() / 1000
     });
+    const drawnByExternal = drawActorAtlasFrame(
+      ctx,
+      AtlasLoader,
+      peerAtlasKey,
+      peerFrameReq,
+      { direction: visual.direction, dx: drawX, dy: drawY },
+      { culled: peer.inAoi === false }
+    ).drawn;
     const drawnByAtlas =
       drawnByExternal ||
       (visual.sheetId
@@ -793,6 +803,7 @@ export function createRemotePlayersTracker(interpOptions = {}) {
 
   function clear() {
     peers.clear();
+    atlasMotionTracker.clear();
     interp.clear();
     interp.setDensity(1);
     activeMapId = '';
