@@ -275,6 +275,8 @@ export function createEntitiesDomain(ctx = {}) {
     } else {
       actions.prepareLocalMapScope?.(map.id, { sameMap: false });
     }
+    // [G3-1] 맵 이동 즉시 파티 시너지 재계산 (타 맵 파티원은 활성 집계에서 제외)
+    actions.refreshPartySynergy?.({ force: true });
     state.callbacks?.onHudUpdate?.();
   }
 

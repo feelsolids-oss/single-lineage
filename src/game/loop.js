@@ -528,6 +528,7 @@ export function createLoopDomain(ctx = {}) {
       const player = state.player;
       if (player) {
         updateTimersAndBuffs(dt);
+        actions.refreshPartySynergy?.({ nowMs: wallNow });
         actions.updateAutoPotionAndReturn?.();
         actions.updatePlayerControlAndAI?.(dt);
         actions.updateAutoBuffs?.();
@@ -1301,6 +1302,7 @@ export function createLoopDomain(ctx = {}) {
       openFieldHost: getOpenFieldHostState(),
       legendaryCooldown: actions.getLiveLegendaryCooldown ? actions.getLiveLegendaryCooldown() : null,
       social: actions.getSocialState ? actions.getSocialState() : null,
+      partySynergy: actions.getPartySynergyState ? actions.getPartySynergyState() : null,
       talents: actions.getTalentState ? actions.getTalentState() : null
     };
   }

@@ -18,6 +18,16 @@ import {
   createMobHitBatcher,
   decodeMobHitBatchPacket
 } from '../net/openFieldCombat.js';
+import {
+  EMPTY_PARTY_SYNERGY,
+  resolvePartySynergy,
+  formatPartySynergySummary,
+  applyPartySynergyToAtk,
+  applyPartySynergyDamageTaken,
+  recordMonsterEngagement,
+  buildKillContributionRecords,
+  calcPartyContributionShares
+} from '../core/partySynergy.js';
 import { SoundEngine } from '../audio/soundEngine.js';
 import { GameData } from '../data/gameData.js';
 import { PowerSaveManager } from '../core/powerSave.js';
@@ -487,6 +497,19 @@ export function createCombatDomain(ctx = {}) {
     if (talentModifiers.critBonus > 0) {
       crit += talentModifiers.critBonus;
     }
+
+    // [G3-1] 이종 직업 파티 시너지: 활성 고유 직업 수 기반 공격력 + 4직업 고유 효과(중복 편성 미중첩)
+    const partySyn = state.partySynergy?.active ? state.partySynergy : EMPTY_PARTY_SYNERGY;
+    if (partySyn.active) {
+      atk = applyPartySynergyToAtk(atk, partySyn);
+      if (partySyn.critChanceBonus > 0) {
+        crit += partySyn.critChanceBonus;
+      }
+    }
+    const partyAtkSpeedBonus = partySyn.active ? partySyn.atkSpeedBonus : 0;
+    if (partyAtkSpeedBonus > 0) {
+      atkSpeedMult *= 1 + partyAtkSpeedBonus;
+    }
     if (talentModifiers.atkSpeedBonus > 0) {
       atkSpeedMult *= 1 + talentModifiers.atkSpeedBonus;
     }
@@ -529,7 +552,7 @@ export function createCombatDomain(ctx = {}) {
       polymorphId: activePoly?.id || null,
       polymorphMult: activePoly?.atkSpeedMult || null,
       talentAtkSpeedBonus: talentModifiers.atkSpeedBonus,
-      skillAtkSpeedBonus: galeAtkSpeedBonus
+      skillAtkSpeedBonus: (1 + galeAtkSpeedBonus) * (1 + partyAtkSpeedBonus) - 1
     });
 
     state.derivedStats = {
@@ -552,10 +575,74 @@ export function createCombatDomain(ctx = {}) {
       moveSpeedMult,
       weaponEnchant,
       activePoly,
-      talentModifiers
+      talentModifiers,
+      partySynergy: partySyn
     };
 
     return state.derivedStats;
+  }
+
+  // ---------------------------------------------------------------------------
+  // [G3-1] 이종 직업 파티 시너지 재계산 (접속·동일 채널(맵)·공유 반경 내 활성 파티원 집계)
+  // ---------------------------------------------------------------------------
+  const PARTY_SYNERGY_REFRESH_INTERVAL_MS = 500;
+
+  function resolveSelfCharacterId() {
+    return String(
+      state.activeCharacterId ||
+        state.player?.id ||
+        SessionManager.getSession()?.characterId ||
+        ''
+    ).trim();
+  }
+
+  function computePartySynergyNow() {
+    const player = state.player;
+    const members = state.socialState?.partyMembers;
+    if (!player || !Array.isArray(members) || members.length < 2) {
+      return EMPTY_PARTY_SYNERGY;
+    }
+    const presenceList = state.net?.PresenceManager?.getOnlineList?.() || [];
+    return resolvePartySynergy({
+      self: {
+        characterId: resolveSelfCharacterId(),
+        classId: player.classId,
+        mapId: player.mapId,
+        x: player.x,
+        y: player.y
+      },
+      partyMembers: members,
+      presenceList
+    });
+  }
+
+  function refreshPartySynergy({ force = false, nowMs = Date.now() } = {}) {
+    if (!state.player) {
+      state.partySynergy = EMPTY_PARTY_SYNERGY;
+      return EMPTY_PARTY_SYNERGY;
+    }
+    if (!force && nowMs < (state.partySynergyNextAt || 0)) {
+      return state.partySynergy || EMPTY_PARTY_SYNERGY;
+    }
+    state.partySynergyNextAt = nowMs + PARTY_SYNERGY_REFRESH_INTERVAL_MS;
+
+    const prev = state.partySynergy || EMPTY_PARTY_SYNERGY;
+    const next = computePartySynergyNow();
+    state.partySynergy = next;
+    if (next.signature !== prev.signature) {
+      recalcStats();
+      if (next.active) {
+        actions.log?.(`🤝 [파티 시너지] ${formatPartySynergySummary(next).line}`, 'exp');
+      } else if (prev.active) {
+        actions.log?.('🤝 [파티 시너지] 활성 파티원 조건이 해제되어 시너지 효과가 종료되었습니다.', 'info');
+      }
+      state.callbacks?.onHudUpdate?.();
+    }
+    return next;
+  }
+
+  function getPartySynergyState() {
+    return state.partySynergy || EMPTY_PARTY_SYNERGY;
   }
 
   function updateAutoPotionAndReturn() {
@@ -973,10 +1060,14 @@ export function createCombatDomain(ctx = {}) {
     const isDouble = !opts.isSkill && derivedStats.doubleHitChance > 0 && Math.random() < derivedStats.doubleHitChance;
 
     const variance = 0.90 + Math.random() * 0.20;
+    // [G3-1] 마법사 파티 시너지: 광역(AoE) 피해 +10% (동일 직업 중복 편성 미중첩)
+    const aoeSynergyMult = opts.isAoe
+      ? Math.max(1, Number(derivedStats.partySynergy?.aoeDamageMult) || 1)
+      : 1;
     const finalDmg = calcMeleeDamage({
       atk: derivedStats.atk,
       targetDef: mob.def ?? mob.tpl.def ?? 0,
-      damageMult,
+      damageMult: aoeSynergyMult > 1 ? damageMult * aoeSynergyMult : damageMult,
       variance,
       isCrit,
       isDouble
@@ -984,6 +1075,16 @@ export function createCombatDomain(ctx = {}) {
     const sharedMode = resolveCurrentSharedCombatMode();
     const selfId = String(state.activeCharacterId || state.player?.id || '').trim();
     const predictedKill = mob.hp <= finalDmg;
+
+    if (selfId) {
+      // [G3-1] 탱커 기여도 정규화용 교전 기록(딜·근접 타격·스턴 도발 어그로)
+      const stunHit = Boolean(opts.stunDuration && opts.stunDuration > 0);
+      recordMonsterEngagement(mob, selfId, {
+        dealt: finalDmg,
+        aggro: stunHit ? finalDmg * 0.85 + 85 : 0,
+        meleeHit: (Number(derivedStats.attackRange) || 0) <= 2.5 && !opts.isSplash
+      });
+    }
 
     if (sharedMode.isFollower) {
       // 비호스트: 로컬에서 즉시 타격 피드백과 예측 체력 감소를 보여주되 사망 판정과 보상은 호스트 권위에 위임
@@ -1103,6 +1204,7 @@ export function createCombatDomain(ctx = {}) {
         guaranteedHit: p.guaranteedHit,
         silentSlash: true,
         isSplash: !isPrimary,
+        isAoe: !isPrimary,
         suppressBurst: true
       });
     }
@@ -1317,6 +1419,7 @@ export function createCombatDomain(ctx = {}) {
           resolvePlayerHitOnMonster(m, skillMult, {
             isSkill: true,
             guaranteedHit: true,
+            isAoe: true,
             silentSlash: true
           });
         });
@@ -2166,6 +2269,8 @@ export function createCombatDomain(ctx = {}) {
         isTelegraph: false
       });
     }
+    // [G3-1] 기사 파티 시너지: 받는 피해 -8%
+    dmg = applyPartySynergyDamageTaken(dmg, derivedStats.partySynergy);
 
     if ((player.buffs?.manaShieldRemainSec || 0) > 0) {
       const shieldSk = GameData.SKILLS?.mana_shield || null;
@@ -2199,6 +2304,15 @@ export function createCombatDomain(ctx = {}) {
 
     player.hp = Math.max(0, player.hp - dmg);
     state.actorState.hitFlashTimer = 0.09;
+    if (attacker && dmg > 0) {
+      const takenSelfId = resolveSelfCharacterId();
+      if (takenSelfId) {
+        recordMonsterEngagement(attacker, takenSelfId, {
+          taken: dmg,
+          aggro: counterRes?.countered ? (Number(counterRes.counterDamage) || 0) * 0.85 + 85 : 0
+        });
+      }
+    }
     actions.addFloatingText?.(player.x, player.y, `-${dmg}`, 'player_hit');
 
     if (isBossHit) {
@@ -2339,6 +2453,7 @@ export function createCombatDomain(ctx = {}) {
       isBoss: Boolean(boss?.tpl?.isBoss ?? true),
       isTelegraph: true
     });
+    dmg = applyPartySynergyDamageTaken(dmg, derivedStats.partySynergy);
     if ((player.buffs?.manaShieldRemainSec || 0) > 0) {
       const shieldSk = GameData.SKILLS?.mana_shield || null;
       dmg = resolveManaShieldDamage({
@@ -2351,6 +2466,12 @@ export function createCombatDomain(ctx = {}) {
     player.hp = Math.max(0, player.hp - dmg);
     if (state.actorState) {
       state.actorState.hitFlashTimer = 0.14;
+    }
+    {
+      const patternSelfId = resolveSelfCharacterId();
+      if (patternSelfId && boss && dmg > 0) {
+        recordMonsterEngagement(boss, patternSelfId, { taken: dmg });
+      }
     }
     actions.addFloatingText?.(player.x, player.y, `-${dmg}!`, 'player_hit', 0);
     actions.triggerShake?.(7.5, 0.22);
@@ -2650,6 +2771,7 @@ export function createCombatDomain(ctx = {}) {
     }
 
     let legendaryCandidateTpl = null;
+    captureKillContributionSnapshot(mob);
     if (sharedMode.isHost) {
       const selfId = String(state.activeCharacterId || player.id || '').trim();
       const killerId = String(deathOpts?.killerActorId || selfId).trim() || selfId;
@@ -3640,6 +3762,7 @@ export function createCombatDomain(ctx = {}) {
         state.socialState.party = partyRes.value.party || null;
         state.socialState.partyMembers = Array.isArray(partyRes.value.members) ? partyRes.value.members : [];
         state.socialState.partyInvites = Array.isArray(partyRes.value.invites) ? partyRes.value.invites : [];
+        refreshPartySynergy({ force: true });
       }
 
       if (tradeRes.status === 'fulfilled' && tradeRes.value?.ok) {
@@ -3743,8 +3866,15 @@ export function createCombatDomain(ctx = {}) {
   async function flushPartyExpBatch({ baseExp, kills, monsterId, monsterName }) {
     if (!state.player) return null;
     const label = kills > 1 ? `${monsterName} 외 ${kills - 1}회` : monsterName;
+    const contribBatch = state.partyContributionBatch;
+    const contributionShare =
+      contribBatch && contribBatch.kills > 0 ? contribBatch.selfShareSum / contribBatch.kills : null;
+    state.partyContributionBatch = { selfShareSum: 0, kills: 0 };
     try {
-      const distRes = await SocialService.distributePartyExp({ baseExp, monsterId });
+      const distRes = await SocialService.distributePartyExp(
+        { baseExp, monsterId },
+        contributionShare !== null ? { contributionShare } : {}
+      );
       if (distRes?.ok) {
         const share = Number(distRes.exp_per_member || 0);
         if (share > 0) {
@@ -3784,6 +3914,50 @@ export function createCombatDomain(ctx = {}) {
     if (!state.player || !mobTpl) return null;
     partyExpBatcher.add({ baseExp: mobTpl.exp, monsterId: mobTpl.id, name: mobTpl.name });
     return { ok: true, queued: true };
+  }
+
+  // [G3-1] 처치 시점 파티 기여도(딜·피격·어그로) 정규화 + 탱커(기사) 최소 기여 하한 적용 스냅샷
+  function captureKillContributionSnapshot(mob) {
+    const members = state.socialState?.partyMembers;
+    if (!mob || !state.player || !Array.isArray(members) || members.length < 2) return null;
+    const selfId = resolveSelfCharacterId();
+    const presenceList = state.net?.PresenceManager?.getOnlineList?.() || [];
+    const presById = new Map(presenceList.map((p) => [String(p.character_id), p]));
+    const memberDefs = members
+      .map((m) => {
+        const cid = String(m.character_id ?? '').trim();
+        if (!cid) return null;
+        const isSelf = cid === selfId;
+        return {
+          characterId: cid,
+          classId: isSelf ? state.player.classId : presById.get(cid)?.classId || m.class_id || m.classId
+        };
+      })
+      .filter(Boolean);
+    const records = buildKillContributionRecords({ mob, members: memberDefs });
+    const res = calcPartyContributionShares(records);
+    const selfShare = Number(res.shares[selfId]);
+    const snapshot = {
+      monsterId: mob.tpl?.id || mob.monsterId || null,
+      shares: res.shares,
+      rawShares: res.rawShares,
+      floorShare: res.floorShare,
+      floorAppliedIds: res.floorAppliedIds,
+      idleIds: res.idleIds,
+      fallbackEqual: res.fallbackEqual,
+      ts: Date.now()
+    };
+    state.socialState.lastKillContribution = snapshot;
+    if (!state.partyContributionBatch) state.partyContributionBatch = { selfShareSum: 0, kills: 0 };
+    state.partyContributionBatch.selfShareSum += Number.isFinite(selfShare) ? selfShare : 1 / memberDefs.length;
+    state.partyContributionBatch.kills += 1;
+    if (res.floorAppliedIds.includes(selfId)) {
+      actions.log?.(
+        `🛡 [탱커 기여도 하한] 전방 교전 기여를 인정하여 기여도 ${(res.floorShare * 100).toFixed(0)}% 하한이 적용되었습니다.`,
+        'info'
+      );
+    }
+    return snapshot;
   }
 
   function flushPartyExpBatchNow(reason = 'EXTERNAL') {
@@ -4035,6 +4209,8 @@ export function createCombatDomain(ctx = {}) {
     refreshLegendaryCooldown,
     tryClaimLegendaryDrop,
     recalcStats,
+    refreshPartySynergy,
+    getPartySynergyState,
     updateAutoPotionAndReturn,
     updateAutoBuffs,
     isPlayerInActualCombat,

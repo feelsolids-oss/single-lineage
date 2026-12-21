@@ -4299,6 +4299,43 @@ html[data-low-height="true"] .shop-confirm-btn {
   border-color: rgba(56, 189, 248, 0.65);
   color: #bae6fd;
 }
+/* [G3-1] 이종 직업 파티 시너지 HUD 배지 및 파티 패널 칩 */
+.buff-pill.party-synergy {
+  background: rgba(88, 28, 135, 0.82);
+  border-color: rgba(216, 180, 254, 0.7);
+  color: #f3e8ff;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.synergy-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+.synergy-chip {
+  display: inline-block;
+  max-width: 100%;
+  padding: 1px 6px;
+  border-radius: 3px;
+  border: 1px solid #4b3d2a;
+  background: #17130e;
+  color: #7c705d;
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.synergy-chip.on {
+  border-color: rgba(216, 180, 254, 0.75);
+  background: rgba(88, 28, 135, 0.55);
+  color: #f3e8ff;
+}
+.synergy-note {
+  line-height: 1.35;
+  word-break: keep-all;
+}
 .buff-pill.basic-replace {
   cursor: pointer;
   font: inherit;

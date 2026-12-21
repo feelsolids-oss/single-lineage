@@ -207,7 +207,13 @@ const distributePartyExp = (baseOrObj, mobOrOpts = null, maybeOpts = {}) => {
     const a = getActor(o);
     const n = ls.party ? Math.max(1, ls.party.members.length) : 1;
     const bonus = 100 + (n - 1) * 10;
-    const each = Math.max(1, Math.floor(Math.floor((exp * bonus) / 100) / n));
+    const poolExp = Math.floor((exp * bonus) / 100);
+    // [G3-1] 탱커 기여도 하한이 반영된 정규화 지분(0~1)이 전달되면 파티 총 경험치 풀을 기여도 비율로 정산(합계 보존)
+    const share = Number(o?.contributionShare);
+    const each =
+      Number.isFinite(share) && share >= 0 && share <= 1 && n >= 2
+        ? Math.max(1, Math.floor(poolExp * share))
+        : Math.max(1, Math.floor(poolExp / n));
     if (a.level >= MAX_LEVEL) {
       a.level = MAX_LEVEL;
       a.exp = 0;

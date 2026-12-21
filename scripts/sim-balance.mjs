@@ -30,6 +30,13 @@ import {
   isSkillUnlocked,
   estimateSecondarySkillSustainProfile
 } from '../src/core/rules.js';
+import {
+  PARTY_SYNERGY_CLASS_IDS,
+  TANK_CONTRIBUTION_FLOOR_RATIO,
+  calcPartySynergy,
+  applyPartySynergyToAtk,
+  calcPartyContributionShares
+} from '../src/core/partySynergy.js';
 
 const SELF_PATH = path.resolve(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(path.dirname(SELF_PATH), '..');
@@ -61,7 +68,15 @@ export const TARGET_BANDS = Object.freeze({
 
   // [지표 4: 전설 아이템 드롭률 및 엔드 구간(Lv.41~60) 기대 획득 수 밴드]
   endgameLegendariesPerHour: { min: 6.5, max: 16.0 },
-  expectedEndgameLegendariesPerPlayer: { min: 20.0, max: 75.0 }
+  expectedEndgameLegendariesPerPlayer: { min: 20.0, max: 75.0 },
+
+  // [G3-1 이종 직업 파티 시너지 4인 풀조합 · 탱커 기여도 하한 밴드]
+  partySynergyDpsGainRatioLv60: { min: 1.12, max: 1.4 },
+  partySynergyBoss4pTtkLv25Sec: { min: 40.0, max: 120.0 },
+  partySynergyBoss4pTtkLv60Sec: { min: 8.0, max: 36.0 },
+  tankContributionShareLv60: { min: TANK_CONTRIBUTION_FLOOR_RATIO, max: 0.6 },
+  tankLowEngagementShare: { min: TANK_CONTRIBUTION_FLOOR_RATIO, max: 0.3 },
+  idleTankContributionShare: { min: 0, max: 0.0001 }
 });
 
 const EQUIP_SLOTS = Object.freeze(['weapon', 'helm', 'armor', 'sub']);
@@ -216,7 +231,7 @@ function buildBotEndgameTalentModifiers(talentsDoc, classId, level) {
   return mods;
 }
 
-function computeCharacterCombatStats(cls, level, loadout, talentsDoc = null) {
+function computeCharacterCombatStats(cls, level, loadout, talentsDoc = null, partySynergy = null) {
   const baseStats = calcClassBaseStatsAtLevel(cls, level);
   const talentMods = buildBotEndgameTalentModifiers(talentsDoc, cls.id, level);
   const endgameActive = level >= 40;
@@ -251,6 +266,13 @@ function computeCharacterCombatStats(cls, level, loadout, talentsDoc = null) {
     doubleHitChance = Math.min(0.55, doubleHitChance + talentMods.doubleHitBonus);
   }
 
+  // [G3-1] 클라이언트 전투(combat.js)와 동일한 공용 시너지 수식(partySynergy.js) 적용
+  const synergyActive = Boolean(partySynergy && partySynergy.active);
+  if (synergyActive) {
+    atk = applyPartySynergyToAtk(atk, partySynergy);
+    crit += partySynergy.critChanceBonus;
+  }
+
   const speedProfile = resolveAttackSpeedProfile({
     classId: cls.id,
     classBaseInterval: cls.attackInterval,
@@ -260,7 +282,8 @@ function computeCharacterCombatStats(cls, level, loadout, talentsDoc = null) {
     hasteActive: true,
     hasteMult: HASTE_ATK_SPEED_MULT,
     polymorphId: endgameActive ? ENDGAME_POLYMORPH_ID : null,
-    talentAtkSpeedBonus: talentMods ? talentMods.atkSpeedBonus : 0
+    talentAtkSpeedBonus: talentMods ? talentMods.atkSpeedBonus : 0,
+    skillAtkSpeedBonus: synergyActive ? partySynergy.atkSpeedBonus : 0
   });
 
   const moveSpeedMult = endgameActive
@@ -926,7 +949,7 @@ export function runBalanceSimulation(options = {}) {
   }
 
   // 4인 파티 보스 TTK 계산 (Lv.25 기존 기준선 + Lv.50 / Lv.60 엔드 구간)
-  const calcPartyBossDpsAtLevel = (targetLv) => {
+  const calcPartyBossDpsAtLevel = (targetLv, partySynergy = null) => {
     let sumDps = 0;
     const perClass = {};
     for (const classId of CLASS_ORDER) {
@@ -939,7 +962,13 @@ export function runBalanceSimulation(options = {}) {
         equipItems,
         docs.talents
       );
-      const stats = computeCharacterCombatStats(cls, targetLv, loadout, docs.talents);
+      const stats = computeCharacterCombatStats(
+        cls,
+        targetLv,
+        loadout,
+        docs.talents,
+        partySynergy
+      );
       const memberDps =
         estimateExpectedPlayerDps(cls, stats, bossMonster.def, false) *
         BOSS_UPTIME_FACTOR;
@@ -952,6 +981,11 @@ export function runBalanceSimulation(options = {}) {
   const bossLv25 = calcPartyBossDpsAtLevel(25);
   const bossLv50 = calcPartyBossDpsAtLevel(50);
   const bossLv60 = calcPartyBossDpsAtLevel(MAX_LEVEL);
+
+  // [G3-1] 4직업 풀조합(+9% 공격력 · 피해-8% · 공속+6% · 광역+10% · 치명+10%p) 파티 보스전 실측
+  const fullSynergy = calcPartySynergy(PARTY_SYNERGY_CLASS_IDS);
+  const bossLv25Syn = calcPartyBossDpsAtLevel(25, fullSynergy);
+  const bossLv60Syn = calcPartyBossDpsAtLevel(MAX_LEVEL, fullSynergy);
 
   const boss4pTtkSec = bossMonster
     ? Number((bossMonster.hp / Math.max(1, bossLv25.sumDps)).toFixed(2))
@@ -1007,6 +1041,56 @@ export function runBalanceSimulation(options = {}) {
       : 0;
   }
 
+  // [G3-1] 파티 시너지 보스전 실측치 및 탱커 기여도 하한 시나리오(표준 교전 / 저기여 탱커 / 잠수 탱커)
+  const synergyBoss4pTtkLv25Sec = bossMonster
+    ? Number((bossMonster.hp / Math.max(1, bossLv25Syn.sumDps)).toFixed(2))
+    : 0;
+  const synergyBoss4pTtkLv60Sec = bossMonster
+    ? Number((bossMonster.hp / Math.max(1, bossLv60Syn.sumDps)).toFixed(2))
+    : 0;
+  const synergyDpsGainRatioLv60 = Number(
+    (bossLv60Syn.sumDps / Math.max(1, bossLv60.sumDps)).toFixed(4)
+  );
+
+  const knightCls = classesById.knight;
+  const knightStunCdSec = Math.max(2.5, Number(knightCls?.primarySkill?.cooldown) || 6);
+  const fightSec = Math.max(1, synergyBoss4pTtkLv60Sec);
+  const buildContributionRecords = ({ knightDealtScale = 1, knightTakenShare = 0.85, knightIdle = false }) =>
+    CLASS_ORDER.map((classId) => {
+      const dealtBase = (bossLv60Syn.perClass[classId] || 0) * fightSec;
+      if (classId === 'knight') {
+        if (knightIdle) {
+          return { actorId: classId, classId, damageDealt: 0, damageTaken: 0, aggro: 0, meleeHits: 0 };
+        }
+        const dealt = dealtBase * knightDealtScale;
+        const stunCount = Math.floor(fightSec / knightStunCdSec);
+        return {
+          actorId: classId,
+          classId,
+          damageDealt: dealt,
+          damageTaken: 1000 * knightTakenShare,
+          aggro: knightDealtScale >= 1 ? stunCount * (dealt * 0.85 + 85) : 0,
+          meleeHits: knightDealtScale >= 1 ? stunCount : 0
+        };
+      }
+      return {
+        actorId: classId,
+        classId,
+        damageDealt: dealtBase,
+        damageTaken: (1000 * (1 - knightTakenShare)) / 3,
+        aggro: 0,
+        meleeHits: classId === 'dark' ? 6 : 0
+      };
+    });
+
+  const standardContribution = calcPartyContributionShares(buildContributionRecords({}));
+  const lowEngagementContribution = calcPartyContributionShares(
+    buildContributionRecords({ knightDealtScale: 0.04, knightTakenShare: 0.1 })
+  );
+  const idleContribution = calcPartyContributionShares(
+    buildContributionRecords({ knightIdle: true })
+  );
+
   const metrics = {
     avgHoursToLv20: Number(avg(classReports.map((r) => r.hoursToLv20)).toFixed(2)),
     avgHoursToLv40: Number(avg(classReports.map((r) => r.hoursToLv40)).toFixed(2)),
@@ -1044,7 +1128,13 @@ export function runBalanceSimulation(options = {}) {
     endgameLegendariesPerHour: endgameLegendarySupply.legendariesPerHour,
     expectedEndgameLegendariesPerPlayer: Number(
       avg(classReports.map((r) => r.expectedEndgameLegendaries)).toFixed(2)
-    )
+    ),
+    partySynergyDpsGainRatioLv60: synergyDpsGainRatioLv60,
+    partySynergyBoss4pTtkLv25Sec: synergyBoss4pTtkLv25Sec,
+    partySynergyBoss4pTtkLv60Sec: synergyBoss4pTtkLv60Sec,
+    tankContributionShareLv60: Number((standardContribution.shares.knight || 0).toFixed(4)),
+    tankLowEngagementShare: Number((lowEngagementContribution.shares.knight || 0).toFixed(4)),
+    idleTankContributionShare: Number((idleContribution.shares.knight || 0).toFixed(4))
   };
 
   const { allPassed, checks } = evaluateBalanceBands(metrics, targetBands);
@@ -1062,6 +1152,22 @@ export function runBalanceSimulation(options = {}) {
       expectedPerPlayerLv41To60: metrics.expectedEndgameLegendariesPerPlayer
     },
     enhanceComparison,
+    partySynergy: {
+      fullComboSignature: fullSynergy.signature,
+      atkBonus: fullSynergy.atkBonus,
+      perClassBossDpsLv60: bossLv60Syn.perClass,
+      boss4pTtkLv25Sec: synergyBoss4pTtkLv25Sec,
+      boss4pTtkLv60Sec: synergyBoss4pTtkLv60Sec,
+      dpsGainRatioLv60: synergyDpsGainRatioLv60,
+      tankContribution: {
+        floorShare: standardContribution.floorShare,
+        standard: standardContribution.shares,
+        lowEngagement: lowEngagementContribution.shares,
+        lowEngagementFloorApplied: lowEngagementContribution.floorAppliedIds,
+        idle: idleContribution.shares,
+        idleFloorApplied: idleContribution.floorAppliedIds
+      }
+    },
     bossSummary: bossMonster
       ? {
           id: bossMonster.id,
@@ -1122,6 +1228,17 @@ export function formatReport(result, checkMode) {
     lines.push(
       `[H1-Metric] lv25LegendariesPerHour=${result.legendarySupply.legendariesPerHour.toFixed(2)} | ` +
         `endgameTableLegendariesPerHour=${result.endgameLegendarySupply.legendariesPerHour.toFixed(2)} (pTable=${(result.endgameLegendarySupply.pFromTable * 100).toFixed(2)}%, expectedPerPlayerLv41To60=${result.endgameLegendarySupply.expectedPerPlayerLv41To60.toFixed(2)}개)`
+    );
+  }
+
+  if (result.partySynergy) {
+    const ps = result.partySynergy;
+    const tc = ps.tankContribution;
+    lines.push(
+      `[G3-1 파티 시너지] 4직업 풀조합 ATK +${Math.round(ps.atkBonus * 100)}% | 보스 4인 TTK Lv.25=${ps.boss4pTtkLv25Sec.toFixed(2)}s, Lv.${MAX_LEVEL}=${ps.boss4pTtkLv60Sec.toFixed(2)}s | Lv.${MAX_LEVEL} 파티 DPS 이득 x${ps.dpsGainRatioLv60.toFixed(3)}`
+    );
+    lines.push(
+      `[G3-1 탱커 기여도] 하한=${(tc.floorShare * 100).toFixed(0)}% | 표준 교전=${((tc.standard.knight || 0) * 100).toFixed(1)}% | 저기여 탱커=${((tc.lowEngagement.knight || 0) * 100).toFixed(1)}%(하한적용=${tc.lowEngagementFloorApplied.length}명) | 잠수 탱커=${((tc.idle.knight || 0) * 100).toFixed(1)}%(하한적용=${tc.idleFloorApplied.length}명)`
     );
   }
 

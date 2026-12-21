@@ -30,6 +30,30 @@ export {
   calcEffectiveStatGrowthUnits,
   calcClassBaseStatsAtLevel
 };
+export {
+  PARTY_SYNERGY_CLASS_IDS,
+  PARTY_SYNERGY_MIN_ACTIVE_MEMBERS,
+  PARTY_SYNERGY_SHARE_RADIUS_TILES,
+  PARTY_UNIQUE_CLASS_ATK_BONUS_PER_EXTRA,
+  PARTY_UNIQUE_CLASS_ATK_BONUS_MAX,
+  PARTY_CLASS_SYNERGY_EFFECTS,
+  PARTY_TANK_CLASS_ID,
+  TANK_CONTRIBUTION_FLOOR_RATIO,
+  PARTY_CONTRIBUTION_WEIGHTS,
+  EMPTY_PARTY_SYNERGY,
+  normalizePartyClassId,
+  calcUniqueClassAtkBonus,
+  calcPartySynergy,
+  resolvePartySynergy,
+  formatPartySynergySummary,
+  applyPartySynergyToAtk,
+  applyPartySynergyDamageTaken,
+  isEngagedContributionRecord,
+  calcPartyContributionShares,
+  allocateTotalByShares,
+  recordMonsterEngagement,
+  buildKillContributionRecords
+} from './partySynergy.js';
 export const DEFENSE_CONSTANT = 65;
 
 // 전설 아이템 드랍 쿨다운 (일시 완화 10초 | 기존 운영값: 86400초 / UTC 1일 1회)

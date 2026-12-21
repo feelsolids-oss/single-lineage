@@ -15,6 +15,12 @@ import {
   mountPixelIconInElement
 } from '../gfx/uiAtlas.js';
 import { GameEngine } from '../core/gameEngine.js';
+import {
+  PARTY_SYNERGY_CLASS_IDS,
+  PARTY_CLASS_SYNERGY_EFFECTS,
+  PARTY_SYNERGY_SHARE_RADIUS_TILES,
+  formatPartySynergySummary
+} from '../core/partySynergy.js';
 import { PowerSaveManager } from '../core/powerSave.js';
 import { resolveAutoAlerts } from '../core/autoPolicy.js';
 import { saveStoredAutoSettings } from '../core/autoSettingsStore.js';
@@ -218,6 +224,7 @@ export function initUI() {
     hudEvasionBadge: document.getElementById('hudEvasionBadge'),
     hudGaleBadge: document.getElementById('hudGaleBadge'),
     hudShieldBadge: document.getElementById('hudShieldBadge'),
+    hudPartySynergyBadge: document.getElementById('hudPartySynergyBadge'),
     hudBasicReplaceBadge: document.getElementById('hudBasicReplaceBadge'),
     hudLegendaryBadge: document.getElementById('hudLegendaryBadge'),
     deathPenaltyToast: document.getElementById('deathPenaltyToast'),
@@ -1562,6 +1569,19 @@ export function initUI() {
         els.hudShieldBadge.textContent = `보호막 ${Math.ceil(p.buffs.manaShieldRemainSec)}s`;
       } else {
         els.hudShieldBadge.classList.add('hidden');
+      }
+    }
+
+    // [G3-1] 이종 직업 파티 시너지 HUD 배지 (공격력 +0%~+9% 요약, 상세는 툴팁·파티 패널)
+    if (els.hudPartySynergyBadge) {
+      const syn = st.partySynergy;
+      if (syn?.active) {
+        const sum = formatPartySynergySummary(syn);
+        els.hudPartySynergyBadge.classList.remove('hidden');
+        els.hudPartySynergyBadge.textContent = `파티 ${sum.bonusText}`;
+        els.hudPartySynergyBadge.title = sum.line;
+      } else {
+        els.hudPartySynergyBadge.classList.add('hidden');
       }
     }
 
@@ -4048,6 +4068,26 @@ export function initUI() {
     });
   }
 
+  function buildPartySynergyPanelHtml(st) {
+    if (!st?.social?.party) return '';
+    const syn = st.partySynergy;
+    const sum = formatPartySynergySummary(syn);
+    const chips = PARTY_SYNERGY_CLASS_IDS.map((cid) => {
+      const eff = PARTY_CLASS_SYNERGY_EFFECTS[cid];
+      const on = Boolean(syn?.effects?.[cid]);
+      return `<span class="synergy-chip${on ? ' on' : ''}" title="${escapeHtml(eff.desc)}">${escapeHtml(eff.label)} ${escapeHtml(eff.desc)}</span>`;
+    }).join('');
+    const excludedCnt = Array.isArray(syn?.excluded) ? syn.excluded.length : 0;
+    const note = syn?.active
+      ? `활성 ${syn.activeMemberCount}명 · 고유 직업 ${syn.uniqueClassCount}종${excludedCnt ? ` · 제외 ${excludedCnt}명(오프라인/타 맵/반경 ${PARTY_SYNERGY_SHARE_RADIUS_TILES}타일 밖)` : ''}`
+      : '동일 맵 반경 내 활성 파티원 2명 이상이면 발동';
+    return boxHtml(
+      '🤝 이종 직업 파티 시너지',
+      pillHtml(syn?.active ? 'ok' : '', `공격력 ${sum.bonusText}`),
+      `<div class="synergy-chips">${chips}</div><div class="social-sub synergy-note">${escapeHtml(note)}</div>`
+    );
+  }
+
   function renderPartyModal(st) {
     const body = els.modalBodyContent;
     const soc = st.social || {};
@@ -4074,7 +4114,7 @@ export function initUI() {
             `<div class="social-flex" style="margin-top:8px"><input type="text" id="inputPartyInviteTarget" class="social-input" style="flex:1 1 180px" placeholder="초대할 동료 닉네임 또는 ID" value="${escapeHtml(partyInviteTargetDraft)}" ${!isLeader || cnt >= 4 ? 'disabled' : ''}/>${btnHtml('gold', `id="btnPartyInvite" ${!isLeader || cnt >= 4 ? 'disabled' : ''}`, cnt >= 4 ? '정원 마감(4/4)' : isLeader ? '파티 초대' : '파티장 전용')}${btnHtml('danger', 'id="btnPartyLeave"', '파티 탈퇴')}</div>`
         );
 
-    body.innerHTML = buildSocialHubTopHtml('party', st) + mainHtml + boxHtml(`📨 받은 파티 초대 (${invites.length}건)`, '', invHtml);
+    body.innerHTML = buildSocialHubTopHtml('party', st) + buildPartySynergyPanelHtml(st) + mainHtml + boxHtml(`📨 받은 파티 초대 (${invites.length}건)`, '', invHtml);
     bindSocialHubCommonEvents(body, st);
     bindGuardedClick(body, '#btnPartyCreate', () => execMut(() => SocialService.createParty(st.session.secretCode), { flushBefore: false, reloadAfter: false, broadcastDomain: 'party' }, '👥 새 파티(최대 4인)를 결성했습니다!'));
     bindVal(body, '#inputPartyInviteTarget', (v) => { partyInviteTargetDraft = v; });
