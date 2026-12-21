@@ -7,6 +7,11 @@ import { GameData } from '../data/gameData.js';
 import { StorageService } from '../net/storage.js';
 import { SessionManager } from '../net/session.js';
 import { AOI_RADIUS_TILES, isWithinAoiRadius } from '../net/netConfig.js';
+import {
+  HOST_RELAXED_BROADCAST_INTERVAL_MS,
+  resolveEffectiveMonsterSyncMode,
+  createOpenFieldHostCoordinator
+} from '../net/openFieldHost.js';
 import { RemotePlayers } from './remotePlayers.js';
 import { PowerSaveManager } from '../core/powerSave.js';
 import { SocialService } from '../net/social.js';
@@ -63,6 +68,13 @@ export function createLoopDomain(ctx = {}) {
   if (state.lastSnapshotMap === undefined) state.lastSnapshotMap = '';
   if (!state.frameTimestamps) state.frameTimestamps = [];
   if (state.currentFps === undefined) state.currentFps = 60;
+  if (!state.openFieldCoordinator) {
+    state.openFieldCoordinator = createOpenFieldHostCoordinator();
+  }
+  if (state.openFieldCadenceMode === undefined) state.openFieldCadenceMode = 'normal';
+  if (state.bgLoopTimer === undefined) state.bgLoopTimer = null;
+  if (state.lastWallTickAt === undefined) state.lastWallTickAt = 0;
+  if (!state.lastMonsterSyncReplyByPeer) state.lastMonsterSyncReplyByPeer = new Map();
 
   function getRealtime() {
     return state.net?.RealtimeClient;
@@ -70,6 +82,193 @@ export function createLoopDomain(ctx = {}) {
 
   function getPresence() {
     return state.net?.PresenceManager;
+  }
+
+  function readSelfActivityFlags() {
+    const visibilityState =
+      typeof document !== 'undefined' && document.visibilityState === 'hidden'
+        ? 'hidden'
+        : 'visible';
+    const powerSave = Boolean(
+      state.powerSaveActive || PowerSaveManager.isPowerSaveActive()
+    );
+    return { visibilityState, powerSave };
+  }
+
+  function buildPresenceTrackMeta(baseProfile = null) {
+    const base = baseProfile || actions.buildPresenceProfile?.() || {};
+    const activity = readSelfActivityFlags();
+    return {
+      ...base,
+      visibilityState: activity.visibilityState,
+      powerSave: activity.powerSave,
+      ...(state.mapEnteredAt ? { joinedAt: state.mapEnteredAt } : {})
+    };
+  }
+
+  function isRealtimeSharedMapActive(map) {
+    if (!map || resolveEffectiveMonsterSyncMode(map) !== 'shared') return false;
+    if (!state.activeCharacterId) return false;
+    const rt = getRealtime();
+    const metrics = rt?.getMetrics?.();
+    if (!metrics || metrics.connected !== true) return false;
+    const rtMap = rt?.getCurrentMapId?.() || '';
+    return !rtMap || rtMap === map.id;
+  }
+
+  function broadcastOpenFieldSnapshotIfDue(
+    nowMs = Date.now(),
+    { force = false, targetMap = null } = {}
+  ) {
+    const map = targetMap || GameData.MAPS[state.player?.mapId];
+    if (!isRealtimeSharedMapActive(map)) return false;
+    const coord = state.openFieldCoordinator;
+    if (!coord.getStatus().isHost) return false;
+
+    const encoded = coord.buildBroadcastIfDue(
+      {
+        monsters: state.monsters || [],
+        respawnQueue: state.respawnQueue || [],
+        spawnZones: map.spawnZones || [],
+        bossKillGauge: state.forestBossKillGauge || 0
+      },
+      nowMs,
+      {
+        force,
+        cadenceMode: state.openFieldCadenceMode || 'normal'
+      }
+    );
+    if (!encoded) return false;
+    return Boolean(getRealtime()?.sendCombat?.(encoded.packet));
+  }
+
+  function beforeOpenFieldMapLeave(prevMapId) {
+    const prevMap = GameData.MAPS[prevMapId];
+    if (!prevMap || !isRealtimeSharedMapActive(prevMap)) return;
+    if (state.openFieldCoordinator.getStatus().isHost) {
+      broadcastOpenFieldSnapshotIfDue(Date.now(), { force: true, targetMap: prevMap });
+    }
+  }
+
+  function onOpenFieldMapEntered(map, enteredAtMs = Date.now()) {
+    const activity = readSelfActivityFlags();
+    state.openFieldCoordinator.setSelfActivity(activity, enteredAtMs);
+    state.openFieldCoordinator.resetMapState(
+      map,
+      state.activeCharacterId || state.player?.id || '',
+      enteredAtMs
+    );
+    state.openFieldCadenceMode = 'normal';
+    state.lastMonsterSyncReplyByPeer.clear();
+  }
+
+  function evaluateOpenFieldElectionNow(map = GameData.MAPS[state.player?.mapId], nowMs = Date.now()) {
+    if (!map) {
+      return { shouldSimulateLocally: false, mode: 'safe', role: 'safe', isHost: false };
+    }
+    const modeChange = state.openFieldCoordinator.syncMapMode(map, nowMs);
+    if (modeChange.mode === 'safe') {
+      return { shouldSimulateLocally: false, mode: 'safe', role: 'safe', isHost: false };
+    }
+    if (modeChange.mode === 'local') {
+      // 운영 중 특정 맵이 'shared' -> 'local'로 전환된 경우 즉시 공유 상태를 분리하고 개인 스폰으로 폴백
+      if (modeChange.changed && modeChange.prevMode === 'shared' && !map.isSafeZone) {
+        state.monsters = [];
+        state.respawnQueue = [];
+        state.activeTelegraphs = [];
+        if (state.actorState) state.actorState.targetMonster = null;
+        if ((map.spawnZones?.length || 0) > 0) {
+          actions.initForestMonsters?.(map);
+        }
+      } else if (
+        !map.isSafeZone &&
+        (state.monsters?.length || 0) === 0 &&
+        (state.respawnQueue?.length || 0) === 0 &&
+        (map.spawnZones?.length || 0) > 0
+      ) {
+        actions.initForestMonsters?.(map);
+      }
+      return { shouldSimulateLocally: true, mode: 'local', role: 'local', isHost: false };
+    }
+
+    if (!isRealtimeSharedMapActive(map)) {
+      return { shouldSimulateLocally: true, mode: 'local', role: 'standalone', isHost: true };
+    }
+
+    const activity = readSelfActivityFlags();
+    state.openFieldCoordinator.setSelfActivity(activity, nowMs);
+    const onlinePeers = getPresence()?.getOnlineList?.(nowMs) || [];
+    const verdict = state.openFieldCoordinator.evaluate(onlinePeers, nowMs);
+    state.openFieldCadenceMode = verdict.cadenceMode || 'normal';
+
+    if (verdict.promotedToHost) {
+      if (verdict.hasInheritedSnapshot && verdict.inheritedSnapshot) {
+        actions.hydrateWorldFromSharedSnapshot?.(map, verdict.inheritedSnapshot);
+      } else if (
+        (state.monsters?.length || 0) === 0 &&
+        (state.respawnQueue?.length || 0) === 0 &&
+        (map.spawnZones?.length || 0) > 0
+      ) {
+        actions.initForestMonsters?.(map);
+      }
+      broadcastOpenFieldSnapshotIfDue(nowMs, { force: true, targetMap: map });
+    }
+
+    return verdict;
+  }
+
+  function resolveOpenFieldMonsterRole(map = GameData.MAPS[state.player?.mapId]) {
+    if (!map || map.isSafeZone || map.safe) {
+      return { shouldSimulateLocally: false, mode: 'safe', role: 'safe', isHost: false };
+    }
+    if (resolveEffectiveMonsterSyncMode(map) === 'local' || !isRealtimeSharedMapActive(map)) {
+      return { shouldSimulateLocally: true, mode: 'local', role: 'local', isHost: false };
+    }
+    const status = state.openFieldCoordinator.getStatus();
+    if (!status.currentHostId) {
+      return evaluateOpenFieldElectionNow(map, state.lastWallTickAt || Date.now());
+    }
+    return {
+      shouldSimulateLocally: status.isHost,
+      mode: 'shared',
+      role: status.role,
+      isHost: status.isHost
+    };
+  }
+
+  function stepOpenFieldBeforeMonsterTick(map, _dt, nowMs = state.lastWallTickAt || Date.now()) {
+    return evaluateOpenFieldElectionNow(map, nowMs);
+  }
+
+  function handleSelfActivityTransition(reason = 'activity_change') {
+    const now = Date.now();
+    const map = GameData.MAPS[state.player?.mapId];
+    const activity = readSelfActivityFlags();
+    const res = state.openFieldCoordinator.setSelfActivity(activity, now);
+    if (!res.changed || !state.player || !state.activeCharacterId) return;
+
+    if (res.wasHost && map && isRealtimeSharedMapActive(map)) {
+      broadcastOpenFieldSnapshotIfDue(now, { force: true, targetMap: map });
+    }
+
+    const rt = getRealtime();
+    if (map && isRealtimeSharedMapActive(map)) {
+      rt?.sendCombat?.(state.openFieldCoordinator.buildHostStatePacket(now, reason));
+    }
+    getPresence()?.updateState?.(buildPresenceTrackMeta());
+    if (map) {
+      evaluateOpenFieldElectionNow(map, now);
+    }
+  }
+
+  function getOpenFieldHostState() {
+    const map = GameData.MAPS[state.player?.mapId];
+    const status = state.openFieldCoordinator.getStatus();
+    return {
+      ...status,
+      mapSyncMode: map ? resolveEffectiveMonsterSyncMode(map) : status.mode,
+      cadenceMode: state.openFieldCadenceMode || 'normal'
+    };
   }
 
   function computeClampedDt(now, prevTime = state.lastTime) {
@@ -246,6 +445,7 @@ export function createLoopDomain(ctx = {}) {
   function stepTick(dtRaw, wallNow = Date.now(), perfNow = wallNow) {
     const dt = Math.max(0, Math.min(MAX_FRAME_DT, Number(dtRaw) || 0));
     state.worldTime += dt;
+    state.lastWallTickAt = wallNow;
 
     state.frameTimestamps.push(perfNow);
     const fpsCutoff = perfNow - 1000;
@@ -262,6 +462,7 @@ export function createLoopDomain(ctx = {}) {
         actions.updatePlayerControlAndAI?.(dt);
         actions.updateAutoBuffs?.();
         actions.updateMonsters?.(dt);
+        broadcastOpenFieldSnapshotIfDue(wallNow);
         actions.updateProjectiles?.(dt);
         actions.updateDropsAndParticles?.(dt);
 
@@ -323,8 +524,24 @@ export function createLoopDomain(ctx = {}) {
     state.running = true;
     state.paused = false;
     state.lastTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    state.lastWallTickAt = Date.now();
     if (typeof requestAnimationFrame === 'function') {
       state.rafId = requestAnimationFrame(gameLoop);
+    }
+    if (!state.bgLoopTimer) {
+      state.bgLoopTimer = setInterval(() => {
+        if (!state.running || state.paused) return;
+        const isHidden =
+          typeof document !== 'undefined' && document.visibilityState === 'hidden';
+        if (!isHidden) return;
+        const nowWall = Date.now();
+        if (nowWall - state.lastWallTickAt >= HOST_RELAXED_BROADCAST_INTERVAL_MS - 50) {
+          stepTick(MAX_FRAME_DT, nowWall, nowWall);
+        }
+      }, HOST_RELAXED_BROADCAST_INTERVAL_MS);
+      if (state.bgLoopTimer && typeof state.bgLoopTimer.unref === 'function') {
+        state.bgLoopTimer.unref();
+      }
     }
   }
 
@@ -335,6 +552,10 @@ export function createLoopDomain(ctx = {}) {
       cancelAnimationFrame(state.rafId);
     }
     state.rafId = null;
+    if (state.bgLoopTimer) {
+      clearInterval(state.bgLoopTimer);
+      state.bgLoopTimer = null;
+    }
   }
 
   function pauseLoop() {
@@ -377,7 +598,7 @@ export function createLoopDomain(ctx = {}) {
       RemotePlayers.clear();
     }
 
-    const profile = nextProfile || actions.buildPresenceProfile?.() || { map: targetMapId };
+    const profile = buildPresenceTrackMeta(nextProfile || { map: targetMapId });
     const pr = getPresence();
     pr?.beginMapHandoff?.(targetMapId, profile);
     state.callbacks?.onHudUpdate?.();
@@ -403,10 +624,21 @@ export function createLoopDomain(ctx = {}) {
         return res;
       }
       if (res?.ok) {
-        const freshProfile = actions.buildPresenceProfile?.() || profile;
+        const freshProfile = buildPresenceTrackMeta(profile);
         pr?.completeMapHandoff?.(targetMapId, freshProfile);
         if (typeof pr?.getOnlineList === 'function') {
           RemotePlayers.syncFromPresence(pr.getOnlineList(), state.activeCharacterId);
+        }
+        const liveMapObj = GameData.MAPS[targetMapId];
+        if (liveMapObj) {
+          const verdict = evaluateOpenFieldElectionNow(liveMapObj, Date.now());
+          if (verdict.mode === 'shared' && !verdict.isHost) {
+            rt.sendCombat?.({
+              type: 'monster_sync_req',
+              map: targetMapId,
+              requesterId: state.activeCharacterId
+            });
+          }
         }
         state.callbacks?.onHudUpdate?.();
         actions.emitSocialStateEvent?.();
@@ -575,6 +807,10 @@ export function createLoopDomain(ctx = {}) {
       pr.onChange((list) => {
         RemotePlayers.syncFromPresence(list, characterId);
         syncAdaptiveDensity();
+        const curMap = GameData.MAPS[state.player?.mapId];
+        if (curMap) {
+          evaluateOpenFieldElectionNow(curMap, Date.now());
+        }
         state.callbacks?.onHudUpdate?.();
         actions.emitSocialStateEvent?.();
       }),
@@ -582,6 +818,56 @@ export function createLoopDomain(ctx = {}) {
         if (!state.player || !pkt || typeof pkt !== 'object' || String(pkt.fromId || pkt.attackerId || '') === characterId) return;
         if (pkt.type === 'player_leave' && pkt.character_id) {
           RemotePlayers.removePeer?.(pkt.character_id);
+          state.openFieldCoordinator.onPeerLeft(pkt.character_id);
+          const curMap = GameData.MAPS[state.player?.mapId];
+          if (curMap) evaluateOpenFieldElectionNow(curMap, Date.now());
+          return;
+        }
+        if (pkt.type === 'monster_snapshot') {
+          const curMap = GameData.MAPS[state.player?.mapId];
+          if (!curMap || resolveEffectiveMonsterSyncMode(curMap) !== 'shared') return;
+          const snapRes = state.openFieldCoordinator.receiveSnapshot(pkt, Date.now());
+          if (snapRes.accepted && snapRes.snapshot) {
+            actions.hydrateWorldFromSharedSnapshot?.(curMap, snapRes.snapshot);
+            if (snapRes.needsKeyframe) {
+              rt.sendCombat?.({
+                type: 'monster_sync_req',
+                map: curMap.id,
+                requesterId: characterId
+              });
+            }
+          }
+          return;
+        }
+        if (pkt.type === 'monster_host_state') {
+          const now = Date.now();
+          if (state.openFieldCoordinator.onPeerHostState(pkt, now)) {
+            pr.touchPeer?.(pkt.characterId || pkt.character_id, {
+              map: pkt.map,
+              visibilityState: pkt.visibilityState,
+              powerSave: pkt.powerSave,
+              joinedAt: pkt.joinedAt,
+              ts: pkt.ts || now
+            }, now);
+            const curMap = GameData.MAPS[state.player?.mapId];
+            if (curMap) evaluateOpenFieldElectionNow(curMap, now);
+          }
+          return;
+        }
+        if (pkt.type === 'monster_sync_req') {
+          const reqId = String(pkt.requesterId || '').trim();
+          if (!reqId || reqId === characterId) return;
+          const curMap = GameData.MAPS[state.player?.mapId];
+          if (!curMap || !isRealtimeSharedMapActive(curMap)) return;
+          if (state.openFieldCoordinator.getStatus().isHost) {
+            const now = Date.now();
+            const prevReplyAt = state.lastMonsterSyncReplyByPeer.get(reqId) || 0;
+            if (now - prevReplyAt >= 250) {
+              state.lastMonsterSyncReplyByPeer.set(reqId, now);
+              state.openFieldCoordinator.requestFullKeyframe();
+              broadcastOpenFieldSnapshotIfDue(now, { force: true, targetMap: curMap });
+            }
+          }
           return;
         }
         if (pkt.type === 'mass_heal') {
@@ -649,9 +935,23 @@ export function createLoopDomain(ctx = {}) {
       if (typeof offJoined === 'function') unsubs.push(offJoined);
     }
 
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      const onVisChange = () => {
+        handleSelfActivityTransition('visibilitychange');
+      };
+      document.addEventListener('visibilitychange', onVisChange);
+      unsubs.push(() => document.removeEventListener('visibilitychange', onVisChange));
+    }
+    if (typeof PowerSaveManager.subscribe === 'function') {
+      const offPowerSave = PowerSaveManager.subscribe(() => {
+        handleSelfActivityTransition('powersave');
+      });
+      if (typeof offPowerSave === 'function') unsubs.push(offPowerSave);
+    }
+
     state.netUnsubs.push(...unsubs);
 
-    const initialProfile = actions.buildPresenceProfile?.();
+    const initialProfile = buildPresenceTrackMeta();
     const connRes = await rt.connectRoom({
       roomCode: state.session.secretCode,
       mapId: player.mapId,
@@ -663,19 +963,31 @@ export function createLoopDomain(ctx = {}) {
 
     if (connRes?.ok) {
       const liveMapId = state.player.mapId;
+      const liveMapObj = GameData.MAPS[liveMapId];
       RemotePlayers.setActiveMap?.(liveMapId);
+      onOpenFieldMapEntered(liveMapObj || liveMapId, state.mapEnteredAt || Date.now());
       pr.attach({
         roomCode: state.session.secretCode,
         mapId: liveMapId,
         characterId,
-        initialProfile: actions.buildPresenceProfile?.() || initialProfile
+        initialProfile: buildPresenceTrackMeta() || initialProfile
       });
       RemotePlayers.syncFromPresence(pr.getOnlineList(), characterId);
+      if (liveMapObj) {
+        const verdict = evaluateOpenFieldElectionNow(liveMapObj, Date.now());
+        if (verdict.mode === 'shared' && !verdict.isHost) {
+          rt.sendCombat?.({
+            type: 'monster_sync_req',
+            map: liveMapId,
+            requesterId: characterId
+          });
+        }
+      }
       state.callbacks?.onHudUpdate?.();
 
       state.presenceHeartbeatTimer = setInterval(() => {
         if (state.player) {
-          pr.updateState(actions.buildPresenceProfile?.());
+          pr.updateState(buildPresenceTrackMeta());
         }
       }, 15000);
     }
@@ -862,6 +1174,7 @@ export function createLoopDomain(ctx = {}) {
       remoteOnMapCount: RemotePlayers.getVisibleCount(mapId),
       remoteInAoiCount: RemotePlayers.getAoiVisibleCount?.(mapId, state.player, AOI_RADIUS_TILES) ?? RemotePlayers.getVisibleCount(mapId),
       activeMonsterCount: monsters.filter((m) => m.hp > 0).length,
+      openFieldHost: getOpenFieldHostState(),
       fps: state.currentFps
     };
   }
@@ -885,6 +1198,7 @@ export function createLoopDomain(ctx = {}) {
       mapOnlineCount,
       onlineCount,
       remoteOnMapCount: RemotePlayers.getVisibleCount(mapId),
+      openFieldHost: getOpenFieldHostState(),
       legendaryCooldown: actions.getLiveLegendaryCooldown ? actions.getLiveLegendaryCooldown() : null,
       social: actions.getSocialState ? actions.getSocialState() : null,
       talents: actions.getTalentState ? actions.getTalentState() : null
@@ -904,6 +1218,12 @@ export function createLoopDomain(ctx = {}) {
     isPaused,
     prepareLocalMapScope,
     handoffMultiplayerMap,
+    beforeOpenFieldMapLeave,
+    onOpenFieldMapEntered,
+    resolveOpenFieldMonsterRole,
+    stepOpenFieldBeforeMonsterTick,
+    broadcastOpenFieldSnapshotIfDue,
+    getOpenFieldHostState,
     syncAdaptiveDensity,
     getSameMapRemotePeers,
     applyLocalHealToRemotePeers,

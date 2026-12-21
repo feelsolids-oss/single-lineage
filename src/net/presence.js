@@ -16,6 +16,7 @@ export function createPresenceManager(rtClient = RealtimeClient) {
   let roomCode = '';
   let currentMapId = '';
   let selfId = '';
+  let selfMapJoinedAt = 0;
   let selfProfile = null;
   let pruneTimer = null;
   let unsubscribers = [];
@@ -47,6 +48,11 @@ export function createPresenceManager(rtClient = RealtimeClient) {
       dir: raw?.dir ?? 1,
       anim: String(raw?.anim ?? 'idle'),
       polyId: raw?.polyId ?? null,
+      visibilityState: raw?.visibilityState === 'hidden' ? 'hidden' : 'visible',
+      powerSave: Boolean(raw?.powerSave),
+      joinedAt: Number.isFinite(Number(raw?.joinedAt))
+        ? Number(raw.joinedAt)
+        : Number(raw?.ts || nowMs),
       ts: Number(raw?.ts || nowMs),
       lastSeenAt: nowMs
     };
@@ -99,6 +105,9 @@ export function createPresenceManager(rtClient = RealtimeClient) {
           ...fresh,
           x: Number.isFinite(fresh.x) ? fresh.x : cur.x,
           y: Number.isFinite(fresh.y) ? fresh.y : cur.y,
+          joinedAt: Number.isFinite(Number(fresh.joinedAt))
+            ? Math.min(cur.joinedAt ?? fresh.joinedAt, fresh.joinedAt)
+            : cur.joinedAt ?? fresh.ts,
           lastSeenAt: Math.max(cur.lastSeenAt, nowMs)
         };
         peers.set(cid, merged);
@@ -106,7 +115,9 @@ export function createPresenceManager(rtClient = RealtimeClient) {
           cur.name !== merged.name ||
           cur.level !== merged.level ||
           cur.map !== merged.map ||
-          cur.polyId !== merged.polyId
+          cur.polyId !== merged.polyId ||
+          cur.visibilityState !== merged.visibilityState ||
+          cur.powerSave !== merged.powerSave
         ) {
           changed = true;
         }
@@ -138,6 +149,12 @@ export function createPresenceManager(rtClient = RealtimeClient) {
     }
 
     const isNew = !existing;
+    const explicitJoined = Number(patch?.joinedAt);
+    const resolvedJoinedAt = Number.isFinite(explicitJoined)
+      ? existing
+        ? Math.min(existing.joinedAt ?? explicitJoined, explicitJoined)
+        : explicitJoined
+      : existing?.joinedAt ?? packetTs;
     const next = {
       character_id: cid,
       name: patch.name ?? existing?.name ?? '',
@@ -149,6 +166,17 @@ export function createPresenceManager(rtClient = RealtimeClient) {
       dir: patch.dir ?? existing?.dir ?? 1,
       anim: String(patch.anim ?? existing?.anim ?? 'idle'),
       polyId: patch.polyId !== undefined ? patch.polyId : (existing?.polyId ?? null),
+      visibilityState:
+        patch.visibilityState !== undefined
+          ? patch.visibilityState === 'hidden'
+            ? 'hidden'
+            : 'visible'
+          : (existing?.visibilityState ?? 'visible'),
+      powerSave:
+        patch.powerSave !== undefined
+          ? Boolean(patch.powerSave)
+          : Boolean(existing?.powerSave),
+      joinedAt: resolvedJoinedAt,
       ts: packetTs,
       lastSeenAt: nowMs
     };
@@ -158,7 +186,9 @@ export function createPresenceManager(rtClient = RealtimeClient) {
       isNew ||
       existing.map !== next.map ||
       existing.level !== next.level ||
-      existing.polyId !== next.polyId
+      existing.polyId !== next.polyId ||
+      existing.visibilityState !== next.visibilityState ||
+      existing.powerSave !== next.powerSave
     ) {
       notifyChange();
     }
@@ -210,12 +240,18 @@ export function createPresenceManager(rtClient = RealtimeClient) {
     currentMapId = targetMap;
 
     const now = Date.now();
+    if (mapChanged || !selfMapJoinedAt) {
+      selfMapJoinedAt = Number.isFinite(Number(partialProfile?.joinedAt))
+        ? Number(partialProfile.joinedAt)
+        : now;
+    }
     if (selfProfile) {
       selfProfile = {
         ...selfProfile,
         ...(partialProfile && typeof partialProfile === 'object' ? partialProfile : {}),
         character_id: selfId,
         map: targetMap,
+        joinedAt: selfMapJoinedAt,
         ts: now,
         lastSeenAt: now
       };
@@ -267,11 +303,15 @@ export function createPresenceManager(rtClient = RealtimeClient) {
         DEFAULT_MAP_ID
     );
     const now = Date.now();
+    selfMapJoinedAt = Number.isFinite(Number(initialProfile?.joinedAt))
+      ? Number(initialProfile.joinedAt)
+      : now;
     selfProfile = normalizeMeta(
       {
         character_id: selfId,
         ...initialProfile,
         map: currentMapId,
+        joinedAt: selfMapJoinedAt,
         ts: now
       },
       selfId,
@@ -354,6 +394,7 @@ export function createPresenceManager(rtClient = RealtimeClient) {
         ...partialProfile,
         character_id: selfId,
         map: currentMapId,
+        joinedAt: selfMapJoinedAt || selfProfile.joinedAt || now,
         ts: now,
         lastSeenAt: now
       };
@@ -430,6 +471,7 @@ export function createPresenceManager(rtClient = RealtimeClient) {
     roomCode = '';
     currentMapId = '';
     selfId = '';
+    selfMapJoinedAt = 0;
     selfProfile = null;
   }
 

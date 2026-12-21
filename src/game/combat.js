@@ -2305,6 +2305,8 @@ export function createCombatDomain(ctx = {}) {
     if (!mob.tpl.isBoss && mob.zoneRef) {
       const baseRespawn = Number(mob.zoneRef.respawnSec ?? 6.5);
       state.respawnQueue.push({
+        slotId: Number.isInteger(mob.slotId) ? mob.slotId : undefined,
+        zoneIdx: Number.isInteger(mob.zoneIdx) ? mob.zoneIdx : undefined,
         zone: mob.zoneRef,
         timer: Math.max(2.5, baseRespawn - 1.0 + Math.random() * 2.0)
       });

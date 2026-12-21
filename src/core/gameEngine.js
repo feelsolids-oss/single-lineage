@@ -142,6 +142,7 @@ function assembleGameEngine() {
     resetSkillQuickslots: { value: combat.resetSkillQuickslots },
     setUiModalState: { value: combat.setUiModalState },
     handoffMultiplayerMap: { value: loop.handoffMultiplayerMap },
+    getOpenFieldHostState: { value: loop.getOpenFieldHostState },
     getCameraFovPreset: { value: renderer.getCameraFovPreset },
     setCameraFovPreset: { value: renderer.setCameraFovPreset },
     toggleCameraFovPreset: { value: renderer.toggleCameraFovPreset },

@@ -140,6 +140,13 @@ function generateProceduralTiles({
   return tiles;
 }
 
+export function resolveMapMonsterSyncMode(mapDef = {}) {
+  const safe = Boolean(mapDef?.safe ?? mapDef?.isSafeZone ?? mapDef?.type === 'town');
+  if (safe) return 'local';
+  if (mapDef?.monsterSyncMode === 'local') return 'local';
+  return 'shared';
+}
+
 export function buildMapFromDefinition(mapDef = {}) {
   const width = Math.max(10, Math.floor(Number(mapDef.width ?? mapDef.size ?? 32)));
   const height = Math.max(10, Math.floor(Number(mapDef.height ?? mapDef.size ?? width)));
@@ -285,6 +292,8 @@ export function buildMapFromDefinition(mapDef = {}) {
     : Math.max(1, Number(mapDef.killsForBoss ?? 18));
   const hasBoss = Boolean(!safe && resolvedBossId && resolvedKillsForBoss > 0);
 
+  const monsterSyncMode = resolveMapMonsterSyncMode({ ...mapDef, safe });
+
   return {
     id: mapDef.id,
     name: mapDef.name,
@@ -292,6 +301,7 @@ export function buildMapFromDefinition(mapDef = {}) {
     tileset,
     safe,
     isSafeZone: safe,
+    monsterSyncMode,
     width,
     height,
     size,

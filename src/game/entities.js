@@ -8,6 +8,7 @@ import { SoundEngine } from '../audio/soundEngine.js';
 import { StorageService } from '../net/storage.js';
 import { SessionManager } from '../net/session.js';
 import { AOI_RADIUS_TILES, isWithinAoiRadius } from '../net/netConfig.js';
+import { BOSS_SLOT_BASE, SUMMON_SLOT_BASE } from '../net/monsterSnapshot.js';
 import { createMonsterState, updateMonsterAI } from '../ai/monsterAI.js';
 import {
   BOSS_PATTERN_STATES,
@@ -162,6 +163,10 @@ export function createEntitiesDomain(ctx = {}) {
     const prevMapId = player.mapId ? normalizeMapId(player.mapId) : '';
     const normId = normalizeMapId(mapId);
     const map = GameData.MAPS[normId] || GameData.MAPS.whisper_isle;
+    if (prevMapId && prevMapId !== map.id) {
+      actions.beforeOpenFieldMapLeave?.(prevMapId);
+    }
+    state.mapEnteredAt = Date.now();
     player.mapId = map.id;
     player.x = Number.isFinite(Number(spawnX)) ? Number(spawnX) : map.spawnX;
     player.y = Number.isFinite(Number(spawnY)) ? Number(spawnY) : map.spawnY;
@@ -241,6 +246,7 @@ export function createEntitiesDomain(ctx = {}) {
     state.lastSnapshotX = player.x;
     state.lastSnapshotY = player.y;
     state.lastSnapshotMap = player.mapId;
+    actions.onOpenFieldMapEntered?.(map, state.mapEnteredAt);
     const nextProfile = buildPresenceProfile();
     if (state.activeCharacterId) {
       const rtCurrentMap = state.net?.RealtimeClient?.getCurrentMapId?.() || '';
@@ -260,11 +266,51 @@ export function createEntitiesDomain(ctx = {}) {
     state.callbacks?.onHudUpdate?.();
   }
 
+  function resolveZoneBySlotId(map, slotId) {
+    const zones = map?.spawnZones || [];
+    if (!Number.isInteger(slotId) || slotId < 0 || slotId >= BOSS_SLOT_BASE || zones.length === 0) {
+      return { zone: null, zoneIdx: -1 };
+    }
+    let cursor = 0;
+    for (let zIdx = 0; zIdx < zones.length; zIdx++) {
+      const z = zones[zIdx];
+      const count = Math.max(1, Math.floor(Number(z.count) || 1));
+      if (slotId >= cursor && slotId < cursor + count) {
+        return { zone: z, zoneIdx: zIdx };
+      }
+      cursor += count;
+    }
+    return { zone: zones[0], zoneIdx: 0 };
+  }
+
+  function allocateFreeRegularSlotId(map) {
+    const used = new Set();
+    for (const m of state.monsters) {
+      if (Number.isInteger(m?.slotId)) used.add(m.slotId);
+    }
+    for (const r of state.respawnQueue) {
+      if (Number.isInteger(r?.slotId)) used.add(r.slotId);
+    }
+    const totalRegular = (map?.spawnZones || []).reduce(
+      (acc, z) => acc + Math.max(1, Math.floor(Number(z.count) || 1)),
+      0
+    );
+    const upper = Math.max(totalRegular, used.size + 1);
+    for (let s = 0; s < BOSS_SLOT_BASE && s <= upper + 16; s++) {
+      if (!used.has(s)) return s;
+    }
+    return totalRegular;
+  }
+
   function initForestMonsters(map) {
-    let uid = 1;
-    (map.spawnZones || []).forEach((zone) => {
+    let slotCursor = 0;
+    (map.spawnZones || []).forEach((zone, zoneIdx) => {
       for (let i = 0; i < zone.count; i++) {
-        spawnMonsterInZone(zone, `mob_${map.id}_${uid++}`, map);
+        const slotId = slotCursor++;
+        spawnMonsterInZone(zone, `mob_${map.id}_${slotId + 1}`, map, {
+          slotId,
+          zoneIdx
+        });
       }
     });
   }
@@ -285,11 +331,17 @@ export function createEntitiesDomain(ctx = {}) {
     return { x: cx, y: cy };
   }
 
-  function spawnMonsterInZone(zone, uid, targetMap = null) {
+  function spawnMonsterInZone(zone, uid, targetMap = null, slotMeta = {}) {
     const map = targetMap || GameData.MAPS[state.player?.mapId] || GameData.MAPS.ash_forest;
     const tpl = GameData.MONSTERS[zone.monsterId];
     if (!tpl || !map) return null;
     const pos = findWalkablePointNear(map, zone.cx, zone.cy, zone.spread);
+    const resolvedSlotId = Number.isInteger(slotMeta?.slotId)
+      ? slotMeta.slotId
+      : allocateFreeRegularSlotId(map);
+    const resolvedZoneIdx = Number.isInteger(slotMeta?.zoneIdx)
+      ? slotMeta.zoneIdx
+      : Math.max(0, (map.spawnZones || []).indexOf(zone));
 
     const mob = createMonsterState(
       tpl,
@@ -303,6 +355,9 @@ export function createEntitiesDomain(ctx = {}) {
         idleTimer: 1.0 + Math.random() * 2.2
       }
     );
+    mob.slotId = resolvedSlotId;
+    mob.zoneIdx = resolvedZoneIdx;
+    mob.targetActorId = null;
     state.monsters.push(mob);
     return mob;
   }
@@ -346,6 +401,9 @@ export function createEntitiesDomain(ctx = {}) {
         idleTimer: 1.5
       }
     );
+    boss.slotId = BOSS_SLOT_BASE;
+    boss.zoneIdx = -1;
+    boss.targetActorId = null;
 
     state.monsters.push(boss);
     SoundEngine.playBossSpawn();
@@ -630,12 +688,126 @@ export function createEntitiesDomain(ctx = {}) {
     return false;
   }
 
+  function hydrateWorldFromSharedSnapshot(targetMap, snapshotArrays) {
+    const map = targetMap || GameData.MAPS[state.player?.mapId];
+    if (!map || map.isSafeZone || !snapshotArrays) return false;
+
+    const existingBySlot = new Map();
+    for (const m of state.monsters || []) {
+      if (m && Number.isInteger(m.slotId)) {
+        existingBySlot.set(m.slotId, m);
+      }
+    }
+
+    const nextMonsters = [];
+    for (const rec of snapshotArrays.monsters || []) {
+      if (!rec || !(rec.hp > 0)) continue;
+      const tpl = GameData.MONSTERS[rec.monsterId];
+      if (!tpl) continue;
+      const { zone: mappedZone, zoneIdx: mappedZoneIdx } = resolveZoneBySlotId(map, rec.slotId);
+      const prev = existingBySlot.get(rec.slotId);
+      let mob = prev && prev.monsterId === rec.monsterId ? prev : null;
+
+      if (!mob) {
+        const uid =
+          rec.isBoss || tpl.isBoss || rec.slotId >= BOSS_SLOT_BASE && rec.slotId < SUMMON_SLOT_BASE
+            ? `boss_${map.id}_${rec.slotId}`
+            : `mob_${map.id}_${rec.slotId + 1}`;
+        mob = createMonsterState(
+          tpl,
+          { x: rec.x, y: rec.y, homeX: rec.homeX, homeY: rec.homeY },
+          uid,
+          {
+            zoneRef: mappedZone,
+            facing: rec.facing,
+            isSummonedMinion: rec.isSummonedMinion
+          }
+        );
+      }
+
+      mob.slotId = rec.slotId;
+      mob.zoneIdx = mappedZoneIdx;
+      mob.zoneRef = mappedZone;
+      mob.x = rec.x;
+      mob.y = rec.y;
+      mob.homeX = rec.homeX;
+      mob.homeY = rec.homeY;
+      mob.hp = rec.hp;
+      mob.maxHp = rec.maxHp;
+      mob.targetActorId = rec.targetActorId || null;
+      mob.aiState = rec.aiState || 'idle';
+      mob.facing = rec.facing ?? -1;
+      mob.provoked = Boolean(rec.provoked);
+      mob.isFleeing = Boolean(rec.isFleeing);
+      mob.isSummonedMinion = Boolean(rec.isSummonedMinion);
+      mob.pose =
+        mob.aiState === 'attack'
+          ? 'attack'
+          : mob.aiState === 'chase' || mob.aiState === 'patrol' || mob.aiState === 'return'
+            ? 'walk'
+            : 'idle';
+      nextMonsters.push(mob);
+    }
+
+    state.monsters = nextMonsters;
+
+    const zones = map.spawnZones || [];
+    const nextRespawns = [];
+    for (const r of snapshotArrays.respawnQueue || []) {
+      if (!r || !(r.timer > 0)) continue;
+      const mapped = resolveZoneBySlotId(map, r.slotId);
+      const zoneIdx =
+        Number.isInteger(r.zoneIdx) && r.zoneIdx >= 0 && r.zoneIdx < zones.length
+          ? r.zoneIdx
+          : mapped.zoneIdx >= 0
+            ? mapped.zoneIdx
+            : 0;
+      const zone = zones[zoneIdx] || mapped.zone || null;
+      if (!zone) continue;
+      nextRespawns.push({
+        slotId: r.slotId,
+        zoneIdx,
+        zone,
+        timer: r.timer
+      });
+    }
+    state.respawnQueue = nextRespawns;
+
+    if (Number.isFinite(Number(snapshotArrays.bossKillGauge))) {
+      state.forestBossKillGauge = Math.max(0, Math.floor(Number(snapshotArrays.bossKillGauge)));
+    }
+
+    if (
+      state.actorState?.targetMonster &&
+      (!state.monsters.includes(state.actorState.targetMonster) ||
+        state.actorState.targetMonster.hp <= 0)
+    ) {
+      state.actorState.targetMonster = null;
+    }
+
+    syncActiveTelegraphs();
+    return true;
+  }
+
   function updateRespawnQueue(map, dt) {
     if (map && !map.isSafeZone) {
+      const roleInfo = actions.resolveOpenFieldMonsterRole
+        ? actions.resolveOpenFieldMonsterRole(map)
+        : { shouldSimulateLocally: true };
+      if (!roleInfo.shouldSimulateLocally) {
+        for (let i = state.respawnQueue.length - 1; i >= 0; i--) {
+          state.respawnQueue[i].timer = Math.max(0.05, state.respawnQueue[i].timer - dt);
+        }
+        return;
+      }
       for (let i = state.respawnQueue.length - 1; i >= 0; i--) {
         state.respawnQueue[i].timer -= dt;
         if (state.respawnQueue[i].timer <= 0) {
-          spawnMonsterInZone(state.respawnQueue[i].zone, undefined, map);
+          const entry = state.respawnQueue[i];
+          spawnMonsterInZone(entry.zone, undefined, map, {
+            slotId: entry.slotId,
+            zoneIdx: entry.zoneIdx
+          });
           state.respawnQueue.splice(i, 1);
         }
       }
@@ -1537,11 +1709,111 @@ export function createEntitiesDomain(ctx = {}) {
       return;
     }
 
+    const roleInfo = actions.stepOpenFieldBeforeMonsterTick
+      ? actions.stepOpenFieldBeforeMonsterTick(map, dt)
+      : { shouldSimulateLocally: true, mode: 'local' };
+
+    if (!roleInfo.shouldSimulateLocally) {
+      for (const mob of state.monsters) {
+        if (!mob || mob.hp <= 0) continue;
+        mob.animTimer = (mob.animTimer || 0) + dt;
+        if (mob.hitFlashTimer > 0) mob.hitFlashTimer = Math.max(0, mob.hitFlashTimer - dt);
+        if (mob.attackAnimTimer > 0) mob.attackAnimTimer = Math.max(0, mob.attackAnimTimer - dt);
+      }
+      syncActiveTelegraphs();
+      return;
+    }
+
     syncActiveTelegraphs();
 
     const targetInSafe = Boolean(
       map.isSafeZone || map.safe || isPointInSafePad(map, player.x, player.y)
     );
+
+    const selfActorId = String(state.activeCharacterId || player?.id || player?.nickname || 'self');
+    const sharedCandidates = [];
+    if (player && player.hp > 0) {
+      sharedCandidates.push({
+        actorId: selfActorId,
+        x: player.x,
+        y: player.y,
+        hp: player.hp,
+        inSafe: targetInSafe,
+        isRemote: false,
+        entity: player
+      });
+    }
+    if (roleInfo.mode === 'shared' && typeof actions.getSameMapRemotePeers === 'function') {
+      const peers = actions.getSameMapRemotePeers(map.id) || [];
+      for (const p of peers) {
+        const pid = String(p?.id ?? p?.character_id ?? '').trim();
+        if (!pid || pid === selfActorId) continue;
+        if (!Number.isFinite(Number(p.x)) || !Number.isFinite(Number(p.y))) continue;
+        sharedCandidates.push({
+          actorId: pid,
+          x: Number(p.x),
+          y: Number(p.y),
+          hp: 100,
+          inSafe: isPointInSafePad(map, Number(p.x), Number(p.y)),
+          isRemote: true,
+          entity: { x: Number(p.x), y: Number(p.y), hp: 100 }
+        });
+      }
+    }
+
+    function selectMonsterTargetActor(mob) {
+      if (sharedCandidates.length === 0) {
+        return { actorId: null, entity: null, inSafe: true, isRemote: false };
+      }
+      if (sharedCandidates.length === 1) {
+        const only = sharedCandidates[0];
+        return {
+          actorId: only.actorId,
+          entity: only.entity,
+          inSafe: only.inSafe,
+          isRemote: only.isRemote
+        };
+      }
+      const leash = Math.max(3.0, Number(mob.tpl?.leashRange ?? 11.0));
+      const homeX = mob.homeX ?? mob.x;
+      const homeY = mob.homeY ?? mob.y;
+      if (mob.targetActorId) {
+        const sticky = sharedCandidates.find((c) => c.actorId === mob.targetActorId);
+        if (sticky && !sticky.inSafe && Math.hypot(sticky.x - homeX, sticky.y - homeY) <= leash * 1.15) {
+          return {
+            actorId: sticky.actorId,
+            entity: sticky.entity,
+            inSafe: false,
+            isRemote: sticky.isRemote
+          };
+        }
+      }
+      let best = null;
+      let bestDist = Infinity;
+      for (const c of sharedCandidates) {
+        if (c.inSafe) continue;
+        const d = Math.hypot(c.x - mob.x, c.y - mob.y);
+        if (d < bestDist || (Math.abs(d - bestDist) < 1e-6 && !c.isRemote)) {
+          bestDist = d;
+          best = c;
+        }
+      }
+      if (best) {
+        return {
+          actorId: best.actorId,
+          entity: best.entity,
+          inSafe: false,
+          isRemote: best.isRemote
+        };
+      }
+      const fallback = sharedCandidates[0];
+      return {
+        actorId: fallback.actorId,
+        entity: fallback.entity,
+        inSafe: fallback.inSafe,
+        isRemote: fallback.isRemote
+      };
+    }
 
     const canMoveMonster = (nx, ny, radius = 0.35) => {
       if (isPointInSafePad(map, nx, ny)) return false;
@@ -1553,6 +1825,8 @@ export function createEntitiesDomain(ctx = {}) {
       }
       return true;
     };
+
+    let activeTargetSelection = { actorId: selfActorId, entity: player, inSafe: targetInSafe, isRemote: false };
 
     const aiCtx = {
       target: player && player.hp > 0 ? player : null,
@@ -1566,6 +1840,13 @@ export function createEntitiesDomain(ctx = {}) {
         if (aliveTotal >= 40) return;
         const subTpl = GameData.MONSTERS[info.monsterId];
         if (!subTpl) return;
+        const usedSummonSlots = new Set(
+          state.monsters
+            .filter((m) => Number.isInteger(m?.slotId) && m.slotId >= SUMMON_SLOT_BASE)
+            .map((m) => m.slotId)
+        );
+        let summonSlotId = SUMMON_SLOT_BASE;
+        while (usedSummonSlots.has(summonSlotId)) summonSlotId += 1;
         const minion = createMonsterState(
           subTpl,
           {
@@ -1580,12 +1861,16 @@ export function createEntitiesDomain(ctx = {}) {
             summonerUid: summoner.uid
           }
         );
+        minion.slotId = summonSlotId;
+        minion.zoneIdx = -1;
+        minion.targetActorId = summoner.targetActorId || null;
         minion.provoked = true;
         state.monsters.push(minion);
         spawnBurstParticles(info.x, info.y, '#c084fc', 10);
         addFloatingText(info.x, info.y - 0.25, '하수인 소환!', 'crit');
       },
       onAttack: (attacker, atkInfo) => {
+        if (activeTargetSelection.isRemote) return;
         actions.executeMonsterAttack?.(attacker, atkInfo);
       },
       onTelegraphStart: (boss, telegraph) => {
@@ -1599,7 +1884,7 @@ export function createEntitiesDomain(ctx = {}) {
       },
       onPatternExecute: (boss, pattern, telegraph) => {
         clearBossTelegraphs(boss?.uid);
-        if (actions.executeBossPattern) {
+        if (!activeTargetSelection.isRemote && actions.executeBossPattern) {
           return actions.executeBossPattern(boss, pattern, telegraph);
         }
         return { hit: false, dodged: false, damage: 0 };
@@ -1609,7 +1894,15 @@ export function createEntitiesDomain(ctx = {}) {
     const snapshot = [...state.monsters];
     for (const mob of snapshot) {
       if (mob.hp <= 0) continue;
+      activeTargetSelection = selectMonsterTargetActor(mob);
+      aiCtx.target = activeTargetSelection.entity;
+      aiCtx.isTargetInSafeZone = activeTargetSelection.inSafe;
       updateMonsterAI(mob, aiCtx, dt);
+      if (mob.aiState === 'chase' || mob.aiState === 'attack') {
+        mob.targetActorId = activeTargetSelection.actorId || null;
+      } else {
+        mob.targetActorId = null;
+      }
     }
 
     syncActiveTelegraphs();
@@ -1901,6 +2194,7 @@ export function createEntitiesDomain(ctx = {}) {
     findWalkablePointNear,
     spawnMonsterInZone,
     spawnFieldBoss,
+    hydrateWorldFromSharedSnapshot,
     findPropOverlap,
     isBlockedByProp,
     ensurePlayerUnstuck,

@@ -28,6 +28,8 @@ export const VALID_BOSS_PATTERN_SHAPES = Object.freeze(['circle', 'line', 'cone'
 
 export const VALID_MAP_TYPES = Object.freeze(['town', 'field', 'dungeon']);
 
+export const VALID_MONSTER_SYNC_MODES = Object.freeze(['shared', 'local']);
+
 export const VALID_TALENT_BRANCHES = Object.freeze(['offense', 'survival', 'hybrid']);
 
 export const VALID_TALENT_EFFECT_KEYS = Object.freeze([
@@ -687,6 +689,17 @@ export function validateMapsDoc(
 
     if (typeof mapDef.safe !== 'boolean') {
       fail('safe', 'Required boolean.');
+    }
+
+    if (
+      mapDef.monsterSyncMode !== undefined &&
+      (!isNonEmptyString(mapDef.monsterSyncMode) ||
+        !VALID_MONSTER_SYNC_MODES.includes(mapDef.monsterSyncMode))
+    ) {
+      fail(
+        'monsterSyncMode',
+        `Optional field "monsterSyncMode" must be one of [${VALID_MONSTER_SYNC_MODES.join(', ')}].`
+      );
     }
 
     if (!Array.isArray(mapDef.spawns)) {
