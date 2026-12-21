@@ -154,27 +154,30 @@ describe('getEnchantChance & getEnchantBonus (강화 확률 상한 및 추가 �
     }
   });
 
-  it('초과 구간 확률 테이블과 축복 +0.10 보정이 정확히 동작해야 한다', () => {
+  it('도박·질주 구간 확률 테이블과 축복 보정이 정확히 동작해야 한다', () => {
     expect(getEnchantChance('weapon', 6, false)).toBe(0.48);
     expect(getEnchantChance('weapon', 6, true)).toBe(0.58);
     expect(getEnchantChance('weapon', 7, false)).toBe(0.35);
     expect(getEnchantChance('weapon', 8, false)).toBe(0.24);
-    expect(getEnchantChance('weapon', 9, false)).toBe(0.15);
-    expect(getEnchantChance('weapon', 10, false)).toBe(0.10);
-    expect(getEnchantChance('weapon', 11, false)).toBe(0.07);
-    expect(getEnchantChance('weapon', 11, true)).toBe(0.17);
-    expect(getEnchantChance('armor', 4, false)).toBe(0.48);
-    expect(getEnchantChance('armor', 9, false)).toBe(0.07);
+    expect(getEnchantChance('weapon', 9, false)).toBe(0.22);
+    expect(getEnchantChance('weapon', 14, false)).toBe(0.10);
+    expect(getEnchantChance('weapon', 14, true)).toBe(0.15);
+    expect(getEnchantChance('weapon', 29, false)).toBe(0.01);
+    expect(getEnchantChance('weapon', 29, true)).toBe(0.015);
+    expect(getEnchantChance('armor', 4, false)).toBe(0.68);
+    expect(getEnchantChance('armor', 8, false)).toBe(0.38);
+    expect(getEnchantChance('armor', 9, false)).toBe(0.22);
+    expect(getEnchantChance('armor', 29, false)).toBe(0.01);
   });
 
-  it('최대 강화 상한(무기 12, 방어구 10) 도달 시 getEnchantChance는 0을 반환해야 한다', () => {
-    expect(getEnchantChance('weapon', 12, false)).toBe(0);
-    expect(getEnchantChance('weapon', 12, true)).toBe(0);
-    expect(getEnchantChance('armor', 10, false)).toBe(0);
-    expect(getEnchantChance('armor', 10, true)).toBe(0);
+  it('최대 강화 상한(무기·방어구 공통 30) 도달 시 getEnchantChance는 0을 반환해야 한다', () => {
+    expect(getEnchantChance('weapon', 30, false)).toBe(0);
+    expect(getEnchantChance('weapon', 30, true)).toBe(0);
+    expect(getEnchantChance('armor', 30, false)).toBe(0);
+    expect(getEnchantChance('armor', 30, true)).toBe(0);
   });
 
-  it('무기·방어구 강화 보너스 및 고강화 공명 보너스가 기존과 동일해야 한다', () => {
+  it('무기·방어구 강화 보너스 및 +10~+30 질주 구간 성장치가 일관되게 계산되어야 한다', () => {
     expect(getEnchantBonus({ equipCategory: 'weapon', enchant: 6 })).toEqual({
       atk: 18,
       def: 0,
@@ -185,30 +188,46 @@ describe('getEnchantChance & getEnchantBonus (강화 확률 상한 및 추가 �
       def: 0,
       hp: 20
     });
+    expect(getEnchantBonus({ equipCategory: 'weapon', enchant: 20 })).toEqual({
+      atk: 127,
+      def: 0,
+      hp: 324
+    });
+    expect(getEnchantBonus({ equipCategory: 'weapon', enchant: 30 })).toEqual({
+      atk: 207,
+      def: 0,
+      hp: 564
+    });
     expect(getEnchantBonus({ equipCategory: 'armor', enchant: 5 })).toEqual({
       atk: 0,
       def: 12,
       hp: 70
+    });
+    expect(getEnchantBonus({ equipCategory: 'armor', enchant: 30 })).toEqual({
+      atk: 0,
+      def: 133,
+      hp: 504
     });
     expect(getEnchantBonus(null)).toEqual({ atk: 0, def: 0, hp: 0 });
   });
 });
 
 describe('rollEnchantStep & calcEnchantFee (축복 +1~+3 도약·상한 클램프·크로니아 수수료)', () => {
-  it('maxEnhance 상한 도달 장비는 canAttempt=false 및 destroyed=false를 반환해야 한다', () => {
-    const atWeaponCap = rollEnchantStep('weapon', 12, true, () => 0.01);
+  it('maxEnhance(30) 상한 도달 장비는 canAttempt=false 및 destroyed=false를 반환해야 한다', () => {
+    const atWeaponCap = rollEnchantStep('weapon', 30, true, () => 0.01);
     expect(atWeaponCap).toEqual({
       canAttempt: false,
       success: false,
+      tier: 'max',
       step: 0,
-      nextEnchant: 12,
+      nextEnchant: 30,
       destroyed: false,
       chance: 0
     });
 
-    const atArmorCap = rollEnchantStep('armor', 10, false, () => 0.01);
+    const atArmorCap = rollEnchantStep('armor', 30, false, () => 0.01);
     expect(atArmorCap.canAttempt).toBe(false);
-    expect(atArmorCap.nextEnchant).toBe(10);
+    expect(atArmorCap.nextEnchant).toBe(30);
   });
 
   it('일반 강화 성공 시에는 어떤 구간에서도 항상 step === 1만 상승해야 한다', () => {
@@ -250,14 +269,14 @@ describe('rollEnchantStep & calcEnchantFee (축복 +1~+3 도약·상한 클램�
     expect(r3.step).toBe(3);
   });
 
-  it('고강화 상한 직전(lv=11 무기, cap=12 및 커스텀 cap 클램프) 다단 도약 시 cap을 넘지 않도록 클램프해야 한다', () => {
-    // lv=11 무기(cap=12)에서 성공(0.05 < 0.17) 후 최대 도약(0.95) 당첨 -> nextEnchant=12, step=1
+  it('고강화 상한 직전(lv=29 무기, 기본 cap=30 및 커스텀 cap 클램프) 다단 도약 시 cap을 넘지 않도록 클램프해야 한다', () => {
+    // lv=29 무기(cap=30)에서 성공(0.005 < 0.015) 후 최대 도약(0.95) 당첨 -> nextEnchant=30, step=1
     let idx = 0;
-    const seq11 = [0.05, 0.95];
-    const clamped11 = rollEnchantStep('weapon', 11, true, () => seq11[idx++], 12);
-    expect(clamped11.success).toBe(true);
-    expect(clamped11.nextEnchant).toBe(12);
-    expect(clamped11.step).toBe(1);
+    const seq29 = [0.005, 0.95];
+    const clamped29 = rollEnchantStep('weapon', 29, true, () => seq29[idx++], 30);
+    expect(clamped29.success).toBe(true);
+    expect(clamped29.nextEnchant).toBe(30);
+    expect(clamped29.step).toBe(1);
 
     // +3 당첨(0.95)이더라도 maxEnhance=6 상한이면 lv=5 -> nextEnchant=6 (step=1)로 클램프
     const clampedCustom = rollEnchantStep('weapon', 5, true, () => 0.95, 6);
@@ -266,11 +285,12 @@ describe('rollEnchantStep & calcEnchantFee (축복 +1~+3 도약·상한 클램�
     expect(clampedCustom.step).toBe(1);
   });
 
-  it('안전 초과 구간에서 확률 판정에 실패하면 destroyed=true 및 nextEnchant=0을 반환해야 한다', () => {
+  it('도박 구간(+7~+9)에서 확률 판정에 실패하면 destroyed=true 및 nextEnchant=0을 반환해야 한다', () => {
     const failed = rollEnchantStep('weapon', 6, false, () => 0.90);
     expect(failed).toEqual({
       canAttempt: true,
       success: false,
+      tier: 'gamble',
       step: 0,
       nextEnchant: 0,
       destroyed: true,

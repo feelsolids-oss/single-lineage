@@ -5,10 +5,22 @@
 
 import { loadAllContent } from './loader.js';
 import {
+  MAX_ENHANCE_LEVEL,
+  ENHANCE_TIERS,
+  ENHANCE_RULES,
   MAX_TALENT_POINTS,
   calcExpNeeded,
+  getEnchantTier,
+  getEnchantTierMeta,
   getEnchantChance,
   getEnchantBonus,
+  rollEnchantStep,
+  calcEnchantFee,
+  calcEnchantPowerScore,
+  calcPowerScore,
+  evaluateEnchantCatalyst,
+  calcExpectedEnchantCost,
+  calcExpectedEnchantScrolls,
   calcMeleeDamage,
   rollDrops,
   rollCurrencyDrop,
@@ -53,6 +65,7 @@ import {
 export const GameData = (() => {
   const content = loadAllContent();
   const {
+    ENHANCE_RULES: LOADED_ENHANCE_RULES,
     ITEMS,
     MATERIALS,
     CONSUMABLES,
@@ -68,17 +81,33 @@ export const GameData = (() => {
     TALENTS
   } = content;
 
-  // 인챈트(강화) 안전 구간 및 확률 규칙
+  // 인챈트(강화) 3구간(안전/도박/질주) 및 확률·기대값 규칙
+  const ACTIVE_ENHANCE_RULES = LOADED_ENHANCE_RULES || ENHANCE_RULES;
   const ENCHANT_RULES = {
+    maxEnhance: ACTIVE_ENHANCE_RULES.maxEnhance,
+    tiers: ACTIVE_ENHANCE_RULES.tiers,
+    catalyst: ACTIVE_ENHANCE_RULES.catalyst,
     safeLimit: {
-      weapon: 6,
-      armor: 4
+      weapon: ACTIVE_ENHANCE_RULES.tiers.safe.weaponRange[1],
+      armor: ACTIVE_ENHANCE_RULES.tiers.safe.armorRange[1]
     },
-    getSuccessChance(equipCategory, currentEnchant, isBlessed = false) {
-      return getEnchantChance(equipCategory, currentEnchant, isBlessed);
+    getTier(equipCategory, currentEnchant, maxEnhance = null) {
+      return getEnchantTier(equipCategory, currentEnchant, maxEnhance, ACTIVE_ENHANCE_RULES);
+    },
+    getSuccessChance(equipCategory, currentEnchant, isBlessed = false, maxEnhance = null) {
+      return getEnchantChance(equipCategory, currentEnchant, isBlessed, maxEnhance, ACTIVE_ENHANCE_RULES);
     },
     getBonusStats(item) {
-      return getEnchantBonus(item);
+      return getEnchantBonus(item, ACTIVE_ENHANCE_RULES);
+    },
+    evaluateCatalyst(params = {}) {
+      return evaluateEnchantCatalyst(params, ACTIVE_ENHANCE_RULES);
+    },
+    calcExpectedScrolls(equipCategory = 'weapon', targetEnchant = MAX_ENHANCE_LEVEL, options = {}) {
+      return calcExpectedEnchantScrolls(equipCategory, targetEnchant, {
+        ...options,
+        rules: options?.rules || ACTIVE_ENHANCE_RULES
+      });
     }
   };
 
@@ -371,9 +400,21 @@ export const GameData = (() => {
   }
 
   const RULES = {
+    MAX_ENHANCE_LEVEL,
+    ENHANCE_TIERS,
+    ENHANCE_RULES: ACTIVE_ENHANCE_RULES,
     calcExpNeeded,
+    getEnchantTier,
+    getEnchantTierMeta,
     getEnchantChance,
     getEnchantBonus,
+    rollEnchantStep,
+    calcEnchantFee,
+    calcEnchantPowerScore,
+    calcPowerScore,
+    evaluateEnchantCatalyst,
+    calcExpectedEnchantCost,
+    calcExpectedEnchantScrolls,
     calcMeleeDamage,
     rollDrops,
     rollCurrencyDrop,

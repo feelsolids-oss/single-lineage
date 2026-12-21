@@ -144,11 +144,22 @@ function resolveCatalog(catalogOrTrees) {
 }
 
 function calcEnchantHpBonus(equipCategory, enchantLv) {
-  const lv = Math.max(0, Math.floor(Number(enchantLv) || 0));
+  const maxEnhance = Number(itemsDocDefault?.enhanceRules?.maxEnhance) || 30;
+  const lv = Math.max(0, Math.min(maxEnhance, Math.floor(Number(enchantLv) || 0)));
   if (equipCategory === 'weapon') {
-    return lv >= 7 ? (lv - 6) * 20 : 0;
+    const gambleSteps = Math.max(0, Math.min(lv, 9) - 6);
+    const sprintSteps = Math.max(0, lv - 9);
+    const gHp = Number(itemsDocDefault?.enhanceRules?.growth?.weapon?.gamble?.hp ?? 20);
+    const sHp = Number(itemsDocDefault?.enhanceRules?.growth?.weapon?.sprint?.hp ?? 24);
+    return gambleSteps * gHp + sprintSteps * sHp;
   }
-  return lv * 14;
+  const safeSteps = Math.min(lv, 4);
+  const gambleSteps = Math.max(0, Math.min(lv, 9) - 4);
+  const sprintSteps = Math.max(0, lv - 9);
+  const safeHp = Number(itemsDocDefault?.enhanceRules?.growth?.armor?.safe?.hp ?? 14);
+  const gHp = Number(itemsDocDefault?.enhanceRules?.growth?.armor?.gamble?.hp ?? 14);
+  const sHp = Number(itemsDocDefault?.enhanceRules?.growth?.armor?.sprint?.hp ?? 18);
+  return safeSteps * safeHp + gambleSteps * gHp + sprintSteps * sHp;
 }
 
 function estimateUntalentedMaxCaps(player) {

@@ -1181,7 +1181,7 @@ export function buildClassWeaponDpsMatrix({
     );
 
     for (const weapon of usableWeapons) {
-      const enchant = Math.min(weapon.maxEnhance || 12, 6);
+      const enchant = Math.min(weapon.maxEnhance || 30, 6);
       const enchBonus =
         typeof getEnchantBonusFn === 'function'
           ? getEnchantBonusFn({ equipCategory: 'weapon', enchant })

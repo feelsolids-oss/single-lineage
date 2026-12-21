@@ -25,7 +25,7 @@ export const StorageService = (() => {
   const SESSION_STORAGE_KEY = 'valtra_session_v2';
   const LOCAL_LEGENDARY_CLAIM_KEY = 'valtra_legendary_claim_utc_v1';
   const MAX_CHARACTER_LEVEL = 40;
-  const MAX_EQUIP_ENHANCE = 15;
+  const MAX_EQUIP_ENHANCE = 30;
   const MAX_PLAYERS_PER_ROOM = WORLD_MAX_CAPACITY;
   const DEFAULT_SECRET_CODE = '1234';
 

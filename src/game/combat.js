@@ -44,9 +44,11 @@ import {
 } from '../ai/bossPattern.js';
 import {
   MAX_LEVEL,
+  MAX_ENHANCE_LEVEL,
   isMaxLevel,
   calcExpNeeded,
   calcMeleeDamage,
+  evaluateEnchantCatalyst,
   rollEnchantStep,
   calcEnchantFee,
   clampAlignment,
@@ -3069,7 +3071,7 @@ export function createCombatDomain(ctx = {}) {
     return true;
   }
 
-  function performEnchant(scrollId, equipUid, customRng = Math.random) {
+  function performEnchant(scrollId, equipUid, customRng = Math.random, options = null) {
     const player = state.player;
     const scrollTpl = GameData.CONSUMABLES[scrollId];
     if (!scrollTpl || scrollTpl.kind !== 'scroll_enchant') {
@@ -3112,9 +3114,7 @@ export function createCombatDomain(ctx = {}) {
     const equipTpl = GameData.EQUIP_TEMPLATES[targetItem.templateId || targetItem.itemId] || null;
     const oldEnchant = Math.max(0, Math.floor(Number(targetItem.enchant) || 0));
     const isBlessed = Boolean(scrollTpl.blessed);
-    const maxEnhance =
-      Number(equipTpl?.maxEnhance) ||
-      (targetItem.equipCategory === 'weapon' ? 12 : 10);
+    const maxEnhance = Number(equipTpl?.maxEnhance) || MAX_ENHANCE_LEVEL;
 
     if (oldEnchant >= maxEnhance) {
       return {
@@ -3122,6 +3122,46 @@ export function createCombatDomain(ctx = {}) {
         code: 'MAX_ENHANCE_REACHED',
         maxEnhance,
         msg: `[+${oldEnchant} ${targetItem.name}]은(는) 이미 최대 강화 상한(+${maxEnhance})에 도달했습니다.`
+      };
+    }
+
+    const opts = options && typeof options === 'object' ? options : null;
+    const preCatalyst = evaluateEnchantCatalyst({
+      currentEnchant: oldEnchant,
+      maxEnhance,
+      useCatalyst: opts?.useCatalyst,
+      requireCatalystFrom: opts?.requireCatalystFrom,
+      catalystItemId: opts?.catalystItemId,
+      catalystStock: 0
+    });
+    const catalystStock = Math.max(
+      0,
+      Math.floor(Number(player.consumables?.[preCatalyst.catalystItemId] || 0))
+    );
+    const catEval = evaluateEnchantCatalyst({
+      currentEnchant: oldEnchant,
+      maxEnhance,
+      useCatalyst: opts?.useCatalyst,
+      requireCatalystFrom: opts?.requireCatalystFrom,
+      catalystItemId: preCatalyst.catalystItemId,
+      catalystStock
+    });
+
+    if (!catEval.allowed) {
+      const catName =
+        GameData.CONSUMABLES?.[catEval.catalystItemId]?.name ||
+        GameData.ITEMS?.[catEval.catalystItemId]?.name ||
+        catEval.catalystItemId;
+      const catMsg = `+${catEval.requireCatalystFrom} 이상 강화 시도에는 귀속 촉매 [${catName}] ${catEval.requiredQty}개가 필요합니다. (보유: ${catEval.availableQty}개)`;
+      actions.log?.(`⚠ ${catMsg}`, 'warn');
+      return {
+        ok: false,
+        code: 'NO_CATALYST',
+        catalystItemId: catEval.catalystItemId,
+        requireCatalystFrom: catEval.requireCatalystFrom,
+        requiredQty: catEval.requiredQty,
+        availableQty: catEval.availableQty,
+        msg: catMsg
       };
     }
 
@@ -3152,7 +3192,15 @@ export function createCombatDomain(ctx = {}) {
       oldEnchant,
       isBlessed,
       rngFn,
-      maxEnhance
+      maxEnhance,
+      opts
+        ? {
+            useCatalyst: catEval.enabled,
+            requireCatalystFrom: catEval.requireCatalystFrom,
+            catalystItemId: catEval.catalystItemId,
+            catalystStock: catEval.availableQty
+          }
+        : null
     );
 
     if (!roll.canAttempt) {
@@ -3167,6 +3215,12 @@ export function createCombatDomain(ctx = {}) {
     player.cur = curBalance - fee;
     player.gold = player.cur;
     player.consumables[scrollId] -= 1;
+    if (catEval.catalystRequired && catEval.requiredQty > 0) {
+      player.consumables[catEval.catalystItemId] = Math.max(
+        0,
+        catalystStock - catEval.requiredQty
+      );
+    }
 
     if (roll.success) {
       const stepGain = roll.step;
@@ -3204,12 +3258,41 @@ export function createCombatDomain(ctx = {}) {
       return {
         ok: true,
         result: 'success',
+        tier: roll.tier,
+        destroyed: false,
         oldEnchant,
         newEnchant: targetItem.enchant,
         stepGain,
         fee,
         isBlessed,
         maxEnhance,
+        catalystUsed: catEval.requiredQty,
+        item: targetItem
+      };
+    }
+
+    if (!roll.destroyed) {
+      targetItem.enchant = oldEnchant;
+      targetItem.enhance = oldEnchant;
+      actions.spawnBurstParticles?.(player.x, player.y, '#cbd5e1', 14);
+      actions.addFloatingText?.(player.x, player.y - 0.2, `+${oldEnchant} 유지`, 'miss');
+
+      const keptMsg = `🛡 강화 실패 — 질주 구간 보호로 [+${oldEnchant} ${targetItem.name}] 장비와 강화 단계가 유지되었습니다. (수수료 -${fee.toLocaleString()} 크로니아)`;
+      actions.log?.(keptMsg, 'warn');
+
+      actions.saveCurrentCharacter?.(true);
+      state.callbacks?.onInventoryChanged?.();
+      return {
+        ok: true,
+        result: 'kept',
+        tier: roll.tier,
+        destroyed: false,
+        oldEnchant,
+        newEnchant: oldEnchant,
+        fee,
+        isBlessed,
+        maxEnhance,
+        catalystUsed: catEval.requiredQty,
         item: targetItem
       };
     }
@@ -3241,9 +3324,13 @@ export function createCombatDomain(ctx = {}) {
     return {
       ok: true,
       result: 'vaporized',
+      tier: roll.tier,
+      destroyed: true,
       oldEnchant,
       fee,
       isBlessed,
+      maxEnhance,
+      catalystUsed: catEval.requiredQty,
       lostName
     };
   }

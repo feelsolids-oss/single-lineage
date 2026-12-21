@@ -1,5 +1,156 @@
 {
   "schemaVersion": 1,
+  "enhanceRules": {
+    "maxEnhance": 30,
+    "tiers": {
+      "safe": {
+        "weaponRange": [
+          1,
+          6
+        ],
+        "armorRange": [
+          1,
+          4
+        ],
+        "onFail": "none"
+      },
+      "gamble": {
+        "weaponRange": [
+          7,
+          9
+        ],
+        "armorRange": [
+          5,
+          9
+        ],
+        "onFail": "destroy"
+      },
+      "sprint": {
+        "commonRange": [
+          10,
+          30
+        ],
+        "onFail": "keep"
+      }
+    },
+    "rates": {
+      "weapon": {
+        "1": 1.0,
+        "2": 1.0,
+        "3": 1.0,
+        "4": 1.0,
+        "5": 1.0,
+        "6": 1.0,
+        "7": 0.48,
+        "8": 0.35,
+        "9": 0.24,
+        "10": 0.22,
+        "11": 0.2,
+        "12": 0.18,
+        "13": 0.15,
+        "14": 0.125,
+        "15": 0.1,
+        "16": 0.085,
+        "17": 0.075,
+        "18": 0.065,
+        "19": 0.055,
+        "20": 0.048,
+        "21": 0.04,
+        "22": 0.035,
+        "23": 0.03,
+        "24": 0.025,
+        "25": 0.02,
+        "26": 0.017,
+        "27": 0.015,
+        "28": 0.0125,
+        "29": 0.011,
+        "30": 0.01
+      },
+      "armor": {
+        "1": 1.0,
+        "2": 1.0,
+        "3": 1.0,
+        "4": 1.0,
+        "5": 0.68,
+        "6": 0.59,
+        "7": 0.5,
+        "8": 0.44,
+        "9": 0.38,
+        "10": 0.22,
+        "11": 0.2,
+        "12": 0.18,
+        "13": 0.15,
+        "14": 0.125,
+        "15": 0.1,
+        "16": 0.085,
+        "17": 0.075,
+        "18": 0.065,
+        "19": 0.055,
+        "20": 0.048,
+        "21": 0.04,
+        "22": 0.035,
+        "23": 0.03,
+        "24": 0.025,
+        "25": 0.02,
+        "26": 0.017,
+        "27": 0.015,
+        "28": 0.0125,
+        "29": 0.011,
+        "30": 0.01
+      }
+    },
+    "blessed": {
+      "maxFlatBonus": 0.1,
+      "maxRelativeBonus": 0.5,
+      "maxChanceCap": 0.85
+    },
+    "growth": {
+      "weapon": {
+        "safe": {
+          "atk": 3,
+          "def": 0,
+          "hp": 0
+        },
+        "gamble": {
+          "atk": 7,
+          "def": 0,
+          "hp": 20
+        },
+        "sprint": {
+          "atk": 8,
+          "def": 0,
+          "hp": 24
+        }
+      },
+      "armor": {
+        "safe": {
+          "atk": 0,
+          "def": 2,
+          "hp": 14
+        },
+        "gamble": {
+          "atk": 0,
+          "def": 4,
+          "hp": 14
+        },
+        "sprint": {
+          "atk": 0,
+          "def": 5,
+          "hp": 18
+        }
+      }
+    },
+    "powerScore": {
+      "perLevel": 120,
+      "perEnhance": 45
+    },
+    "catalyst": {
+      "enabled": false,
+      "requireCatalystFrom": 7,
+      "catalystItemId": "star_iron",
+      "qty": 1
+    }
+  },
   "items": [
     {
       "id": "red_potion",
@@ -78,7 +229,7 @@
       "enchantTarget": "weapon",
       "blessed": false,
       "shopCategory": "consumables",
-      "desc": "무기에 마력을 부여해 강화합니다. (+6까지 100% 안전 강화, 초과 시 증발 위험)"
+      "desc": "무기에 마력을 부여해 최대 +30까지 강화합니다. (+1~+6 안전 100%, +7~+9 실패 시 증발, +10~+30 실패 시 장비·단계 유지)"
     },
     {
       "id": "armor_scroll",
@@ -95,7 +246,7 @@
       "enchantTarget": "armor",
       "blessed": false,
       "shopCategory": "consumables",
-      "desc": "방어구에 마력을 부여해 강화합니다. (+4까지 100% 안전 강화, 초과 시 증발 위험)"
+      "desc": "방어구에 마력을 부여해 최대 +30까지 강화합니다. (+1~+4 안전 100%, +5~+9 실패 시 증발, +10~+30 실패 시 장비·단계 유지)"
     },
     {
       "id": "haste_potion",
@@ -155,7 +306,7 @@
       "price": 650,
       "sellPrice": 120,
       "stackable": false,
-      "maxEnhance": 12,
+      "maxEnhance": 30,
       "weight": 80,
       "sprite": "sword_iron",
       "classes": [
@@ -178,7 +329,7 @@
       "price": 650,
       "sellPrice": 120,
       "stackable": false,
-      "maxEnhance": 12,
+      "maxEnhance": 30,
       "weight": 45,
       "sprite": "bow_wood",
       "classes": [
@@ -201,7 +352,7 @@
       "price": 650,
       "sellPrice": 120,
       "stackable": false,
-      "maxEnhance": 12,
+      "maxEnhance": 30,
       "weight": 42,
       "sprite": "staff_dark",
       "classes": [
@@ -224,7 +375,7 @@
       "price": 650,
       "sellPrice": 120,
       "stackable": false,
-      "maxEnhance": 12,
+      "maxEnhance": 30,
       "weight": 46,
       "sprite": "dual_dark",
       "classes": [
@@ -246,7 +397,7 @@
       "price": 5000,
       "sellPrice": 920,
       "stackable": false,
-      "maxEnhance": 12,
+      "maxEnhance": 30,
       "weight": 90,
       "sprite": "sword_blue",
       "classes": [
@@ -269,7 +420,7 @@
       "price": 5000,
       "sellPrice": 920,
       "stackable": false,
-      "maxEnhance": 12,
+      "maxEnhance": 30,
       "weight": 55,
       "sprite": "bow_fire",
       "classes": [
@@ -291,7 +442,7 @@
       "price": 5000,
       "sellPrice": 920,
       "stackable": false,
-      "maxEnhance": 12,
+      "maxEnhance": 30,
       "weight": 48,
       "sprite": "staff_blue",
       "classes": [
@@ -314,7 +465,7 @@
       "price": 5000,
       "sellPrice": 920,
       "stackable": false,
-      "maxEnhance": 12,
+      "maxEnhance": 30,
       "weight": 52,
       "sprite": "dual_red",
       "classes": [
@@ -336,7 +487,7 @@
       "price": 21000,
       "sellPrice": 3800,
       "stackable": false,
-      "maxEnhance": 12,
+      "maxEnhance": 30,
       "weight": 100,
       "sprite": "sword_gold",
       "classes": [
@@ -358,7 +509,7 @@
       "price": 21000,
       "sellPrice": 3800,
       "stackable": false,
-      "maxEnhance": 12,
+      "maxEnhance": 30,
       "weight": 52,
       "sprite": "bow_moon",
       "classes": [
@@ -380,7 +531,7 @@
       "price": 21000,
       "sellPrice": 3800,
       "stackable": false,
-      "maxEnhance": 12,
+      "maxEnhance": 30,
       "weight": 54,
       "sprite": "staff_purple",
       "classes": [
@@ -403,7 +554,7 @@
       "price": 21000,
       "sellPrice": 3800,
       "stackable": false,
-      "maxEnhance": 12,
+      "maxEnhance": 30,
       "weight": 58,
       "sprite": "dual_purple",
       "classes": [
@@ -424,7 +575,7 @@
       "price": 78000,
       "sellPrice": 14000,
       "stackable": false,
-      "maxEnhance": 12,
+      "maxEnhance": 30,
       "weight": 120,
       "sprite": "sword_legend",
       "classes": [
@@ -447,7 +598,7 @@
       "price": 68000,
       "sellPrice": 12000,
       "stackable": false,
-      "maxEnhance": 12,
+      "maxEnhance": 30,
       "weight": 115,
       "sprite": "sword_flame",
       "classes": [
@@ -472,7 +623,7 @@
       "price": 74000,
       "sellPrice": 13000,
       "stackable": false,
-      "maxEnhance": 12,
+      "maxEnhance": 30,
       "weight": 65,
       "sprite": "bow_legend",
       "classes": [
@@ -494,7 +645,7 @@
       "price": 74000,
       "sellPrice": 13000,
       "stackable": false,
-      "maxEnhance": 12,
+      "maxEnhance": 30,
       "weight": 62,
       "sprite": "staff_legend",
       "classes": [
@@ -517,7 +668,7 @@
       "price": 74000,
       "sellPrice": 13000,
       "stackable": false,
-      "maxEnhance": 12,
+      "maxEnhance": 30,
       "weight": 68,
       "sprite": "dual_legend",
       "classes": [
@@ -539,7 +690,7 @@
       "price": 420,
       "sellPrice": 80,
       "stackable": false,
-      "maxEnhance": 10,
+      "maxEnhance": 30,
       "weight": 28,
       "sprite": "helm_iron",
       "classes": [
@@ -562,7 +713,7 @@
       "price": 420,
       "sellPrice": 80,
       "stackable": false,
-      "maxEnhance": 10,
+      "maxEnhance": 30,
       "weight": 16,
       "sprite": "helm_leather",
       "classes": [
@@ -584,7 +735,7 @@
       "price": 420,
       "sellPrice": 80,
       "stackable": false,
-      "maxEnhance": 10,
+      "maxEnhance": 30,
       "weight": 15,
       "sprite": "helm_hood",
       "classes": [
@@ -606,7 +757,7 @@
       "price": 420,
       "sellPrice": 80,
       "stackable": false,
-      "maxEnhance": 10,
+      "maxEnhance": 30,
       "weight": 15,
       "sprite": "helm_hood",
       "classes": [
@@ -627,7 +778,7 @@
       "price": 3600,
       "sellPrice": 660,
       "stackable": false,
-      "maxEnhance": 10,
+      "maxEnhance": 30,
       "weight": 32,
       "sprite": "helm_gold",
       "classes": [
@@ -652,7 +803,7 @@
       "price": 56000,
       "sellPrice": 10000,
       "stackable": false,
-      "maxEnhance": 10,
+      "maxEnhance": 30,
       "weight": 36,
       "sprite": "helm_crown",
       "classes": [
@@ -678,7 +829,7 @@
       "price": 700,
       "sellPrice": 130,
       "stackable": false,
-      "maxEnhance": 10,
+      "maxEnhance": 30,
       "weight": 62,
       "sprite": "armor_plate",
       "classes": [
@@ -700,7 +851,7 @@
       "price": 700,
       "sellPrice": 130,
       "stackable": false,
-      "maxEnhance": 10,
+      "maxEnhance": 30,
       "weight": 34,
       "sprite": "armor_leather",
       "classes": [
@@ -723,7 +874,7 @@
       "price": 700,
       "sellPrice": 130,
       "stackable": false,
-      "maxEnhance": 10,
+      "maxEnhance": 30,
       "weight": 26,
       "sprite": "armor_robe",
       "classes": [
@@ -745,7 +896,7 @@
       "price": 700,
       "sellPrice": 130,
       "stackable": false,
-      "maxEnhance": 10,
+      "maxEnhance": 30,
       "weight": 38,
       "sprite": "armor_leather",
       "classes": [
@@ -767,7 +918,7 @@
       "price": 4600,
       "sellPrice": 850,
       "stackable": false,
-      "maxEnhance": 10,
+      "maxEnhance": 30,
       "weight": 68,
       "sprite": "armor_gold",
       "classes": [
@@ -793,7 +944,7 @@
       "price": 19500,
       "sellPrice": 3500,
       "stackable": false,
-      "maxEnhance": 10,
+      "maxEnhance": 30,
       "weight": 74,
       "sprite": "armor_hero",
       "classes": [
@@ -818,7 +969,7 @@
       "price": 72000,
       "sellPrice": 13000,
       "stackable": false,
-      "maxEnhance": 10,
+      "maxEnhance": 30,
       "weight": 80,
       "sprite": "armor_legend",
       "classes": [
@@ -843,7 +994,7 @@
       "price": 500,
       "sellPrice": 90,
       "stackable": false,
-      "maxEnhance": 10,
+      "maxEnhance": 30,
       "weight": 48,
       "sprite": "shield_iron",
       "classes": [
@@ -865,7 +1016,7 @@
       "price": 500,
       "sellPrice": 90,
       "stackable": false,
-      "maxEnhance": 10,
+      "maxEnhance": 30,
       "weight": 20,
       "sprite": "cloak_green",
       "classes": [
@@ -890,7 +1041,7 @@
       "price": 500,
       "sellPrice": 90,
       "stackable": false,
-      "maxEnhance": 10,
+      "maxEnhance": 30,
       "weight": 18,
       "sprite": "cloak_purple",
       "classes": [
@@ -912,7 +1063,7 @@
       "price": 500,
       "sellPrice": 90,
       "stackable": false,
-      "maxEnhance": 10,
+      "maxEnhance": 30,
       "weight": 22,
       "sprite": "boots_dark",
       "classes": [
@@ -936,7 +1087,7 @@
       "price": 3400,
       "sellPrice": 620,
       "stackable": false,
-      "maxEnhance": 10,
+      "maxEnhance": 30,
       "weight": 24,
       "sprite": "cloak_red",
       "classes": [
@@ -961,7 +1112,7 @@
       "price": 17500,
       "sellPrice": 3100,
       "stackable": false,
-      "maxEnhance": 10,
+      "maxEnhance": 30,
       "weight": 52,
       "sprite": "shield_gold",
       "classes": [

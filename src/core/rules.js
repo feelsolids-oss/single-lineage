@@ -1,8 +1,10 @@
 /* ==========================================================================
-   rules.js - 발트라 연대기 순수 전투·성장·강화·드롭 공식 모듈 (Stage 3 v2)
+   rules.js - 발트라 연대기 순수 전투·성장·강화·드롭 공식 모듈 (Stage 3 v2 / G1-1)
    - DOM / Canvas / 브라우저 전역 객체 의존 0건 (Node Vitest·시뮬레이터·브라우저 공용)
-   - 비율 방어 감산(DEFENSE_CONSTANT=65), Lv.1~40 성장 곡선, 축복 +1~+3 도약, 강화 수수료
+   - 비율 방어 감산(DEFENSE_CONSTANT=65), Lv.1~40 성장 곡선, 3구간(+1~+30) 데이터 기반 강화 규칙
    ========================================================================== */
+
+import itemsDocDefault from '../../data/items.json' with { type: 'json' };
 
 export const MAX_LEVEL = 40;
 export const DEFENSE_CONSTANT = 65;
@@ -348,51 +350,439 @@ export function salvageDuplicateLegendary(characterState, invIndex, itemsById = 
   };
 }
 
+export const ENHANCE_TIERS = Object.freeze({
+  SAFE: 'safe',
+  GAMBLE: 'gamble',
+  SPRINT: 'sprint',
+  MAX: 'max'
+});
+
+const FALLBACK_SPRINT_RATES = Object.freeze({
+  10: 0.22,
+  11: 0.2,
+  12: 0.18,
+  13: 0.15,
+  14: 0.125,
+  15: 0.1,
+  16: 0.085,
+  17: 0.075,
+  18: 0.065,
+  19: 0.055,
+  20: 0.048,
+  21: 0.04,
+  22: 0.035,
+  23: 0.03,
+  24: 0.025,
+  25: 0.02,
+  26: 0.017,
+  27: 0.015,
+  28: 0.0125,
+  29: 0.011,
+  30: 0.01
+});
+
+export function normalizeEnhanceRules(rawRules = null) {
+  const src =
+    rawRules && typeof rawRules === 'object'
+      ? rawRules
+      : itemsDocDefault?.enhanceRules || {};
+  const maxEnhance = Math.max(
+    10,
+    Math.floor(Number(src.maxEnhance) || 30)
+  );
+
+  const safeWeaponMax = Math.max(
+    1,
+    Math.floor(Number(src.tiers?.safe?.weaponRange?.[1]) || 6)
+  );
+  const safeArmorMax = Math.max(
+    1,
+    Math.floor(Number(src.tiers?.safe?.armorRange?.[1]) || 4)
+  );
+  const gambleWeaponMax = Math.max(
+    safeWeaponMax + 1,
+    Math.floor(Number(src.tiers?.gamble?.weaponRange?.[1]) || 9)
+  );
+  const gambleArmorMax = Math.max(
+    safeArmorMax + 1,
+    Math.floor(Number(src.tiers?.gamble?.armorRange?.[1]) || 9)
+  );
+  const sprintMin = Math.max(
+    gambleWeaponMax + 1,
+    Math.floor(Number(src.tiers?.sprint?.commonRange?.[0]) || 10)
+  );
+  const sprintMax = Math.max(
+    sprintMin,
+    Math.floor(Number(src.tiers?.sprint?.commonRange?.[1]) || maxEnhance)
+  );
+
+  const defaultWeaponGamble = { 7: 0.48, 8: 0.35, 9: 0.24 };
+  const defaultArmorGamble = { 5: 0.68, 6: 0.59, 7: 0.5, 8: 0.44, 9: 0.38 };
+
+  const weaponRates = {};
+  const armorRates = {};
+  for (let target = 1; target <= maxEnhance; target += 1) {
+    const rawW = Number(src.rates?.weapon?.[target] ?? src.rates?.weapon?.[String(target)]);
+    const rawA = Number(src.rates?.armor?.[target] ?? src.rates?.armor?.[String(target)]);
+    weaponRates[target] =
+      Number.isFinite(rawW) && rawW > 0 && rawW <= 1
+        ? rawW
+        : target <= safeWeaponMax
+          ? 1.0
+          : defaultWeaponGamble[target] ?? FALLBACK_SPRINT_RATES[target] ?? 0.01;
+    armorRates[target] =
+      Number.isFinite(rawA) && rawA > 0 && rawA <= 1
+        ? rawA
+        : target <= safeArmorMax
+          ? 1.0
+          : defaultArmorGamble[target] ?? FALLBACK_SPRINT_RATES[target] ?? 0.01;
+  }
+
+  const blessed = Object.freeze({
+    maxFlatBonus: Number.isFinite(Number(src.blessed?.maxFlatBonus))
+      ? Number(src.blessed.maxFlatBonus)
+      : 0.1,
+    maxRelativeBonus: Number.isFinite(Number(src.blessed?.maxRelativeBonus))
+      ? Number(src.blessed.maxRelativeBonus)
+      : 0.5,
+    maxChanceCap: Number.isFinite(Number(src.blessed?.maxChanceCap))
+      ? Number(src.blessed.maxChanceCap)
+      : 0.85
+  });
+
+  const growth = Object.freeze({
+    weapon: Object.freeze({
+      safe: Object.freeze({
+        atk: Number(src.growth?.weapon?.safe?.atk ?? 3),
+        def: Number(src.growth?.weapon?.safe?.def ?? 0),
+        hp: Number(src.growth?.weapon?.safe?.hp ?? 0)
+      }),
+      gamble: Object.freeze({
+        atk: Number(src.growth?.weapon?.gamble?.atk ?? 7),
+        def: Number(src.growth?.weapon?.gamble?.def ?? 0),
+        hp: Number(src.growth?.weapon?.gamble?.hp ?? 20)
+      }),
+      sprint: Object.freeze({
+        atk: Number(src.growth?.weapon?.sprint?.atk ?? 8),
+        def: Number(src.growth?.weapon?.sprint?.def ?? 0),
+        hp: Number(src.growth?.weapon?.sprint?.hp ?? 24)
+      })
+    }),
+    armor: Object.freeze({
+      safe: Object.freeze({
+        atk: Number(src.growth?.armor?.safe?.atk ?? 0),
+        def: Number(src.growth?.armor?.safe?.def ?? 2),
+        hp: Number(src.growth?.armor?.safe?.hp ?? 14)
+      }),
+      gamble: Object.freeze({
+        atk: Number(src.growth?.armor?.gamble?.atk ?? 0),
+        def: Number(src.growth?.armor?.gamble?.def ?? 4),
+        hp: Number(src.growth?.armor?.gamble?.hp ?? 14)
+      }),
+      sprint: Object.freeze({
+        atk: Number(src.growth?.armor?.sprint?.atk ?? 0),
+        def: Number(src.growth?.armor?.sprint?.def ?? 5),
+        hp: Number(src.growth?.armor?.sprint?.hp ?? 18)
+      })
+    })
+  });
+
+  const powerScore = Object.freeze({
+    perLevel: Math.max(1, Math.floor(Number(src.powerScore?.perLevel) || 120)),
+    perEnhance: Math.max(1, Math.floor(Number(src.powerScore?.perEnhance) || 45))
+  });
+
+  const catalyst = Object.freeze({
+    enabled: Boolean(src.catalyst?.enabled ?? false),
+    requireCatalystFrom: Math.max(
+      1,
+      Math.floor(Number(src.catalyst?.requireCatalystFrom) || 7)
+    ),
+    catalystItemId:
+      typeof src.catalyst?.catalystItemId === 'string' &&
+      src.catalyst.catalystItemId.trim().length > 0
+        ? src.catalyst.catalystItemId.trim()
+        : 'star_iron',
+    qty: Math.max(1, Math.floor(Number(src.catalyst?.qty) || 1))
+  });
+
+  return Object.freeze({
+    maxEnhance,
+    tiers: Object.freeze({
+      safe: Object.freeze({
+        weaponRange: Object.freeze([1, safeWeaponMax]),
+        armorRange: Object.freeze([1, safeArmorMax]),
+        onFail: String(src.tiers?.safe?.onFail || 'none')
+      }),
+      gamble: Object.freeze({
+        weaponRange: Object.freeze([safeWeaponMax + 1, gambleWeaponMax]),
+        armorRange: Object.freeze([safeArmorMax + 1, gambleArmorMax]),
+        onFail: String(src.tiers?.gamble?.onFail || 'destroy')
+      }),
+      sprint: Object.freeze({
+        commonRange: Object.freeze([sprintMin, sprintMax]),
+        onFail: String(src.tiers?.sprint?.onFail || 'keep')
+      })
+    }),
+    rates: Object.freeze({
+      weapon: Object.freeze(weaponRates),
+      armor: Object.freeze(armorRates)
+    }),
+    blessed,
+    growth,
+    powerScore,
+    catalyst
+  });
+}
+
+export const ENHANCE_RULES = normalizeEnhanceRules(itemsDocDefault?.enhanceRules);
+export const MAX_ENHANCE_LEVEL = ENHANCE_RULES.maxEnhance;
+export const DEFAULT_ENHANCE_CATALYST_OPTIONS = ENHANCE_RULES.catalyst;
+
+function resolveEnhanceCap(maxEnhance, rules = ENHANCE_RULES) {
+  const baseCap = rules?.maxEnhance || MAX_ENHANCE_LEVEL;
+  return Number.isFinite(maxEnhance) && maxEnhance > 0
+    ? Math.floor(maxEnhance)
+    : baseCap;
+}
+
+function resolveCategoryKey(equipCategory) {
+  return equipCategory === 'weapon' ? 'weapon' : 'armor';
+}
+
+export function getEnchantTierMeta(
+  equipCategory,
+  currentEnchant = 0,
+  maxEnhance = null,
+  rules = ENHANCE_RULES
+) {
+  const cfg = rules || ENHANCE_RULES;
+  const cat = resolveCategoryKey(equipCategory);
+  const cap = resolveEnhanceCap(maxEnhance, cfg);
+  const lv = Math.max(0, Math.floor(Number(currentEnchant) || 0));
+  const safeLimit =
+    cat === 'weapon'
+      ? cfg.tiers.safe.weaponRange[1]
+      : cfg.tiers.safe.armorRange[1];
+  const gambleMax =
+    cat === 'weapon'
+      ? cfg.tiers.gamble.weaponRange[1]
+      : cfg.tiers.gamble.armorRange[1];
+  const sprintMin = cfg.tiers.sprint.commonRange[0];
+
+  if (lv >= cap) {
+    return {
+      tier: ENHANCE_TIERS.MAX,
+      onFail: 'none',
+      safeLimit,
+      gambleMax,
+      sprintMin,
+      maxEnhance: cap,
+      currentEnchant: lv,
+      targetEnchant: cap
+    };
+  }
+
+  const targetEnchant = lv + 1;
+  if (targetEnchant <= safeLimit) {
+    return {
+      tier: ENHANCE_TIERS.SAFE,
+      onFail: cfg.tiers.safe.onFail,
+      safeLimit,
+      gambleMax,
+      sprintMin,
+      maxEnhance: cap,
+      currentEnchant: lv,
+      targetEnchant
+    };
+  }
+  if (targetEnchant <= gambleMax) {
+    return {
+      tier: ENHANCE_TIERS.GAMBLE,
+      onFail: cfg.tiers.gamble.onFail,
+      safeLimit,
+      gambleMax,
+      sprintMin,
+      maxEnhance: cap,
+      currentEnchant: lv,
+      targetEnchant
+    };
+  }
+  return {
+    tier: ENHANCE_TIERS.SPRINT,
+    onFail: cfg.tiers.sprint.onFail,
+    safeLimit,
+    gambleMax,
+    sprintMin,
+    maxEnhance: cap,
+    currentEnchant: lv,
+    targetEnchant
+  };
+}
+
+export function getEnchantTier(
+  equipCategory,
+  currentEnchant = 0,
+  maxEnhance = null,
+  rules = ENHANCE_RULES
+) {
+  return getEnchantTierMeta(equipCategory, currentEnchant, maxEnhance, rules).tier;
+}
+
 export function getEnchantChance(
   equipCategory,
   currentEnchant = 0,
   isBlessed = false,
-  maxEnhance = null
+  maxEnhance = null,
+  rules = ENHANCE_RULES
 ) {
-  const cap =
-    Number.isFinite(maxEnhance) && maxEnhance > 0
-      ? Math.floor(maxEnhance)
-      : equipCategory === 'weapon'
-        ? 12
-        : 10;
-  const safe = equipCategory === 'weapon' ? 6 : 4;
-  const lv = Math.max(0, Math.floor(Number(currentEnchant) || 0));
-  if (lv >= cap) return 0;
-  if (lv < safe) return 1.0;
+  const cfg = rules || ENHANCE_RULES;
+  const cat = resolveCategoryKey(equipCategory);
+  const meta = getEnchantTierMeta(cat, currentEnchant, maxEnhance, cfg);
+  if (meta.tier === ENHANCE_TIERS.MAX) return 0;
+  if (meta.tier === ENHANCE_TIERS.SAFE) return 1.0;
 
-  const over = lv - safe;
-  const baseRates = [0.48, 0.35, 0.24, 0.15, 0.10, 0.07];
-  const rate = baseRates[Math.min(over, baseRates.length - 1)];
+  const table = cat === 'weapon' ? cfg.rates.weapon : cfg.rates.armor;
+  const lookupTarget = Math.min(cfg.maxEnhance, meta.targetEnchant);
+  const baseRate = Number(table[lookupTarget] ?? 0.01);
 
   if (isBlessed) {
-    return Math.min(0.85, Number((rate + 0.10).toFixed(4)));
+    const bonus = Math.min(
+      cfg.blessed.maxFlatBonus,
+      baseRate * cfg.blessed.maxRelativeBonus
+    );
+    return Math.min(
+      cfg.blessed.maxChanceCap,
+      Number((baseRate + bonus).toFixed(4))
+    );
   }
-  return rate;
+  return baseRate;
 }
 
-export function getEnchantBonus(item) {
+export function getEnchantBonus(item, rules = ENHANCE_RULES) {
   if (!item) return { atk: 0, def: 0, hp: 0 };
-  const lv = Math.max(0, Math.floor(Number(item.enchant) || 0));
+  const cfg = rules || ENHANCE_RULES;
+  const isWeapon =
+    item.equipCategory === 'weapon' || item.slot === 'weapon';
+  const cat = isWeapon ? 'weapon' : 'armor';
+  const cap = resolveEnhanceCap(item.maxEnhance, cfg);
+  const rawLv = Math.max(0, Math.floor(Number(item.enchant ?? item.enhance) || 0));
+  const lv = Math.min(cap, rawLv);
 
-  if (item.equipCategory === 'weapon') {
-    const highBonus = lv >= 7 ? (lv - 6) * 4 : 0;
-    return {
-      atk: lv * 3 + highBonus,
-      def: 0,
-      hp: lv >= 7 ? (lv - 6) * 20 : 0
-    };
+  const safeLimit =
+    cat === 'weapon'
+      ? cfg.tiers.safe.weaponRange[1]
+      : cfg.tiers.safe.armorRange[1];
+  const gambleMax =
+    cat === 'weapon'
+      ? cfg.tiers.gamble.weaponRange[1]
+      : cfg.tiers.gamble.armorRange[1];
+
+  const safeSteps = Math.min(lv, safeLimit);
+  const gambleSteps = Math.max(0, Math.min(lv, gambleMax) - safeLimit);
+  const sprintSteps = Math.max(0, lv - gambleMax);
+  const g = cfg.growth[cat];
+
+  return {
+    atk:
+      safeSteps * g.safe.atk +
+      gambleSteps * g.gamble.atk +
+      sprintSteps * g.sprint.atk,
+    def:
+      safeSteps * g.safe.def +
+      gambleSteps * g.gamble.def +
+      sprintSteps * g.sprint.def,
+    hp:
+      safeSteps * g.safe.hp +
+      gambleSteps * g.gamble.hp +
+      sprintSteps * g.sprint.hp
+  };
+}
+
+export function calcEnchantPowerScore(
+  enchantLevel = 0,
+  maxEnhance = null,
+  rules = ENHANCE_RULES
+) {
+  const cfg = rules || ENHANCE_RULES;
+  const cap = resolveEnhanceCap(maxEnhance, cfg);
+  const lv = Math.max(0, Math.min(cap, Math.floor(Number(enchantLevel) || 0)));
+  return lv * cfg.powerScore.perEnhance;
+}
+
+export function calcPowerScore(
+  { level = 1, equipment = null, enhanceSum = null } = {},
+  rules = ENHANCE_RULES
+) {
+  const cfg = rules || ENHANCE_RULES;
+  const cleanLv = Math.max(1, Math.min(MAX_LEVEL, Math.floor(Number(level) || 1)));
+  let totalEnhance = 0;
+
+  if (enhanceSum !== null && enhanceSum !== undefined && Number.isFinite(Number(enhanceSum))) {
+    totalEnhance = Math.max(0, Math.floor(Number(enhanceSum)));
+  } else if (Array.isArray(equipment)) {
+    for (const inst of equipment) {
+      if (!inst || typeof inst !== 'object') continue;
+      if (inst.equipped === false) continue;
+      const cap = resolveEnhanceCap(inst.maxEnhance, cfg);
+      const enh = Math.max(0, Math.min(cap, Math.floor(Number(inst.enchant ?? inst.enhance) || 0)));
+      totalEnhance += enh;
+    }
+  } else if (equipment && typeof equipment === 'object') {
+    for (const inst of Object.values(equipment)) {
+      if (!inst || typeof inst !== 'object') continue;
+      const cap = resolveEnhanceCap(inst.maxEnhance, cfg);
+      const enh = Math.max(0, Math.min(cap, Math.floor(Number(inst.enchant ?? inst.enhance) || 0)));
+      totalEnhance += enh;
+    }
   }
 
-  const highBonus = lv >= 5 ? (lv - 4) * 2 : 0;
+  return cleanLv * cfg.powerScore.perLevel + totalEnhance * cfg.powerScore.perEnhance;
+}
+
+export function evaluateEnchantCatalyst(
+  {
+    currentEnchant = 0,
+    maxEnhance = null,
+    useCatalyst = undefined,
+    requireCatalystFrom = undefined,
+    catalystStock = 0,
+    catalystItemId = undefined
+  } = {},
+  rules = ENHANCE_RULES
+) {
+  const cfg = rules || ENHANCE_RULES;
+  const cap = resolveEnhanceCap(maxEnhance, cfg);
+  const lv = Math.max(0, Math.floor(Number(currentEnchant) || 0));
+  const enabled =
+    typeof useCatalyst === 'boolean'
+      ? useCatalyst
+      : Boolean(cfg.catalyst.enabled);
+  const threshold = Number.isFinite(Number(requireCatalystFrom))
+    ? Math.max(1, Math.floor(Number(requireCatalystFrom)))
+    : cfg.catalyst.requireCatalystFrom;
+  const itemId =
+    typeof catalystItemId === 'string' && catalystItemId.trim().length > 0
+      ? catalystItemId.trim()
+      : cfg.catalyst.catalystItemId;
+  const unitQty = cfg.catalyst.qty;
+  const targetEnchant = Math.min(cap, lv + 1);
+  const catalystRequired = Boolean(enabled && lv < cap && lv + 1 >= threshold);
+  const requiredQty = catalystRequired ? unitQty : 0;
+  const availableQty = Math.max(0, Math.floor(Number(catalystStock) || 0));
+  const allowed = !catalystRequired || availableQty >= requiredQty;
+
   return {
-    atk: 0,
-    def: lv * 2 + highBonus,
-    hp: lv * 14
+    allowed,
+    code: allowed ? 'OK' : 'MISSING_CATALYST',
+    enabled,
+    requireCatalystFrom: threshold,
+    currentEnchant: lv,
+    targetEnchant,
+    catalystRequired,
+    requiredQty,
+    availableQty,
+    catalystItemId: itemId
   };
 }
 
@@ -401,21 +791,21 @@ export function rollEnchantStep(
   currentEnchant = 0,
   isBlessed = false,
   rng = Math.random,
-  maxEnhance = null
+  maxEnhance = null,
+  options = null
 ) {
-  const cap =
-    Number.isFinite(maxEnhance) && maxEnhance > 0
-      ? Math.floor(maxEnhance)
-      : equipCategory === 'weapon'
-        ? 12
-        : 10;
-  const safe = equipCategory === 'weapon' ? 6 : 4;
-  const lv = Math.max(0, Math.floor(Number(currentEnchant) || 0));
+  const opts = options && typeof options === 'object' ? options : null;
+  const cfg = opts?.rules || ENHANCE_RULES;
+  const cat = resolveCategoryKey(equipCategory);
+  const meta = getEnchantTierMeta(cat, currentEnchant, maxEnhance, cfg);
+  const lv = meta.currentEnchant;
+  const cap = meta.maxEnhance;
 
-  if (lv >= cap) {
+  if (meta.tier === ENHANCE_TIERS.MAX) {
     return {
       canAttempt: false,
       success: false,
+      tier: ENHANCE_TIERS.MAX,
       step: 0,
       nextEnchant: cap,
       destroyed: false,
@@ -423,26 +813,73 @@ export function rollEnchantStep(
     };
   }
 
-  const chance = getEnchantChance(equipCategory, lv, isBlessed, cap);
+  if (opts) {
+    const catEval = evaluateEnchantCatalyst(
+      {
+        currentEnchant: lv,
+        maxEnhance: cap,
+        useCatalyst: opts.useCatalyst,
+        requireCatalystFrom: opts.requireCatalystFrom,
+        catalystStock:
+          opts.catalystStock !== undefined ? opts.catalystStock : Infinity,
+        catalystItemId: opts.catalystItemId
+      },
+      cfg
+    );
+    if (!catEval.allowed) {
+      return {
+        canAttempt: false,
+        reason: 'MISSING_CATALYST',
+        catalystRequired: true,
+        requiredCatalystQty: catEval.requiredQty,
+        catalystItemId: catEval.catalystItemId,
+        success: false,
+        tier: meta.tier,
+        step: 0,
+        nextEnchant: lv,
+        destroyed: false,
+        chance: 0
+      };
+    }
+  }
+
+  const chance = getEnchantChance(cat, lv, isBlessed, cap, cfg);
   const hit = chance >= 1.0 ? true : rng() < chance;
+  const catUsed = opts
+    ? evaluateEnchantCatalyst(
+        {
+          currentEnchant: lv,
+          maxEnhance: cap,
+          useCatalyst: opts.useCatalyst,
+          requireCatalystFrom: opts.requireCatalystFrom,
+          catalystStock: Infinity,
+          catalystItemId: opts.catalystItemId
+        },
+        cfg
+      ).requiredQty
+    : 0;
 
   if (!hit) {
-    return {
+    const shouldDestroy = meta.onFail === 'destroy';
+    const failResult = {
       canAttempt: true,
       success: false,
+      tier: meta.tier,
       step: 0,
-      nextEnchant: 0,
-      destroyed: true,
+      nextEnchant: shouldDestroy ? 0 : lv,
+      destroyed: shouldDestroy,
       chance
     };
+    if (opts) failResult.catalystConsumed = catUsed;
+    return failResult;
   }
 
   let rawStep = 1;
   if (isBlessed) {
     const r = rng();
-    if (lv < safe) {
-      rawStep = r < 0.50 ? 1 : r < 0.82 ? 2 : 3;
-    } else if (lv <= safe + 2) {
+    if (lv < meta.safeLimit) {
+      rawStep = r < 0.5 ? 1 : r < 0.82 ? 2 : 3;
+    } else if (lv <= meta.safeLimit + 2) {
       rawStep = r < 0.68 ? 1 : r < 0.92 ? 2 : 3;
     } else {
       rawStep = r < 0.85 ? 1 : 2;
@@ -450,14 +887,106 @@ export function rollEnchantStep(
   }
 
   const nextEnchant = Math.min(cap, lv + rawStep);
-  return {
+  const okResult = {
     canAttempt: true,
     success: true,
+    tier: meta.tier,
     step: nextEnchant - lv,
     nextEnchant,
     destroyed: false,
     chance
   };
+  if (opts) okResult.catalystConsumed = catUsed;
+  return okResult;
+}
+
+export function calcExpectedEnchantCost(
+  equipCategory = 'weapon',
+  targetEnchant = MAX_ENHANCE_LEVEL,
+  options = {}
+) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const cfg = opts.rules || ENHANCE_RULES;
+  const cat = resolveCategoryKey(equipCategory);
+  const cap = resolveEnhanceCap(opts.maxEnhance, cfg);
+  const cleanTarget = Math.max(0, Math.min(cap, Math.floor(Number(targetEnchant) || 0)));
+  const cleanStart = Math.max(
+    0,
+    Math.min(cleanTarget, Math.floor(Number(opts.startEnchant) || 0))
+  );
+  const grade = String(opts.grade || opts.rarity || 'common').toLowerCase();
+  const useCatalyst =
+    typeof opts.useCatalyst === 'boolean'
+      ? opts.useCatalyst
+      : Boolean(cfg.catalyst.enabled);
+  const requireCatalystFrom = Number.isFinite(Number(opts.requireCatalystFrom))
+    ? Math.max(1, Math.floor(Number(opts.requireCatalystFrom)))
+    : cfg.catalyst.requireCatalystFrom;
+
+  const scrollsAt = new Array(cleanTarget + 1).fill(0);
+  const catalystsAt = new Array(cleanTarget + 1).fill(0);
+  const feeAt = new Array(cleanTarget + 1).fill(0);
+  const destroyedAt = new Array(cleanTarget + 1).fill(0);
+  const steps = [];
+
+  for (let t = 1; t <= cleanTarget; t += 1) {
+    const prevLv = t - 1;
+    const meta = getEnchantTierMeta(cat, prevLv, cap, cfg);
+    const p = getEnchantChance(cat, prevLv, false, cap, cfg);
+    const stepFee = calcEnchantFee({ grade, enchant: prevLv }, false);
+    const stepCatalyst =
+      useCatalyst && t >= requireCatalystFrom ? cfg.catalyst.qty : 0;
+
+    if (meta.onFail === 'destroy') {
+      scrollsAt[t] = (scrollsAt[t - 1] + 1) / p;
+      catalystsAt[t] = (catalystsAt[t - 1] + stepCatalyst) / p;
+      feeAt[t] = (feeAt[t - 1] + stepFee) / p;
+      destroyedAt[t] = (destroyedAt[t - 1] + (1 - p)) / p;
+    } else {
+      scrollsAt[t] = scrollsAt[t - 1] + 1 / p;
+      catalystsAt[t] = catalystsAt[t - 1] + stepCatalyst / p;
+      feeAt[t] = feeAt[t - 1] + stepFee / p;
+      destroyedAt[t] = destroyedAt[t - 1];
+    }
+
+    steps.push({
+      targetEnchant: t,
+      tier: meta.tier,
+      onFail: meta.onFail,
+      chance: p,
+      cumulativeScrolls: Number(scrollsAt[t].toFixed(4)),
+      cumulativeCatalysts: Number(catalystsAt[t].toFixed(4)),
+      cumulativeFee: Math.round(feeAt[t]),
+      cumulativeDestroyedItems: Number(destroyedAt[t].toFixed(4))
+    });
+  }
+
+  const netScrolls = Math.max(0, scrollsAt[cleanTarget] - scrollsAt[cleanStart]);
+  const netCatalysts = Math.max(0, catalystsAt[cleanTarget] - catalystsAt[cleanStart]);
+  const netFee = Math.max(0, feeAt[cleanTarget] - feeAt[cleanStart]);
+  const netDestroyed = Math.max(0, destroyedAt[cleanTarget] - destroyedAt[cleanStart]);
+
+  return {
+    equipCategory: cat,
+    startEnchant: cleanStart,
+    targetEnchant: cleanTarget,
+    maxEnhance: cap,
+    useCatalyst,
+    requireCatalystFrom,
+    expectedScrolls: Number(netScrolls.toFixed(4)),
+    expectedCatalysts: Number(netCatalysts.toFixed(4)),
+    expectedFee: Math.round(netFee),
+    expectedDestroyedItems: Number(netDestroyed.toFixed(4)),
+    steps
+  };
+}
+
+export function calcExpectedEnchantScrolls(
+  equipCategory = 'weapon',
+  targetEnchant = MAX_ENHANCE_LEVEL,
+  options = {}
+) {
+  return calcExpectedEnchantCost(equipCategory, targetEnchant, options).expectedScrolls;
 }
 
 export function calcEnchantFee(item, isBlessed = false) {

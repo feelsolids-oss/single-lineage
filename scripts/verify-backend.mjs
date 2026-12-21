@@ -470,7 +470,49 @@ async function main() {
       );
     }
 
-    return `level=${c.level}, exp=${c.exp}, cur=${c.cur}, warehouse_cur=${c.warehouse_cur}, weapon=${weaponRow.item_id}+${weaponRow.enhance}, power_score=${c.power_score}`;
+    // [G1-1] +30 최대 강화 저장·복원 및 +31 초과 거부 검증
+    const lv40MaxItems = [
+      { item_id: 'sword_judgment',  enhance: 30, qty: 1,   bag_slot: null, equip_slot: 'weapon', equipped: true },
+      { item_id: 'helm_tomblord',   enhance: 30, qty: 1,   bag_slot: null, equip_slot: 'helm',   equipped: true },
+      { item_id: 'armor_goldplate', enhance: 20, qty: 1,   bag_slot: null, equip_slot: 'armor',  equipped: true },
+      { item_id: 'ar_sub_hero',     enhance: 15, qty: 1,   bag_slot: null, equip_slot: 'sub',    equipped: true },
+      { item_id: 'conc_potion',     enhance: 0,  qty: 150, bag_slot: 0,    equip_slot: null,     equipped: false }
+    ];
+    const save30 = await requestJson('POST', '/rest/v1/rpc/api_save_progress', {
+      p_token: sessionToken,
+      p_patch: { items: lv40MaxItems }
+    });
+    if (save30.status !== 200 || save30.json?.ok !== true || (save30.json.rejected || []).length !== 0) {
+      throw new Error(`+30 강화 저장 실패: ${save30.text}`);
+    }
+
+    const reject31 = await requestJson('POST', '/rest/v1/rpc/api_save_progress', {
+      p_token: sessionToken,
+      p_patch: {
+        items: [
+          { item_id: 'sword_judgment', enhance: 31, qty: 1, bag_slot: null, equip_slot: 'weapon', equipped: true }
+        ]
+      }
+    });
+    if (reject31.status !== 200 || !(reject31.json?.rejected || []).includes('items')) {
+      throw new Error(`+31 강화 상한 초과 거부 실패: ${reject31.text}`);
+    }
+
+    const get30 = await requestJson('POST', '/rest/v1/rpc/api_get_character', {
+      p_token: sessionToken
+    });
+    const c30 = get30.json?.character || {};
+    const weapon30 = (get30.json?.items || []).find(
+      (it) => it.equipped === true && it.equip_slot === 'weapon'
+    );
+    const expectedPower30 = 40 * 120 + (30 + 30 + 20 + 15) * 45; // 9075
+    if (c30.power_score !== expectedPower30 || weapon30?.enhance !== 30) {
+      throw new Error(
+        `+30 복원·전투력 불일치: power=${c30.power_score}(expected=${expectedPower30}), weapon=${JSON.stringify(weapon30)}`
+      );
+    }
+
+    return `level=${c30.level}, exp=${c30.exp}, cur=${c30.cur}, warehouse_cur=${c30.warehouse_cur}, weapon=${weapon30.item_id}+${weapon30.enhance}, power_score=${c30.power_score}, reject31=items`;
   });
 
   // 9) V9_PARTY_4P_LIFECYCLE_CAP_EXP_AND_DELEGATION (Stage 4 / P4-1)

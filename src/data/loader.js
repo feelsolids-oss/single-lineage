@@ -21,6 +21,7 @@ import {
 } from './schema.js';
 import { createContentRegistry } from './registry.js';
 import { buildMapFromDefinition } from '../world/mapGen.js';
+import { normalizeEnhanceRules } from '../core/rules.js';
 
 export const DEFAULT_CONTENT_DOCS = Object.freeze({
   items: itemsDocDefault,
@@ -284,9 +285,12 @@ export function loadAllContent(
     }
   }
 
+  const ENHANCE_RULES = normalizeEnhanceRules(sourceDocs.items?.enhanceRules);
+
   return {
     registry,
     errors,
+    ENHANCE_RULES,
     ITEMS,
     MATERIALS,
     CONSUMABLES,

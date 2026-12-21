@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   MAX_LEVEL,
+  MAX_ENHANCE_LEVEL,
   LEGENDARY_COOLDOWN_SECONDS,
   calcExpNeeded,
   calcMeleeDamage,
@@ -126,7 +127,7 @@ function selectLoadoutForLevel(cls, level, itemsById, equipItems) {
         slot === 'weapon' ? policy.weaponEnchant : policy.armorEnchant;
       loadout[slot] = {
         tpl: chosen,
-        enchant: Math.min(chosen.maxEnhance || 12, targetEnchant)
+        enchant: Math.min(chosen.maxEnhance || MAX_ENHANCE_LEVEL, targetEnchant)
       };
     }
   }
@@ -253,7 +254,7 @@ function simulateUpgradeSink(prevLoadout, nextLoadout, itemsById, rng) {
           curLv,
           false,
           rng,
-          nextEntry.tpl.maxEnhance || (equipCategory === 'weapon' ? 12 : 10)
+          nextEntry.tpl.maxEnhance || MAX_ENHANCE_LEVEL
         );
         if (res.success) {
           curLv = res.nextEnchant;
@@ -264,6 +265,8 @@ function simulateUpgradeSink(prevLoadout, nextLoadout, itemsById, rng) {
               ? Number(nextEntry.tpl.price) || 0
               : Number(nextEntry.tpl.sellPrice) || 1800;
           cost += replaceCost;
+        } else if (res.canAttempt) {
+          curLv = res.nextEnchant;
         } else {
           break;
         }

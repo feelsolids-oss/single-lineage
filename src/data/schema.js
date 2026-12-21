@@ -5,6 +5,7 @@
    ========================================================================== */
 
 export const SUPPORTED_SCHEMA_VERSION = 1;
+export const EXPECTED_MAX_ENHANCE = 30;
 
 export const VALID_ITEM_SLOTS = Object.freeze([
   'weapon',
@@ -107,9 +108,211 @@ function checkRootVersion(doc, report) {
   return true;
 }
 
+export function validateEnhanceRules(
+  enhanceRules,
+  { file = 'data/items.json', logger = console.warn } = {}
+) {
+  const errors = [];
+  const report = createReporter(file, logger, errors);
+
+  if (!isPlainObject(enhanceRules)) {
+    report('$enhanceRules', 'enhanceRules', 'Required object "enhanceRules" in items.json.');
+    return { ok: false, valid: null, errors };
+  }
+
+  const maxEnhance = enhanceRules.maxEnhance;
+  if (!Number.isInteger(maxEnhance) || maxEnhance !== EXPECTED_MAX_ENHANCE) {
+    report(
+      '$enhanceRules',
+      'maxEnhance',
+      `Expected enhanceRules.maxEnhance === ${EXPECTED_MAX_ENHANCE}, received ${JSON.stringify(maxEnhance)}.`
+    );
+  }
+
+  const tiers = enhanceRules.tiers;
+  if (!isPlainObject(tiers)) {
+    report('$enhanceRules', 'tiers', 'Field "enhanceRules.tiers" must be an object.');
+  } else {
+    const safe = tiers.safe;
+    const gamble = tiers.gamble;
+    const sprint = tiers.sprint;
+
+    const validRange = (arr) =>
+      Array.isArray(arr) &&
+      arr.length === 2 &&
+      Number.isInteger(arr[0]) &&
+      Number.isInteger(arr[1]) &&
+      arr[0] >= 1 &&
+      arr[0] <= arr[1];
+
+    if (!isPlainObject(safe) || !validRange(safe.weaponRange) || !validRange(safe.armorRange)) {
+      report('$enhanceRules', 'tiers.safe', 'Safe tier requires valid integer [min, max] weaponRange and armorRange.');
+    } else {
+      if (safe.weaponRange[0] !== 1 || safe.weaponRange[1] !== 6) {
+        report('$enhanceRules', 'tiers.safe.weaponRange', 'Weapon safe range must be [1, 6].');
+      }
+      if (safe.armorRange[0] !== 1 || safe.armorRange[1] !== 4) {
+        report('$enhanceRules', 'tiers.safe.armorRange', 'Armor safe range must be [1, 4].');
+      }
+      if (safe.onFail !== 'none') {
+        report('$enhanceRules', 'tiers.safe.onFail', 'Safe tier onFail must be "none".');
+      }
+    }
+
+    if (!isPlainObject(gamble) || !validRange(gamble.weaponRange) || !validRange(gamble.armorRange)) {
+      report('$enhanceRules', 'tiers.gamble', 'Gamble tier requires valid integer [min, max] weaponRange and armorRange.');
+    } else {
+      if (
+        validRange(safe?.weaponRange) &&
+        (gamble.weaponRange[0] !== safe.weaponRange[1] + 1 || gamble.weaponRange[1] !== 9)
+      ) {
+        report(
+          '$enhanceRules',
+          'tiers.gamble.weaponRange',
+          'Weapon gamble range must be contiguous after safe tier and end at 9 ([7, 9]).'
+        );
+      }
+      if (
+        validRange(safe?.armorRange) &&
+        (gamble.armorRange[0] !== safe.armorRange[1] + 1 || gamble.armorRange[1] !== 9)
+      ) {
+        report(
+          '$enhanceRules',
+          'tiers.gamble.armorRange',
+          'Armor gamble range must be contiguous after safe tier and end at 9 ([5, 9]).'
+        );
+      }
+      if (gamble.onFail !== 'destroy') {
+        report('$enhanceRules', 'tiers.gamble.onFail', 'Gamble tier onFail must be "destroy".');
+      }
+    }
+
+    if (!isPlainObject(sprint) || !validRange(sprint.commonRange)) {
+      report('$enhanceRules', 'tiers.sprint', 'Sprint tier requires valid integer [min, max] commonRange.');
+    } else {
+      if (
+        validRange(gamble?.weaponRange) &&
+        validRange(gamble?.armorRange) &&
+        (sprint.commonRange[0] !== gamble.weaponRange[1] + 1 ||
+          sprint.commonRange[0] !== gamble.armorRange[1] + 1 ||
+          sprint.commonRange[0] !== 10 ||
+          sprint.commonRange[1] !== EXPECTED_MAX_ENHANCE)
+      ) {
+        report(
+          '$enhanceRules',
+          'tiers.sprint.commonRange',
+          `Sprint commonRange must be contiguous after gamble tier ([10, ${EXPECTED_MAX_ENHANCE}]).`
+        );
+      }
+      if (sprint.onFail !== 'keep') {
+        report('$enhanceRules', 'tiers.sprint.onFail', 'Sprint tier onFail must be "keep".');
+      }
+    }
+  }
+
+  const rates = enhanceRules.rates;
+  if (!isPlainObject(rates) || !isPlainObject(rates.weapon) || !isPlainObject(rates.armor)) {
+    report('$enhanceRules', 'rates', 'Field "enhanceRules.rates" must contain weapon and armor probability maps.');
+  } else if (Number.isInteger(maxEnhance) && maxEnhance > 0) {
+    for (const [cat, safeEnd] of [
+      ['weapon', 6],
+      ['armor', 4]
+    ]) {
+      const table = rates[cat];
+      let prevProb = 1.0;
+      for (let t = 1; t <= maxEnhance; t += 1) {
+        const p = table[String(t)] ?? table[t];
+        if (!isFiniteNumber(p) || p <= 0 || p > 1) {
+          report(
+            '$enhanceRules',
+            `rates.${cat}.${t}`,
+            `Probability for +${t} must satisfy 0 < p <= 1 (received ${JSON.stringify(p)}).`
+          );
+          continue;
+        }
+        if (t <= safeEnd && p !== 1.0) {
+          report(
+            '$enhanceRules',
+            `rates.${cat}.${t}`,
+            `Safe tier step +${t} (${cat}) must have probability 1.0.`
+          );
+        }
+        if (t > safeEnd && p >= 1.0) {
+          report(
+            '$enhanceRules',
+            `rates.${cat}.${t}`,
+            `Non-safe tier step +${t} (${cat}) must have probability < 1.0.`
+          );
+        }
+        if (p > prevProb + 1e-9) {
+          report(
+            '$enhanceRules',
+            `rates.${cat}.${t}`,
+            `Probabilities must be non-increasing (+${t} has ${p} > +${t - 1} ${prevProb}).`
+          );
+        }
+        prevProb = p;
+      }
+      const extraKeys = Object.keys(table).filter((k) => {
+        const n = Number(k);
+        return !Number.isInteger(n) || n < 1 || n > maxEnhance;
+      });
+      if (extraKeys.length > 0) {
+        report(
+          '$enhanceRules',
+          `rates.${cat}`,
+          `Unexpected out-of-range keys in rates.${cat}: [${extraKeys.join(', ')}].`
+        );
+      }
+    }
+
+    for (let t = 10; t <= maxEnhance; t += 1) {
+      const pw = rates.weapon[String(t)] ?? rates.weapon[t];
+      const pa = rates.armor[String(t)] ?? rates.armor[t];
+      if (isFiniteNumber(pw) && isFiniteNumber(pa) && Math.abs(pw - pa) > 1e-9) {
+        report(
+          '$enhanceRules',
+          `rates.sprint.${t}`,
+          `Common sprint tier +${t} must share identical weapon (${pw}) and armor (${pa}) probability.`
+        );
+      }
+    }
+  }
+
+  const catalyst = enhanceRules.catalyst;
+  if (!isPlainObject(catalyst)) {
+    report('$enhanceRules', 'catalyst', 'Field "enhanceRules.catalyst" must be an object.');
+  } else {
+    if (typeof catalyst.enabled !== 'boolean') {
+      report('$enhanceRules', 'catalyst.enabled', 'Field "catalyst.enabled" must be boolean.');
+    }
+    if (!Number.isInteger(catalyst.requireCatalystFrom) || catalyst.requireCatalystFrom !== 7) {
+      report(
+        '$enhanceRules',
+        'catalyst.requireCatalystFrom',
+        'Field "catalyst.requireCatalystFrom" must be integer 7.'
+      );
+    }
+    if (!Number.isInteger(catalyst.qty) || catalyst.qty < 1) {
+      report('$enhanceRules', 'catalyst.qty', 'Field "catalyst.qty" must be integer >= 1.');
+    }
+  }
+
+  return {
+    ok: errors.length === 0,
+    valid: errors.length === 0 ? enhanceRules : null,
+    errors
+  };
+}
+
 export function validateItemsDoc(
   doc,
-  { file = 'data/items.json', logger = console.warn, strict = false } = {}
+  {
+    file = 'data/items.json',
+    logger = console.warn,
+    strict = false,
+    requireEnhanceRules = false
+  } = {}
 ) {
   const errors = [];
   const report = createReporter(file, logger, errors);
@@ -120,6 +323,15 @@ export function validateItemsDoc(
   if (!Array.isArray(doc.items)) {
     report('$root', 'items', 'Field "items" must be an array.');
     return { ok: false, valid: [], errors };
+  }
+
+  const enforceEnhanceContract =
+    requireEnhanceRules || doc.enhanceRules !== undefined;
+  let validEnhanceRules = null;
+  if (enforceEnhanceContract) {
+    const erRes = validateEnhanceRules(doc.enhanceRules, { file, logger });
+    errors.push(...erRes.errors);
+    validEnhanceRules = erRes.valid;
   }
 
   const valid = [];
@@ -183,6 +395,15 @@ export function validateItemsDoc(
       fail('equipSlot', `Optional field "equipSlot" must be one of [${VALID_EQUIP_SLOTS.join(', ')}].`);
     }
 
+    if (enforceEnhanceContract && item.stackable === false) {
+      if (item.maxEnhance !== EXPECTED_MAX_ENHANCE) {
+        fail(
+          'maxEnhance',
+          `Enhanceable equipment "${entryId}" must have maxEnhance === ${EXPECTED_MAX_ENHANCE} (received ${JSON.stringify(item.maxEnhance)}).`
+        );
+      }
+    }
+
     if (entryOk) {
       seenIds.add(item.id);
       valid.push(item);
@@ -192,6 +413,7 @@ export function validateItemsDoc(
   return {
     ok: strict ? errors.length === 0 : true,
     valid,
+    enhanceRules: validEnhanceRules,
     errors
   };
 }

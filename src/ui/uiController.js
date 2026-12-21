@@ -51,10 +51,12 @@ import {
 } from '../core/skillBook.js';
 import {
   MAX_LEVEL,
+  MAX_ENHANCE_LEVEL,
   WORLD_MAX_CAPACITY,
   RANKING_MAX_LIMIT,
   clampRankingLimit,
   isMaxLevel,
+  getEnchantTier,
   getEnchantChance,
   calcEnchantFee,
   clampAlignment,
@@ -2107,12 +2109,15 @@ export function initUI() {
       let rateHtml = '';
       if (isValidEnchantTarget) {
         const curEnc = Math.max(0, Math.floor(Number(item.enchant) || 0));
-        const maxEnc = Number(tpl.maxEnhance) || (item.equipCategory === 'weapon' ? 12 : 10);
+        const maxEnc = Number(tpl.maxEnhance) || MAX_ENHANCE_LEVEL;
         const atCap = curEnc >= maxEnc;
+        const tier = getEnchantTier(item.equipCategory, curEnc, maxEnc);
         const rate = atCap
           ? 0
-          : Math.round(
-              getEnchantChance(item.equipCategory, curEnc, Boolean(pendingScroll.blessed), maxEnc) * 100
+          : Number(
+              (
+                getEnchantChance(item.equipCategory, curEnc, Boolean(pendingScroll.blessed), maxEnc) * 100
+              ).toFixed(2)
             );
         const fee = atCap
           ? 0
@@ -2120,12 +2125,15 @@ export function initUI() {
               { grade: tpl.grade || item.grade, rarity: tpl.rarity || item.rarity, enchant: curEnc },
               Boolean(pendingScroll.blessed)
             );
-        const safe = rate === 100;
+        const safe = tier === 'safe';
+        const sprint = tier === 'sprint';
         const jumpTxt = pendingScroll.blessed ? '+1~+3 도약' : '+1 상승';
+        const failLabel = sprint ? '실패시 단계유지' : '실패시 증발';
+        const tierColor = safe ? '#4ade80' : sprint ? '#fbbf24' : '#f87171';
         rateHtml = atCap
           ? `<div class="item-meta-line" style="color:#9ca3af; font-weight:800;">최대 상한 도달 (+${maxEnc} MAX)</div>`
-          : `<div class="item-meta-line" style="color:${safe ? '#4ade80' : '#f87171'}; font-weight:800;">
-              ${safe ? `안전 100% (${jumpTxt})` : `성공 ${rate}% (${jumpTxt} · 실패시 증발)`} · 수수료 ${fee.toLocaleString()}
+          : `<div class="item-meta-line" style="color:${tierColor}; font-weight:800;">
+              ${safe ? `안전 100% (${jumpTxt})` : `성공 ${rate}% (${jumpTxt} · ${failLabel})`} · 수수료 ${fee.toLocaleString()}
             </div>`;
       }
 
@@ -2165,6 +2173,11 @@ export function initUI() {
             lastEnchantFeedback = {
               vaporized: false,
               text: `✨ 강화 성공! [+${res.newEnchant} ${res.item.name}] 달성!${jumpTxt} (수수료 -${res.fee.toLocaleString()} 크로니아)`
+            };
+          } else if (res.result === 'kept') {
+            lastEnchantFeedback = {
+              vaporized: false,
+              text: `🛡 강화 실패 — 질주 구간 보호로 [+${res.oldEnchant} ${res.item.name}] 장비·단계 유지 (수수료 -${res.fee.toLocaleString()} 크로니아)`
             };
           } else {
             lastEnchantFeedback = {
@@ -2242,7 +2255,7 @@ export function initUI() {
 
         // 바로 강화 버튼 (무기/방어구 강화 두루마리 + 수수료 반영)
         const curEnc = Math.max(0, Math.floor(Number(item.enchant) || 0));
-        const maxEnc = Number(tpl.maxEnhance) || (item.equipCategory === 'weapon' ? 12 : 10);
+        const maxEnc = Number(tpl.maxEnhance) || MAX_ENHANCE_LEVEL;
         const atCap = curEnc >= maxEnc;
         const normalFee = atCap
           ? 0
@@ -2265,6 +2278,11 @@ export function initUI() {
             lastEnchantFeedback = {
               vaporized: false,
               text: `✨ [+${res.newEnchant} ${res.item.name}] +${res.stepGain} 강화 성공! (수수료 -${res.fee.toLocaleString()} 크로니아)`
+            };
+          } else if (res.result === 'kept') {
+            lastEnchantFeedback = {
+              vaporized: false,
+              text: `🛡 강화 실패 — 질주 구간 보호로 [+${res.oldEnchant} ${res.item.name}] 장비·단계 유지 (수수료 -${res.fee.toLocaleString()} 크로니아)`
             };
           } else if (res.result === 'vaporized') {
             lastEnchantFeedback = {
@@ -2292,6 +2310,11 @@ export function initUI() {
               lastEnchantFeedback = {
                 vaporized: false,
                 text: `🌟 축복 +${res.stepGain} 도약 성공! -> [+${res.newEnchant} ${res.item.name}]! (수수료 -${res.fee.toLocaleString()} 크로니아)`
+              };
+            } else if (res.result === 'kept') {
+              lastEnchantFeedback = {
+                vaporized: false,
+                text: `🛡 강화 실패 — 질주 구간 보호로 [+${res.oldEnchant} ${res.item.name}] 장비·단계 유지 (수수료 -${res.fee.toLocaleString()} 크로니아)`
               };
             } else if (res.result === 'vaporized') {
               lastEnchantFeedback = {
@@ -2490,7 +2513,7 @@ export function initUI() {
     const scrollCnt = Math.max(0, Math.floor(Number(p.consumables[forgeScrollId] || 0)));
 
     let curEnchant = 0;
-    let maxEnhance = 12;
+    let maxEnhance = MAX_ENHANCE_LEVEL;
     let atCap = false;
     let requiredFee = 0;
     let rateBadge = '';
@@ -2499,9 +2522,7 @@ export function initUI() {
 
     if (targetItem) {
       curEnchant = Math.max(0, Math.floor(Number(targetItem.enchant) || 0));
-      maxEnhance =
-        Number(targetTpl?.maxEnhance) ||
-        (targetItem.equipCategory === 'weapon' ? 12 : 10);
+      maxEnhance = Number(targetTpl?.maxEnhance) || MAX_ENHANCE_LEVEL;
       atCap = curEnchant >= maxEnhance;
       requiredFee = atCap
         ? 0
@@ -2519,20 +2540,29 @@ export function initUI() {
           +${curEnchant} MAX | 최대 강화 상한(+${maxEnhance})에 도달한 장비입니다.
         </div>`;
       } else {
-        const rate = Math.round(
-          getEnchantChance(targetItem.equipCategory, curEnchant, isBlessed, maxEnhance) * 100
+        const tier = getEnchantTier(targetItem.equipCategory, curEnchant, maxEnhance);
+        const rate = Number(
+          (
+            getEnchantChance(targetItem.equipCategory, curEnchant, isBlessed, maxEnhance) * 100
+          ).toFixed(2)
         );
-        const isSafe = rate === 100;
+        const isSafe = tier === 'safe';
+        const isSprint = tier === 'sprint';
         const minTarget = Math.min(maxEnhance, curEnchant + 1);
         const maxTarget = Math.min(maxEnhance, curEnchant + (isBlessed ? 3 : 1));
         const targetRangeLabel =
           isBlessed && maxTarget > minTarget
             ? `+${minTarget}~+${maxTarget} (축복 +1~+3 도약)`
             : `+${minTarget} (${isBlessed ? '축복 상한 클램프' : '일반 +1 상승'})`;
+        const tierSummary = isSafe
+          ? '안전 구간 (성공률 100% · 파괴 없음)'
+          : isSprint
+            ? `질주 구간! 성공 확률 ${rate}% (실패 시 장비·단계 유지)`
+            : `도박 구간! 성공 확률 ${rate}% (실패 시 장비 증발)`;
 
         rateBadge = `<div class="forge-rate-badge ${isSafe ? 'safe' : 'danger'}">
           +${curEnchant} ➔ ${targetRangeLabel} |
-          ${isSafe ? '안전 구간 (성공률 100% · 파괴 없음)' : `위험 구간! 성공 확률 ${rate}% (실패 시 장비 증발)`}
+          ${tierSummary}
         </div>`;
         const shortOfFee = curVal < requiredFee;
         feeLineHtml = `<div class="forge-fee-line ${shortOfFee ? 'insufficient' : ''}">
@@ -2590,7 +2620,7 @@ export function initUI() {
     validTargets.forEach((eq) => {
       const eqTpl = GameData.EQUIP_TEMPLATES[eq.templateId || eq.itemId] || null;
       const eqLv = Math.max(0, Math.floor(Number(eq.enchant) || 0));
-      const eqCap = Number(eqTpl?.maxEnhance) || (eq.equipCategory === 'weapon' ? 12 : 10);
+      const eqCap = Number(eqTpl?.maxEnhance) || MAX_ENHANCE_LEVEL;
       const eqFee = eqLv >= eqCap
         ? 0
         : calcEnchantFee(
@@ -2636,6 +2666,11 @@ export function initUI() {
           lastEnchantFeedback = {
             vaporized: false,
             text: `✨ ${jumpLabel} [+${res.oldEnchant} ➔ +${res.newEnchant} ${res.item.name}] (수수료 -${res.fee.toLocaleString()} 크로니아)`
+          };
+        } else if (res.result === 'kept') {
+          lastEnchantFeedback = {
+            vaporized: false,
+            text: `🛡 강화 실패 — 질주 구간 보호로 [+${res.oldEnchant} ${res.item.name}] 장비·단계 유지 (수수료 -${res.fee.toLocaleString()} 크로니아)`
           };
         } else {
           lastEnchantFeedback = {

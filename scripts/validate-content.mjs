@@ -72,7 +72,8 @@ export function validateContentDir(dataDir = DEFAULT_DATA_DIR) {
     const res = spec.validator(parsedDoc, {
       file: fileLabel,
       logger: null,
-      strict: true
+      strict: true,
+      requireEnhanceRules: spec.domain === 'items'
     });
 
     for (const err of res.errors) {
