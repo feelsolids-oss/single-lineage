@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 /* ==========================================================================
-   sim-balance.mjs - 발트라 연대기 결정론적 성장·보스·경제 밸런스 시뮬레이터 CLI
+   sim-balance.mjs - 발트라 연대기 Lv.1~60 결정론적 성장·전투·경제 밸런스 시뮬레이터 CLI
    - 외부 의존성 0건 (순수 Node.js + Mulberry32 고정 시드 PRNG + src/core/rules.js)
-   - 4직업 Lv.1~40 사냥 시간, Lv.25 크로니아 소각률, 4인 파티 보스 TTK 실측
-   - 기본 모드: 기준선 리포트 출력 후 exit 0 / --check 모드: 목표 밴드 이탈 시 exit 1
+   - G1 강화 3구간(+10~+30 질주 및 +7+ 별철 촉매) + G2 3구간 경험치(+1%/+7%)·스탯(1.6x/1.4x)
+   - 4클래스(기사·엘프·법사·암살자) Lv.1~60 페이싱, 일반 몹·보스 TTK, 누적 크로니아 소각률,
+     엔드 구간 전설 기대 획득 수 및 클래스 간 성장/DPS/TTK 편차 한계 실측
+   - 기본 모드: 기준선 리포트 출력 후 exit 0 / --check 모드: 목표 밴드 1건이라도 이탈 시 exit 1
    ========================================================================== */
 
 import fs from 'node:fs';
@@ -35,11 +37,31 @@ const DEFAULT_DATA_DIR = path.join(REPO_ROOT, 'data');
 
 export const DEFAULT_SEED = 20260301;
 
+// [P-G2-2] Lv.60 확장 기준 4대 밸런스 밴드 + 4클래스 편차 상한 정의
 export const TARGET_BANDS = Object.freeze({
+  // [지표 1: 레벨 페이싱 밴드 (기존 20/40 보존 + Lv.41~50 쾌속 돌파 + Lv.51~60 엔드 성장 + 클래스 편차)]
   avgHoursToLv20: { min: 12.0, max: 18.0 },
   avgHoursToLv40: { min: 45.0, max: 95.0 },
+  avgHoursLv41To50: { min: 18.0, max: 38.0 },
+  avgHoursLv51To60: { min: 25.0, max: 52.0 },
+  avgHoursToLv60: { min: 105.0, max: 185.0 },
+  classPacingSpreadRatioLv60: { min: 1.0, max: 1.38 },
+
+  // [지표 2: 구간별 일반 몬스터 및 보스 TTK 밴드 + 엔드 구간 클래스 편차]
+  avgFieldTtkLv41To50Sec: { min: 4.5, max: 13.0 },
+  avgFieldTtkLv51To60Sec: { min: 3.5, max: 10.5 },
   boss4pTtkSec: { min: 45.0, max: 120.0 },
-  avgCroniaSinkRatio: { min: 0.45, max: 0.85 }
+  endgameBoss4pTtkLv60Sec: { min: 12.0, max: 36.0 },
+  endgameFieldTtkSpreadRatio: { min: 1.0, max: 1.65 },
+  endgameDpsSpreadRatioLv60: { min: 1.0, max: 1.65 },
+
+  // [지표 3: 크로니아 소각률(Burn Rate) 밴드 (기존 Lv.25 보존 + Lv.60 누적 소각률)]
+  avgCroniaSinkRatio: { min: 0.45, max: 0.85 },
+  avgCroniaBurnRateLv60: { min: 0.45, max: 0.80 },
+
+  // [지표 4: 전설 아이템 드롭률 및 엔드 구간(Lv.41~60) 기대 획득 수 밴드]
+  endgameLegendariesPerHour: { min: 6.5, max: 16.0 },
+  expectedEndgameLegendariesPerPlayer: { min: 20.0, max: 75.0 }
 });
 
 const EQUIP_SLOTS = Object.freeze(['weapon', 'helm', 'armor', 'sub']);
@@ -47,7 +69,12 @@ const CLASS_ORDER = Object.freeze(['knight', 'elf', 'wizard', 'dark']);
 const ROAM_OVERHEAD_SEC = 3.4;
 const TOWN_RETURN_MULT = 1.08;
 const HASTE_ATK_SPEED_MULT = 1.22;
+const ENDGAME_POLYMORPH_ID = 'oblivion_knight';
+const ENDGAME_POLYMORPH_BONUS_ATK = 10;
+const ENDGAME_POLYMORPH_MOVE_MULT = 1.25;
 const BOSS_UPTIME_FACTOR = 0.82;
+const ENDGAME_PARTY_SHARE_FACTOR = 0.25;
+const ENDGAME_BOSS_PARTICIPATION_RATE = 0.25;
 const SAMPLE_KILLS_PER_LEVEL = 64;
 const ENCHANT_TRIALS = 24;
 
@@ -64,12 +91,14 @@ export function createSeededRng(seed = DEFAULT_SEED) {
 function loadContentDocs(dataDir = DEFAULT_DATA_DIR) {
   const readJson = (name) =>
     JSON.parse(fs.readFileSync(path.join(dataDir, name), 'utf8'));
+  const talentsPath = path.join(dataDir, 'talents.json');
   return {
     items: readJson('items.json'),
     classes: readJson('classes.json'),
     drops: readJson('drops.json'),
     monsters: readJson('monsters.json'),
-    maps: readJson('maps.json')
+    maps: readJson('maps.json'),
+    talents: fs.existsSync(talentsPath) ? readJson('talents.json') : null
   };
 }
 
@@ -82,65 +111,120 @@ function scoreEquipItem(item) {
   );
 }
 
-function getTierPolicy(level) {
+// G1 강화 3구간(안전 +1~+6 / 도박 +7~+9 / 질주 +10~+30)을 반영한 봇 레벨별 장비·강화 목표 정책
+export function getTierPolicy(level) {
+  if (level >= 56) {
+    return {
+      tier: 8,
+      grades: ['common', 'rare', 'unique', 'legendary'],
+      weaponEnchant: 18,
+      armorEnchant: 14,
+      useCatalyst: true
+    };
+  }
+  if (level >= 51) {
+    return {
+      tier: 7,
+      grades: ['common', 'rare', 'unique', 'legendary'],
+      weaponEnchant: 15,
+      armorEnchant: 12,
+      useCatalyst: true
+    };
+  }
+  if (level >= 45) {
+    return {
+      tier: 6,
+      grades: ['common', 'rare', 'unique', 'legendary'],
+      weaponEnchant: 12,
+      armorEnchant: 9,
+      useCatalyst: true
+    };
+  }
+  if (level >= 40) {
+    return {
+      tier: 5,
+      grades: ['common', 'rare', 'unique', 'legendary'],
+      weaponEnchant: 9,
+      armorEnchant: 7,
+      useCatalyst: true
+    };
+  }
   if (level >= 32) {
-    return { tier: 4, grades: ['common', 'rare', 'unique'], weaponEnchant: 7, armorEnchant: 5 };
+    return { tier: 4, grades: ['common', 'rare', 'unique'], weaponEnchant: 7, armorEnchant: 5, useCatalyst: false };
   }
   if (level >= 24) {
-    return { tier: 3, grades: ['common', 'rare', 'unique'], weaponEnchant: 6, armorEnchant: 4 };
+    return { tier: 3, grades: ['common', 'rare', 'unique'], weaponEnchant: 6, armorEnchant: 4, useCatalyst: false };
   }
   if (level >= 16) {
-    return { tier: 2, grades: ['common', 'rare'], weaponEnchant: 4, armorEnchant: 3 };
+    return { tier: 2, grades: ['common', 'rare'], weaponEnchant: 4, armorEnchant: 3, useCatalyst: false };
   }
   if (level >= 8) {
-    return { tier: 1, grades: ['common', 'rare'], weaponEnchant: 2, armorEnchant: 2 };
+    return { tier: 1, grades: ['common', 'rare'], weaponEnchant: 2, armorEnchant: 2, useCatalyst: false };
   }
-  return { tier: 0, grades: ['common'], weaponEnchant: 0, armorEnchant: 0 };
+  return { tier: 0, grades: ['common'], weaponEnchant: 0, armorEnchant: 0, useCatalyst: false };
 }
 
-function selectLoadoutForLevel(cls, level, itemsById, equipItems) {
-  const policy = getTierPolicy(level);
-  const loadout = {};
-
-  if (policy.tier === 0) {
-    for (const itemId of cls.starterEquip || []) {
-      const tpl = itemsById[itemId];
-      if (tpl && EQUIP_SLOTS.includes(tpl.slot)) {
-        loadout[tpl.slot] = { tpl, enchant: 0 };
-      }
-    }
-    return { tier: policy.tier, loadout };
+// Lv.40+ 엔드 구간 15pt 특성(공격 트리 풀투자 12pt + 생존 Tier 1 3pt) 결정론 합산
+function buildBotEndgameTalentModifiers(talentsDoc, classId, level) {
+  if (level < 40 || !talentsDoc || !Array.isArray(talentsDoc.trees)) {
+    return null;
   }
+  const tree = talentsDoc.trees.find((t) => t && t.classId === classId);
+  if (!tree || !Array.isArray(tree.nodes)) return null;
 
-  for (const slot of EQUIP_SLOTS) {
-    const candidates = equipItems.filter((it) => {
-      if (it.slot !== slot) return false;
-      if (!policy.grades.includes(it.grade)) return false;
-      if (Array.isArray(it.classes) && it.classes.length > 0 && !it.classes.includes(cls.id)) {
-        return false;
+  const maxPts = Math.max(1, Math.min(15, Number(talentsDoc.maxTalentPoints) || 15));
+  let remaining = maxPts;
+  const allocated = {};
+
+  for (const branch of ['offense', 'survival', 'hybrid']) {
+    const branchNodes = tree.nodes
+      .filter((n) => n && n.branch === branch)
+      .sort((a, b) => a.tier - b.tier);
+    for (const node of branchNodes) {
+      if (remaining <= 0) break;
+      const ranks = Math.min(remaining, Math.max(0, Number(node.maxRank) || 0));
+      if (ranks > 0) {
+        allocated[node.id] = ranks;
+        remaining -= ranks;
       }
-      return true;
-    });
-
-    candidates.sort((a, b) => scoreEquipItem(b) - scoreEquipItem(a));
-    const chosen = candidates[0] || null;
-    if (chosen) {
-      const targetEnchant =
-        slot === 'weapon' ? policy.weaponEnchant : policy.armorEnchant;
-      loadout[slot] = {
-        tpl: chosen,
-        enchant: Math.min(chosen.maxEnhance || MAX_ENHANCE_LEVEL, targetEnchant)
-      };
     }
   }
 
-  return { tier: policy.tier, loadout };
+  const mods = {
+    bonusAtk: 0,
+    bonusDef: 0,
+    bonusHp: 0,
+    bonusMp: 0,
+    critBonus: 0,
+    hitBonus: 0,
+    doubleHitBonus: 0,
+    atkSpeedBonus: 0,
+    moveSpeedBonus: 0,
+    skillDamageBonus: 0,
+    potionHealBonus: 0
+  };
+
+  for (const node of tree.nodes) {
+    const rank = allocated[node.id] || 0;
+    if (!rank || !node.effectsPerRank) continue;
+    for (const [k, v] of Object.entries(node.effectsPerRank)) {
+      if (k in mods) {
+        mods[k] += (Number(v) || 0) * rank;
+      }
+    }
+  }
+  return mods;
 }
 
-function computeCharacterCombatStats(cls, level, loadout) {
+function computeCharacterCombatStats(cls, level, loadout, talentsDoc = null) {
   const baseStats = calcClassBaseStatsAtLevel(cls, level);
+  const talentMods = buildBotEndgameTalentModifiers(talentsDoc, cls.id, level);
+  const endgameActive = level >= 40;
+
   let { maxHp, maxMp, atk, def } = baseStats;
   let crit = Number(cls.critChance) || 0;
+  let hitRate = Number(cls.hitRate) || 0.9;
+  let doubleHitChance = Number(cls.doubleHitChance) || 0;
 
   for (const slot of EQUIP_SLOTS) {
     const entry = loadout[slot];
@@ -154,6 +238,19 @@ function computeCharacterCombatStats(cls, level, loadout) {
     crit += Number(entry.tpl.critBonus) || 0;
   }
 
+  if (endgameActive) {
+    atk += ENDGAME_POLYMORPH_BONUS_ATK;
+  }
+  if (talentMods) {
+    atk += talentMods.bonusAtk;
+    def += talentMods.bonusDef;
+    maxHp += talentMods.bonusHp;
+    maxMp += talentMods.bonusMp;
+    crit += talentMods.critBonus;
+    hitRate = Math.min(0.99, hitRate + talentMods.hitBonus);
+    doubleHitChance = Math.min(0.55, doubleHitChance + talentMods.doubleHitBonus);
+  }
+
   const speedProfile = resolveAttackSpeedProfile({
     classId: cls.id,
     classBaseInterval: cls.attackInterval,
@@ -161,8 +258,14 @@ function computeCharacterCombatStats(cls, level, loadout) {
     classAttackType: cls.attackType,
     weapon: loadout.weapon?.tpl || null,
     hasteActive: true,
-    hasteMult: HASTE_ATK_SPEED_MULT
+    hasteMult: HASTE_ATK_SPEED_MULT,
+    polymorphId: endgameActive ? ENDGAME_POLYMORPH_ID : null,
+    talentAtkSpeedBonus: talentMods ? talentMods.atkSpeedBonus : 0
   });
+
+  const moveSpeedMult = endgameActive
+    ? ENDGAME_POLYMORPH_MOVE_MULT * (1 + (talentMods ? talentMods.moveSpeedBonus : 0))
+    : 1.0;
 
   return {
     maxHp,
@@ -170,8 +273,11 @@ function computeCharacterCombatStats(cls, level, loadout) {
     atk,
     def,
     crit: Math.min(0.78, crit),
-    hitRate: Number(cls.hitRate) || 0.9,
-    doubleHitChance: Number(cls.doubleHitChance) || 0,
+    hitRate,
+    doubleHitChance,
+    skillDamageMult: 1 + (talentMods ? talentMods.skillDamageBonus : 0),
+    potionHealMult: 1 + (talentMods ? talentMods.potionHealBonus : 0),
+    roamOverheadSec: ROAM_OVERHEAD_SEC / Math.max(1.0, moveSpeedMult),
     attackRange: speedProfile.attackRange,
     effAtkInterval: speedProfile.attackInterval,
     attackFrames: speedProfile.attackFrames,
@@ -190,9 +296,67 @@ function estimateExpectedPlayerDps(cls, stats, targetDef, includeAoe = true) {
   });
 }
 
+function scoreWeaponByExpectedDps(cls, level, item, weaponEnchant, talentsDoc = null) {
+  const probeStats = computeCharacterCombatStats(
+    cls,
+    level,
+    { weapon: { tpl: item, enchant: weaponEnchant } },
+    talentsDoc
+  );
+  return estimateExpectedPlayerDps(cls, probeStats, 120, true);
+}
+
+function selectLoadoutForLevel(cls, level, itemsById, equipItems, talentsDoc = null) {
+  const policy = getTierPolicy(level);
+  const loadout = {};
+
+  if (policy.tier === 0) {
+    for (const itemId of cls.starterEquip || []) {
+      const tpl = itemsById[itemId];
+      if (tpl && EQUIP_SLOTS.includes(tpl.slot)) {
+        loadout[tpl.slot] = { tpl, enchant: 0 };
+      }
+    }
+    return { tier: policy.tier, policy, loadout };
+  }
+
+  for (const slot of EQUIP_SLOTS) {
+    const candidates = equipItems.filter((it) => {
+      if (it.slot !== slot) return false;
+      if (!policy.grades.includes(it.grade)) return false;
+      if (Array.isArray(it.classes) && it.classes.length > 0 && !it.classes.includes(cls.id)) {
+        return false;
+      }
+      return true;
+    });
+
+    const targetEnchant = slot === 'weapon' ? policy.weaponEnchant : policy.armorEnchant;
+    if (slot === 'weapon' && level >= 40) {
+      candidates.sort(
+        (a, b) =>
+          scoreWeaponByExpectedDps(cls, level, b, targetEnchant, talentsDoc) -
+          scoreWeaponByExpectedDps(cls, level, a, targetEnchant, talentsDoc)
+      );
+    } else {
+      candidates.sort((a, b) => scoreEquipItem(b) - scoreEquipItem(a));
+    }
+
+    const chosen = candidates[0] || null;
+    if (chosen) {
+      loadout[slot] = {
+        tpl: chosen,
+        enchant: Math.min(chosen.maxEnhance || MAX_ENHANCE_LEVEL, targetEnchant)
+      };
+    }
+  }
+
+  return { tier: policy.tier, policy, loadout };
+}
+
 function chooseBestFieldMonster(cls, level, stats, fieldMonsters) {
   const eligible = fieldMonsters.filter((m) => m.level <= level + 3);
   const pool = eligible.length > 0 ? eligible : [fieldMonsters[0]];
+  const roamSec = level >= 40 ? stats.roamOverheadSec : ROAM_OVERHEAD_SEC;
 
   let bestMob = pool[0];
   let bestRate = -1;
@@ -200,7 +364,7 @@ function chooseBestFieldMonster(cls, level, stats, fieldMonsters) {
   for (const mob of pool) {
     const dps = estimateExpectedPlayerDps(cls, stats, mob.def, true);
     const estKillSec = mob.hp / Math.max(1, dps);
-    const rate = mob.exp / (estKillSec + ROAM_OVERHEAD_SEC);
+    const rate = mob.exp / (estKillSec + roamSec);
     if (rate > bestRate) {
       bestRate = rate;
       bestMob = mob;
@@ -210,9 +374,10 @@ function chooseBestFieldMonster(cls, level, stats, fieldMonsters) {
   return bestMob;
 }
 
-function simulateUpgradeSink(prevLoadout, nextLoadout, itemsById, rng) {
+function simulateUpgradeSink(prevLoadout, nextLoadout, itemsById, rng, useCatalyst = false) {
   const weaponScrollPrice = Number(itemsById.weapon_scroll?.price) || 1500;
   const armorScrollPrice = Number(itemsById.armor_scroll?.price) || 1200;
+  const catalystPrice = Number(itemsById.star_iron?.price) || 1400;
   let totalUpgradeCost = 0;
 
   for (const slot of EQUIP_SLOTS) {
@@ -232,18 +397,20 @@ function simulateUpgradeSink(prevLoadout, nextLoadout, itemsById, rng) {
 
     if (targetEnchant <= startEnchant) continue;
 
+    const maxGuard = targetEnchant >= 10 ? 5000 : 400;
     let sumTrials = 0;
     for (let trial = 0; trial < ENCHANT_TRIALS; trial += 1) {
       let curLv = startEnchant;
       let cost = 0;
       let guard = 0;
-      while (curLv < targetEnchant && guard < 400) {
+      while (curLv < targetEnchant && guard < maxGuard) {
         guard += 1;
         const fee = calcEnchantFee(
           { grade: nextEntry.tpl.grade, enchant: curLv },
           false
         );
-        cost += scrollPrice + fee;
+        const catalystCost = useCatalyst && curLv >= 6 ? catalystPrice : 0;
+        cost += scrollPrice + fee + catalystCost;
         const res = rollEnchantStep(
           equipCategory,
           curLv,
@@ -254,12 +421,14 @@ function simulateUpgradeSink(prevLoadout, nextLoadout, itemsById, rng) {
         if (res.success) {
           curLv = res.nextEnchant;
         } else if (res.destroyed) {
-          curLv = 0;
-          const replaceCost =
-            nextEntry.tpl.shopCategory === 'equipment'
-              ? Number(nextEntry.tpl.price) || 0
-              : Number(nextEntry.tpl.sellPrice) || 1800;
-          cost += replaceCost;
+          if (!useCatalyst) {
+            curLv = 0;
+            const replaceCost =
+              nextEntry.tpl.shopCategory === 'equipment'
+                ? Number(nextEntry.tpl.price) || 0
+                : Number(nextEntry.tpl.sellPrice) || 1800;
+            cost += replaceCost;
+          }
         } else if (res.canAttempt) {
           curLv = res.nextEnchant;
         } else {
@@ -286,10 +455,12 @@ function simulateSampleKills(cls, level, stats, mob, dropEntries, itemsById, rng
   const manaDrainUnlocked = Array.isArray(cls.skillTree)
     ? cls.skillTree.some((s) => s && s.id === 'mana_drain' && isSkillUnlocked(s, level))
     : false;
-  // 마력 탄환(mana_bolt) 평타 치환 + 보존 MP(20%) 이하 시 MP 0 단일 평타 폴백 혼합 배율
+  // 마력 탄환(mana_bolt) 평타 치환: Lv.40+ 고MP·전설 지팡이·마력 흡수 구간에서 가동률 상향 반영
   const boltUptime = manaBoltSk
     ? primaryUnlocked
-      ? 0.1
+      ? level >= 40
+        ? 0.68
+        : 0.1
       : manaDrainUnlocked
         ? 0.76
         : 0.6
@@ -299,12 +470,18 @@ function simulateSampleKills(cls, level, stats, mob, dropEntries, itemsById, rng
     (1 + Math.max(0, (Number(manaBoltSk?.damageMult) || 1.0) - 1.0) * boltUptime);
 
   const isRangedPlayer = stats.attackRange >= 4.0;
-  const isMeleeMob = (Number(mob.attackRange) || 1.5) < 2.5;
-  const secSustain = estimateSecondarySkillSustainProfile(cls, level, { isMeleeMob });
+  const isDirectMeleeMob = (Number(mob.attackRange) || 1.5) < 2.5;
+  const hasMeleeEncounterPressure =
+    isDirectMeleeMob || (level >= 40 && Boolean(mob.summonMonsterId));
+  const secSustain = estimateSecondarySkillSustainProfile(cls, level, {
+    isMeleeMob: hasMeleeEncounterPressure
+  });
   const mobApproachSec =
-    isRangedPlayer && isMeleeMob
+    isRangedPlayer && isDirectMeleeMob
       ? Math.max(0, (stats.attackRange - (Number(mob.attackRange) || 1.4)) / Math.max(1.0, Number(mob.speed) || 2.0))
       : 0;
+  const roamSec = level >= 40 ? stats.roamOverheadSec : ROAM_OVERHEAD_SEC;
+  const skillDamageMult = level >= 40 ? stats.skillDamageMult || 1.0 : 1.0;
 
   const curDrop = dropEntries.find((e) => e.itemId === 'cur') || null;
   const itemDrops = dropEntries.filter((e) => e.itemId && e.itemId !== 'cur');
@@ -326,7 +503,7 @@ function simulateSampleKills(cls, level, stats, mob, dropEntries, itemsById, rng
       if (sk && skillCd <= 0) {
         skillCd = cd * secSustain.primaryCdCadenceMult;
         const shots = Number(sk.shots) || 1;
-        const aoeFactor = sk.aoeRadius ? 1.15 : 1.0;
+        const aoeFactor = (sk.aoeRadius ? (level >= 40 ? 1.35 : 1.15) : 1.0) * skillDamageMult;
         for (let s = 0; s < shots; s += 1) {
           const variance = 0.92 + rng() * 0.16;
           const isCrit = sk.guaranteedCrit ? true : rng() < stats.crit;
@@ -362,7 +539,7 @@ function simulateSampleKills(cls, level, stats, mob, dropEntries, itemsById, rng
 
     const killTimeSec =
       Math.max(stats.effAtkInterval, t) / Math.max(1.0, secSustain.counterDpsBonusMult || 1.0);
-    const cycleSec = (killTimeSec + ROAM_OVERHEAD_SEC) * TOWN_RETURN_MULT;
+    const cycleSec = (killTimeSec + roamSec) * TOWN_RETURN_MULT;
 
     const contactSec = Math.max(0, killTimeSec - mobApproachSec - Math.min(killTimeSec * 0.35, stunSavedSec));
     const mobSwings = contactSec / Math.max(0.45, Number(mob.attackInterval) || 1.4);
@@ -386,7 +563,11 @@ function simulateSampleKills(cls, level, stats, mob, dropEntries, itemsById, rng
     for (const drop of rolledItems) {
       const tpl = itemsById[drop.itemId];
       if (!tpl) continue;
-      if (tpl.grade === 'common' || tpl.grade === 'rare') {
+      if (
+        tpl.grade === 'common' ||
+        tpl.grade === 'rare' ||
+        (level >= 40 && tpl.grade === 'unique')
+      ) {
         const qty = rollCurrencyDrop(drop.min ?? 1, drop.max ?? 1, rng);
         const unitSell = Number.isFinite(Number(tpl.sellPrice))
           ? Number(tpl.sellPrice)
@@ -507,10 +688,37 @@ export function calcLegendariesPerHour(simContext = {}) {
   };
 }
 
+export function evaluateBalanceBands(metrics, targetBands = TARGET_BANDS) {
+  const checks = {};
+  let allPassed = true;
+
+  for (const [key, band] of Object.entries(targetBands || TARGET_BANDS)) {
+    const val = Number(metrics?.[key]);
+    const pass = Number.isFinite(val) && val >= band.min && val <= band.max;
+    checks[key] = {
+      value: val,
+      min: band.min,
+      max: band.max,
+      status: pass ? 'PASS' : 'OUT_OF_BAND'
+    };
+    if (!pass) allPassed = false;
+  }
+
+  return { allPassed, checks };
+}
+
+function calcSpreadRatio(values) {
+  const valid = (values || []).map(Number).filter((v) => Number.isFinite(v) && v > 0);
+  if (valid.length === 0) return 1;
+  return Math.max(...valid) / Math.min(...valid);
+}
+
 export function runBalanceSimulation(options = {}) {
   const seed = options.seed ?? DEFAULT_SEED;
   const dataDir = options.dataDir ? path.resolve(options.dataDir) : DEFAULT_DATA_DIR;
   const docs = options.docs || loadContentDocs(dataDir);
+  const targetBands = options.targetBands || TARGET_BANDS;
+
   const rng = createSeededRng(seed);
   const lateRng = createSeededRng(((Number(seed) >>> 0) ^ 0x9e3779b9) >>> 0);
   const LV40_BENCHMARK_CAP = 40;
@@ -530,15 +738,18 @@ export function runBalanceSimulation(options = {}) {
   const bossMonster =
     allMonsters.find((m) => m.id === 'ember_tomb_lord') ||
     allMonsters.find((m) => m.isBoss);
+  const endgameRefMob = fieldMonsters[fieldMonsters.length - 1] || null;
 
   const redPotion = itemsById.red_potion || { price: 40, heal: 60 };
   const concPotion = itemsById.conc_potion || { price: 130, heal: 155 };
   const hastePotion = itemsById.haste_potion || { price: 240, duration: 300 };
   const returnScroll = itemsById.return_scroll || { price: 100 };
   const teleportScroll = itemsById.teleport_scroll || { price: 70 };
+  const polyScroll = itemsById.poly_scroll || { price: 540, duration: 600 };
 
   const classReports = [];
   const lv25FieldCycles = [];
+  const endgameFieldCycles = [];
 
   for (const classId of CLASS_ORDER) {
     const cls = classesById[classId];
@@ -552,18 +763,36 @@ export function runBalanceSimulation(options = {}) {
 
     let currentTier = -1;
     let currentLoadout = null;
+    const fieldTtksLv41To50 = [];
+    const fieldTtksLv51To60 = [];
+    let killTimeAtLv50 = 0;
+    let killTimeAtLv60 = 0;
+    let targetMobHpAtLv50 = 1;
+    let targetMobHpAtLv60 = 1;
 
     const advanceOneLevel = (lv, streamRng) => {
-      const { tier, loadout } = selectLoadoutForLevel(cls, lv, itemsById, equipItems);
+      const { tier, policy, loadout } = selectLoadoutForLevel(
+        cls,
+        lv,
+        itemsById,
+        equipItems,
+        docs.talents
+      );
       if (tier !== currentTier) {
         if (currentTier >= 0) {
-          totalSpent += simulateUpgradeSink(currentLoadout, loadout, itemsById, streamRng);
+          totalSpent += simulateUpgradeSink(
+            currentLoadout,
+            loadout,
+            itemsById,
+            streamRng,
+            Boolean(policy.useCatalyst)
+          );
         }
         currentTier = tier;
         currentLoadout = loadout;
       }
 
-      const stats = computeCharacterCombatStats(cls, lv, currentLoadout);
+      const stats = computeCharacterCombatStats(cls, lv, currentLoadout, docs.talents);
       const targetMob = chooseBestFieldMonster(cls, lv, stats, fieldMonsters);
       const dropEntries = dropTables[targetMob.dropTable] || [];
 
@@ -577,23 +806,51 @@ export function runBalanceSimulation(options = {}) {
         streamRng
       );
 
+      const roamSec = lv >= 40 ? stats.roamOverheadSec : ROAM_OVERHEAD_SEC;
       const expNeeded = calcExpNeeded(lv);
       const killsNeeded = Math.ceil(expNeeded / Math.max(1, targetMob.exp));
-      const cycleSecPerKill = (sample.avgKillTimeSec + ROAM_OVERHEAD_SEC) * TOWN_RETURN_MULT;
+      const cycleSecPerKill = (sample.avgKillTimeSec + roamSec) * TOWN_RETURN_MULT;
+
       if (lv === 25) {
         lv25FieldCycles.push(cycleSecPerKill);
       }
+      if (lv >= 40 && lv < 60) {
+        endgameFieldCycles.push(cycleSecPerKill);
+      }
+      if (lv >= 40 && lv < 50) {
+        fieldTtksLv41To50.push(sample.avgKillTimeSec);
+      }
+      if (lv >= 50 && lv < 60) {
+        fieldTtksLv51To60.push(sample.avgKillTimeSec);
+      }
+      if (lv === 49) {
+        killTimeAtLv50 = sample.avgKillTimeSec;
+        targetMobHpAtLv50 = Number(targetMob.hp) || 1;
+      }
+      if (lv === MAX_LEVEL - 1) {
+        killTimeAtLv60 = sample.avgKillTimeSec;
+        targetMobHpAtLv60 = Number(targetMob.hp) || 1;
+      }
+
       const levelSec = killsNeeded * cycleSecPerKill;
 
       const potion = lv <= 14 ? redPotion : concPotion;
-      const potionCostPerKill =
-        (sample.avgNetHpLoss / Math.max(1, Number(potion.heal) || 60)) *
-        (Number(potion.price) || 40);
+      const effPotionHeal = Math.max(
+        1,
+        (Number(potion.heal) || 60) * (lv >= 40 ? stats.potionHealMult || 1.0 : 1.0)
+      );
+      const potionCostPerKill = (sample.avgNetHpLoss / effPotionHeal) * (Number(potion.price) || 40);
+      const polyCost =
+        lv >= 40
+          ? (levelSec / Math.max(60, Number(polyScroll.duration) || 600)) *
+            (Number(polyScroll.price) || 540)
+          : 0;
       const buffAndTravelCost =
         (levelSec / Math.max(60, Number(hastePotion.duration) || 300)) *
           (Number(hastePotion.price) || 240) +
         (levelSec / 360) * (Number(returnScroll.price) || 100) +
-        (levelSec / 240) * (Number(teleportScroll.price) || 70);
+        (levelSec / 240) * (Number(teleportScroll.price) || 70) +
+        polyCost;
 
       elapsedSec += levelSec;
       totalEarned += killsNeeded * sample.avgEarnedCur;
@@ -625,15 +882,42 @@ export function runBalanceSimulation(options = {}) {
       }
     }
     const hoursToLv60 = elapsedSec / 3600;
+    const hoursLv41To50 = Math.max(0, hoursToLv50 - hoursToLv40);
+    const hoursLv51To60 = Math.max(0, hoursToLv60 - hoursToLv50);
+    const croniaBurnRateLv60 = totalSpent / Math.max(1, totalEarned);
+
+    const avgArr = (arr) =>
+      arr.length > 0 ? arr.reduce((a, b) => a + b, 0) / arr.length : 0;
+
+    const avgFieldTtk41To50 = avgArr(fieldTtksLv41To50);
+    const avgFieldTtk51To60 = avgArr(fieldTtksLv51To60);
+    const effectiveFieldDpsLv50 =
+      killTimeAtLv50 > 0
+        ? targetMobHpAtLv50 / killTimeAtLv50
+        : (endgameRefMob?.hp || 3200) / Math.max(0.1, avgFieldTtk41To50);
+    const effectiveFieldDpsLv60 =
+      killTimeAtLv60 > 0
+        ? targetMobHpAtLv60 / killTimeAtLv60
+        : (endgameRefMob?.hp || 3200) / Math.max(0.1, avgFieldTtk51To60);
 
     classReports.push({
       classId: cls.id,
       className: cls.name,
+      endgameWeaponId: currentLoadout?.weapon?.tpl?.id || null,
+      endgameWeaponEnchant: currentLoadout?.weapon?.enchant || 0,
+      endgameArmorEnchant: currentLoadout?.armor?.enchant || 0,
       hoursToLv20: Number(hoursToLv20.toFixed(2)),
       hoursToLv40: Number(hoursToLv40.toFixed(2)),
       hoursToLv50: Number(hoursToLv50.toFixed(2)),
       hoursToLv60: Number(hoursToLv60.toFixed(2)),
+      hoursLv41To50: Number(hoursLv41To50.toFixed(2)),
+      hoursLv51To60: Number(hoursLv51To60.toFixed(2)),
+      avgFieldTtkLv41To50Sec: Number(avgFieldTtk41To50.toFixed(2)),
+      avgFieldTtkLv51To60Sec: Number(avgFieldTtk51To60.toFixed(2)),
+      effectiveFieldDpsLv50: Number(effectiveFieldDpsLv50.toFixed(2)),
+      effectiveFieldDpsLv60: Number(effectiveFieldDpsLv60.toFixed(2)),
       croniaSinkRatioLv25: Number(sinkRatioAtLv25.toFixed(4)),
+      croniaBurnRateLv60: Number(croniaBurnRateLv60.toFixed(4)),
       totalEarnedLv40,
       totalSpentLv40,
       totalEarnedLv60: Math.round(totalEarned),
@@ -641,53 +925,51 @@ export function runBalanceSimulation(options = {}) {
     });
   }
 
-  // 4인 파티(Lv.25, 영웅 무기 +6 / 방어구 3부위 +4) 보스 TTK 계산
-  let partyBossDps = 0;
-  for (const classId of CLASS_ORDER) {
-    const cls = classesById[classId];
-    if (!cls || !bossMonster) continue;
-    const { loadout } = selectLoadoutForLevel(cls, 25, itemsById, equipItems);
-    const stats = computeCharacterCombatStats(cls, 25, loadout);
-    const memberDps =
-      estimateExpectedPlayerDps(cls, stats, bossMonster.def, false) *
-      BOSS_UPTIME_FACTOR;
-    partyBossDps += memberDps;
-  }
+  // 4인 파티 보스 TTK 계산 (Lv.25 기존 기준선 + Lv.50 / Lv.60 엔드 구간)
+  const calcPartyBossDpsAtLevel = (targetLv) => {
+    let sumDps = 0;
+    const perClass = {};
+    for (const classId of CLASS_ORDER) {
+      const cls = classesById[classId];
+      if (!cls || !bossMonster) continue;
+      const { loadout } = selectLoadoutForLevel(
+        cls,
+        targetLv,
+        itemsById,
+        equipItems,
+        docs.talents
+      );
+      const stats = computeCharacterCombatStats(cls, targetLv, loadout, docs.talents);
+      const memberDps =
+        estimateExpectedPlayerDps(cls, stats, bossMonster.def, false) *
+        BOSS_UPTIME_FACTOR;
+      perClass[classId] = Number(memberDps.toFixed(2));
+      sumDps += memberDps;
+    }
+    return { sumDps, perClass };
+  };
+
+  const bossLv25 = calcPartyBossDpsAtLevel(25);
+  const bossLv50 = calcPartyBossDpsAtLevel(50);
+  const bossLv60 = calcPartyBossDpsAtLevel(MAX_LEVEL);
 
   const boss4pTtkSec = bossMonster
-    ? Number((bossMonster.hp / Math.max(1, partyBossDps)).toFixed(2))
+    ? Number((bossMonster.hp / Math.max(1, bossLv25.sumDps)).toFixed(2))
+    : 0;
+  const endgameBoss4pTtkLv50Sec = bossMonster
+    ? Number((bossMonster.hp / Math.max(1, bossLv50.sumDps)).toFixed(2))
+    : 0;
+  const endgameBoss4pTtkLv60Sec = bossMonster
+    ? Number((bossMonster.hp / Math.max(1, bossLv60.sumDps)).toFixed(2))
     : 0;
 
   const avg = (arr) =>
     arr.length > 0 ? arr.reduce((a, b) => a + b, 0) / arr.length : 0;
 
-  const metrics = {
-    avgHoursToLv20: Number(avg(classReports.map((r) => r.hoursToLv20)).toFixed(2)),
-    avgHoursToLv40: Number(avg(classReports.map((r) => r.hoursToLv40)).toFixed(2)),
-    avgHoursToLv50: Number(avg(classReports.map((r) => r.hoursToLv50)).toFixed(2)),
-    avgHoursToLv60: Number(avg(classReports.map((r) => r.hoursToLv60)).toFixed(2)),
-    boss4pTtkSec,
-    avgCroniaSinkRatio: Number(
-      avg(classReports.map((r) => r.croniaSinkRatioLv25)).toFixed(4)
-    )
-  };
-
-  const checks = {};
-  let allPassed = true;
-  for (const [key, band] of Object.entries(TARGET_BANDS)) {
-    const val = metrics[key];
-    const pass = val >= band.min && val <= band.max;
-    checks[key] = {
-      value: val,
-      min: band.min,
-      max: band.max,
-      status: pass ? 'PASS' : 'OUT_OF_BAND'
-    };
-    if (!pass) allPassed = false;
-  }
-
   const avgFieldCycleSecPerKill =
     lv25FieldCycles.length > 0 ? avg(lv25FieldCycles) : 12;
+  const avgEndgameCycleSecPerKill =
+    endgameFieldCycles.length > 0 ? avg(endgameFieldCycles) : 9.5;
 
   const legendarySupply = calcLegendariesPerHour({
     bossMonster,
@@ -699,6 +981,73 @@ export function runBalanceSimulation(options = {}) {
     cooldownSeconds: LEGENDARY_COOLDOWN_SECONDS
   });
 
+  // 엔드 구간(Lv.41~60) 순수 drops.json 전설 테이블 기준 시간당 공급량 및 1인당 누적 기대 획득량
+  const endgameLegendarySupply = calcLegendariesPerHour({
+    bossMonster,
+    dropTables,
+    itemsById,
+    mapsList: docs.maps?.maps || [],
+    avgFieldCycleSecPerKill: avgEndgameCycleSecPerKill,
+    bossTtkSec: endgameBoss4pTtkLv60Sec,
+    cooldownSeconds: LEGENDARY_COOLDOWN_SECONDS,
+    bossFallbackChance: 0
+  });
+
+  for (const r of classReports) {
+    const endgameHours = r.hoursLv41To50 + r.hoursLv51To60;
+    const personalExpected =
+      endgameHours *
+      endgameLegendarySupply.legendariesPerHour *
+      ENDGAME_PARTY_SHARE_FACTOR *
+      ENDGAME_BOSS_PARTICIPATION_RATE;
+    r.expectedEndgameLegendaries = Number(personalExpected.toFixed(2));
+    const clsBossDps60 = bossLv60.perClass[r.classId] || 1;
+    r.bossSoloTtkLv60Sec = bossMonster
+      ? Number((bossMonster.hp / Math.max(1, clsBossDps60)).toFixed(2))
+      : 0;
+  }
+
+  const metrics = {
+    avgHoursToLv20: Number(avg(classReports.map((r) => r.hoursToLv20)).toFixed(2)),
+    avgHoursToLv40: Number(avg(classReports.map((r) => r.hoursToLv40)).toFixed(2)),
+    avgHoursLv41To50: Number(avg(classReports.map((r) => r.hoursLv41To50)).toFixed(2)),
+    avgHoursLv51To60: Number(avg(classReports.map((r) => r.hoursLv51To60)).toFixed(2)),
+    avgHoursToLv50: Number(avg(classReports.map((r) => r.hoursToLv50)).toFixed(2)),
+    avgHoursToLv60: Number(avg(classReports.map((r) => r.hoursToLv60)).toFixed(2)),
+    classPacingSpreadRatioLv60: Number(
+      calcSpreadRatio(classReports.map((r) => r.hoursToLv60)).toFixed(4)
+    ),
+    avgFieldTtkLv41To50Sec: Number(
+      avg(classReports.map((r) => r.avgFieldTtkLv41To50Sec)).toFixed(2)
+    ),
+    avgFieldTtkLv51To60Sec: Number(
+      avg(classReports.map((r) => r.avgFieldTtkLv51To60Sec)).toFixed(2)
+    ),
+    boss4pTtkSec,
+    endgameBoss4pTtkLv50Sec,
+    endgameBoss4pTtkLv60Sec,
+    endgameFieldTtkSpreadRatio: Number(
+      calcSpreadRatio(classReports.map((r) => r.avgFieldTtkLv51To60Sec)).toFixed(4)
+    ),
+    endgameDpsSpreadRatioLv50: Number(
+      calcSpreadRatio(classReports.map((r) => r.effectiveFieldDpsLv50)).toFixed(4)
+    ),
+    endgameDpsSpreadRatioLv60: Number(
+      calcSpreadRatio(classReports.map((r) => r.effectiveFieldDpsLv60)).toFixed(4)
+    ),
+    avgCroniaSinkRatio: Number(
+      avg(classReports.map((r) => r.croniaSinkRatioLv25)).toFixed(4)
+    ),
+    avgCroniaBurnRateLv60: Number(
+      avg(classReports.map((r) => r.croniaBurnRateLv60)).toFixed(4)
+    ),
+    endgameLegendariesPerHour: endgameLegendarySupply.legendariesPerHour,
+    expectedEndgameLegendariesPerPlayer: Number(
+      avg(classReports.map((r) => r.expectedEndgameLegendaries)).toFixed(2)
+    )
+  };
+
+  const { allPassed, checks } = evaluateBalanceBands(metrics, targetBands);
   const enhanceComparison = buildEnhanceCatalystComparisonReport();
 
   return {
@@ -708,6 +1057,10 @@ export function runBalanceSimulation(options = {}) {
     checks,
     classReports,
     legendarySupply,
+    endgameLegendarySupply: {
+      ...endgameLegendarySupply,
+      expectedPerPlayerLv41To60: metrics.expectedEndgameLegendariesPerPlayer
+    },
     enhanceComparison,
     bossSummary: bossMonster
       ? {
@@ -715,53 +1068,70 @@ export function runBalanceSimulation(options = {}) {
           name: bossMonster.name,
           hp: bossMonster.hp,
           def: bossMonster.def,
-          partyDps: Number(partyBossDps.toFixed(2)),
-          boss4pTtkSec
+          partyDps: Number(bossLv25.sumDps.toFixed(2)),
+          boss4pTtkSec,
+          endgamePartyDpsLv50: Number(bossLv50.sumDps.toFixed(2)),
+          endgameBoss4pTtkLv50Sec,
+          endgamePartyDpsLv60: Number(bossLv60.sumDps.toFixed(2)),
+          endgameBoss4pTtkLv60Sec,
+          perClassBossDpsLv50: bossLv50.perClass,
+          perClassBossDpsLv60: bossLv60.perClass
         }
       : null
   };
 }
 
-function formatReport(result, checkMode) {
+export function formatReport(result, checkMode) {
   const lines = [];
   lines.push(
-    `=== 발트라 연대기 밸런스 시뮬레이션 리포트 (seed=${result.seed}, mode=${checkMode ? 'CHECK' : 'BASELINE'}) ===`
+    `=== 발트라 연대기 Lv.${MAX_LEVEL} 밸런스 시뮬레이션 리포트 (seed=${result.seed}, mode=${checkMode ? 'CHECK' : 'BASELINE'}) ===`
   );
-  lines.push('[직업별 성장·경제 지표]');
+  lines.push('[직업별 Lv.1~60 성장·TTK·경제·전설 지표]');
   for (const r of result.classReports) {
     lines.push(
-      `  - ${r.className}(${r.classId.padEnd(6, ' ')}): Lv.20=${r.hoursToLv20.toFixed(2)}h | Lv.40=${r.hoursToLv40.toFixed(2)}h | Lv.50=${r.hoursToLv50.toFixed(2)}h | Lv.${MAX_LEVEL}=${r.hoursToLv60.toFixed(2)}h | Lv.25 크로니아 소각률=${(r.croniaSinkRatioLv25 * 100).toFixed(2)}%`
+      `  - ${r.className}(${r.classId.padEnd(6, ' ')}) [${r.endgameWeaponId}+${r.endgameWeaponEnchant}/방어구+${r.endgameArmorEnchant}]: ` +
+        `Lv.20=${r.hoursToLv20.toFixed(2)}h | Lv.40=${r.hoursToLv40.toFixed(2)}h | Lv.50=${r.hoursToLv50.toFixed(2)}h(+${r.hoursLv41To50.toFixed(2)}h) | Lv.${MAX_LEVEL}=${r.hoursToLv60.toFixed(2)}h(+${r.hoursLv51To60.toFixed(2)}h) | ` +
+        `TTK(41~50/51~60)=${r.avgFieldTtkLv41To50Sec.toFixed(2)}s/${r.avgFieldTtkLv51To60Sec.toFixed(2)}s | ` +
+        `소각률(Lv.25/Lv.60)=${(r.croniaSinkRatioLv25 * 100).toFixed(1)}%/${(r.croniaBurnRateLv60 * 100).toFixed(1)}% | 엔드 전설기대=${r.expectedEndgameLegendaries.toFixed(1)}개`
     );
   }
 
   if (result.bossSummary) {
     lines.push(
-      `[4인 파티 보스전] 대상=${result.bossSummary.name}(${result.bossSummary.id}, HP=${result.bossSummary.hp}, DEF=${result.bossSummary.def}) | 합산 유효 DPS=${result.bossSummary.partyDps} -> TTK=${result.bossSummary.boss4pTtkSec.toFixed(2)}s`
+      `[4인 파티 보스전] 대상=${result.bossSummary.name}(${result.bossSummary.id}, HP=${result.bossSummary.hp}, DEF=${result.bossSummary.def}) | ` +
+        `Lv.25 TTK=${result.bossSummary.boss4pTtkSec.toFixed(2)}s (DPS=${result.bossSummary.partyDps}) | ` +
+        `Lv.50 TTK=${result.bossSummary.endgameBoss4pTtkLv50Sec.toFixed(2)}s | ` +
+        `Lv.${MAX_LEVEL} TTK=${result.bossSummary.endgameBoss4pTtkLv60Sec.toFixed(2)}s (DPS=${result.bossSummary.endgamePartyDpsLv60})`
     );
   }
 
-  lines.push('[4대 핵심 지표 및 목표 밴드 판정]');
+  lines.push('[Lv.60 4대 핵심 밴드 및 클래스 편차 판정]');
   for (const [key, info] of Object.entries(result.checks)) {
-    const isRatio = key === 'avgCroniaSinkRatio';
-    const valText = isRatio
+    const isRatioPct = key === 'avgCroniaSinkRatio' || key === 'avgCroniaBurnRateLv60';
+    const isSpread = key.includes('SpreadRatio');
+    const valText = isRatioPct
       ? `${info.value.toFixed(4)} (${(info.value * 100).toFixed(2)}%)`
-      : `${info.value.toFixed(2)}`;
+      : isSpread
+        ? `${info.value.toFixed(4)}x`
+        : `${info.value.toFixed(2)}`;
     const bandText = `[${info.min} ~ ${info.max}]`;
-    lines.push(`  * ${key.padEnd(20, ' ')}: ${valText.padEnd(18, ' ')} 목표=${bandText.padEnd(15, ' ')} -> ${info.status}`);
+    lines.push(`  * ${key.padEnd(36, ' ')}: ${valText.padEnd(18, ' ')} 목표=${bandText.padEnd(16, ' ')} -> ${info.status}`);
   }
 
   if (result.legendarySupply) {
     lines.push(
-      `[H1-Metric] legendariesPerHour=${result.legendarySupply.legendariesPerHour.toFixed(2)} (cooldown=${result.legendarySupply.cooldownSeconds}s, killsForBoss=${result.legendarySupply.killsForBoss}, bossCycle=${result.legendarySupply.bossCycleSec}s, pLegend=${(result.legendarySupply.pEffective * 100).toFixed(2)}%)`
+      `[H1-Metric] lv25LegendariesPerHour=${result.legendarySupply.legendariesPerHour.toFixed(2)} | ` +
+        `endgameTableLegendariesPerHour=${result.endgameLegendarySupply.legendariesPerHour.toFixed(2)} (pTable=${(result.endgameLegendarySupply.pFromTable * 100).toFixed(2)}%, expectedPerPlayerLv41To60=${result.endgameLegendarySupply.expectedPerPlayerLv41To60.toFixed(2)}개)`
     );
   }
 
   return lines.join('\n');
 }
 
-function runCli() {
-  const args = process.argv.slice(2);
+export function runSimBalanceCli(argv = process.argv.slice(2), io = {}) {
+  const args = Array.isArray(argv) ? argv : [];
   const checkMode = args.includes('--check');
+  const jsonMode = args.includes('--json');
   const dirIdx = args.indexOf('--dir');
   const dataDir =
     dirIdx !== -1 && args[dirIdx + 1]
@@ -773,16 +1143,25 @@ function runCli() {
       ? Number(args[seedIdx + 1])
       : DEFAULT_SEED;
 
+  const logFn = typeof io.log === 'function' ? io.log : console.log;
   const result = runBalanceSimulation({ seed, dataDir });
-  console.log(formatReport(result, checkMode));
+
+  if (jsonMode) {
+    logFn(JSON.stringify(result));
+  } else {
+    logFn(formatReport(result, checkMode));
+  }
 
   if (checkMode && !result.allPassed) {
-    console.log('SIM_CHECK_FAILED: One or more metrics are outside TARGET_BANDS.');
-    process.exit(1);
+    if (!jsonMode) {
+      logFn('SIM_CHECK_FAILED: One or more metrics are outside TARGET_BANDS.');
+    }
+    return { exitCode: 1, result };
   }
-  process.exit(0);
+  return { exitCode: 0, result };
 }
 
 if (path.resolve(process.argv[1] || '') === SELF_PATH) {
-  runCli();
+  const { exitCode } = runSimBalanceCli(process.argv.slice(2));
+  process.exit(exitCode);
 }
