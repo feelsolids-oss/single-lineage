@@ -16,7 +16,8 @@ import {
   calcPvpDamage,
   calcPvpAlignmentDelta,
   calcMonsterAlignmentRecovery,
-  calcPvpDeathPenalty
+  calcPvpDeathPenalty,
+  calcPartyExpSettlement
 } from '../core/rules.js';
 
 const MAX_PARTY_MEMBERS = 4;
@@ -29,7 +30,17 @@ const DEFAULT_RPC_TIMEOUT_MS = 8000;
 const LOCAL_ALIGN_KEY = 'valtra_local_alignments_v1';
 
 const inFlight = new Map();
-const ls = { seq: 1, party: null, trade: null, mails: [], guild: null, wh: [], aligns: new Map(), actors: new Map() };
+const ls = {
+  seq: 1,
+  party: null,
+  trade: null,
+  mails: [],
+  guild: null,
+  wh: [],
+  aligns: new Map(),
+  actors: new Map(),
+  expBatches: new Map()
+};
 const nowIso = () => new Date().toISOString();
 const ok = (d = {}) => ({ ok: true, offline: true, ...d });
 const fail = (code, d = {}) => ({ ok: false, offline: true, code, error: code, ...d });
@@ -202,33 +213,102 @@ const distributePartyExp = (baseOrObj, mobOrOpts = null, maybeOpts = {}) => {
   const exp = Math.floor(Number(isO ? baseOrObj.baseExp ?? baseOrObj.exp ?? 0 : baseOrObj));
   const mob = (isO ? baseOrObj.monsterId ?? baseOrObj.monster_id : mobOrOpts) || null;
   const o = isO ? mobOrOpts || {} : maybeOpts || {};
-  return exec('party_exp', 'api_party_distribute_exp', { p_base_exp: Number.isFinite(exp) ? exp : 0, p_monster_id: mob ? String(mob) : null }, o, () => {
-    if (!Number.isFinite(exp) || exp <= 0 || exp > SINGLE_KILL_EXP_CAP) return fail('INVALID_EXP_AMOUNT');
+  const batchKeyRaw = isO ? baseOrObj.batchKey ?? baseOrObj.batch_key ?? o?.batchKey : o?.batchKey;
+  const batchKey = batchKeyRaw != null && String(batchKeyRaw).trim() !== '' ? String(batchKeyRaw).trim() : null;
+  const batchSeqRaw = isO ? baseOrObj.batchSeq ?? baseOrObj.batch_seq ?? o?.batchSeq : o?.batchSeq;
+  const batchSeq = Number.isFinite(Number(batchSeqRaw)) && Number(batchSeqRaw) > 0 ? Math.floor(Number(batchSeqRaw)) : null;
+  const activeMemberIds = isO
+    ? baseOrObj.activeMemberIds ?? baseOrObj.active_member_ids ?? o?.activeMemberIds ?? null
+    : o?.activeMemberIds ?? null;
+  const bonusPctRaw = isO
+    ? baseOrObj.bonusPct ?? baseOrObj.bonus_pct ?? o?.bonusPct ?? null
+    : o?.bonusPct ?? null;
+  const bonusPct = bonusPctRaw != null ? Number(bonusPctRaw) : null;
+  const contributions = isO
+    ? baseOrObj.contributions ?? o?.contributions ?? null
+    : o?.contributions ?? null;
+
+  const rpcParams = {
+    p_base_exp: Number.isFinite(exp) ? exp : 0,
+    p_monster_id: mob ? String(mob) : null
+  };
+  if (batchKey !== null) rpcParams.p_batch_key = batchKey;
+  if (Array.isArray(activeMemberIds)) rpcParams.p_active_member_ids = activeMemberIds;
+  if (bonusPct !== null) rpcParams.p_bonus_pct = bonusPct;
+  if (Array.isArray(contributions)) rpcParams.p_contributions = contributions;
+  if (batchSeq !== null) rpcParams.p_batch_seq = batchSeq;
+
+  const lockKey = batchKey ? `party_exp:${batchKey}` : 'party_exp';
+  return exec(lockKey, 'api_party_distribute_exp', rpcParams, o, () => {
+    if (!Number.isFinite(exp) || exp <= 0) return fail('INVALID_EXP');
+    if (exp > SINGLE_KILL_EXP_CAP) return fail('EXP_CAP_EXCEEDED');
+    if (batchKey && ls.expBatches.has(batchKey)) {
+      return ok({ ...ls.expBatches.get(batchKey), duplicate_batch: true });
+    }
+
     const a = getActor(o);
-    const n = ls.party ? Math.max(1, ls.party.members.length) : 1;
-    const bonus = 100 + (n - 1) * 10;
-    const poolExp = Math.floor((exp * bonus) / 100);
-    // [G3-1] 탱커 기여도 하한이 반영된 정규화 지분(0~1)이 전달되면 파티 총 경험치 풀을 기여도 비율로 정산(합계 보존)
-    const share = Number(o?.contributionShare);
-    const each =
-      Number.isFinite(share) && share >= 0 && share <= 1 && n >= 2
-        ? Math.max(1, Math.floor(poolExp * share))
-        : Math.max(1, Math.floor(poolExp / n));
-    if (a.level >= MAX_LEVEL) {
-      a.level = MAX_LEVEL;
-      a.exp = 0;
-    } else {
-      a.exp += each;
-      while (a.level < MAX_LEVEL && a.exp >= calcExpNeeded(a.level)) {
-        a.exp -= calcExpNeeded(a.level);
-        a.level += 1;
+    const partyMembers =
+      ls.party && Array.isArray(ls.party.members) && ls.party.members.length > 0
+        ? ls.party.members.map((m) => {
+            const act = ls.actors.get(String(m.character_id)) || null;
+            return {
+              character_id: m.character_id,
+              name: act?.name ?? m.name,
+              class_id: act?.class_id ?? m.class_id,
+              level: act?.level ?? m.level ?? 1,
+              exp: act?.exp ?? 0,
+              status: m.status || 'joined'
+            };
+          })
+        : [{ character_id: a.id, name: a.name, class_id: a.class_id, level: a.level, exp: a.exp, status: 'joined' }];
+
+    const settled = calcPartyExpSettlement({
+      baseExp: exp,
+      partyMembers,
+      callerId: a.id,
+      activeMemberIds,
+      requestedBonusPct: bonusPct,
+      contributions
+    });
+    if (!settled.ok) {
+      return fail(settled.code, settled);
+    }
+
+    for (const d of settled.distributions) {
+      const targetActor = ls.actors.get(String(d.character_id)) || (String(d.character_id) === a.id ? a : null);
+      if (targetActor) {
+        targetActor.level = d.after_level;
+        targetActor.exp = d.after_exp;
       }
-      if (a.level >= MAX_LEVEL) {
-        a.level = MAX_LEVEL;
-        a.exp = 0;
+      if (ls.party && Array.isArray(ls.party.members)) {
+        const pm = ls.party.members.find((m) => String(m.character_id) === String(d.character_id));
+        if (pm) pm.level = d.after_level;
       }
     }
-    return ok({ party_id: ls.party?.id || null, member_count: n, bonus_pct: bonus, base_exp: exp, each_exp: each, exp_per_member: each });
+
+    const payload = {
+      party_id: ls.party?.id || null,
+      monster_id: mob ? String(mob) : null,
+      batch_key: batchKey,
+      duplicate_batch: false,
+      member_count: settled.member_count,
+      active_member_count: settled.active_member_count,
+      bonus_pct: settled.bonus_pct,
+      base_exp: settled.base_exp,
+      total_party_exp: settled.total_party_exp,
+      total_distributed_exp: settled.total_distributed_exp,
+      each_exp: settled.exp_per_member,
+      exp_per_member: settled.exp_per_member,
+      distributions: settled.distributions
+    };
+    if (batchKey) {
+      ls.expBatches.set(batchKey, payload);
+      if (ls.expBatches.size > 64) {
+        const firstKey = ls.expBatches.keys().next().value;
+        if (firstKey) ls.expBatches.delete(firstKey);
+      }
+    }
+    return ok(payload);
   });
 };
 

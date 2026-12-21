@@ -18,10 +18,17 @@ import {
   ACTIVE_SESSION_TTL_SECONDS,
   ACTIVE_SESSION_TTL_MS,
   RANKING_MAX_LIMIT,
+  MAX_LEVEL,
   evaluateRoomEntryCapacity,
   clampRankingLimit,
-  sliceTopRankings
+  sliceTopRankings,
+  PARTY_SYNERGY_SHARE_RADIUS_TILES,
+  resolvePartySynergy,
+  recordMonsterEngagement,
+  buildKillContributionRecords,
+  calcPartyExpSettlement
 } from '../src/core/rules.js';
+import { createPartyExpBatcher } from '../src/core/expBatcher.js';
 import {
   AOI_RADIUS_TILES,
   NET_CONFIG,
@@ -97,6 +104,8 @@ function createHeadlessRealtimeBroker() {
   let hitBatchBroadcastRx = 0;
   let killBroadcastTx = 0;
   let killBroadcastRx = 0;
+  let partySyncBroadcastTx = 0;
+  let partySyncBroadcastRx = 0;
 
   function ensureTopic(topicName) {
     if (!topics.has(topicName)) {
@@ -133,6 +142,8 @@ function createHeadlessRealtimeBroker() {
     hitBatchBroadcastRx = 0;
     killBroadcastTx = 0;
     killBroadcastRx = 0;
+    partySyncBroadcastTx = 0;
+    partySyncBroadcastRx = 0;
   }
 
   function getCounters() {
@@ -150,7 +161,9 @@ function createHeadlessRealtimeBroker() {
       hitBatchBroadcastTx,
       hitBatchBroadcastRx,
       killBroadcastTx,
-      killBroadcastRx
+      killBroadcastRx,
+      partySyncBroadcastTx,
+      partySyncBroadcastRx
     };
   }
 
@@ -230,6 +243,10 @@ function createHeadlessRealtimeBroker() {
             if (event === 'fx') fxBroadcastTx += 1;
             const isCombatTopic = topicName.endsWith(':combat');
             const pktType = payload?.type || '';
+            const isPartyExpSync = pktType === 'social_sync' && payload?.domain === 'party_exp';
+            if (isPartyExpSync) {
+              partySyncBroadcastTx += 1;
+            }
             if (isCombatTopic) {
               combatBroadcastTx += 1;
               if (pktType === 'monster_snapshot') snapshotBroadcastTx += 1;
@@ -243,6 +260,7 @@ function createHeadlessRealtimeBroker() {
                 totalBroadcastRx += 1;
                 if (event === 'move') moveBroadcastRx += 1;
                 if (event === 'fx') fxBroadcastRx += 1;
+                if (isPartyExpSync) partySyncBroadcastRx += 1;
                 if (isCombatTopic) {
                   combatBroadcastRx += 1;
                   if (pktType === 'monster_snapshot') snapshotBroadcastRx += 1;
@@ -777,22 +795,72 @@ export async function runOpenField20pScenario({
   let totalFullPacketsSent = 0;
   let globalKillRewardSet = new Set();
 
+  // [G3-2] 20인 오픈필드 = 5개 × 4인 이종 풀파티(knight, elf, dark, wizard) 동시 교전·시너지 오라·배치 정산 계측
+  const MONSTER_BASE_EXP = Object.freeze({
+    orc_warrior: 85,
+    skeleton_archer: 95,
+    wolf_kin: 65,
+    ember_tomb_lord: 7800
+  });
+  let partySynergyEvaluations = 0;
+  let full4pSynergyEvaluations = 0;
+  let dynamic3pSynergyAfterPortal = 0;
+  let partyBatchFlushes = 0;
+  let partyKillsBatched = 0;
+  let partyRpcSavedKills = 0;
+  let partyDuplicateBatchSettlements = 0;
+  let partyExpOverflowViolations = 0;
+  let maxLevelClampedSettlements = 0;
+  const observedPartyBonusPcts = new Set();
+  const serverSettledBatchKeys = new Set();
+  const scheduledBatchTimers = new Map();
+  let nextFakeTimerId = 1;
+
+  function scheduleSimTimer(fn, delayMs) {
+    const id = nextFakeTimerId++;
+    scheduledBatchTimers.set(id, { dueMs: currentNowMs + delayMs, fn });
+    return id;
+  }
+
+  function clearSimTimer(id) {
+    scheduledBatchTimers.delete(id);
+  }
+
+  function drainDueSimTimers(nowMs) {
+    for (const [id, entry] of Array.from(scheduledBatchTimers.entries())) {
+      if (entry.dueMs <= nowMs) {
+        scheduledBatchTimers.delete(id);
+        entry.fn();
+      }
+    }
+  }
+
+  const partiesById = new Map();
   const clients = [];
   for (let i = 0; i < WORLD_MAX_CAPACITY; i += 1) {
     const id = `of_p${String(i + 1).padStart(2, '0')}`;
+    const partyIdx = Math.floor(i / 4) + 1;
+    const partyId = `of_party_${partyIdx}`;
+    const classId = ['knight', 'elf', 'dark', 'wizard'][i % 4];
+    // 각 파티의 4번째 멤버 중 1명(of_p04)은 만렙(Lv.60)으로 배치해 혼합 파티 만렙 EXP 클램핑까지 동시 검증
+    const initialLevel = i === 3 ? MAX_LEVEL : 42 + (i % 10);
     const rt = createRealtimeClient({ createClientFn: broker.createClientFn });
     const pr = createPresenceManager(rt);
     const coord = createOpenFieldHostCoordinator({ selfId: id, mapId: targetMapId });
     const killGuard = createKillSettlementGuard(512);
     const hitDedupGuard = createKillSettlementGuard(1024);
 
-    // 20인을 중앙 보스 및 인접 사냥터(x:11..23, y:11..23)에 배치
+    // 20인을 중앙 보스 및 인접 사냥터(x:11..23, y:11..23)에 배치 (동일 파티원은 공유 반경 20타일 이내)
     const px = Number((11.5 + (i % 5) * 2.6).toFixed(2));
     const py = Number((11.5 + Math.floor(i / 5) * 2.6).toFixed(2));
 
     const client = {
       id,
       index: i,
+      partyId,
+      classId,
+      level: initialLevel,
+      exp: 0,
       map: targetMapId,
       x: px,
       y: py,
@@ -810,8 +878,16 @@ export async function runOpenField20pScenario({
       respawnQueue: [],
       bossKillGauge: 0,
       spawnSeqBySlot: new Map(),
-      hitBatcher: null
+      hitBatcher: null,
+      partySynergy: null,
+      partyExpBatcher: null,
+      partyExpPeerReceipts: 0
     };
+
+    if (!partiesById.has(partyId)) {
+      partiesById.set(partyId, []);
+    }
+    partiesById.get(partyId).push(client);
 
     client.hitBatcher = createMobHitBatcher({
       getIntervalMs: () => {
@@ -827,13 +903,138 @@ export async function runOpenField20pScenario({
       }
     });
 
+    client.partyExpBatcher = createPartyExpBatcher({
+      windowMs: 20000,
+      maxKills: 4,
+      maxBaseExp: 60000,
+      keyPrefix: `pexp_${client.id}_s${seed}`,
+      setTimer: scheduleSimTimer,
+      clearTimer: clearSimTimer,
+      flushFn: (batch) => {
+        if (serverSettledBatchKeys.has(batch.batchKey)) {
+          partyDuplicateBatchSettlements += 1;
+          return null;
+        }
+        serverSettledBatchKeys.add(batch.batchKey);
+        partyBatchFlushes += 1;
+        partyKillsBatched += batch.kills;
+        partyRpcSavedKills += Math.max(0, batch.kills - 1);
+
+        const partyRoster = (partiesById.get(batch.partyId || client.partyId) || []).map((m) => ({
+          character_id: m.id,
+          name: m.id,
+          class_id: m.classId,
+          level: m.level,
+          exp: m.exp,
+          status: 'joined'
+        }));
+
+        const settled = calcPartyExpSettlement({
+          baseExp: batch.baseExp,
+          partyMembers: partyRoster,
+          callerId: client.id,
+          activeMemberIds: batch.activeMemberIds,
+          contributions: batch.contributions
+        });
+        if (!settled.ok) return settled;
+
+        observedPartyBonusPcts.add(settled.bonus_pct);
+        if (settled.total_distributed_exp > settled.total_party_exp) {
+          partyExpOverflowViolations += 1;
+        }
+        for (const d of settled.distributions) {
+          if (d.max_level_clamped) maxLevelClampedSettlements += 1;
+          const targetMember = clients.find((m) => m.id === d.character_id);
+          if (targetMember && d.character_id === client.id) {
+            targetMember.level = d.after_level;
+            targetMember.exp = d.after_exp;
+          }
+        }
+
+        client.rt.sendState({
+          type: 'social_sync',
+          domain: 'party_exp',
+          fromId: client.id,
+          partyId: batch.partyId || client.partyId,
+          batchId: batch.batchKey,
+          distributions: settled.distributions,
+          ts: currentNowMs
+        });
+        return settled;
+      }
+    });
+
     clients.push(client);
+  }
+
+  function evaluatePartySynergyForClient(client) {
+    const members = (partiesById.get(client.partyId) || []).map((m) => ({
+      character_id: m.id,
+      class_id: m.classId,
+      status: 'joined'
+    }));
+    const presenceList = clients.map((m) => ({
+      character_id: m.id,
+      classId: m.classId,
+      map: m.map,
+      x: m.x,
+      y: m.y
+    }));
+    const syn = resolvePartySynergy({
+      self: {
+        characterId: client.id,
+        classId: client.classId,
+        mapId: client.map,
+        x: client.x,
+        y: client.y
+      },
+      partyMembers: members,
+      presenceList,
+      radiusTiles: PARTY_SYNERGY_SHARE_RADIUS_TILES
+    });
+    client.partySynergy = syn;
+    partySynergyEvaluations += 1;
+    if (syn.active && syn.activeMemberCount === 4 && syn.uniqueClassCount === 4) {
+      full4pSynergyEvaluations += 1;
+    } else if (syn.active && syn.activeMemberCount === 3 && syn.uniqueClassCount === 3) {
+      dynamic3pSynergyAfterPortal += 1;
+    }
+    return syn;
+  }
+
+  function enqueuePartyKillForClient(killerClient, monsterId, mobObj = null) {
+    const baseExp = MONSTER_BASE_EXP[monsterId] || 85;
+    const syn = evaluatePartySynergyForClient(killerClient);
+    const activeIds =
+      Array.isArray(syn.activeMemberIds) && syn.activeMemberIds.length > 0
+        ? [...syn.activeMemberIds]
+        : [killerClient.id];
+    const activeMemberDefs = (partiesById.get(killerClient.partyId) || [])
+      .filter((m) => activeIds.includes(m.id))
+      .map((m) => ({ characterId: m.id, classId: m.classId }));
+    const contributions = mobObj
+      ? buildKillContributionRecords({ mob: mobObj, members: activeMemberDefs })
+      : null;
+    killerClient.partyExpBatcher.add({
+      baseExp,
+      monsterId,
+      name: monsterId,
+      partyId: killerClient.partyId,
+      activeMemberIds: activeIds,
+      contributions
+    });
   }
 
   function applyDamageAuthoritativeOnHost(hostClient, slotId, dmg, attackerId, nowMs) {
     const mob = hostClient.monstersBySlot.get(slotId);
     if (!mob || !(mob.hp > 0)) return false;
     totalHitsAppliedOnHost += 1;
+    recordMonsterEngagement(mob, attackerId, {
+      dealt: Math.max(1, Math.floor(dmg)),
+      taken: attackerId.endsWith('1') || attackerId.endsWith('5') || attackerId.endsWith('9') ? 18 : 4,
+      aggro: attackerId.endsWith('1') || attackerId.endsWith('5') || attackerId.endsWith('9') ? 12 : 0,
+      meleeHit: true
+    });
     mob.hp = Math.max(0, mob.hp - Math.max(1, Math.floor(dmg)));
     mob.provoked = true;
     mob.aiState = 'attack';
@@ -885,6 +1086,7 @@ export async function runOpenField20pScenario({
         } else {
           globalKillRewardSet.add(killId);
           totalRewardSettlements += 1;
+          enqueuePartyKillForClient(hostClient, mob.monsterId, mob);
         }
       }
     }
@@ -908,6 +1110,24 @@ export async function runOpenField20pScenario({
   for (const c of clients) {
     c.rt.on('state', (pkt) => {
       if (!pkt || typeof pkt !== 'object') return;
+      if (pkt.type === 'social_sync' && pkt.domain === 'party_exp') {
+        if (pkt.partyId !== c.partyId || pkt.fromId === c.id) return;
+        const dedupKey = `pexp:${pkt.batchId}`;
+        if (!c.killGuard.tryClaim(dedupKey)) {
+          partyDuplicateBatchSettlements += 1;
+          return;
+        }
+        const mine = Array.isArray(pkt.distributions)
+          ? pkt.distributions.find((d) => d.character_id === c.id)
+          : null;
+        if (mine && mine.active) {
+          c.level = mine.after_level;
+          c.exp = mine.after_exp;
+          c.partyExpPeerReceipts += 1;
+        }
+        return;
+      }
+
       if (pkt.map && pkt.map !== c.map) return;
 
       if (pkt.type === 'monster_snapshot') {
@@ -930,6 +1150,7 @@ export async function runOpenField20pScenario({
       }
 
       if (pkt.type === 'mob_kill') {
+        const localMob = c.monstersBySlot.get(Number(pkt.slotId)) || null;
         c.monstersBySlot.delete(Number(pkt.slotId));
         if (pkt.killerId === c.id && c.killGuard.tryClaim(`reward:${pkt.killId}`)) {
           if (globalKillRewardSet.has(pkt.killId)) {
@@ -937,6 +1158,7 @@ export async function runOpenField20pScenario({
           } else {
             globalKillRewardSet.add(pkt.killId);
             totalRewardSettlements += 1;
+            enqueuePartyKillForClient(c, pkt.monsterId, localMob);
           }
         }
         return;
@@ -1055,11 +1277,22 @@ export async function runOpenField20pScenario({
 
   for (let tick = 1; tick <= totalTicks; tick += 1) {
     currentNowMs = startNowMs + tick * stepMs;
+    drainDueSimTimers(currentNowMs);
+
+    // 0.5초(5틱)마다 20인(5개 4인 풀파티) 시너지 오라 판정 갱신 (실제 combat.js 400ms 스로틀 대응)
+    if (tick % 5 === 1) {
+      for (const c of clients) {
+        if (c.map === targetMapId) {
+          evaluatePartySynergyForClient(c);
+        }
+      }
+    }
 
     // [교전 중 호스트 이탈 #1] t = 4.0초: 호스트(of_p01)가 마을(whisper_isle)로 포탈 이탈 -> 차순위(of_p02) 무손실 승계
     if (tick === 40) {
       const prevHost = clients.find((c) => c.map === targetMapId && c.coord.getStatus().isHost);
       if (prevHost) {
+        await prevHost.partyExpBatcher.flush('PORTAL_LEAVE');
         portalFailoverBossHpBefore = prevHost.monstersBySlot.get(BOSS_SLOT_BASE)?.hp || 0;
         const prevSlotCount = prevHost.monstersBySlot.size;
         broadcastHostSnapshot(prevHost, currentNowMs, true);
@@ -1258,11 +1491,21 @@ export async function runOpenField20pScenario({
     if (c.map === targetMapId && !c.coord.getStatus().isHost) {
       c.hitBatcher.flush(currentNowMs + 100);
     }
+    await c.partyExpBatcher.flush('SIM_WINDOW_END');
   }
 
   const counters = broker.getCounters();
   const fanoutPerSec = Number(
     ((counters.combatBroadcastTx + counters.combatBroadcastRx) / durationSec).toFixed(2)
+  );
+  const totalOpenFieldWithPartyFanoutPerSec = Number(
+    (
+      (counters.combatBroadcastTx +
+        counters.combatBroadcastRx +
+        counters.partySyncBroadcastTx +
+        counters.partySyncBroadcastRx) /
+      durationSec
+    ).toFixed(2)
   );
   const hostSnapshotFanoutPerSec = Number(
     ((counters.snapshotBroadcastTx + counters.snapshotBroadcastRx) / durationSec).toFixed(2)
@@ -1328,10 +1571,15 @@ export async function runOpenField20pScenario({
     clients.map(async (c) => {
       c.pr.detach();
       c.hitBatcher.reset();
+      c.partyExpBatcher.dispose();
       await c.rt.disconnectRoom();
     })
   );
   const leakedSubscriptionsAfterDisconnect = broker.getTotalActiveSubscriptions();
+  const maxLevelClient = clients.find((c) => c.id === 'of_p04');
+  const maxLevelClampedIntact = Boolean(
+    maxLevelClient && maxLevelClient.level === MAX_LEVEL && maxLevelClient.exp === 0
+  );
 
   const highProfile = resolveOpenFieldThrottleProfile(20);
   const bossHpPreservedOnFailover =
@@ -1349,9 +1597,12 @@ export async function runOpenField20pScenario({
     optimizedOpenFieldRxPerSec,
     openFieldRxReductionPct,
     fanoutPerSec,
+    totalOpenFieldWithPartyFanoutPerSec,
     hostSnapshotFanoutPerSec,
     combatBroadcastTx: counters.combatBroadcastTx,
     combatBroadcastRx: counters.combatBroadcastRx,
+    partySyncBroadcastTx: counters.partySyncBroadcastTx,
+    partySyncBroadcastRx: counters.partySyncBroadcastRx,
     snapshotPacketsSent: totalFullPacketsSent + totalDeltaPacketsSent,
     deltaPacketsSent: totalDeltaPacketsSent,
     fullPacketsSent: totalFullPacketsSent,
@@ -1362,6 +1613,18 @@ export async function runOpenField20pScenario({
     totalAuthoritativeKills,
     totalRewardSettlements,
     duplicateKills,
+    partyCount: partiesById.size,
+    partySynergyEvaluations,
+    full4pSynergyEvaluations,
+    dynamic3pSynergyAfterPortal,
+    partyBatchFlushes,
+    partyKillsBatched,
+    partyRpcSavedKills,
+    partyDuplicateBatchSettlements,
+    partyExpOverflowViolations,
+    maxLevelClampedSettlements,
+    maxLevelClampedIntact,
+    observedPartyBonusPcts: Array.from(observedPartyBonusPcts).sort((a, b) => a - b),
     failoverCount,
     hostChain: [firstHostId, secondHostId, thirdHostId].filter(Boolean),
     portalFailoverBossHpBefore,
@@ -1612,6 +1875,20 @@ export async function runLoadSimulation20p({
         openField20p.ghostSubscriptionsAfterHops === 0 &&
         openField20p.leakedSubscriptionsAfterDisconnect === 0,
       detail: `ghostMobs=${openField20p.ghostMonstersAfterHops}, ghostSubs=${openField20p.ghostSubscriptionsAfterHops}, postDisconnectLeaks=${openField20p.leakedSubscriptionsAfterDisconnect}`
+    },
+    openField5x4PartySynergyAndBatch: {
+      passed:
+        openField20p.partyCount === 5 &&
+        openField20p.totalOpenFieldWithPartyFanoutPerSec <=
+          LOAD_SIM_THRESHOLDS.openFieldMaxFanoutPerSec &&
+        openField20p.full4pSynergyEvaluations > 0 &&
+        openField20p.dynamic3pSynergyAfterPortal > 0 &&
+        openField20p.partyKillsBatched === openField20p.totalRewardSettlements &&
+        openField20p.partyBatchFlushes > 0 &&
+        openField20p.partyDuplicateBatchSettlements === 0 &&
+        openField20p.partyExpOverflowViolations === 0 &&
+        openField20p.maxLevelClampedIntact,
+      detail: `parties=${openField20p.partyCount}x4p, fanoutWithPartySync=${openField20p.totalOpenFieldWithPartyFanoutPerSec} msg/s, syn4p=${openField20p.full4pSynergyEvaluations}/syn3p=${openField20p.dynamic3pSynergyAfterPortal}, batchedKills=${openField20p.partyKillsBatched}->flushes=${openField20p.partyBatchFlushes}(saved=${openField20p.partyRpcSavedKills}), bonusPcts=[${openField20p.observedPartyBonusPcts.join(',')}], dupBatches=${openField20p.partyDuplicateBatchSettlements}, overflow=${openField20p.partyExpOverflowViolations}, lv60Clamp=${openField20p.maxLevelClampedIntact}`
     }
   };
 
@@ -1679,6 +1956,9 @@ export function formatLoadReport(result, checkMode = false) {
     );
     lines.push(
       `  - 맵 이동 반복 후 고스트 몬스터=${of.ghostMonstersAfterHops}건 | 고스트 구독=${of.ghostSubscriptionsAfterHops}건 | 종료 후 누수=${of.leakedSubscriptionsAfterDisconnect}건`
+    );
+    lines.push(
+      `  - [G3-2 5개×4인 풀파티 동시 교전·배치 정산] 시너지 판정=${of.partySynergyEvaluations}회(4인풀=${of.full4pSynergyEvaluations}, 포탈후3인=${of.dynamic3pSynergyAfterPortal}) | 배치 정산=${of.partyKillsBatched}킬->${of.partyBatchFlushes}회(RPC 절감 ${of.partyRpcSavedKills}회, 적용배율 ${of.observedPartyBonusPcts.join('/')}%) | 파티포함 총팬아웃=${of.totalOpenFieldWithPartyFanoutPerSec} msg/s | 중복정산=${of.partyDuplicateBatchSettlements}건 | 초과지급=${of.partyExpOverflowViolations}건 | Lv.60 클램핑=${of.maxLevelClampedIntact}`
     );
   }
   lines.push('[Stage 9 + Phase 4 핵심 게이트 판정]');

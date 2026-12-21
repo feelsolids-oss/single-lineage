@@ -1,9 +1,11 @@
 /* ==========================================================================
-   partySynergy.js - 발트라 연대기 이종 직업 파티 시너지 및 탱커 기여도 하한 SSOT 모듈 (G3-1)
+   partySynergy.js - 발트라 연대기 이종 직업 파티 시너지·탱커 기여도 하한·파티 경험치 정산 SSOT 모듈 (G3-1 / G3-2)
    - DOM / Canvas / 네트워크 의존 0건 (순수 ES Module)
-   - 클라이언트 전투 예측(combat.js), 로컬 정산(social.js), 시뮬레이터(sim-balance.mjs)가 동일 수식 공유
+   - 클라이언트 전투 예측(combat.js), 로컬 정산(social.js), 시뮬레이터(sim-balance.mjs, sim-load-20p.mjs)가 동일 수식 공유
    - 4클래스 SSOT 식별자: knight(기사) / elf(요정) / wizard(마법사) / dark(암살자)
    ========================================================================== */
+
+import { MAX_LEVEL, calcExpNeeded } from './levelCurve.js';
 
 export const PARTY_SYNERGY_CLASS_IDS = Object.freeze(['knight', 'elf', 'wizard', 'dark']);
 
@@ -58,6 +60,26 @@ export const PARTY_CONTRIBUTION_WEIGHTS = Object.freeze({
   taken: 0.25,
   aggro: 0.15
 });
+
+// ---- 활성 파티 인원수별 총 경험치 배율 (G3-2: 1인 100% / 2인 130% / 3인 155% / 4인 180%) ----
+export const PARTY_EXP_BONUS_PCT_BY_ACTIVE_COUNT = Object.freeze({
+  1: 100,
+  2: 130,
+  3: 155,
+  4: 180
+});
+
+export const PARTY_EXP_MULTIPLIER_BY_ACTIVE_COUNT = Object.freeze({
+  1: 1.0,
+  2: 1.3,
+  3: 1.55,
+  4: 1.8
+});
+
+export const MIN_PARTY_EXP_BONUS_PCT = 100;
+export const MAX_PARTY_EXP_BONUS_PCT = 180;
+export const MAX_PARTY_ACTIVE_MEMBERS = 4;
+export const SINGLE_PARTY_BATCH_EXP_CAP = 100000;
 
 function round4(v) {
   return Math.round(Number(v) * 1e4) / 1e4;
@@ -396,28 +418,318 @@ export function calcPartyContributionShares(records, opts = {}) {
 }
 
 /**
- * 지분(shares)에 따라 정수 총량을 최대잉여법으로 분배한다. (합계 보존)
+ * 지분(shares)에 따라 정수 총량을 최대잉여법으로 분배한다.
+ * - 각 인원 기본 몫은 floor로 절사하고 잔여량(t - sum(floor))만 양수 지분 인원에게 1씩 배분해
+ *   정수 반올림으로 인한 총합 초과 지급(EXP 복사 취약점, sum > total)을 원천 차단한다.
+ * - 동률 잔여값은 식별자 사전순으로 결정론 정렬해 클라이언트와 서버 RPC 결과를 일치시킨다.
  */
 export function allocateTotalByShares(total, shares) {
   const t = Math.max(0, Math.floor(finiteOr(total, 0)));
   const entries = Object.entries(shares || {});
   const out = {};
   if (entries.length === 0) return out;
-  const sum = entries.reduce((a, [, v]) => a + Math.max(0, finiteOr(v, 0)), 0) || 1;
+  const weights = entries.map(([id, v]) => [String(id), Math.max(0, finiteOr(v, 0))]);
+  const sum = weights.reduce((a, [, w]) => a + w, 0);
+  if (!(sum > 0) || t === 0) {
+    for (const [id] of weights) out[id] = 0;
+    return out;
+  }
+
   let used = 0;
   const rems = [];
-  for (const [id, v] of entries) {
-    const exact = (t * Math.max(0, finiteOr(v, 0))) / sum;
+  for (const [id, w] of weights) {
+    if (!(w > 0)) {
+      out[id] = 0;
+      continue;
+    }
+    const exact = (t * w) / sum;
     const fl = Math.floor(exact);
     out[id] = fl;
     used += fl;
     rems.push({ id, rem: exact - fl });
   }
-  rems.sort((a, b) => b.rem - a.rem);
-  for (let i = 0; i < t - used; i += 1) {
-    out[rems[i % rems.length].id] += 1;
+
+  rems.sort((a, b) => {
+    const diff = b.rem - a.rem;
+    return Math.abs(diff) > 1e-12 ? diff : a.id.localeCompare(b.id);
+  });
+
+  const left = Math.max(0, Math.min(t - used, rems.length));
+  for (let i = 0; i < left; i += 1) {
+    out[rems[i].id] += 1;
   }
   return out;
+}
+
+export function clampActivePartyCount(activeMemberCount) {
+  const raw = Math.floor(finiteOr(activeMemberCount, 1));
+  return Math.max(1, Math.min(MAX_PARTY_ACTIVE_MEMBERS, raw));
+}
+
+export function getPartyExpBonusPct(activeMemberCount) {
+  const n = clampActivePartyCount(activeMemberCount);
+  return PARTY_EXP_BONUS_PCT_BY_ACTIVE_COUNT[n] || MIN_PARTY_EXP_BONUS_PCT;
+}
+
+export function getPartyExpMultiplier(activeMemberCount) {
+  const n = clampActivePartyCount(activeMemberCount);
+  return PARTY_EXP_MULTIPLIER_BY_ACTIVE_COUNT[n] || 1.0;
+}
+
+/**
+ * 단일 캐릭터에 획득 경험치를 반영하고 MAX_LEVEL(Lv.60) 만렙 클램핑(exp=0 고정)을 수행한다.
+ */
+export function applyExpWithLevelCap({
+  level = 1,
+  exp = 0,
+  addExp = 0,
+  maxLevel = MAX_LEVEL,
+  expNeededFn = calcExpNeeded
+} = {}) {
+  const capLv = Math.max(1, Math.floor(finiteOr(maxLevel, MAX_LEVEL)));
+  const curLv = Math.max(1, Math.min(capLv, Math.floor(finiteOr(level, 1))));
+  const curExp = curLv >= capLv ? 0 : Math.max(0, Math.floor(finiteOr(exp, 0)));
+  const grant = Math.max(0, Math.floor(finiteOr(addExp, 0)));
+
+  if (curLv >= capLv) {
+    return {
+      beforeLevel: capLv,
+      beforeExp: 0,
+      afterLevel: capLv,
+      afterExp: 0,
+      gainedExp: 0,
+      maxLevelClamped: true
+    };
+  }
+
+  let nextLevel = curLv;
+  let pool = curExp + grant;
+  let needToCapFromCurrent = -curExp;
+
+  while (nextLevel < capLv) {
+    const needed = Math.max(1, Math.floor(Number(expNeededFn(nextLevel)) || 1));
+    needToCapFromCurrent += needed;
+    if (pool < needed) break;
+    pool -= needed;
+    nextLevel += 1;
+  }
+
+  let maxLevelClamped = false;
+  let gainedExp = grant;
+  if (nextLevel >= capLv) {
+    nextLevel = capLv;
+    pool = 0;
+    maxLevelClamped = true;
+    gainedExp = Math.max(0, Math.min(grant, needToCapFromCurrent));
+  }
+
+  return {
+    beforeLevel: curLv,
+    beforeExp: curExp,
+    afterLevel: nextLevel,
+    afterExp: pool,
+    gainedExp,
+    maxLevelClamped
+  };
+}
+
+/**
+ * [G3-2] 파티 경험치 총량(100% / 130% / 155% / 180%) 산출, 탱커 기여도 하한 반영 분배,
+ * 비정상 배율(>180%) 및 비소속 파티원 페이로드 차단, Lv.60 만렙 클램핑을 통합 검증·계산한다.
+ */
+export function calcPartyExpSettlement({
+  baseExp,
+  partyMembers = [],
+  callerId = null,
+  activeMemberIds = null,
+  requestedBonusPct = null,
+  contributions = null,
+  maxLevel = MAX_LEVEL,
+  expNeededFn = calcExpNeeded
+} = {}) {
+  const cleanBaseExp = Math.floor(Number(baseExp));
+  if (!Number.isFinite(cleanBaseExp) || cleanBaseExp <= 0) {
+    return { ok: false, code: 'INVALID_EXP', error: 'baseExp must be a positive integer' };
+  }
+  if (cleanBaseExp > SINGLE_PARTY_BATCH_EXP_CAP) {
+    return {
+      ok: false,
+      code: 'EXP_CAP_EXCEEDED',
+      error: `baseExp exceeds maximum cap (${SINGLE_PARTY_BATCH_EXP_CAP})`
+    };
+  }
+
+  if (!Array.isArray(partyMembers)) {
+    return { ok: false, code: 'INVALID_PARTY_SIZE', member_count: 0 };
+  }
+
+  const joined = [];
+  const memberById = new Map();
+  for (const raw of partyMembers) {
+    if (!raw || (raw.status !== undefined && raw.status !== null && raw.status !== 'joined')) continue;
+    const cid = String(raw.character_id ?? raw.characterId ?? raw.id ?? '').trim();
+    if (!cid || memberById.has(cid)) continue;
+    const entry = {
+      characterId: cid,
+      name: String(raw.name ?? raw.nickname ?? '모험가').trim() || '모험가',
+      classId: normalizePartyClassId(raw.class_id ?? raw.classId) || 'knight',
+      level: Math.max(1, Math.min(maxLevel, Math.floor(finiteOr(raw.level, 1)))),
+      exp: Math.max(0, Math.floor(finiteOr(raw.exp, 0)))
+    };
+    if (entry.level >= maxLevel) entry.exp = 0;
+    joined.push(entry);
+    memberById.set(cid, entry);
+  }
+
+  joined.sort((a, b) => a.characterId.localeCompare(b.characterId));
+  const memberCount = joined.length;
+  if (memberCount < 1 || memberCount > MAX_PARTY_ACTIVE_MEMBERS) {
+    return { ok: false, code: 'INVALID_PARTY_SIZE', member_count: memberCount };
+  }
+
+  const cleanCallerId = callerId != null && String(callerId).trim() !== '' ? String(callerId).trim() : null;
+  if (cleanCallerId && !memberById.has(cleanCallerId)) {
+    return { ok: false, code: 'NOT_IN_PARTY', error: 'Caller is not in partyMembers' };
+  }
+
+  let activeIdList = [];
+  if (activeMemberIds !== null && activeMemberIds !== undefined) {
+    if (!Array.isArray(activeMemberIds)) {
+      return { ok: false, code: 'NON_PARTY_MEMBER_PAYLOAD', error: 'activeMemberIds must be an array' };
+    }
+    const seenActive = new Set();
+    for (const rawId of activeMemberIds) {
+      const id = String(rawId ?? '').trim();
+      if (!id || !memberById.has(id)) {
+        return {
+          ok: false,
+          code: 'NON_PARTY_MEMBER_PAYLOAD',
+          error: 'activeMemberIds contains non-party character'
+        };
+      }
+      if (!seenActive.has(id)) {
+        seenActive.add(id);
+        activeIdList.push(id);
+      }
+    }
+    if (cleanCallerId && activeIdList.length > 0 && !seenActive.has(cleanCallerId)) {
+      activeIdList.push(cleanCallerId);
+    }
+  }
+  if (activeIdList.length === 0) {
+    activeIdList = joined.map((m) => m.characterId);
+  }
+  activeIdList.sort((a, b) => a.localeCompare(b));
+  const activeSet = new Set(activeIdList);
+
+  const contribByActor = new Map();
+  if (contributions !== null && contributions !== undefined) {
+    if (!Array.isArray(contributions)) {
+      return { ok: false, code: 'INVALID_CONTRIBUTIONS_PAYLOAD', error: 'contributions must be an array' };
+    }
+    for (const rec of contributions) {
+      const id = String(rec?.actorId ?? rec?.actor_id ?? rec?.characterId ?? rec?.character_id ?? '').trim();
+      if (!id || !memberById.has(id)) {
+        return {
+          ok: false,
+          code: 'NON_PARTY_MEMBER_PAYLOAD',
+          error: 'contributions contains non-party character'
+        };
+      }
+      const prev = contribByActor.get(id) || { damageDealt: 0, damageTaken: 0, aggro: 0, meleeHits: 0 };
+      contribByActor.set(id, {
+        damageDealt: prev.damageDealt + Math.max(0, finiteOr(rec?.damageDealt ?? rec?.dealt, 0)),
+        damageTaken: prev.damageTaken + Math.max(0, finiteOr(rec?.damageTaken ?? rec?.taken, 0)),
+        aggro: prev.aggro + Math.max(0, finiteOr(rec?.aggro, 0)),
+        meleeHits: prev.meleeHits + Math.max(0, Math.floor(finiteOr(rec?.meleeHits ?? rec?.melee_hits, 0)))
+      });
+    }
+  }
+
+  const activeCount = activeIdList.length;
+  const bonusPct = getPartyExpBonusPct(activeCount);
+  if (requestedBonusPct !== null && requestedBonusPct !== undefined) {
+    const req = Number(requestedBonusPct);
+    if (
+      !Number.isFinite(req) ||
+      Math.floor(req) !== req ||
+      req < MIN_PARTY_EXP_BONUS_PCT ||
+      req > MAX_PARTY_EXP_BONUS_PCT ||
+      req > bonusPct
+    ) {
+      return {
+        ok: false,
+        code: 'PARTY_MULTIPLIER_EXCEEDED',
+        error: 'Requested party EXP multiplier exceeds authoritative active cap',
+        allowed_bonus_pct: bonusPct,
+        requested_bonus_pct: req
+      };
+    }
+  }
+
+  const totalPartyExp = Math.floor((cleanBaseExp * bonusPct) / 100);
+  const activeRecords = activeIdList.map((id) => {
+    const mem = memberById.get(id);
+    const c = contribByActor.get(id) || { damageDealt: 0, damageTaken: 0, aggro: 0, meleeHits: 0 };
+    return {
+      actorId: id,
+      classId: mem.classId,
+      damageDealt: c.damageDealt,
+      damageTaken: c.damageTaken,
+      aggro: c.aggro,
+      meleeHits: c.meleeHits
+    };
+  });
+
+  const contribution = calcPartyContributionShares(activeRecords);
+  const allocatedByMember = allocateTotalByShares(totalPartyExp, contribution.shares);
+  const totalDistributedExp = Object.values(allocatedByMember).reduce((a, b) => a + b, 0);
+
+  const distributions = joined.map((mem) => {
+    const isActive = activeSet.has(mem.characterId);
+    const expShare = isActive ? Math.max(0, Number(allocatedByMember[mem.characterId] || 0)) : 0;
+    const shareRatio = isActive ? Number(contribution.shares[mem.characterId] || 0) : 0;
+    const step = applyExpWithLevelCap({
+      level: mem.level,
+      exp: mem.exp,
+      addExp: expShare,
+      maxLevel,
+      expNeededFn
+    });
+    return {
+      character_id: mem.characterId,
+      name: mem.name,
+      class_id: mem.classId,
+      active: isActive,
+      share_ratio: shareRatio,
+      before_level: step.beforeLevel,
+      before_exp: step.beforeExp,
+      gained_exp: step.gainedExp,
+      exp_share: expShare,
+      after_level: step.afterLevel,
+      after_exp: step.afterExp,
+      max_level_clamped: step.maxLevelClamped
+    };
+  });
+
+  const callerDist = cleanCallerId
+    ? distributions.find((d) => d.character_id === cleanCallerId)
+    : distributions.find((d) => d.active) || distributions[0];
+  const expPerMember = callerDist ? callerDist.exp_share : Math.floor(totalPartyExp / Math.max(1, activeCount));
+
+  return {
+    ok: true,
+    base_exp: cleanBaseExp,
+    member_count: memberCount,
+    active_member_count: activeCount,
+    bonus_pct: bonusPct,
+    multiplier: getPartyExpMultiplier(activeCount),
+    total_party_exp: totalPartyExp,
+    total_distributed_exp: totalDistributedExp,
+    exp_per_member: expPerMember,
+    contribution,
+    distributions
+  };
 }
 
 // ---------------------------------------------------------------------------

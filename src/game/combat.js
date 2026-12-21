@@ -116,6 +116,8 @@ const PVP_REJECT_MESSAGES = {
 const translatePvpRejectReason = (code) =>
   PVP_REJECT_MESSAGES[code] || '대상을 공격할 수 없는 상태입니다.';
 
+let nextCombatDomainInstanceSeq = 0;
+
 export function createCombatDomain(ctx = {}) {
   const state = ctx.state || {};
   const actions = ctx.actions || {};
@@ -2561,7 +2563,8 @@ export function createCombatDomain(ctx = {}) {
     state.callbacks?.onHudUpdate?.();
   }
 
-  function settleMonsterKillRewardsForSelf(mobTpl, { x = null, y = null, killId = null } = {}) {
+  function settleMonsterKillRewardsForSelf(mobTpl, { x = null, y = null, killId = null, mob = null } = {}) {
+    const mobRef = mob;
     const player = state.player;
     if (!player || !mobTpl) return false;
     if (killId && !killSettlementGuard.tryClaim(`reward:${killId}`)) {
@@ -2605,7 +2608,7 @@ export function createCombatDomain(ctx = {}) {
       state.socialState.party?.member_count || state.socialState.partyMembers?.length || 0
     );
     if (activePartyCount >= 2 && (SessionManager.getToken() || state.socialState?.party?.id)) {
-      distributePartyKillExp(mobTpl).catch(() => {
+      distributePartyKillExp(mobTpl, mobRef).catch(() => {
         if (state.player) grantExp(mobTpl.exp, mobTpl.name);
       });
     } else {
@@ -2792,7 +2795,8 @@ export function createCombatDomain(ctx = {}) {
         const res = settleMonsterKillRewardsForSelf(mob.tpl, {
           x: mob.x,
           y: mob.y,
-          killId
+          killId,
+          mob
         });
         legendaryCandidateTpl = res?.legendaryCandidateTpl || null;
       }
@@ -2800,7 +2804,8 @@ export function createCombatDomain(ctx = {}) {
       const res = settleMonsterKillRewardsForSelf(mob.tpl, {
         x: mob.x,
         y: mob.y,
-        killId: null
+        killId: null,
+        mob
       });
       legendaryCandidateTpl = res?.legendaryCandidateTpl || null;
     }
@@ -2980,8 +2985,10 @@ export function createCombatDomain(ctx = {}) {
     const idx = (state.monsters || []).findIndex(
       (m) => m && Number.isInteger(m.slotId) && m.slotId === slotId
     );
+    let victimRef = null;
     if (idx >= 0) {
       const victim = state.monsters[idx];
+      victimRef = victim;
       victim.hp = 0;
       if (victim.patternState) cancelBossTelegraph(victim.patternState);
       actions.clearBossTelegraphs?.(victim.uid);
@@ -2995,12 +3002,14 @@ export function createCombatDomain(ctx = {}) {
     const killerId = String(pkt.killerId || '').trim();
     let rewarded = false;
     if (selfId && killerId === selfId) {
+      if (victimRef) captureKillContributionSnapshot(victimRef);
       const tpl = GameData.MONSTERS[pkt.monsterId];
       if (tpl) {
         const res = settleMonsterKillRewardsForSelf(tpl, {
           x: Number(pkt.x),
           y: Number(pkt.y),
-          killId: pkt.killId
+          killId: pkt.killId,
+          mob: victimRef
         });
         rewarded = Boolean(res?.rewarded);
         if (res?.legendaryCandidateTpl) {
@@ -3016,7 +3025,17 @@ export function createCombatDomain(ctx = {}) {
     if (!pkt || pkt.domain !== 'party_exp' || !state.player) return false;
     const myPartyId = state.socialState?.party?.id;
     if (!myPartyId || !pkt.partyId || String(myPartyId) !== String(pkt.partyId)) return false;
-    const share = Math.floor(Number(pkt.shareExp) || 0);
+    const selfId = resolveSelfCharacterId();
+    if (selfId && pkt.fromId && String(pkt.fromId) === selfId) return false;
+
+    let share = 0;
+    if (Array.isArray(pkt.distributions) && selfId) {
+      const mine = pkt.distributions.find((d) => d && String(d.character_id) === selfId);
+      if (!mine || mine.active === false) return false;
+      share = Math.floor(Number(mine.exp_share ?? mine.gained_exp ?? 0) || 0);
+    } else {
+      share = Math.floor(Number(pkt.shareExp) || 0);
+    }
     if (!(share > 0)) return false;
     const dedupKey = `pexp:${pkt.batchId || `${pkt.fromId}_${pkt.ts}`}`;
     if (!killSettlementGuard.tryClaim(dedupKey)) return false;
@@ -3759,8 +3778,23 @@ export function createCombatDomain(ctx = {}) {
       }
 
       if (partyRes.status === 'fulfilled' && partyRes.value?.ok) {
-        state.socialState.party = partyRes.value.party || null;
-        state.socialState.partyMembers = Array.isArray(partyRes.value.members) ? partyRes.value.members : [];
+        const nextParty = partyRes.value.party || null;
+        const nextMembers = Array.isArray(partyRes.value.members) ? partyRes.value.members : [];
+        const prevSig = `${state.socialState.party?.id || ''}|${(state.socialState.partyMembers || [])
+          .map((m) => m?.character_id)
+          .filter(Boolean)
+          .sort()
+          .join(',')}`;
+        const nextSig = `${nextParty?.id || ''}|${nextMembers
+          .map((m) => m?.character_id)
+          .filter(Boolean)
+          .sort()
+          .join(',')}`;
+        if (prevSig !== nextSig && partyExpBatcher.pendingKills() > 0) {
+          await flushPartyExpBatchNow('PARTY_SYNC');
+        }
+        state.socialState.party = nextParty;
+        state.socialState.partyMembers = nextMembers;
         state.socialState.partyInvites = Array.isArray(partyRes.value.invites) ? partyRes.value.invites : [];
         refreshPartySynergy({ force: true });
       }
@@ -3862,36 +3896,112 @@ export function createCombatDomain(ctx = {}) {
     }
   }
 
-  // [P12-3] 파티 경험치는 20초 시간창(최대 8킬)으로 합산해 api_party_distribute_exp 1회로 처리 (서버 권위 분배는 그대로)
-  async function flushPartyExpBatch({ baseExp, kills, monsterId, monsterName }) {
+  const partyBatchEpoch = `${Date.now().toString(36)}_i${++nextCombatDomainInstanceSeq}`;
+
+  function resolvePartyKillBatchContext(mob = null) {
+    const members = state.socialState?.partyMembers;
+    const partyId = state.socialState?.party?.id || null;
+    if (!state.player || !Array.isArray(members) || members.length < 2) {
+      return { partyId, activeMemberIds: null, contributions: null };
+    }
+    const selfId = resolveSelfCharacterId();
+    const presenceList = state.net?.PresenceManager?.getOnlineList?.() || [];
+    const rtConnected = Boolean(state.net?.RealtimeClient?.isConnected?.());
+    const hasPresenceCoords = rtConnected || presenceList.length > 0;
+    const presById = new Map(presenceList.map((p) => [String(p.character_id), p]));
+
+    let activeMemberIds = null;
+    if (hasPresenceCoords && selfId) {
+      const syn = resolvePartySynergy({
+        self: {
+          characterId: selfId,
+          classId: state.player.classId,
+          mapId: state.player.mapId,
+          x: state.player.x,
+          y: state.player.y
+        },
+        partyMembers: members,
+        presenceList
+      });
+      activeMemberIds =
+        Array.isArray(syn.activeMemberIds) && syn.activeMemberIds.length > 0
+          ? [...syn.activeMemberIds]
+          : [selfId];
+    }
+
+    const activeFilter = activeMemberIds ? new Set(activeMemberIds) : null;
+    const memberDefs = members
+      .map((m) => {
+        const cid = String(m?.character_id ?? '').trim();
+        if (!cid || (activeFilter && !activeFilter.has(cid))) return null;
+        const isSelf = cid === selfId;
+        return {
+          characterId: cid,
+          classId: isSelf ? state.player.classId : presById.get(cid)?.classId || m.class_id || m.classId
+        };
+      })
+      .filter(Boolean);
+
+    const contributions =
+      mob && memberDefs.length > 0 ? buildKillContributionRecords({ mob, members: memberDefs }) : null;
+    return { partyId, activeMemberIds, contributions };
+  }
+
+  // [P12-3 + G3-2] 파티 경험치는 20초 시간창(최대 8킬)으로 합산해 api_party_distribute_exp 1회로 처리
+  // - 멱등 키(batchKey)·단조 시퀀스(seq)·반경 내 활성 인원(130%/155%/180%)·탱커 기여도 하한을 일관 전송
+  async function flushPartyExpBatch({
+    baseExp,
+    kills,
+    monsterId,
+    monsterName,
+    seq,
+    batchKey,
+    partyId,
+    activeMemberIds,
+    contributions
+  }) {
     if (!state.player) return null;
     const label = kills > 1 ? `${monsterName} 외 ${kills - 1}회` : monsterName;
-    const contribBatch = state.partyContributionBatch;
-    const contributionShare =
-      contribBatch && contribBatch.kills > 0 ? contribBatch.selfShareSum / contribBatch.kills : null;
     state.partyContributionBatch = { selfShareSum: 0, kills: 0 };
+    const effectiveBatchKey = batchKey || `pexp_${partyBatchEpoch}_${++localPartyBatchSeq}`;
     try {
-      const distRes = await SocialService.distributePartyExp(
-        { baseExp, monsterId },
-        contributionShare !== null ? { contributionShare } : {}
-      );
+      const distRes = await SocialService.distributePartyExp({
+        baseExp,
+        monsterId,
+        batchKey: effectiveBatchKey,
+        batchSeq: seq || null,
+        activeMemberIds,
+        contributions
+      });
       if (distRes?.ok) {
-        const share = Number(distRes.exp_per_member || 0);
-        if (share > 0) {
+        if (distRes.duplicate_batch === true) {
+          return distRes;
+        }
+        const selfId = resolveSelfCharacterId();
+        const myDist =
+          Array.isArray(distRes.distributions) && selfId
+            ? distRes.distributions.find((d) => d && String(d.character_id) === selfId)
+            : null;
+        const share = myDist
+          ? Math.floor(Number(myDist.exp_share ?? myDist.gained_exp ?? 0) || 0)
+          : Math.floor(Number(distRes.exp_per_member || 0));
+        if (share > 0 || isMaxLevel(state.player.level)) {
           grantExp(share, label);
         }
+        const activeCnt = Number(distRes.active_member_count || distRes.member_count || 1);
         actions.log?.(
-          `🤝 [파티 협동 ${distRes.member_count}인 · ${distRes.bonus_pct}%] ${label} 처치 경험치 +${share.toLocaleString()} EXP 분배!`,
+          `🤝 [파티 협동 ${activeCnt}인 · ${distRes.bonus_pct}%] ${label} 처치 경험치 +${share.toLocaleString()} EXP 분배!`,
           'exp'
         );
         state.net?.RealtimeClient?.sendState({
           type: 'social_sync',
           domain: 'party_exp',
           fromId: state.activeCharacterId,
-          partyId: state.socialState?.party?.id || null,
-          shareExp: share,
+          partyId: partyId || state.socialState?.party?.id || null,
+          shareExp: Number(distRes.exp_per_member || share || 0),
+          distributions: Array.isArray(distRes.distributions) ? distRes.distributions : null,
           label,
-          batchId: `pexp_${Date.now()}_${++localPartyBatchSeq}`,
+          batchId: effectiveBatchKey,
           reloadChar: false,
           ts: Date.now()
         });
@@ -3907,12 +4017,21 @@ export function createCombatDomain(ctx = {}) {
 
   const partyExpBatcher = createPartyExpBatcher({
     ...POLL_POLICY.partyExpBatch,
+    keyPrefix: () => `pexp_${resolveSelfCharacterId() || 'local'}_${partyBatchEpoch}`,
     flushFn: flushPartyExpBatch
   });
 
-  async function distributePartyKillExp(mobTpl) {
+  async function distributePartyKillExp(mobTpl, mob = null) {
     if (!state.player || !mobTpl) return null;
-    partyExpBatcher.add({ baseExp: mobTpl.exp, monsterId: mobTpl.id, name: mobTpl.name });
+    const ctx = resolvePartyKillBatchContext(mob);
+    partyExpBatcher.add({
+      baseExp: mobTpl.exp,
+      monsterId: mobTpl.id,
+      name: mobTpl.name,
+      partyId: ctx.partyId,
+      activeMemberIds: ctx.activeMemberIds,
+      contributions: ctx.contributions
+    });
     return { ok: true, queued: true };
   }
 

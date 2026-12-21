@@ -33,9 +33,14 @@ import {
 import {
   PARTY_SYNERGY_CLASS_IDS,
   TANK_CONTRIBUTION_FLOOR_RATIO,
+  PARTY_EXP_BONUS_PCT_BY_ACTIVE_COUNT,
   calcPartySynergy,
   applyPartySynergyToAtk,
-  calcPartyContributionShares
+  applyPartySynergyDamageTaken,
+  calcPartyContributionShares,
+  getPartyExpBonusPct,
+  getPartyExpMultiplier,
+  calcPartyExpSettlement
 } from '../src/core/partySynergy.js';
 
 const SELF_PATH = path.resolve(fileURLToPath(import.meta.url));
@@ -76,7 +81,12 @@ export const TARGET_BANDS = Object.freeze({
   partySynergyBoss4pTtkLv60Sec: { min: 8.0, max: 36.0 },
   tankContributionShareLv60: { min: TANK_CONTRIBUTION_FLOOR_RATIO, max: 0.6 },
   tankLowEngagementShare: { min: TANK_CONTRIBUTION_FLOOR_RATIO, max: 0.3 },
-  idleTankContributionShare: { min: 0, max: 0.0001 }
+  idleTankContributionShare: { min: 0, max: 0.0001 },
+
+  // [G3-2 파티 경험치 배율 확장(130%/155%/180%) 인당 시간당 경험치 협동 우위 밴드]
+  party2pExpPerHourGainRatio: { min: 1.04, max: 1.45 },
+  party3pExpPerHourGainRatio: { min: 1.10, max: 1.60 },
+  party4pExpPerHourGainRatio: { min: 1.18, max: 1.80 }
 });
 
 const EQUIP_SLOTS = Object.freeze(['weapon', 'helm', 'armor', 'sub']);
@@ -1091,6 +1101,151 @@ export function runBalanceSimulation(options = {}) {
     buildContributionRecords({ knightIdle: true })
   );
 
+  // [G3-2] 솔로(1인 100%) 대비 2인(130%) / 3인(155%) / 4인 이종 풀파티(180% + 풀시너지) 협동 사냥 효율 실측
+  // - 기준 레벨: Lv.55 엔드 성장 구간 대표 사냥터(endgameRefMob) 및 필드 보스(bossMonster)
+  const coopEvalLevel = 55;
+  const coopRefMob =
+    fieldMonsters.filter((m) => m.level <= coopEvalLevel + 3).slice(-1)[0] ||
+    endgameRefMob ||
+    fieldMonsters[fieldMonsters.length - 1];
+
+  const evalMemberAtCoop = (classId, synergy) => {
+    const cls = classesById[classId];
+    const { loadout } = selectLoadoutForLevel(cls, coopEvalLevel, itemsById, equipItems, docs.talents);
+    const stats = computeCharacterCombatStats(cls, coopEvalLevel, loadout, docs.talents, synergy);
+    const aoeBoost =
+      synergy?.active && synergy.aoeDamageMult > 1 && cls?.primarySkill?.aoeRadius
+        ? 1 + (synergy.aoeDamageMult - 1) * 0.45
+        : 1.0;
+    const fieldDps = estimateExpectedPlayerDps(cls, stats, coopRefMob?.def || 120, true) * aoeBoost;
+    const bossDps =
+      estimateExpectedPlayerDps(cls, stats, bossMonster?.def || 160, false) * BOSS_UPTIME_FACTOR;
+    const rawMobHit = calcMeleeDamage({
+      atk: coopRefMob?.atk || 180,
+      targetDef: stats.def,
+      variance: 1.0
+    });
+    const effMobHit = synergy?.active ? applyPartySynergyDamageTaken(rawMobHit, synergy) : rawMobHit;
+    return { classId, cls, stats, fieldDps, bossDps, effMobHit };
+  };
+
+  // 솔로 기준선: 4클래스 단독 사냥 평균 (100% 배율, 시너지 없음)
+  const soloEvaluations = CLASS_ORDER.map((cid) => {
+    const m = evalMemberAtCoop(cid, null);
+    const fieldTtkSec = (coopRefMob?.hp || 3000) / Math.max(1, m.fieldDps);
+    const cycleSec = (fieldTtkSec + m.stats.roamOverheadSec) * TOWN_RETURN_MULT;
+    const killsPerHour = 3600 / Math.max(0.5, cycleSec);
+    const expPerHour = killsPerHour * (coopRefMob?.exp || 1000);
+    const bossTtkSec = bossMonster ? bossMonster.hp / Math.max(1, m.bossDps) : 0;
+    const mobSwingsPerKill = fieldTtkSec / Math.max(0.5, Number(coopRefMob?.attackInterval) || 1.4);
+    const dmgTakenPerMin = (mobSwingsPerKill * m.effMobHit) * (60 / Math.max(0.5, cycleSec));
+    return { classId: cid, fieldDps: m.fieldDps, fieldTtkSec, cycleSec, killsPerHour, expPerHour, bossTtkSec, dmgTakenPerMin };
+  });
+
+  const soloAvgExpPerHour = avg(soloEvaluations.map((e) => e.expPerHour));
+  const soloAvgFieldTtkSec = avg(soloEvaluations.map((e) => e.fieldTtkSec));
+  const soloAvgBossTtkSec = avg(soloEvaluations.map((e) => e.bossTtkSec));
+  const soloAvgDmgTakenPerMin = avg(soloEvaluations.map((e) => e.dmgTakenPerMin));
+
+  const partyCompositions = [
+    { partySize: 1, label: '1인 솔로 (4직업 평균)', classes: null },
+    { partySize: 2, label: '2인 이종 파티 (기사+요정)', classes: ['knight', 'elf'] },
+    { partySize: 3, label: '3인 이종 파티 (기사+요정+법사)', classes: ['knight', 'elf', 'wizard'] },
+    { partySize: 4, label: '4인 이종 풀파티 (4직업 풀조합)', classes: ['knight', 'elf', 'wizard', 'dark'] }
+  ];
+
+  const partyCoopComparison = partyCompositions.map((comp) => {
+    if (comp.partySize === 1) {
+      return {
+        partySize: 1,
+        label: comp.label,
+        classes: [...CLASS_ORDER],
+        bonusPct: PARTY_EXP_BONUS_PCT_BY_ACTIVE_COUNT[1],
+        expMultiplier: getPartyExpMultiplier(1),
+        atkSynergyPct: 0,
+        fieldTtkSec: Number(soloAvgFieldTtkSec.toFixed(2)),
+        bossTtkSec: Number(soloAvgBossTtkSec.toFixed(2)),
+        killsPerHour: Number(avg(soloEvaluations.map((e) => e.killsPerHour)).toFixed(1)),
+        teamExpPerHour: Math.round(soloAvgExpPerHour),
+        perMemberExpPerHour: Math.round(soloAvgExpPerHour),
+        expPerHourGainRatio: 1.0,
+        perMemberDmgTakenPerMin: Number(soloAvgDmgTakenPerMin.toFixed(1)),
+        survivalDamageReductionPct: 0
+      };
+    }
+
+    const n = comp.partySize;
+    const syn = calcPartySynergy(comp.classes);
+    const members = comp.classes.map((cid) => evalMemberAtCoop(cid, syn));
+    // 다인 협공 시 타겟 전환 분산 계수(0.92) 및 다인 풀링·인구 비례 리스폰 가속에 따른 탐색 시간 단축 반영
+    const focusFactor = 1 - 0.03 * (n - 1);
+    const teamFieldDps = members.reduce((a, m) => a + m.fieldDps, 0) * focusFactor;
+    const teamBossDps = members.reduce((a, m) => a + m.bossDps, 0);
+    const avgRoam = avg(members.map((m) => m.stats.roamOverheadSec)) / (1 + 0.22 * (n - 1));
+    const fieldTtkSec = (coopRefMob?.hp || 3000) / Math.max(1, teamFieldDps);
+    const bossTtkSec = bossMonster ? bossMonster.hp / Math.max(1, teamBossDps) : 0;
+    const cycleSec = (fieldTtkSec + avgRoam) * TOWN_RETURN_MULT;
+    const killsPerHour = 3600 / Math.max(0.5, cycleSec);
+
+    // 실제 공용 정산 수식(calcPartyExpSettlement)으로 1킬당 파티 총 경험치 및 인원별 분배량 검증
+    const settlement = calcPartyExpSettlement({
+      baseExp: coopRefMob?.exp || 1000,
+      partyMembers: comp.classes.map((cid, idx) => ({
+        character_id: `sim_m${idx + 1}_${cid}`,
+        name: cid,
+        class_id: cid,
+        level: coopEvalLevel,
+        exp: 0
+      })),
+      contributions: members.map((m, idx) => ({
+        actorId: `sim_m${idx + 1}_${m.classId}`,
+        classId: m.classId,
+        damageDealt: m.fieldDps * fieldTtkSec,
+        damageTaken: m.classId === 'knight' ? 750 : 250 / Math.max(1, n - 1),
+        aggro: m.classId === 'knight' ? 220 : 0,
+        meleeHits: m.classId === 'knight' || m.classId === 'dark' ? 3 : 0
+      }))
+    });
+
+    const teamExpPerKill = settlement.ok
+      ? settlement.total_distributed_exp
+      : Math.floor(((coopRefMob?.exp || 1000) * getPartyExpBonusPct(n)) / 100);
+    const teamExpPerHour = killsPerHour * teamExpPerKill;
+    const perMemberExpPerHour = teamExpPerHour / n;
+    const expGainRatio = perMemberExpPerHour / Math.max(1, soloAvgExpPerHour);
+
+    // 전열 기사 어그로 집중 + 피해 -8% 시너지 + 교전 시간(fieldTtkSec) 단축으로 인당 분당 피격량 대폭 감소
+    const mobSwingsPerKill = fieldTtkSec / Math.max(0.5, Number(coopRefMob?.attackInterval) || 1.4);
+    const tankMitigatedHit = members[0].effMobHit;
+    const teamDmgPerKill = mobSwingsPerKill * tankMitigatedHit;
+    const perMemberDmgTakenPerMin = (teamDmgPerKill / n) * (60 / Math.max(0.5, cycleSec));
+    const survivalReductionPct =
+      soloAvgDmgTakenPerMin > 0
+        ? ((soloAvgDmgTakenPerMin - perMemberDmgTakenPerMin) / soloAvgDmgTakenPerMin) * 100
+        : 0;
+
+    return {
+      partySize: n,
+      label: comp.label,
+      classes: [...comp.classes],
+      bonusPct: getPartyExpBonusPct(n),
+      expMultiplier: getPartyExpMultiplier(n),
+      atkSynergyPct: Math.round(syn.atkBonus * 100),
+      fieldTtkSec: Number(fieldTtkSec.toFixed(2)),
+      bossTtkSec: Number(bossTtkSec.toFixed(2)),
+      killsPerHour: Number(killsPerHour.toFixed(1)),
+      teamExpPerHour: Math.round(teamExpPerHour),
+      perMemberExpPerHour: Math.round(perMemberExpPerHour),
+      expPerHourGainRatio: Number(expGainRatio.toFixed(4)),
+      tankExpSharePerKill:
+        settlement.distributions?.find((d) => d.class_id === 'knight')?.exp_share ?? 0,
+      perMemberDmgTakenPerMin: Number(perMemberDmgTakenPerMin.toFixed(1)),
+      survivalDamageReductionPct: Number(survivalReductionPct.toFixed(1))
+    };
+  });
+
+  const coopBySize = Object.fromEntries(partyCoopComparison.map((row) => [row.partySize, row]));
+
   const metrics = {
     avgHoursToLv20: Number(avg(classReports.map((r) => r.hoursToLv20)).toFixed(2)),
     avgHoursToLv40: Number(avg(classReports.map((r) => r.hoursToLv40)).toFixed(2)),
@@ -1134,7 +1289,10 @@ export function runBalanceSimulation(options = {}) {
     partySynergyBoss4pTtkLv60Sec: synergyBoss4pTtkLv60Sec,
     tankContributionShareLv60: Number((standardContribution.shares.knight || 0).toFixed(4)),
     tankLowEngagementShare: Number((lowEngagementContribution.shares.knight || 0).toFixed(4)),
-    idleTankContributionShare: Number((idleContribution.shares.knight || 0).toFixed(4))
+    idleTankContributionShare: Number((idleContribution.shares.knight || 0).toFixed(4)),
+    party2pExpPerHourGainRatio: coopBySize[2]?.expPerHourGainRatio || 0,
+    party3pExpPerHourGainRatio: coopBySize[3]?.expPerHourGainRatio || 0,
+    party4pExpPerHourGainRatio: coopBySize[4]?.expPerHourGainRatio || 0
   };
 
   const { allPassed, checks } = evaluateBalanceBands(metrics, targetBands);
@@ -1167,6 +1325,13 @@ export function runBalanceSimulation(options = {}) {
         idle: idleContribution.shares,
         idleFloorApplied: idleContribution.floorAppliedIds
       }
+    },
+    partyCoopComparison: {
+      evalLevel: coopEvalLevel,
+      targetMonsterId: coopRefMob?.id || null,
+      targetMonsterName: coopRefMob?.name || null,
+      targetMonsterExp: coopRefMob?.exp || 0,
+      rows: partyCoopComparison
     },
     bossSummary: bossMonster
       ? {
@@ -1240,6 +1405,21 @@ export function formatReport(result, checkMode) {
     lines.push(
       `[G3-1 탱커 기여도] 하한=${(tc.floorShare * 100).toFixed(0)}% | 표준 교전=${((tc.standard.knight || 0) * 100).toFixed(1)}% | 저기여 탱커=${((tc.lowEngagement.knight || 0) * 100).toFixed(1)}%(하한적용=${tc.lowEngagementFloorApplied.length}명) | 잠수 탱커=${((tc.idle.knight || 0) * 100).toFixed(1)}%(하한적용=${tc.idleFloorApplied.length}명)`
     );
+  }
+
+  if (result.partyCoopComparison?.rows) {
+    const pc = result.partyCoopComparison;
+    lines.push(
+      `[G3-2 파티 인원별 경험치 배율(100/130/155/180%) 및 협동 효율 비교 — Lv.${pc.evalLevel} 대상: ${pc.targetMonsterName}(${pc.targetMonsterId}, 기본 EXP=${pc.targetMonsterExp})]`
+    );
+    for (const row of pc.rows) {
+      lines.push(
+        `  - ${row.label.padEnd(28, ' ')} | 총배율=${String(row.bonusPct).padStart(3, ' ')}%(ATK+${row.atkSynergyPct}%) | ` +
+          `일반몹TTK=${row.fieldTtkSec.toFixed(2)}s | 보스TTK=${row.bossTtkSec.toFixed(2)}s | ` +
+          `인당EXP/h=${row.perMemberExpPerHour.toLocaleString()} (솔로대비 x${row.expPerHourGainRatio.toFixed(2)}) | ` +
+          `인당피격/분=${row.perMemberDmgTakenPerMin.toFixed(1)} (-${row.survivalDamageReductionPct.toFixed(1)}%)`
+      );
+    }
   }
 
   return lines.join('\n');

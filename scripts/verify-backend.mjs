@@ -679,9 +679,9 @@ async function main() {
         throw new Error(`비정상 과다 EXP 상한 가드 미작동: ${overCapExp.text}`);
       }
 
-      // 3. 4인 파티 보스(ember_tomb_lord, base_exp=7800) 처치 EXP 전원 분배 및 DB 재조회 검증
-      //    4인 협동 보너스 130%: floor((7800 * 1.30) / 4) = 2535 EXP/인
-      //    Lv.1->2(110) + Lv.2->3(560) + Lv.3->4(1454) = 2124 소모 -> 전원 Lv.4, 잔여 EXP 411
+      // 3. [G3-2] 4인 파티 보스(ember_tomb_lord, base_exp=7800) 처치 EXP 전원 분배 및 DB 재조회 검증
+      //    4인 협동 보너스 180%: total = floor(7800 * 1.80) = 14040, 균등 몫 = 3510 EXP/인
+      //    Lv.1->2(110) + Lv.2->3(560) + Lv.3->4(1454) = 2124 소모 -> 전원 Lv.4, 잔여 EXP 1386
       const distRes = await requestJson('POST', '/rest/v1/rpc/api_party_distribute_exp', {
         p_session_token: c1.token,
         p_base_exp: 7800,
@@ -691,11 +691,14 @@ async function main() {
         distRes.status !== 200 ||
         distRes.json?.ok !== true ||
         distRes.json?.member_count !== 4 ||
-        distRes.json?.bonus_pct !== 130 ||
-        Number(distRes.json?.exp_per_member) !== 2535 ||
+        distRes.json?.active_member_count !== 4 ||
+        distRes.json?.bonus_pct !== 180 ||
+        Number(distRes.json?.total_party_exp) !== 14040 ||
+        Number(distRes.json?.total_distributed_exp) !== 14040 ||
+        Number(distRes.json?.exp_per_member) !== 3510 ||
         distRes.json?.distributions?.length !== 4
       ) {
-        throw new Error(`4인 보스 EXP 분배 응답 불일치: ${distRes.text}`);
+        throw new Error(`4인 보스 EXP(180%) 분배 응답 불일치: ${distRes.text}`);
       }
 
       for (const member of [c1, c2, c3, c4]) {
@@ -703,11 +706,111 @@ async function main() {
           p_token: member.token
         });
         const ch = reload.json?.character || {};
-        if (ch.level !== 4 || Number(ch.exp) !== 411) {
+        if (ch.level !== 4 || Number(ch.exp) !== 1386) {
           throw new Error(
-            `${member.name} DB EXP 반영 불일치: 예상 Lv.4/EXP=411(총 +2535), 실제 Lv.${ch.level}/EXP=${ch.exp}`
+            `${member.name} DB EXP 반영 불일치: 예상 Lv.4/EXP=1386(총 +3510), 실제 Lv.${ch.level}/EXP=${ch.exp}`
           );
         }
+      }
+
+      // 3-B. [G3-2 방어 가드] 부풀려진 파티 배율(>180% 또는 활성 인원 허용치 초과) 및 비소속 캐릭터 페이로드 차단 검증
+      const overMultRes = await requestJson('POST', '/rest/v1/rpc/api_party_distribute_exp', {
+        p_session_token: c1.token,
+        p_base_exp: 500,
+        p_monster_id: 'orc_warrior',
+        p_bonus_pct: 220
+      });
+      if (overMultRes.json?.ok !== false || overMultRes.json?.code !== 'PARTY_MULTIPLIER_EXCEEDED') {
+        throw new Error(`비정상 파티 배율(>180%) 가드 미작동: ${overMultRes.text}`);
+      }
+
+      const activeOverMultRes = await requestJson('POST', '/rest/v1/rpc/api_party_distribute_exp', {
+        p_session_token: c1.token,
+        p_base_exp: 500,
+        p_monster_id: 'orc_warrior',
+        p_active_member_ids: [c1.id, c2.id],
+        p_bonus_pct: 155
+      });
+      if (activeOverMultRes.json?.ok !== false || activeOverMultRes.json?.code !== 'PARTY_MULTIPLIER_EXCEEDED') {
+        throw new Error(`활성 2인(130%) 초과 배율(155%) 가드 미작동: ${activeOverMultRes.text}`);
+      }
+
+      const outsiderActiveRes = await requestJson('POST', '/rest/v1/rpc/api_party_distribute_exp', {
+        p_session_token: c1.token,
+        p_base_exp: 500,
+        p_monster_id: 'orc_warrior',
+        p_active_member_ids: [c1.id, c5.id]
+      });
+      if (outsiderActiveRes.json?.ok !== false || outsiderActiveRes.json?.code !== 'NON_PARTY_MEMBER_PAYLOAD') {
+        throw new Error(`비소속 활성 파티원 ID 페이로드 미차단: ${outsiderActiveRes.text}`);
+      }
+
+      const outsiderContribRes = await requestJson('POST', '/rest/v1/rpc/api_party_distribute_exp', {
+        p_session_token: c1.token,
+        p_base_exp: 500,
+        p_monster_id: 'orc_warrior',
+        p_contributions: [{ actorId: c5.id, damageDealt: 900 }]
+      });
+      if (outsiderContribRes.json?.ok !== false || outsiderContribRes.json?.code !== 'NON_PARTY_MEMBER_PAYLOAD') {
+        throw new Error(`비소속 기여도 페이로드 미차단: ${outsiderContribRes.text}`);
+      }
+
+      // 3-C. [G3-2 만렙 혼합 + 3인 활성(155%) + 탱커 하한(0.22) + 배치 멱등 키 중복 방지]
+      //      c4를 Lv.60 만렙으로 승격한 뒤 활성 3인(c1 기사, c2 엘프, c4 만렙 암살자) 배치 정산 실행
+      const saveMaxC4 = await requestJson('POST', '/rest/v1/rpc/api_save_progress', {
+        p_token: c4.token,
+        p_patch: { level: 60, exp: 0 }
+      });
+      if (saveMaxC4.json?.ok !== true || saveMaxC4.json?.server_state?.level !== 60) {
+        throw new Error(`c4 Lv.60 테스트 상태 저장 실패: ${saveMaxC4.text}`);
+      }
+
+      const batchKey = `v9_g3_2_batch_${Date.now()}`;
+      const mixedPayload = {
+        p_session_token: c1.token,
+        p_base_exp: 1000,
+        p_monster_id: 'stone_golem',
+        p_batch_key: batchKey,
+        p_batch_seq: 1,
+        p_active_member_ids: [c1.id, c2.id, c4.id],
+        p_contributions: [
+          { actorId: c1.id, damageDealt: 15, damageTaken: 40, aggro: 20, meleeHits: 2 },
+          { actorId: c2.id, damageDealt: 900, damageTaken: 200, aggro: 0, meleeHits: 0 },
+          { actorId: c4.id, damageDealt: 900, damageTaken: 200, aggro: 0, meleeHits: 4 }
+        ]
+      };
+      const mixedRes = await requestJson('POST', '/rest/v1/rpc/api_party_distribute_exp', mixedPayload);
+      const distByCid = Object.fromEntries(
+        (mixedRes.json?.distributions || []).map((d) => [d.character_id, d])
+      );
+      if (
+        mixedRes.json?.ok !== true ||
+        mixedRes.json?.duplicate_batch !== false ||
+        mixedRes.json?.active_member_count !== 3 ||
+        mixedRes.json?.bonus_pct !== 155 ||
+        Number(mixedRes.json?.total_party_exp) !== 1550 ||
+        Number(mixedRes.json?.total_distributed_exp) > Number(mixedRes.json?.total_party_exp) ||
+        Number(distByCid[c1.id]?.exp_share) < 341 ||
+        distByCid[c3.id]?.active !== false ||
+        Number(distByCid[c3.id]?.gained_exp) !== 0 ||
+        distByCid[c4.id]?.after_level !== 60 ||
+        Number(distByCid[c4.id]?.after_exp) !== 0 ||
+        Number(distByCid[c4.id]?.gained_exp) !== 0 ||
+        distByCid[c4.id]?.max_level_clamped !== true
+      ) {
+        throw new Error(`3인 활성(155%)·탱커하한·만렙 클램핑 정산 불일치: ${mixedRes.text}`);
+      }
+
+      const c1AfterFirst = await requestJson('POST', '/rest/v1/rpc/api_get_character', { p_token: c1.token });
+      const dupBatchRes = await requestJson('POST', '/rest/v1/rpc/api_party_distribute_exp', mixedPayload);
+      const c1AfterDup = await requestJson('POST', '/rest/v1/rpc/api_get_character', { p_token: c1.token });
+      if (
+        dupBatchRes.json?.ok !== true ||
+        dupBatchRes.json?.duplicate_batch !== true ||
+        c1AfterDup.json?.character?.level !== c1AfterFirst.json?.character?.level ||
+        Number(c1AfterDup.json?.character?.exp) !== Number(c1AfterFirst.json?.character?.exp)
+      ) {
+        throw new Error(`배치 멱등 키 중복 정산 차단 실패: ${dupBatchRes.text}`);
       }
 
       // 미가입 5번째 캐릭터는 Lv.1 / EXP 0 유지 확인
@@ -744,7 +847,7 @@ async function main() {
         throw new Error(`위임 후 파티 상태 재조회 불일치: ${afterLeaveState.text}`);
       }
 
-      return `members=4/4, 5th_accept=${fifthAccept.json.code}, 5th_invite=${fifthInvite.json.code}, boss_exp_each=+${distRes.json.exp_per_member}(4명 전원 Lv.1/0->Lv.4/411), delegated_leader=${c2.name}`;
+      return `members=4/4, 5th_accept=${fifthAccept.json.code}, 5th_invite=${fifthInvite.json.code}, boss_exp_180pct_each=+${distRes.json.exp_per_member}(Lv.4/1386), mixed3p_155pct_tankFloor=+${distByCid[c1.id].exp_share}/lv60Clamped=true/idemDup=true, delegated_leader=${c2.name}`;
     } finally {
       // 남은 파티원 전원 탈퇴(해산) 정리
       for (const m of roster) {

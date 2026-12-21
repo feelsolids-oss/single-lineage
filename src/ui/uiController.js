@@ -19,6 +19,7 @@ import {
   PARTY_SYNERGY_CLASS_IDS,
   PARTY_CLASS_SYNERGY_EFFECTS,
   PARTY_SYNERGY_SHARE_RADIUS_TILES,
+  getPartyExpBonusPct,
   formatPartySynergySummary
 } from '../core/partySynergy.js';
 import { PowerSaveManager } from '../core/powerSave.js';
@@ -4101,12 +4102,19 @@ export function initUI() {
       ? invites.map((i) => `<div class="social-row"><span><strong>${escapeHtml(i.leader_name || i.invited_by_name || '파티장')}</strong>님의 초대 (${Number(i.member_count || 1)}/${Number(i.max_members || 4)}명)</span>${btnHtml('gold btn-party-accept', `data-party-id="${escapeHtml(i.party_id)}"`, '초대 수락')}</div>`).join('')
       : '<div class="social-muted">수신된 파티 초대가 없습니다.</div>';
 
+    const activeExpCnt = party
+      ? st.partySynergy?.activeMemberCount >= 1
+        ? st.partySynergy.activeMemberCount
+        : cnt
+      : 1;
+    const activeExpBonusPct = getPartyExpBonusPct(activeExpCnt);
+
     const mainHtml = !party
-      ? boxHtml('파티 미가입 상태', pillHtml('', '협동 보너스 2인 110% · 3인 120% · 4인 130%'), `<div class="social-muted" style="margin-bottom:8px">최대 4인 파티 사냥 시 협동 보너스 경험치를 분배합니다.</div>${btnHtml('gold', 'id="btnPartyCreate"', '👥 4인 파티 생성하기')}`)
+      ? boxHtml('파티 미가입 상태', pillHtml('', '협동 보너스 2인 130% · 3인 155% · 4인 180%'), `<div class="social-muted" style="margin-bottom:8px">최대 4인 파티 사냥 시 협동 보너스 경험치를 분배합니다.</div>${btnHtml('gold', 'id="btnPartyCreate"', '👥 4인 파티 생성하기')}`)
       : boxHtml(
           `활성 파티원 목록 (${cnt} / 4명)`,
-          pillHtml('ok', `협동 EXP 보너스 ${100 + (cnt - 1) * 10}%`),
-          `<div class="social-sub" style="margin-bottom:6px">보너스율: 1인 100% · 2인 110% · 3인 120% · 4인 130%</div>` +
+          pillHtml('ok', `협동 EXP 보너스 ${activeExpBonusPct}%`),
+          `<div class="social-sub" style="margin-bottom:6px">총 경험치 배율: 1인 100% · 2인 130% · 3인 155% · 4인 180%</div>` +
             members.map((m) => {
               const memLv = Math.max(1, Math.min(MAX_LEVEL, Math.floor(Number(m.level) || 1)));
               return `<div class="social-row"><div>${pillHtml(m.is_leader ? 'warn' : '', m.is_leader ? '👑 파티장' : '파티원')} <strong>${escapeHtml(m.name || '모험가')}</strong> <span class="social-sub">(${escapeHtml(formatClassLabel(m.class_id))} · <span class="lv-nowrap">Lv.${memLv}</span>)</span></div>${pillHtml('ok', '참여 중')}</div>`;
@@ -4123,9 +4131,9 @@ export function initUI() {
       if (!tid) { socialFeedback = { tone: 'err', text: '초대할 동료 닉네임 또는 캐릭터 ID를 입력하세요.' }; return; }
       await execMut(() => SocialService.inviteToParty(tid), { flushBefore: false, reloadAfter: false, broadcastDomain: 'party', targetCharacterId: tid }, () => { partyInviteTargetDraft = ''; return '👥 파티 초대를 발송했습니다.'; });
     });
-    bindGuardedClick(body, '#btnPartyLeave', () => execMut(() => SocialService.leaveParty(), { flushBefore: false, reloadAfter: false, broadcastDomain: 'party' }, (r) => (r.disbanded ? '파티가 해산되었습니다.' : '파티에서 탈퇴했습니다.')));
+    bindGuardedClick(body, '#btnPartyLeave', () => execMut(() => SocialService.leaveParty(), { flushBefore: true, reloadAfter: false, broadcastDomain: 'party' }, (r) => (r.disbanded ? '파티가 해산되었습니다.' : '파티에서 탈퇴했습니다.')));
     body.querySelectorAll('.btn-party-accept').forEach((b) => {
-      b.onclick = () => runGuardedSocialUiAction(b, () => execMut(() => SocialService.acceptPartyInvite(b.dataset.partyId), { flushBefore: false, reloadAfter: false, broadcastDomain: 'party' }, '👥 파티에 합류했습니다!'));
+      b.onclick = () => runGuardedSocialUiAction(b, () => execMut(() => SocialService.acceptPartyInvite(b.dataset.partyId), { flushBefore: true, reloadAfter: false, broadcastDomain: 'party' }, '👥 파티에 합류했습니다!'));
     });
   }
 
