@@ -32,10 +32,10 @@ import { validateContentDir } from '../../scripts/validate-content.mjs';
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 describe('[P-G1-1] 강화 3구간(안전/도박/질주 +10~+30) 코어 개편 · 기대 주문서 · 귀속 촉매 옵션', () => {
-  it('1) items.json 레지스트리 67개(장비 44종 + 스택형 소모품·재료·각인서 23종) 계약을 보존하고 장비 전수 maxEnhance === 30 및 3구간 스키마 검증을 통과해야 한다', () => {
+  it('1) items.json 레지스트리 68개(장비 44종 + 스택형 소모품·재료·각인서·귀속 촉매 24종) 계약을 보존하고 장비 전수 maxEnhance === 30 및 3구간 스키마 검증을 통과해야 한다', () => {
     const content = loadAllContent(DEFAULT_CONTENT_DOCS, { logger: null });
     expect(content.errors).toEqual([]);
-    expect(content.registry.count('items')).toBe(67);
+    expect(content.registry.count('items')).toBe(68);
     expect(MAX_ENHANCE_LEVEL).toBe(30);
     expect(EXPECTED_MAX_ENHANCE).toBe(30);
 
@@ -43,7 +43,7 @@ describe('[P-G1-1] 강화 3구간(안전/도박/질주 +10~+30) 코어 개편 ·
     const equipItems = allItems.filter((it) => it.stackable === false);
     const stackableItems = allItems.filter((it) => it.stackable === true);
     expect(equipItems).toHaveLength(44);
-    expect(stackableItems).toHaveLength(23);
+    expect(stackableItems).toHaveLength(24);
 
     for (const eq of equipItems) {
       expect(eq.maxEnhance).toBe(30);
@@ -54,7 +54,7 @@ describe('[P-G1-1] 강화 3구간(안전/도박/질주 +10~+30) 코어 개편 ·
 
     const cliCheck = validateContentDir(path.join(REPO_ROOT, 'data'));
     expect(cliCheck.ok).toBe(true);
-    expect(cliCheck.counts.items).toBe(67);
+    expect(cliCheck.counts.items).toBe(68);
 
     // 잘못된 확률 범위(p <= 0 또는 p > 1), 3구간 단절, 장비 maxEnhance !== 30 검출 확인
     const brokenProbRules = structuredClone(DEFAULT_CONTENT_DOCS.items.enhanceRules);
@@ -149,10 +149,12 @@ describe('[P-G1-1] 강화 3구간(안전/도박/질주 +10~+30) 코어 개편 ·
     const bagWeapon = GameData.instantiateEquip('wp_knight_2', 7);
     st.player.bagEquips = [bagWeapon];
 
-    // 1. 도박 구간(+7 -> +8 시도) 실패 시 장비 증발
+    // 1. 도박 구간(+7 -> +8 시도) 실패 시 장비 증발 (무촉매 옵션 인자 명시 호환 검증)
     const curBeforeGamble = st.player.cur;
     const scrollsBeforeGamble = st.player.consumables.weapon_scroll;
-    const gambleFail = GameEngine.performEnchant('weapon_scroll', bagWeapon.uid, () => 0.99);
+    const gambleFail = GameEngine.performEnchant('weapon_scroll', bagWeapon.uid, () => 0.99, {
+      useCatalyst: false
+    });
     expect(gambleFail.ok).toBe(true);
     expect(gambleFail.result).toBe('vaporized');
     expect(gambleFail.destroyed).toBe(true);
@@ -167,7 +169,9 @@ describe('[P-G1-1] 강화 3구간(안전/도박/질주 +10~+30) 코어 개편 ·
 
     const curBeforeSprint9 = st.player.cur;
     const scrollsBeforeSprint9 = st.player.consumables.weapon_scroll;
-    const sprintFail9 = GameEngine.performEnchant('weapon_scroll', eqWeapon.uid, () => 0.99);
+    const sprintFail9 = GameEngine.performEnchant('weapon_scroll', eqWeapon.uid, () => 0.99, {
+      useCatalyst: false
+    });
     expect(sprintFail9.ok).toBe(true);
     expect(sprintFail9.result).toBe('kept');
     expect(sprintFail9.tier).toBe('sprint');
@@ -180,13 +184,17 @@ describe('[P-G1-1] 강화 3구간(안전/도박/질주 +10~+30) 코어 개편 ·
 
     eqWeapon.enchant = 19;
     eqWeapon.enhance = 19;
-    const sprintFail19 = GameEngine.performEnchant('weapon_scroll', eqWeapon.uid, () => 0.99);
+    const sprintFail19 = GameEngine.performEnchant('weapon_scroll', eqWeapon.uid, () => 0.99, {
+      useCatalyst: false
+    });
     expect(sprintFail19.ok).toBe(true);
     expect(sprintFail19.result).toBe('kept');
     expect(eqWeapon.enchant).toBe(19);
 
     // 3. 질주 구간(+19 -> +20 시도) 성공 시 +20 상승, +30 도달 시 MAX_ENHANCE_REACHED 차단
-    const sprintOk20 = GameEngine.performEnchant('weapon_scroll', eqWeapon.uid, () => 0.01);
+    const sprintOk20 = GameEngine.performEnchant('weapon_scroll', eqWeapon.uid, () => 0.01, {
+      useCatalyst: false
+    });
     expect(sprintOk20.ok).toBe(true);
     expect(sprintOk20.result).toBe('success');
     expect(eqWeapon.enchant).toBe(20);
@@ -208,13 +216,13 @@ describe('[P-G1-1] 강화 3구간(안전/도박/질주 +10~+30) 코어 개편 ·
     const max30 = target30 * 1.05; // 927.15
 
     for (const cat of ['weapon', 'armor']) {
-      const cost9 = calcExpectedEnchantCost(cat, 9);
-      const cost15 = calcExpectedEnchantCost(cat, 15);
-      const cost20 = calcExpectedEnchantCost(cat, 20);
-      const cost30 = calcExpectedEnchantCost(cat, 30);
+      const cost9 = calcExpectedEnchantCost(cat, 9, { useCatalyst: false });
+      const cost15 = calcExpectedEnchantCost(cat, 15, { useCatalyst: false });
+      const cost20 = calcExpectedEnchantCost(cat, 20, { useCatalyst: false });
+      const cost30 = calcExpectedEnchantCost(cat, 30, { useCatalyst: false });
 
-      expect(calcExpectedEnchantScrolls(cat, 20)).toBe(cost20.expectedScrolls);
-      expect(calcExpectedEnchantScrolls(cat, 30)).toBe(cost30.expectedScrolls);
+      expect(calcExpectedEnchantScrolls(cat, 20, { useCatalyst: false })).toBe(cost20.expectedScrolls);
+      expect(calcExpectedEnchantScrolls(cat, 30, { useCatalyst: false })).toBe(cost30.expectedScrolls);
 
       expect(cost20.expectedScrolls).toBeGreaterThanOrEqual(min20);
       expect(cost20.expectedScrolls).toBeLessThanOrEqual(max20);
@@ -227,36 +235,45 @@ describe('[P-G1-1] 강화 3구간(안전/도박/질주 +10~+30) 코어 개편 ·
       expect(cost20.expectedScrolls).toBeLessThan(cost30.expectedScrolls);
       expect(cost30.expectedDestroyedItems).toBeCloseTo(cost9.expectedDestroyedItems, 6);
       expect(cost30.expectedCatalysts).toBe(0);
+
+      const defaultActiveCost30 = calcExpectedEnchantCost(cat, 30);
+      expect(defaultActiveCost30.useCatalyst).toBe(true);
+      expect(defaultActiveCost30.expectedScrolls).toBe(cost30.expectedScrolls);
+      expect(defaultActiveCost30.expectedCatalysts).toBeGreaterThan(700);
     }
   });
 
-  it('5) 귀속 촉매 병행 소모 옵션(requireCatalystFrom: 7): 기본값 false 무촉매 +30 강화 및 ON 시 +7 이상 시도 판정·소모가 정확히 동작해야 한다', () => {
-    // 런타임 기본값은 반드시 false, 기준 단계는 7
-    expect(ENHANCE_RULES.catalyst.enabled).toBe(false);
+  it('5) [Phase C1-B] 귀속 촉매 기본 활성화(enabled: true, bound_abyss_crystal, requireCatalystFrom: 7), 무촉매 옵션 호환 및 촉매 부족 시 강화 거부가 정확히 동작해야 한다', () => {
+    // Phase C1-B 런타임 기본값은 enabled: true, 기준 단계 7, 아이템 bound_abyss_crystal
+    expect(ENHANCE_RULES.catalyst.enabled).toBe(true);
     expect(ENHANCE_RULES.catalyst.requireCatalystFrom).toBe(7);
-    expect(DEFAULT_ENHANCE_CATALYST_OPTIONS.enabled).toBe(false);
+    expect(ENHANCE_RULES.catalyst.catalystItemId).toBe('bound_abyss_crystal');
+    expect(DEFAULT_ENHANCE_CATALYST_OPTIONS.enabled).toBe(true);
     expect(DEFAULT_ENHANCE_CATALYST_OPTIONS.requireCatalystFrom).toBe(7);
+    expect(DEFAULT_ENHANCE_CATALYST_OPTIONS.catalystItemId).toBe('bound_abyss_crystal');
 
-    // 기본값(OFF): +7 이상(+6 -> +7 시도, +29 -> +30 시도)도 촉매 재고 0개로 항상 허용
-    expect(evaluateEnchantCatalyst({ currentEnchant: 6, catalystStock: 0 })).toMatchObject({
+    // 명시적 무촉매(useCatalyst: false) 호환성: +7 이상 시도도 촉매 재고 0개로 항상 허용
+    expect(
+      evaluateEnchantCatalyst({ currentEnchant: 6, useCatalyst: false, catalystStock: 0 })
+    ).toMatchObject({
       allowed: true,
       enabled: false,
       catalystRequired: false,
       requiredQty: 0
     });
-    expect(evaluateEnchantCatalyst({ currentEnchant: 29, catalystStock: 0 })).toMatchObject({
+    expect(
+      evaluateEnchantCatalyst({ currentEnchant: 29, useCatalyst: false, catalystStock: 0 })
+    ).toMatchObject({
       allowed: true,
       enabled: false,
       catalystRequired: false,
       requiredQty: 0
     });
 
-    // 옵션 ON: +1~+6 시도(currentEnchant 0..5)는 촉매 불필요, +7 이상 시도(currentEnchant >= 6)는 촉매 1개 필수
+    // 기본 활성 상태(옵션 생략 -> enabled: true): +1~+6 시도(currentEnchant 0..5)는 촉매 불필요, +7 이상 시도(currentEnchant >= 6)는 결속의 심연 결정 1개 필수
     for (let lv = 0; lv <= 5; lv += 1) {
       const ev = evaluateEnchantCatalyst({
         currentEnchant: lv,
-        useCatalyst: true,
-        requireCatalystFrom: 7,
         catalystStock: 0
       });
       expect(ev.allowed).toBe(true);
@@ -266,32 +283,31 @@ describe('[P-G1-1] 강화 3구간(안전/도박/질주 +10~+30) 코어 개편 ·
 
     const blocked7 = evaluateEnchantCatalyst({
       currentEnchant: 6,
-      useCatalyst: true,
-      requireCatalystFrom: 7,
       catalystStock: 0
     });
     expect(blocked7).toMatchObject({
       allowed: false,
       code: 'MISSING_CATALYST',
+      enabled: true,
       catalystRequired: true,
       targetEnchant: 7,
-      requiredQty: 1
+      requiredQty: 1,
+      catalystItemId: 'bound_abyss_crystal'
     });
 
-    // rollEnchantStep & performEnchant 연동 검증
+    // rollEnchantStep & 기본 performEnchant(옵션 인자 생략) 연동 검증
     const blockedRoll = rollEnchantStep('weapon', 6, false, () => 0.1, 30, {
-      useCatalyst: true,
-      requireCatalystFrom: 7,
       catalystStock: 0
     });
     expect(blockedRoll.canAttempt).toBe(false);
     expect(blockedRoll.reason).toBe('MISSING_CATALYST');
+    expect(blockedRoll.catalystItemId).toBe('bound_abyss_crystal');
 
     const hero = GameData.createNewCharacter('촉매검증기사', 'knight');
     hero.cur = 2000000;
     hero.gold = 2000000;
     hero.consumables.weapon_scroll = 20;
-    hero.consumables.star_iron = 0;
+    hero.consumables.bound_abyss_crystal = 0;
     GameEngine.startSession('1234', hero.nickname, '1111', hero);
 
     const st = GameEngine.getState();
@@ -299,59 +315,41 @@ describe('[P-G1-1] 강화 3구간(안전/도박/질주 +10~+30) 코어 개편 ·
     wp.enchant = 5;
     wp.enhance = 5;
 
-    // ON 상태여도 +5 -> +6 시도(target +6)는 촉매 0개로 성공
-    const safe6 = GameEngine.performEnchant('weapon_scroll', wp.uid, () => 0.5, {
-      useCatalyst: true,
-      requireCatalystFrom: 7,
-      catalystItemId: 'star_iron'
-    });
+    // 기본 활성 상태여도 +5 -> +6 시도(target +6)는 촉매 0개로 성공
+    const safe6 = GameEngine.performEnchant('weapon_scroll', wp.uid, () => 0.5);
     expect(safe6.ok).toBe(true);
     expect(safe6.catalystUsed).toBe(0);
     expect(wp.enchant).toBe(6);
 
-    // ON 상태에서 +6 -> +7 시도(target +7) 시 촉매 0개면 주문서/크로니아 차감 없이 차단
+    // 기본 활성 상태에서 +6 -> +7 시도(target +7) 시 결속의 심연 결정 0개면 주문서/크로니아 차감 없이 거부
     const scrollsBefore = st.player.consumables.weapon_scroll;
     const curBefore = st.player.cur;
-    const noCat = GameEngine.performEnchant('weapon_scroll', wp.uid, () => 0.01, {
-      useCatalyst: true,
-      requireCatalystFrom: 7,
-      catalystItemId: 'star_iron'
-    });
+    const noCat = GameEngine.performEnchant('weapon_scroll', wp.uid, () => 0.01);
     expect(noCat.ok).toBe(false);
     expect(noCat.code).toBe('NO_CATALYST');
+    expect(noCat.catalystItemId).toBe('bound_abyss_crystal');
     expect(st.player.consumables.weapon_scroll).toBe(scrollsBefore);
     expect(st.player.cur).toBe(curBefore);
 
-    // 촉매 2개 지급 후 +7 성공 시 1개 소모, 이후 질주 구간(+12 -> +13) 실패 시에도 1개 소모·장비 유지
-    st.player.consumables.star_iron = 2;
-    const ok7 = GameEngine.performEnchant('weapon_scroll', wp.uid, () => 0.01, {
-      useCatalyst: true,
-      requireCatalystFrom: 7,
-      catalystItemId: 'star_iron'
-    });
+    // 결속의 심연 결정 2개 지급 후 +7 성공 시 1개 소모, 이후 질주 구간(+12 -> +13) 실패 시에도 1개 소모·장비 유지
+    st.player.consumables.bound_abyss_crystal = 2;
+    const ok7 = GameEngine.performEnchant('weapon_scroll', wp.uid, () => 0.01);
     expect(ok7.ok).toBe(true);
     expect(ok7.catalystUsed).toBe(1);
     expect(wp.enchant).toBe(7);
-    expect(st.player.consumables.star_iron).toBe(1);
+    expect(st.player.consumables.bound_abyss_crystal).toBe(1);
 
     wp.enchant = 12;
     wp.enhance = 12;
-    const sprintFailWithCat = GameEngine.performEnchant('weapon_scroll', wp.uid, () => 0.99, {
-      useCatalyst: true,
-      requireCatalystFrom: 7,
-      catalystItemId: 'star_iron'
-    });
+    const sprintFailWithCat = GameEngine.performEnchant('weapon_scroll', wp.uid, () => 0.99);
     expect(sprintFailWithCat.ok).toBe(true);
     expect(sprintFailWithCat.result).toBe('kept');
     expect(sprintFailWithCat.catalystUsed).toBe(1);
     expect(wp.enchant).toBe(12);
-    expect(st.player.consumables.star_iron).toBe(0);
+    expect(st.player.consumables.bound_abyss_crystal).toBe(0);
 
-    // 기대 비용 함수도 useCatalyst: true 시 기대 촉매 소모량을 양수로 산출
-    const catCost30 = calcExpectedEnchantCost('weapon', 30, {
-      useCatalyst: true,
-      requireCatalystFrom: 7
-    });
+    // 기대 비용 함수도 기본 호출 시 기대 촉매 소모량을 양수로 산출
+    const catCost30 = calcExpectedEnchantCost('weapon', 30);
     expect(catCost30.expectedCatalysts).toBeGreaterThan(700);
   });
 

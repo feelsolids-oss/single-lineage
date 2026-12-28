@@ -163,7 +163,9 @@ describe('[PH-2] gameEngine.js 5모듈 분할 및 런타임 동등성 검증', (
     // (이전 BASELINE_C2: { kills: 39, totalExp: 9652, totalGold: 11692 } -> 언데드 특효 반영 및 사망 0회 안전 귀환 검증)
     // [Phase C4] 제작 재료 5종 및 비전 각인서 보조 드롭 테이블 배분(PRNG 스트림 갱신) 반영 재기준화
     // (이전 BASELINE_C3: { kills: 43, totalExp: 10112, totalGold: 17615 } -> 사망 0회 및 밸런스 밴드 전수 유지 검증)
-    const BASELINE_P5_2 = { kills: 41, totalExp: 9786, totalGold: 11310 };
+    // [Phase C1-B] 잿불왕 무덤군주 귀속 촉매(결속의 심연 결정) 입문 드롭 연결(PRNG 스트림 갱신) 반영 재기준화
+    // (이전 BASELINE_C4: { kills: 41, totalExp: 9786, totalGold: 11310 } -> runA === runB 결정론 및 밸런스 밴드 전수 유지 검증)
+    const BASELINE_P5_2 = { kills: 56, totalExp: 14202, totalGold: 14103 };
     const runTenMinHunt = async (seed) => {
       const randSpy = vi.spyOn(Math, 'random').mockImplementation(createSeededRng(seed));
       let simClockMs = 1_700_000_000_000;

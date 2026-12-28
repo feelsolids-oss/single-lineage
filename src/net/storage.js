@@ -20,7 +20,8 @@ import {
   clampRankingLimit,
   normalizeAutoSettings,
   sanitizePlayerTalents,
-  sanitizeUnlockedSkills
+  sanitizeUnlockedSkills,
+  isBoundItem
 } from '../core/rules.js';
 
 export const StorageService = (() => {
@@ -218,6 +219,8 @@ export const StorageService = (() => {
 
   function serializeCharacterItems(characterData) {
     const items = [];
+    const gd = getGameDataRef();
+    const itemsMap = gd?.ITEMS || null;
     const equipSlots = ['weapon', 'helm', 'armor', 'sub'];
 
     // 1. 장착 장비 (equipped: true, bag_slot: null)
@@ -233,7 +236,7 @@ export const StorageService = (() => {
           equip_slot: slot,
           equipped: true,
           durability: 100,
-          bound: false
+          bound: Boolean(isBoundItem(eq, itemsMap) || isBoundItem(itemId, itemsMap))
         });
       }
     });
@@ -251,7 +254,7 @@ export const StorageService = (() => {
           equip_slot: null,
           equipped: false,
           durability: 100,
-          bound: false
+          bound: Boolean(isBoundItem(itemId, itemsMap))
         });
       }
     });
@@ -270,7 +273,7 @@ export const StorageService = (() => {
           equip_slot: slot,
           equipped: false,
           durability: 100,
-          bound: false
+          bound: Boolean(isBoundItem(eq, itemsMap) || isBoundItem(itemId, itemsMap))
         });
       }
     });
@@ -289,7 +292,7 @@ export const StorageService = (() => {
           equip_slot: slot,
           equipped: false,
           durability: 100,
-          bound: false
+          bound: Boolean(isBoundItem(eq, itemsMap) || isBoundItem(itemId, itemsMap))
         });
       }
     });

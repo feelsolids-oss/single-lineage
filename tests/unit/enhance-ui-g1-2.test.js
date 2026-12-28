@@ -18,6 +18,8 @@ import {
 } from '../../src/ui/enhanceView.js';
 import { GameData } from '../../src/data/gameData.js';
 import { GameEngine } from '../../src/core/gameEngine.js';
+import { SocialService } from '../../src/net/social.js';
+import { StorageService } from '../../src/net/storage.js';
 import {
   runBalanceSimulation,
   buildEnhanceCatalystComparisonReport
@@ -238,5 +240,120 @@ describe('[P-G1-2] 강화 UI 3구간 안내·확률·성장치 포맷터, +30 �
     expect(runbook).toContain('733.44개');
     expect(runbook).toContain('11장/시');
     expect(runbook).toContain('30장/시');
+  });
+
+  it('5) [Phase C1-B] +7 이상 귀속 촉매(결속의 심연 결정) UI 보유/필요 표시·부족 시 비활성화·지하 1~3층 드롭 상승 및 거래/우편/창고 유출 차단이 동작해야 한다', async () => {
+    // 1. 귀속 촉매 아이템 스키마 및 상점 미판매(사냥·보스 전용) 검증
+    const crystal = GameData.ITEMS.bound_abyss_crystal;
+    expect(crystal).toBeDefined();
+    expect(crystal.name).toBe('결속의 심연 결정');
+    expect(crystal.bound).toBe(true);
+    expect(crystal.stackable).toBe(true);
+    expect(crystal.shopCategory).toBeUndefined();
+    expect(GameData.SHOP_CATALOG.consumables).not.toContain('bound_abyss_crystal');
+    expect(GameData.SHOP_CATALOG.equipment).not.toContain('bound_abyss_crystal');
+    expect(GameData.isBoundItem('bound_abyss_crystal')).toBe(true);
+    expect(GameData.isBoundItem('star_iron')).toBe(false);
+
+    // 2. 지하 미궁 B1~B3 몬스터 6종·보스 2종 및 잿불왕 무덤군주 드롭 단조 증가 검증
+    const expectedYield = (tableId) => {
+      const entry = (GameData.DROP_TABLES[tableId] || []).find(
+        (e) => e.itemId === 'bound_abyss_crystal'
+      );
+      expect(entry, `Missing bound_abyss_crystal in ${tableId}`).toBeDefined();
+      return ((entry.min + entry.max) / 2) * entry.chance;
+    };
+    const b1Pike = expectedYield('drops_crypt_pike_skeleton');
+    const b1Arbalist = expectedYield('drops_decayed_arbalist');
+    const b2Robber = expectedYield('drops_abyss_grave_robber');
+    const b2Executor = expectedYield('drops_bloodstone_executor');
+    const b3Necro = expectedYield('drops_void_necromancer');
+    const b3Guard = expectedYield('drops_abyss_iron_guard');
+    expect(b1Pike).toBeGreaterThan(0);
+    expect(b1Arbalist).toBeGreaterThan(b1Pike);
+    expect(b2Robber).toBeGreaterThan(b1Arbalist);
+    expect(b2Executor).toBeGreaterThan(b2Robber);
+    expect(b3Necro).toBeGreaterThan(b2Executor);
+    expect(b3Guard).toBeGreaterThan(b3Necro);
+
+    const bossEmber = expectedYield('drops_ember_tomb_lord');
+    const bossMorga = expectedYield('drops_ossuary_warden_morga');
+    const bossValkar = expectedYield('drops_abyss_lord_valkar');
+    expect(bossEmber).toBeGreaterThan(0);
+    expect(bossMorga).toBeGreaterThan(bossEmber);
+    expect(bossValkar).toBeGreaterThan(bossMorga);
+
+    // 3. 강화 뷰모델: +6 장비(+7 시도) 촉매 부족 시 버튼 비활성화 및 보유/필요 노출, 충족 시 활성화
+    const wpTpl = GameData.EQUIP_TEMPLATES.wp_knight_2;
+    const shortVm = buildEnhanceAttemptViewModel({
+      item: { ...wpTpl, enchant: 6 },
+      template: wpTpl,
+      scrollCount: 5,
+      curBalance: 500000,
+      catalystCount: 0,
+      catalystName: crystal.name
+    });
+    expect(shortVm.catalystRequired).toBe(true);
+    expect(shortVm.requiredCatalystQty).toBe(1);
+    expect(shortVm.catalystCount).toBe(0);
+    expect(shortVm.shortOfCatalyst).toBe(true);
+    expect(shortVm.catalystRatioText).toBe('0 / 1');
+    expect(shortVm.catalystLineText).toContain('보유 0 / 필요 1개');
+    expect(shortVm.canAttempt).toBe(false);
+    expect(shortVm.disableReason).toContain('결속의 심연 결정');
+
+    const readyVm = buildEnhanceAttemptViewModel({
+      item: { ...wpTpl, enchant: 6 },
+      template: wpTpl,
+      scrollCount: 5,
+      curBalance: 500000,
+      catalystCount: 3,
+      catalystName: crystal.name
+    });
+    expect(readyVm.catalystRequired).toBe(true);
+    expect(readyVm.shortOfCatalyst).toBe(false);
+    expect(readyVm.catalystRatioText).toBe('3 / 1');
+    expect(readyVm.canAttempt).toBe(true);
+    expect(readyVm.disableReason).toBe('');
+
+    // 4. 클라이언트 저장 직렬화(bound: true) 및 거래·우편·결의단 공용 창고 유출 차단 검증
+    const hero = GameData.createNewCharacter('귀속검증기사', 'knight');
+    hero.consumables.bound_abyss_crystal = 4;
+    hero.consumables.star_iron = 2;
+    const patch = StorageService.buildProgressPatch(hero);
+    const savedCrystal = patch.items.find((it) => it.item_id === 'bound_abyss_crystal');
+    const savedStarIron = patch.items.find((it) => it.item_id === 'star_iron');
+    expect(savedCrystal?.bound).toBe(true);
+    expect(savedStarIron?.bound).toBe(false);
+
+    const tradeRes = await SocialService.setTradeOffer('00000000-0000-0000-0000-000000000001', {
+      cur: 0,
+      items: [{ item_id: 'bound_abyss_crystal', qty: 1 }]
+    });
+    expect(tradeRes).toMatchObject({ ok: false, code: 'ITEM_BOUND' });
+
+    const mailRes = await SocialService.sendMail({
+      recipientName: '동료',
+      title: '촉매 전달 시도',
+      body: '차단 확인',
+      cur: 0,
+      items: [{ item_id: 'bound_abyss_crystal', qty: 1 }]
+    });
+    expect(mailRes).toMatchObject({ ok: false, code: 'ITEM_BOUND' });
+
+    const whRes = await SocialService.depositGuildWarehouse({
+      cur: 0,
+      items: [{ item_id: 'bound_abyss_crystal', qty: 1 }]
+    });
+    expect(whRes).toMatchObject({ ok: false, code: 'ITEM_BOUND' });
+
+    const migSql = fs.readFileSync(
+      path.join(REPO_ROOT, 'supabase/migrations/20261228203000_phase_c1b_bound_enhance_catalyst.sql'),
+      'utf8'
+    );
+    expect(migSql).toContain('trade_items_no_bound_catalyst_check');
+    expect(migSql).toContain('mail_items_no_bound_catalyst_check');
+    expect(migSql).toContain('guild_warehouse_items_no_bound_catalyst_check');
+    expect(migSql).toContain('character_items_bound_catalyst_check');
   });
 });

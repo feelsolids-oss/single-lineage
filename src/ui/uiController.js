@@ -4177,6 +4177,7 @@ export function initUI() {
     SELF_TRADE_NOT_ALLOWED: '자기 자신과는 거래할 수 없습니다.',
     CHARACTER_IN_ACTIVE_TRADE: '이미 진행 중인 거래가 있습니다.',
     ITEM_EQUIPPED: '장착 중 장비는 해제 후 이용할 수 있습니다.',
+    ITEM_BOUND: '귀속 아이템은 1:1 거래·우편·결의단 공용 창고로 이전할 수 없습니다.',
     ITEM_IN_WAREHOUSE: '창고 물품은 가방으로 꺼낸 뒤 이용할 수 있습니다.',
     INSUFFICIENT_CURRENCY: '보유 크로니아가 부족합니다.',
     INSUFFICIENT_ITEM_QTY: '보유 아이템 수량이 부족합니다.',
@@ -4257,6 +4258,7 @@ export function initUI() {
   function collectTradeableInventoryEntries(player) {
     const tradeable = [];
     const equipped = [];
+    const bound = [];
     const slots = { weapon: '무기', helm: '투구', armor: '갑옷', sub: '보조' };
     ['weapon', 'helm', 'armor', 'sub'].forEach((s) => {
       const eq = player?.equipment?.[s];
@@ -4268,17 +4270,41 @@ export function initUI() {
       const itemId = String(eq?.templateId || eq?.itemId || '');
       if (!itemId) return;
       const enh = Math.max(0, Math.floor(Number(eq.enchant ?? eq.enhance ?? 0)));
-      tradeable.push({ key: `eq_${idx}_${itemId}_${enh}`, isEquip: true, itemId, enhance: enh, maxQty: 1, label: `${enh > 0 ? `+${enh} ` : ''}${eq.name || formatSocialItemLabel(itemId, 0, 1)}` });
+      const entry = {
+        key: `eq_${idx}_${itemId}_${enh}`,
+        isEquip: true,
+        itemId,
+        enhance: enh,
+        maxQty: 1,
+        label: `${enh > 0 ? `+${enh} ` : ''}${eq.name || formatSocialItemLabel(itemId, 0, 1)}`
+      };
+      const isBound = Boolean(
+        eq?.bound || eq?.isBound || GameData.ITEMS?.[itemId]?.bound || GameData.isBoundItem?.(eq)
+      );
+      if (isBound) bound.push(entry);
+      else tradeable.push(entry);
     });
     Object.entries(player?.consumables || {}).forEach(([itemId, rawCnt]) => {
       const maxQty = Math.floor(Number(rawCnt) || 0);
-      if (maxQty > 0) tradeable.push({ key: `st_${itemId}`, isEquip: false, itemId, enhance: 0, maxQty, label: `${GameData.CONSUMABLES[itemId]?.name || itemId} (보유 ${maxQty.toLocaleString()}개)` });
+      if (maxQty <= 0) return;
+      const tpl = GameData.CONSUMABLES?.[itemId] || GameData.ITEMS?.[itemId] || null;
+      const entry = {
+        key: `st_${itemId}`,
+        isEquip: false,
+        itemId,
+        enhance: 0,
+        maxQty,
+        label: `${tpl?.name || itemId} (보유 ${maxQty.toLocaleString()}개)`
+      };
+      const isBound = Boolean(tpl?.bound || GameData.isBoundItem?.(itemId));
+      if (isBound) bound.push(entry);
+      else tradeable.push(entry);
     });
-    return { tradeable, equipped };
+    return { tradeable, equipped, bound };
   }
 
   function buildBagChecklistHtml(player, draft, prefix, noun) {
-    const { tradeable, equipped } = collectTradeableInventoryEntries(player);
+    const { tradeable, equipped, bound } = collectTradeableInventoryEntries(player);
     const bag = tradeable.length
       ? tradeable
           .map((e) => {
@@ -4290,10 +4316,13 @@ export function initUI() {
           })
           .join('')
       : `<div class="social-muted">${noun} 가능한 미장착 아이템이 없습니다.</div>`;
+    const bnds = (bound || [])
+      .map((b) => `<div class="social-row" style="opacity:.55"><label class="social-flex"><input type="checkbox" disabled/><span>[귀속] ${escapeHtml(b.label)}</span></label>${pillHtml('warn', `귀속 · ${noun} 불가`)}</div>`)
+      .join('');
     const eqs = equipped
       .map((eq) => `<div class="social-row" style="opacity:.55"><label class="social-flex"><input type="checkbox" disabled/><span>[${escapeHtml(eq.slotLabel)}] ${escapeHtml(eq.label)}</span></label>${pillHtml('warn', `장착 중 · ${noun} 불가`)}</div>`)
       .join('');
-    return `<div class="social-scroll">${bag}${eqs}</div>`;
+    return `<div class="social-scroll">${bag}${bnds}${eqs}</div>`;
   }
 
   function bindBagChecklistEvents(body, draft, prefix) {
@@ -4772,7 +4801,17 @@ export function initUI() {
         const gMemLv = Math.max(1, Math.min(MAX_LEVEL, Math.floor(Number(m.level) || 1)));
         return `<div class="social-row"><div>${pillHtml(m.role === 'leader' ? 'warn' : m.role === 'officer' ? 'ok' : '', rl)} <strong>${escapeHtml(m.name || '단원')}</strong> <span class="social-sub">(${escapeHtml(formatClassLabel(m.class_id || m.class))} · <span class="lv-nowrap">Lv.${gMemLv}</span>)</span></div><div class="social-flex">${btns}</div></div>`;
       }).join('');
-      const depOpts = '<option value="">-- 입고 아이템 선택 --</option>' + collectTradeableInventoryEntries(st.player).tradeable.map((e) => `<option value="${escapeHtml(e.key)}" ${guildDepDraft.itemKey === e.key ? 'selected' : ''}>${escapeHtml(e.label)}</option>`).join('');
+      const invEntries = collectTradeableInventoryEntries(st.player);
+      const depOpts =
+        '<option value="">-- 입고 아이템 선택 --</option>' +
+        invEntries.tradeable
+          .map((e) => `<option value="${escapeHtml(e.key)}" ${guildDepDraft.itemKey === e.key ? 'selected' : ''}>${escapeHtml(e.label)}</option>`)
+          .join('') +
+        (invEntries.bound.length
+          ? invEntries.bound
+              .map((b) => `<option value="" disabled>[귀속 · 입고 불가] ${escapeHtml(b.label)}</option>`)
+              .join('')
+          : '');
       const wdOpts = '<option value="">-- 출고 아이템 선택 --</option>' + whItems.map((w) => `<option value="${escapeHtml(String(w.id || ''))}" ${guildWdDraft.whId === String(w.id || '') ? 'selected' : ''}>${escapeHtml(formatSocialItemLabel(w.item_id, w.enhance ?? 0, w.qty ?? 1))}</option>`).join('');
       const whList = whItems.length ? whItems.map((w) => `<div>• 📦 ${escapeHtml(formatSocialItemLabel(w.item_id, w.enhance ?? 0, w.qty ?? 1))}</div>`).join('') : '<div class="social-muted">보관 아이템이 없습니다.</div>';
 

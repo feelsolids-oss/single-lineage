@@ -17,7 +17,8 @@ import {
   calcPvpAlignmentDelta,
   calcMonsterAlignmentRecovery,
   calcPvpDeathPenalty,
-  calcPartyExpSettlement
+  calcPartyExpSettlement,
+  isBoundItem
 } from '../core/rules.js';
 
 const MAX_PARTY_MEMBERS = 4;
@@ -337,8 +338,23 @@ const parseCurItems = (pOrC = {}, iOrO = {}, mO = {}) => {
     o: isN ? mO || {} : iOrO || {}
   };
 };
+const findBoundTransferItem = (items) => {
+  if (!Array.isArray(items)) return null;
+  for (const it of items) {
+    if (!it || typeof it !== 'object') continue;
+    if (it.bound === true || it.isBound === true) return it;
+    const itemId = String(it.item_id ?? it.itemId ?? it.templateId ?? it.id ?? '').trim();
+    if (itemId && isBoundItem(itemId)) return it;
+  }
+  return null;
+};
 const setTradeOffer = (id, offerOrCur = {}, maybeItemsOrOpts = {}, maybeOpts = {}) => {
   const { cur, items, o } = parseCurItems(offerOrCur, maybeItemsOrOpts, maybeOpts);
+  const boundHit = findBoundTransferItem(items);
+  if (boundHit) {
+    const itemId = String(boundHit.item_id ?? boundHit.itemId ?? '');
+    return Promise.resolve({ ok: false, code: 'ITEM_BOUND', error: 'ITEM_BOUND', item_id: itemId });
+  }
   return exec(`trade_offer:${id || ''}`, 'api_trade_set_offer', { p_trade_id: id, p_cur: cur, p_items: items }, o, () => {
     if (!ls.trade || ls.trade.status !== 'active') return fail('TRADE_NOT_ACTIVE');
     ls.trade.initiator_cur = cur;
@@ -371,6 +387,11 @@ const sendMail = (p = {}, o = {}) => {
   const body = String(p?.body ?? '');
   const cur = Math.floor(Number(p?.cur ?? p?.cronia ?? 0) || 0);
   const items = Array.isArray(p?.items) ? p.items : [];
+  const boundHit = findBoundTransferItem(items);
+  if (boundHit) {
+    const itemId = String(boundHit.item_id ?? boundHit.itemId ?? '');
+    return Promise.resolve({ ok: false, code: 'ITEM_BOUND', error: 'ITEM_BOUND', item_id: itemId });
+  }
   return exec('mail_send', 'api_mail_send', { p_recipient_character_id: rid || null, p_recipient_name: rnm ? String(rnm) : null, p_title: title, p_body: body, p_cur: cur, p_items: items }, o, () => {
     const a = getActor(o);
     if (!title || cur < 0 || a.cur < cur) return fail(!title ? 'INVALID_TITLE' : 'INSUFFICIENT_CURRENCY');
@@ -452,6 +473,11 @@ const listGuildWarehouse = (gOrO = null, mO = {}) => {
 };
 const depositGuildWarehouse = (pOrC = {}, iOrO = {}, mO = {}) => {
   const { cur, items, o } = parseCurItems(pOrC, iOrO, mO);
+  const boundHit = findBoundTransferItem(items);
+  if (boundHit) {
+    const itemId = String(boundHit.item_id ?? boundHit.itemId ?? '');
+    return Promise.resolve({ ok: false, code: 'ITEM_BOUND', error: 'ITEM_BOUND', item_id: itemId });
+  }
   return exec('guild_wh_deposit', 'api_guild_warehouse_deposit', { p_cur: cur, p_items: items }, o, () => {
     if (!ls.guild) return fail('FORBIDDEN_NOT_GUILD_MEMBER', { status: 403 });
     const a = getActor(o);
