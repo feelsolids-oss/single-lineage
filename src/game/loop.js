@@ -8,7 +8,9 @@ import { StorageService } from '../net/storage.js';
 import { SessionManager } from '../net/session.js';
 import {
   AOI_RADIUS_TILES,
+  DEFAULT_MAP_ID,
   isWithinAoiRadius,
+  normalizeMapChannelId,
   resolveOpenFieldThrottleProfile
 } from '../net/netConfig.js';
 import {
@@ -186,6 +188,47 @@ export function createLoopDomain(ctx = {}) {
     return positions;
   }
 
+  function isLiveRealtimeQuotaGateActive() {
+    const rt = getRealtime();
+    return Boolean(
+      rt &&
+        typeof rt.getHandoffState === 'function' &&
+        rt.getHandoffState() === 'ACTIVE'
+    );
+  }
+
+  function isRealtimeQuotaDormant() {
+    return Boolean(
+      state.powerSaveActive ||
+        PowerSaveManager.isPowerSaveActive() ||
+        (typeof document !== 'undefined' && document.visibilityState === 'hidden')
+    );
+  }
+
+  function hasOtherPeersOnMap(targetMapId = state.player?.mapId) {
+    const cleanMap = normalizeMapChannelId(targetMapId || DEFAULT_MAP_ID);
+    const selfId = String(state.activeCharacterId || state.player?.id || '').trim();
+    const pr = getPresence();
+    const onlineList = pr?.getOnlineList?.() || [];
+    for (let i = 0; i < onlineList.length; i += 1) {
+      const p = onlineList[i];
+      if (!p) continue;
+      const cid = String(p.character_id ?? p.characterId ?? p.id ?? '').trim();
+      if (!cid || cid === selfId) continue;
+      const pMap = p.map ? normalizeMapChannelId(p.map) : cleanMap;
+      if (pMap === cleanMap) return true;
+    }
+    const remotes = getSameMapRemotePeers(cleanMap);
+    for (let i = 0; i < remotes.length; i += 1) {
+      const r = remotes[i];
+      if (!r) continue;
+      const rid = String(r.id ?? r.character_id ?? '').trim();
+      if (!rid || rid === selfId) continue;
+      return true;
+    }
+    return false;
+  }
+
   function broadcastOpenFieldSnapshotIfDue(
     nowMs = Date.now(),
     { force = false, targetMap = null } = {}
@@ -194,6 +237,16 @@ export function createLoopDomain(ctx = {}) {
     if (!isRealtimeSharedMapActive(map)) return false;
     const coord = state.openFieldCoordinator;
     if (!coord.getStatus().isHost) return false;
+    // 솔로(같은 맵 타 유저 0명) 시 빈 Realtime 채널 송신 전면 차단 (쿼터 100% 절감)
+    if (!force && isLiveRealtimeQuotaGateActive() && !hasOtherPeersOnMap(map.id)) return false;
+    // 다인 공유 시에도 쿼터 절감 최소 주기 적용 (활성 750ms / 절전·백그라운드 2000ms)
+    if (!force && isLiveRealtimeQuotaGateActive()) {
+      const minQuotaSnapshotMs = isRealtimeQuotaDormant() ? 2000 : 750;
+      const lastTx = Number(state.lastOpenFieldSnapshotTxAt || 0);
+      if (lastTx > 0 && nowMs - lastTx < minQuotaSnapshotMs) {
+        return false;
+      }
+    }
 
     const activePlayerPositions = collectActiveMapPlayerPositions(map.id, nowMs);
     const playerCount = Math.max(
@@ -219,14 +272,21 @@ export function createLoopDomain(ctx = {}) {
       }
     );
     if (!encoded) return false;
-    return Boolean(getRealtime()?.sendCombat?.(encoded.packet));
+    const sent = Boolean(getRealtime()?.sendCombat?.(encoded.packet));
+    if (sent) {
+      state.lastOpenFieldSnapshotTxAt = nowMs;
+    }
+    return sent;
   }
 
   function beforeOpenFieldMapLeave(prevMapId) {
     const prevMap = GameData.MAPS[prevMapId];
     if (!prevMap || !isRealtimeSharedMapActive(prevMap)) return;
     actions.flushPendingMobHits?.(Date.now(), { force: true });
-    if (state.openFieldCoordinator.getStatus().isHost) {
+    if (
+      state.openFieldCoordinator.getStatus().isHost &&
+      (!isLiveRealtimeQuotaGateActive() || hasOtherPeersOnMap(prevMap.id))
+    ) {
       broadcastOpenFieldSnapshotIfDue(Date.now(), { force: true, targetMap: prevMap });
     }
   }
@@ -299,7 +359,9 @@ export function createLoopDomain(ctx = {}) {
       ) {
         actions.initForestMonsters?.(map);
       }
-      broadcastOpenFieldSnapshotIfDue(nowMs, { force: true, targetMap: map });
+      if (!isLiveRealtimeQuotaGateActive() || hasOtherPeersOnMap(map.id)) {
+        broadcastOpenFieldSnapshotIfDue(nowMs, { force: true, targetMap: map });
+      }
     }
 
     return verdict;
@@ -565,17 +627,45 @@ export function createLoopDomain(ctx = {}) {
     return { applied: true, healAmount, actualHealed };
   }
 
+  const PRIORITY_COOLDOWN_MS_BY_REASON = Object.freeze({
+    hit: 3000,
+    pickup: 2500,
+    item_pickup: 2500,
+    attack: 1800,
+    skill: 1500,
+    cast: 1500
+  });
+  const lastPriorityTxByReason = new Map();
+
   function flushPriorityNetState(reason = 'priority', extra = null, nowMs = Date.now()) {
     if (!state.player || !state.activeCharacterId) return false;
+    const normReason = String(reason || 'priority').trim().toLowerCase();
+    const cooldownMs = PRIORITY_COOLDOWN_MS_BY_REASON[normReason] || 0;
+    const quotaGateActive = isLiveRealtimeQuotaGateActive();
+    if (quotaGateActive && cooldownMs > 0) {
+      // 솔로 맵 또는 절전·백그라운드 상태에서는 고빈도 전투/드롭 우선송신 생략
+      if (!hasOtherPeersOnMap(state.player.mapId) || isRealtimeQuotaDormant()) {
+        return false;
+      }
+      const prevAt = lastPriorityTxByReason.get(normReason);
+      if (prevAt !== undefined && nowMs - prevAt < cooldownMs) {
+        return false;
+      }
+    }
+
     const baseProfile = actions.buildPresenceProfile?.();
     if (!baseProfile) return false;
     const merged = extra && typeof extra === 'object' ? { ...baseProfile, ...extra } : baseProfile;
     const rt = getRealtime();
     if (!rt) return false;
-    if (typeof rt.flushPriorityEvent === 'function') {
-      return rt.flushPriorityEvent(reason, merged, nowMs);
+    const sent =
+      typeof rt.flushPriorityEvent === 'function'
+        ? Boolean(rt.flushPriorityEvent(reason, merged, nowMs))
+        : Boolean(rt.sendMove?.(merged, nowMs, { priority: true, reason }));
+    if (sent && cooldownMs > 0) {
+      lastPriorityTxByReason.set(normReason, nowMs);
     }
-    return Boolean(rt.sendMove?.(merged, nowMs, { priority: true, reason }));
+    return sent;
   }
 
   function stepTick(dtRaw, wallNow = Date.now(), perfNow = wallNow) {
@@ -606,7 +696,21 @@ export function createLoopDomain(ctx = {}) {
         actions.updateDropsAndParticles?.(dt);
 
         syncAdaptiveDensity();
-        getRealtime()?.sendMove(actions.buildPresenceProfile?.(), wallNow);
+        if (!isLiveRealtimeQuotaGateActive() || hasOtherPeersOnMap(player.mapId)) {
+          const minQuotaMoveMs = !isLiveRealtimeQuotaGateActive()
+            ? 0
+            : isRealtimeQuotaDormant()
+              ? 2500
+              : state.actorState?.autoHunt
+                ? 750
+                : 450;
+          const lastMoveTx = Number(state.lastLoopMoveTxAt || 0);
+          if (minQuotaMoveMs === 0 || lastMoveTx === 0 || wallNow - lastMoveTx >= minQuotaMoveMs) {
+            if (getRealtime()?.sendMove(actions.buildPresenceProfile?.(), wallNow)) {
+              state.lastLoopMoveTxAt = wallNow;
+            }
+          }
+        }
         if (
           player.mapId !== state.lastSnapshotMap ||
           Math.abs(player.x - state.lastSnapshotX) > 0.02 ||
@@ -1154,10 +1258,10 @@ export function createLoopDomain(ctx = {}) {
       state.callbacks?.onHudUpdate?.();
 
       state.presenceHeartbeatTimer = setInterval(() => {
-        if (state.player) {
+        if (state.player && hasOtherPeersOnMap(state.player.mapId)) {
           pr.updateState(buildPresenceTrackMeta());
         }
-      }, 15000);
+      }, 30000);
     }
   }
 
@@ -1412,6 +1516,8 @@ export function createLoopDomain(ctx = {}) {
     broadcastOpenFieldSnapshotIfDue,
     getOpenFieldHostState,
     syncAdaptiveDensity,
+    isLiveRealtimeQuotaGateActive,
+    hasOtherPeersOnMap,
     getSameMapRemotePeers,
     applyLocalHealToRemotePeers,
     applyIncomingMassHealPacket,

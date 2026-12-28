@@ -349,6 +349,8 @@ export function createRealtimeClient(customConfig = {}) {
     }
   }
 
+  const MAX_AUTO_RECONNECT_ATTEMPTS = 12;
+
   function scheduleReconnect() {
     if (
       intentionalDisconnect ||
@@ -359,11 +361,25 @@ export function createRealtimeClient(customConfig = {}) {
     ) {
       return;
     }
+    if (reconnectAttempts >= MAX_AUTO_RECONNECT_ATTEMPTS) {
+      handoffState = 'DISCONNECTED';
+      emit('status', {
+        connected: false,
+        reconnecting: false,
+        attempt: reconnectAttempts,
+        limitReached: true,
+        roomCode: currentRoomCode,
+        mapId: currentMapId,
+        handoffState
+      });
+      return;
+    }
     const attempt = reconnectAttempts;
     reconnectAttempts += 1;
     isReconnectCycle = true;
     handoffState = 'RECONNECTING';
-    const delayMs = calcReconnectDelayMs(attempt, cfg);
+    const baseDelayMs = calcReconnectDelayMs(attempt, cfg);
+    const delayMs = attempt >= 5 ? Math.max(baseDelayMs, 45000) : baseDelayMs;
 
     emit('status', {
       connected: false,

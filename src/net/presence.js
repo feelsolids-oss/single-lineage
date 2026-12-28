@@ -21,6 +21,8 @@ export function createPresenceManager(rtClient = RealtimeClient) {
   let pruneTimer = null;
   let unsubscribers = [];
   let pageHideHandler = null;
+  let lastPresenceTrackAt = 0;
+  const PRESENCE_TRACK_MIN_INTERVAL_MS = 5000;
 
   function notifyChange() {
     const list = getOnlineList();
@@ -373,12 +375,13 @@ export function createPresenceManager(rtClient = RealtimeClient) {
       window.addEventListener('pagehide', pageHideHandler);
     }
 
+    lastPresenceTrackAt = Date.now();
     rtClient.trackPresence({ ...selfProfile });
     notifyChange();
     return true;
   }
 
-  async function updateState(partialProfile = {}) {
+  async function updateState(partialProfile = {}, opts = null) {
     if (!attached || !selfProfile) return false;
     const now = Date.now();
     const nextMap =
@@ -386,7 +389,8 @@ export function createPresenceManager(rtClient = RealtimeClient) {
         ? normalizeMapChannelId(partialProfile.map ?? partialProfile.mapId)
         : currentMapId;
 
-    if (nextMap && currentMapId && nextMap !== currentMapId) {
+    const mapChanged = Boolean(nextMap && currentMapId && nextMap !== currentMapId);
+    if (mapChanged) {
       beginMapHandoff(nextMap, partialProfile);
     } else {
       selfProfile = {
@@ -400,6 +404,13 @@ export function createPresenceManager(rtClient = RealtimeClient) {
       };
     }
 
+    const forceTrack = Boolean(opts?.force === true || mapChanged);
+    if (!forceTrack && lastPresenceTrackAt > 0 && now - lastPresenceTrackAt < PRESENCE_TRACK_MIN_INTERVAL_MS) {
+      notifyChange();
+      return true;
+    }
+
+    lastPresenceTrackAt = now;
     const ok = await rtClient.trackPresence({ ...selfProfile });
     notifyChange();
     return ok;

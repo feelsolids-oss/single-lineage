@@ -158,13 +158,51 @@ export function createCombatDomain(ctx = {}) {
     return resolveOpenFieldThrottleProfile(mapPlayers);
   }
 
+  const isCombatQuotaDormant = () =>
+    Boolean(
+      state.powerSaveActive ||
+        PowerSaveManager.isPowerSaveActive() ||
+        (typeof document !== 'undefined' && document.visibilityState === 'hidden')
+    );
+
   const mobHitBatcher = createMobHitBatcher({
-    getIntervalMs: () => resolveCurrentOpenFieldThrottle().hitBatchIntervalMs,
-    getLeadingEdge: () => resolveCurrentOpenFieldThrottle().leadingEdgeHits,
+    getIntervalMs: () => {
+      const base = resolveCurrentOpenFieldThrottle().hitBatchIntervalMs;
+      if (actions.isLiveRealtimeQuotaGateActive && !actions.isLiveRealtimeQuotaGateActive()) {
+        return base;
+      }
+      return isCombatQuotaDormant() ? Math.max(base, 1800) : Math.max(base, 850);
+    },
+    getLeadingEdge: () => !isCombatQuotaDormant() && resolveCurrentOpenFieldThrottle().leadingEdgeHits,
     onFlush: (packet) => {
+      if (
+        actions.isLiveRealtimeQuotaGateActive?.() &&
+        actions.hasOtherPeersOnMap &&
+        !actions.hasOtherPeersOnMap(packet?.map)
+      ) {
+        return;
+      }
       state.net?.RealtimeClient?.sendCombat?.(packet);
     }
   });
+
+  let lastRealtimeFxTxAt = 0;
+  function emitRealtimeFx(payload, { force = false } = {}) {
+    if (!state.activeCharacterId || !state.player || !payload) return false;
+    const quotaGate = Boolean(actions.isLiveRealtimeQuotaGateActive?.());
+    const mapId = payload.map || state.player.mapId;
+    if (quotaGate && actions.hasOtherPeersOnMap && !actions.hasOtherPeersOnMap(mapId)) {
+      return false;
+    }
+    if (quotaGate && !force && isCombatQuotaDormant()) return false;
+    const now = Date.now();
+    if (quotaGate && !force && now - lastRealtimeFxTxAt < 2500) return false;
+    const sent = Boolean(state.net?.RealtimeClient?.sendFx?.(payload));
+    if (sent) {
+      lastRealtimeFxTxAt = now;
+    }
+    return sent;
+  }
 
   function flushPendingMobHits(nowMs = Date.now(), { force = false } = {}) {
     return force ? mobHitBatcher.flush(nowMs) : mobHitBatcher.flushDue(nowMs);
@@ -1510,7 +1548,7 @@ export function createCombatDomain(ctx = {}) {
       { anim: nextPose }
     );
     if (state.activeCharacterId) {
-      state.net?.RealtimeClient?.sendFx({
+      emitRealtimeFx({
         id: state.activeCharacterId,
         type: 'burst',
         map: player.mapId,
@@ -3207,18 +3245,24 @@ export function createCombatDomain(ctx = {}) {
     if (sharedMode.isHost) {
       const selfId = String(state.activeCharacterId || player.id || '').trim();
       const killerId = String(deathOpts?.killerActorId || selfId).trim() || selfId;
-      state.net?.RealtimeClient?.sendCombat?.({
-        type: 'mob_kill',
-        killId,
-        map: player.mapId,
-        slotId: mob.slotId,
-        monsterId: mob.monsterId || mob.tpl.id,
-        killerId,
-        x: Number(mob.x.toFixed(2)),
-        y: Number(mob.y.toFixed(2)),
-        isBoss: Boolean(mob.tpl.isBoss),
-        ts: Date.now()
-      });
+      if (
+        !actions.isLiveRealtimeQuotaGateActive?.() ||
+        !actions.hasOtherPeersOnMap ||
+        actions.hasOtherPeersOnMap(player.mapId)
+      ) {
+        state.net?.RealtimeClient?.sendCombat?.({
+          type: 'mob_kill',
+          killId,
+          map: player.mapId,
+          slotId: mob.slotId,
+          monsterId: mob.monsterId || mob.tpl.id,
+          killerId,
+          x: Number(mob.x.toFixed(2)),
+          y: Number(mob.y.toFixed(2)),
+          isBoss: Boolean(mob.tpl.isBoss),
+          ts: Date.now()
+        });
+      }
 
       if (killerId === selfId) {
         const res = settleMonsterKillRewardsForSelf(mob.tpl, {
@@ -3502,14 +3546,17 @@ export function createCombatDomain(ctx = {}) {
       actions.log?.(`★ 축하합니다! 레벨 ${player.level} 달성! 최대 HP/MP와 공격력이 상승했습니다.`, 'enchant-ok');
       if (state.activeCharacterId) {
         state.net?.PresenceManager?.updateState(actions.buildPresenceProfile?.());
-        state.net?.RealtimeClient?.sendFx({
-          id: state.activeCharacterId,
-          type: 'burst',
-          map: player.mapId,
-          x: Number(player.x.toFixed(2)),
-          y: Number(player.y.toFixed(2)),
-          color: '#fde047'
-        });
+        emitRealtimeFx(
+          {
+            id: state.activeCharacterId,
+            type: 'burst',
+            map: player.mapId,
+            x: Number(player.x.toFixed(2)),
+            y: Number(player.y.toFixed(2)),
+            color: '#fde047'
+          },
+          { force: true }
+        );
       }
 
       if (isMaxLevel(player.level)) {
@@ -3775,14 +3822,17 @@ export function createCombatDomain(ctx = {}) {
       state.saveGate?.markDirty?.('RANDOM_LEAP');
       actions.flushPriorityNetState?.('leap', { anim: 'idle', snap: true });
       if (state.activeCharacterId) {
-        state.net?.RealtimeClient?.sendFx?.({
-          id: state.activeCharacterId,
-          type: 'burst',
-          map: player.mapId,
-          x: Number(player.x.toFixed(2)),
-          y: Number(player.y.toFixed(2)),
-          color: VALTRA_PALETTE_BY_KEY.arcane_azure
-        });
+        emitRealtimeFx(
+          {
+            id: state.activeCharacterId,
+            type: 'burst',
+            map: player.mapId,
+            x: Number(player.x.toFixed(2)),
+            y: Number(player.y.toFixed(2)),
+            color: VALTRA_PALETTE_BY_KEY.arcane_azure
+          },
+          { force: true }
+        );
       }
       actions.log?.(
         isAuto
