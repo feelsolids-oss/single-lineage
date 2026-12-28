@@ -47,13 +47,23 @@ export function createSaveGate({
   let lastX = 0;
   let lastY = 0;
   let lastMap = '';
+  let dirty = false;
+  let dirtyReason = null;
   let skipped = 0;
   let sent = 0;
+
+  function markDirty(reason = 'DIRTY') {
+    dirty = true;
+    dirtyReason = String(reason || 'DIRTY');
+    return true;
+  }
 
   function evaluate({ signature, x = 0, y = 0, mapId = '', nowSec = 0, force = false } = {}) {
     if (force) return { shouldSave: true, reason: SAVE_GATE_REASONS.FORCED };
     if (lastSignature === null) return { shouldSave: true, reason: SAVE_GATE_REASONS.FIRST };
-    if (signature !== lastSignature) return { shouldSave: true, reason: SAVE_GATE_REASONS.CHANGED };
+    if (dirty || signature !== lastSignature) {
+      return { shouldSave: true, reason: SAVE_GATE_REASONS.CHANGED };
+    }
 
     const moved = Math.hypot((Number(x) || 0) - lastX, (Number(y) || 0) - lastY);
     if (
@@ -73,16 +83,23 @@ export function createSaveGate({
     lastX = Number(x) || 0;
     lastY = Number(y) || 0;
     lastMap = mapId;
+    dirty = false;
+    dirtyReason = null;
     sent += 1;
   }
 
   return {
     evaluate,
+    markDirty,
     markSaved,
+    isDirty: () => dirty,
+    getDirtyReason: () => dirtyReason,
     reset() {
       lastSignature = null;
       lastSavedAtSec = -Infinity;
+      dirty = false;
+      dirtyReason = null;
     },
-    getStats: () => ({ skipped, sent })
+    getStats: () => ({ skipped, sent, dirty, dirtyReason })
   };
 }

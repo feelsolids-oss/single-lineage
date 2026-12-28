@@ -154,12 +154,13 @@ export function applyLayoutModeToRoot(
  * - 좌측(.modal-split-left): 목록/탭 스크롤 영역
  * - 우측(.modal-split-right): 상세 정보·조작 패널
  */
-export function createSplitModalContainer(doc, { isSplit = false } = {}) {
+export function createSplitModalContainer(doc, { isSplit = false, extraClass = '' } = {}) {
   if (!doc || typeof doc.createElement !== 'function') return null;
   const wrap = doc.createElement('div');
+  const extra = String(extraClass || '').trim();
   wrap.className = `${MODAL_SPLIT_CLASSES.container} ${
     isSplit ? MODAL_SPLIT_CLASSES.splitState : MODAL_SPLIT_CLASSES.stackedState
-  }`;
+  }${extra ? ` ${extra}` : ''}`;
   wrap.setAttribute('data-modal-split', 'true');
 
   const left = doc.createElement('div');

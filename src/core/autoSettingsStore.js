@@ -10,6 +10,7 @@ export const AUTO_SETTINGS_STORAGE_KEY = `valtra.autoSettings.v${AUTO_SETTINGS_S
 export const AUTO_SETTING_RANGES = Object.freeze({
   autoPotionPct: Object.freeze({ min: 20, max: 90, step: 5, def: 70 }),
   autoReturnPct: Object.freeze({ min: 0, max: 50, step: 5, def: 25 }),
+  autoReturnHpPct: Object.freeze({ min: 15, max: 45, step: 5, def: 25 }),
   mpReservePct: Object.freeze({ min: 0, max: 60, step: 5, def: 20 })
 });
 
@@ -18,7 +19,11 @@ export const AUTO_SETTING_BOOL_DEFAULTS = Object.freeze({
   autoSurvivalSkill: true,
   autoLoot: true,
   autoGreenPotion: false,
-  autoPolymorph: false
+  autoPolymorph: false,
+  autoUseHolyWater: true,
+  autoReturnEnabled: true,
+  autoReturnRequireNoPotion: true,
+  autoLeapOnDanger: false
 });
 
 function clampNumber(raw, range) {
@@ -28,6 +33,29 @@ function clampNumber(raw, range) {
   return Math.round(n / range.step) * range.step;
 }
 
+function clampReturnHpPct(rawHpPct, fallbackLegacyPct) {
+  if (
+    rawHpPct !== null &&
+    rawHpPct !== undefined &&
+    rawHpPct !== '' &&
+    typeof rawHpPct !== 'boolean'
+  ) {
+    const n = Number(rawHpPct);
+    if (!Number.isFinite(n)) return AUTO_SETTING_RANGES.autoReturnHpPct.def;
+    const scaled = n > 0 && n <= 1 ? n * 100 : n;
+    return clampNumber(scaled, AUTO_SETTING_RANGES.autoReturnHpPct);
+  }
+  if (
+    fallbackLegacyPct !== null &&
+    fallbackLegacyPct !== undefined &&
+    fallbackLegacyPct !== '' &&
+    typeof fallbackLegacyPct !== 'boolean'
+  ) {
+    return clampNumber(fallbackLegacyPct, AUTO_SETTING_RANGES.autoReturnHpPct);
+  }
+  return AUTO_SETTING_RANGES.autoReturnHpPct.def;
+}
+
 function coerceBool(raw, def) {
   return typeof raw === 'boolean' ? raw : def;
 }
@@ -35,9 +63,17 @@ function coerceBool(raw, def) {
 /** 임의 입력 → 항상 유효한 설정 객체. 범위 밖/비정상 값은 기본값으로 폴백(클램프 아님). */
 export function sanitizeAutoSettings(raw) {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const autoReturnHpPct = clampReturnHpPct(src.autoReturnHpPct, src.autoReturnPct);
+  const autoReturnPct =
+    src.autoReturnPct !== undefined
+      ? clampNumber(src.autoReturnPct, AUTO_SETTING_RANGES.autoReturnPct)
+      : src.autoReturnHpPct !== undefined
+        ? autoReturnHpPct
+        : AUTO_SETTING_RANGES.autoReturnPct.def;
   const out = {
     autoPotionPct: clampNumber(src.autoPotionPct, AUTO_SETTING_RANGES.autoPotionPct),
-    autoReturnPct: clampNumber(src.autoReturnPct, AUTO_SETTING_RANGES.autoReturnPct),
+    autoReturnPct,
+    autoReturnHpPct,
     mpReservePct: clampNumber(src.mpReservePct, AUTO_SETTING_RANGES.mpReservePct)
   };
   for (const [key, def] of Object.entries(AUTO_SETTING_BOOL_DEFAULTS)) {

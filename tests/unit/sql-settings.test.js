@@ -76,7 +76,7 @@ describe('[P73-1] SQL 설정 고정 — 0001~0012 무결성(5건) 및 합성 위
   // 2) 실제 마이그레이션 검증 2: 0001~20261221+ 전체 DDL 멱등성 정적 감사
   it('2) 실제 0001~20261221+ 마이그레이션 전체 파일은 비멱등 DDL이 0건이어야 한다', () => {
     const res = simulateTwoPassExecution(MIGRATIONS_DIR);
-    expect(res.migrationCount).toBe(18);
+    expect(res.migrationCount).toBe(21);
     expect(res.nonIdempotentDdlCount).toBe(0);
     expect(res.nonIdempotentDdl).toEqual([]);
     expect(res.securityWarningCount).toBe(0);
@@ -98,12 +98,12 @@ describe('[P73-1] SQL 설정 고정 — 0001~0012 무결성(5건) 및 합성 위
     expect(res.protectedViolations).toEqual([]);
   });
 
-  // 5) 실제 마이그레이션 검증 5: 0001~0016 2회 연속 카탈로그 실행(Pass 1 -> Pass 2) 및 테이블 16 / RPC 44 집계
-  it('5) 0001~0016 2회 연속 실행 시뮬레이션 및 CLI --check --json이 테이블 16종·RPC 44종·오류 0건으로 통과해야 한다', () => {
+  // 5) 실제 마이그레이션 검증 5: 0001~Phase C4 2회 연속 카탈로그 실행(Pass 1 -> Pass 2) 및 테이블 16(고정) / RPC 46 집계
+  it('5) 0001~Phase C4 2회 연속 실행 시뮬레이션 및 CLI --check --json이 테이블 16종·RPC 46종·오류 0건으로 통과해야 한다', () => {
     const sim = simulateTwoPassExecution(MIGRATIONS_DIR);
     expect(sim.ok).toBe(true);
     expect(sim.tableCount).toBe(16);
-    expect(sim.rpcCount).toBe(44);
+    expect(sim.rpcCount).toBe(46);
     expect(sim.pass1Errors).toBe(0);
     expect(sim.pass2Errors).toBe(0);
 
@@ -119,9 +119,9 @@ describe('[P73-1] SQL 설정 고정 — 0001~0012 무결성(5건) 및 합성 위
 
     const parsedJson = JSON.parse(logs.join('\n'));
     expect(parsedJson).toEqual({
-      migrationCount: 18,
+      migrationCount: 21,
       tableCount: 16,
-      rpcCount: 44,
+      rpcCount: 46,
       protectedTableCount: 8,
       hasUntouchableHeaderIn0006: true,
       nonIdempotentDdlCount: 0,

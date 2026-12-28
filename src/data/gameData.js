@@ -48,6 +48,10 @@ import {
   calcExpectedBasicDps,
   calcExpectedCombatDps,
   ASYMMETRIC_CLASS_SKILL_COUNTS,
+  BASE_LEVEL_CLASS_SKILL_COUNTS,
+  TOME_CLASS_SKILL_COUNTS,
+  isTomeSkill,
+  hasLearnedTomeSkill,
   getSkillUnlockLevel,
   isSkillUnlocked,
   evaluateSkillUnlock,
@@ -65,7 +69,54 @@ import {
   resolveManaShieldDamage,
   resolveManaDrainEffect,
   resolveBindArrowDebuff,
-  estimateSecondarySkillSustainProfile
+  estimateSecondarySkillSustainProfile,
+  WHISPER_RETURN_SCROLL_ID,
+  RANDOM_LEAP_SCROLL_ID,
+  RETURN_SCROLL_IDS,
+  LEAP_SCROLL_IDS,
+  MOVEMENT_SCROLL_IDS,
+  SAFE_RETURN_MAP_ID,
+  RANDOM_LEAP_COOLDOWN_SEC,
+  RANDOM_LEAP_MIN_SAFE_DIST_TILES,
+  isSafeZoneMap,
+  resolveSafeReturnDestination,
+  isLeapTileWalkable,
+  findRandomLeapDestination,
+  evaluateWhisperReturnScroll,
+  evaluateRandomLeapScroll,
+  resolvePreferredScrollId,
+  VALID_MONSTER_TAGS,
+  MONSTER_TAG_LABELS,
+  HOLY_WATER_ITEM_ID,
+  HOLY_WATER_DURATION_SEC,
+  HOLY_WATER_UNDEAD_BONUS,
+  MAX_TAG_AFFINITY_BONUS,
+  NIGHT_UNDEAD_AWAKENING,
+  computeTagAffinityMultiplier,
+  calcCombatDamageWithAffinity,
+  resolveNightUndeadAwakening,
+  applyNightAwakeningMonsterMetrics,
+  applyNightAwakeningKillRewards,
+  WORLD_CLOCK_CYCLE_MS,
+  DEFAULT_WORLD_PHASE_ID,
+  WORLD_PHASES,
+  DEFAULT_DAY_WORLD_CLOCK,
+  createFixedWorldClock,
+  resolveWorldClock,
+  CRAFT_MIN_QTY,
+  CRAFT_MAX_QTY,
+  CRAFT_MAX_STACK_CAP,
+  CRAFT_CATEGORIES,
+  CRAFT_CATEGORY_LABELS,
+  CRAFT_REJECT_CODES,
+  TOME_LEARN_CODES,
+  sanitizeUnlockedSkills,
+  extractCraftingInventorySnapshot,
+  clampCraftQuantity,
+  listCraftRecipes,
+  calcMaxCraftableQuantity,
+  evaluateCraftRecipe,
+  evaluateSkillTomeLearn
 } from '../core/rules.js';
 
 export const GameData = (() => {
@@ -76,6 +127,10 @@ export const GameData = (() => {
     ITEMS,
     MATERIALS,
     CONSUMABLES,
+    SKILL_TOMES,
+    SKILL_TOMES_BY_SKILL_ID,
+    CRAFT_RECIPES,
+    CRAFT_RECIPES_BY_ID,
     EQUIP_TEMPLATES,
     SHOP_CATALOG,
     CLASSES,
@@ -205,6 +260,7 @@ export const GameData = (() => {
       equipCategory: tpl.equipCategory,
       iconType: tpl.iconType,
       rarity: tpl.rarity,
+      vsTags: tpl.vsTags ? { ...tpl.vsTags } : undefined,
       enchant: Math.max(0, Math.floor(Number(enchant) || 0))
     };
   }
@@ -276,14 +332,23 @@ export const GameData = (() => {
       atkSpeedMult *= 1 + galeAtkSpeedBonus;
     }
 
+    const abyssSk = cls.skillsById?.abyss_fang || null;
+    const abyssActive = Boolean(abyssSk && (player?.buffs?.abyssFangRemainSec || 0) > 0);
+    if (abyssActive) {
+      crit += Math.max(0, Number(abyssSk.critBonus) || 0.14);
+    }
+    const abyssCritDamageBonus = abyssActive ? Math.max(0, Number(abyssSk.critDamageBonus) || 0.25) : 0;
+    const abyssDoubleBonus = abyssActive ? Math.max(0, Number(abyssSk.doubleHitBonus) || 0.16) : 0;
+
     const totalHitBonus = (talentModifiers.hitBonus || 0) + galeHitBonus;
     const hitRate =
       totalHitBonus > 0
         ? Math.min(0.99, cls.hitRate + totalHitBonus)
         : cls.hitRate;
+    const totalDoubleBonus = (talentModifiers.doubleHitBonus || 0) + abyssDoubleBonus;
     const doubleHitChance =
-      talentModifiers.doubleHitBonus > 0
-        ? Math.min(0.6, (cls.doubleHitChance || 0) + talentModifiers.doubleHitBonus)
+      totalDoubleBonus > 0
+        ? Math.min(0.65, (cls.doubleHitChance || 0) + totalDoubleBonus)
         : cls.doubleHitChance || 0;
 
     const equippedWeaponInst = player?.equipment?.weapon || null;
@@ -309,6 +374,7 @@ export const GameData = (() => {
       atk,
       def,
       crit: Math.min(0.78, crit),
+      critDamageBonus: abyssCritDamageBonus,
       hitRate,
       doubleHitChance,
       attackRange: speedProfile.attackRange,
@@ -332,6 +398,8 @@ export const GameData = (() => {
     conc_potion: 10,
     teleport_scroll: 10,
     return_scroll: 6,
+    whisper_return_scroll: 5,
+    random_leap_scroll: 8,
     weapon_scroll: 7,
     armor_scroll: 6,
     haste_potion: 5,
@@ -394,11 +462,15 @@ export const GameData = (() => {
       },
       buffs: {
         hasteRemainSec: 0,
+        holyWaterRemainSec: 0,
         counterStanceRemainSec: 0,
         shadowEvasionRemainSec: 0,
         galeBowRemainSec: 0,
-        manaShieldRemainSec: 0
+        manaShieldRemainSec: 0,
+        ironwallRoarRemainSec: 0,
+        abyssFangRemainSec: 0
       },
+      unlockedSkills: [],
       stats: {
         kills: 0,
         bossKills: 0,
@@ -450,6 +522,10 @@ export const GameData = (() => {
     calcExpectedBasicDps,
     calcExpectedCombatDps,
     ASYMMETRIC_CLASS_SKILL_COUNTS,
+    BASE_LEVEL_CLASS_SKILL_COUNTS,
+    TOME_CLASS_SKILL_COUNTS,
+    isTomeSkill,
+    hasLearnedTomeSkill,
     getSkillUnlockLevel,
     isSkillUnlocked,
     evaluateSkillUnlock,
@@ -467,7 +543,54 @@ export const GameData = (() => {
     resolveManaShieldDamage,
     resolveManaDrainEffect,
     resolveBindArrowDebuff,
-    estimateSecondarySkillSustainProfile
+    estimateSecondarySkillSustainProfile,
+    WHISPER_RETURN_SCROLL_ID,
+    RANDOM_LEAP_SCROLL_ID,
+    RETURN_SCROLL_IDS,
+    LEAP_SCROLL_IDS,
+    MOVEMENT_SCROLL_IDS,
+    SAFE_RETURN_MAP_ID,
+    RANDOM_LEAP_COOLDOWN_SEC,
+    RANDOM_LEAP_MIN_SAFE_DIST_TILES,
+    isSafeZoneMap,
+    resolveSafeReturnDestination,
+    isLeapTileWalkable,
+    findRandomLeapDestination,
+    evaluateWhisperReturnScroll,
+    evaluateRandomLeapScroll,
+    resolvePreferredScrollId,
+    VALID_MONSTER_TAGS,
+    MONSTER_TAG_LABELS,
+    HOLY_WATER_ITEM_ID,
+    HOLY_WATER_DURATION_SEC,
+    HOLY_WATER_UNDEAD_BONUS,
+    MAX_TAG_AFFINITY_BONUS,
+    NIGHT_UNDEAD_AWAKENING,
+    computeTagAffinityMultiplier,
+    calcCombatDamageWithAffinity,
+    resolveNightUndeadAwakening,
+    applyNightAwakeningMonsterMetrics,
+    applyNightAwakeningKillRewards,
+    WORLD_CLOCK_CYCLE_MS,
+    DEFAULT_WORLD_PHASE_ID,
+    WORLD_PHASES,
+    DEFAULT_DAY_WORLD_CLOCK,
+    createFixedWorldClock,
+    resolveWorldClock,
+    CRAFT_MIN_QTY,
+    CRAFT_MAX_QTY,
+    CRAFT_MAX_STACK_CAP,
+    CRAFT_CATEGORIES,
+    CRAFT_CATEGORY_LABELS,
+    CRAFT_REJECT_CODES,
+    TOME_LEARN_CODES,
+    sanitizeUnlockedSkills,
+    extractCraftingInventorySnapshot,
+    clampCraftQuantity,
+    listCraftRecipes,
+    calcMaxCraftableQuantity,
+    evaluateCraftRecipe,
+    evaluateSkillTomeLearn
   };
 
   return {
@@ -476,12 +599,18 @@ export const GameData = (() => {
     ITEMS,
     MATERIALS,
     CONSUMABLES,
+    SKILL_TOMES,
+    SKILL_TOMES_BY_SKILL_ID,
+    CRAFT_RECIPES,
+    CRAFT_RECIPES_BY_ID,
     EQUIP_TEMPLATES,
     DROP_TABLES,
     ENCHANT_RULES,
     POLYMORPHS,
     SHOP_CATALOG,
     MONSTERS,
+    VALID_MONSTER_TAGS,
+    MONSTER_TAG_LABELS,
     MAPS,
     TALENT_CONFIG,
     TALENT_TREES,

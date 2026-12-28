@@ -7,7 +7,10 @@ import { GameData } from '../data/gameData.js';
 import { SpriteBank } from '../render/spriteBank.js';
 import { RemotePlayers } from './remotePlayers.js';
 import { AOI_RADIUS_TILES, isWithinAoiRadius } from '../net/netConfig.js';
-import { WIZARD_BASIC_SPLASH_HALF_TILES } from '../core/rules.js';
+import {
+  WIZARD_BASIC_SPLASH_HALF_TILES,
+  DEFAULT_DAY_WORLD_CLOCK
+} from '../core/rules.js';
 import { PowerSaveManager } from '../core/powerSave.js';
 import {
   resolveMotionRenderDescriptor,
@@ -51,6 +54,22 @@ import {
 
 export const TILE_W = 84;
 export const TILE_H = 42;
+
+const PALETTE_RGB_CACHE = Object.freeze(
+  Object.fromEntries(
+    Object.entries(VALTRA_PALETTE_BY_KEY).map(([key, hex]) => {
+      const clean = String(hex || '#000000').replace('#', '');
+      const num = Number.parseInt(clean, 16) || 0;
+      return [key, Object.freeze([(num >> 16) & 255, (num >> 8) & 255, num & 255])];
+    })
+  )
+);
+
+export function paletteKeyToRgba(paletteKey, alpha = 1) {
+  const rgb = PALETTE_RGB_CACHE[paletteKey] || PALETTE_RGB_CACHE.abyss_void;
+  const clampedAlpha = Math.max(0, Math.min(1, Number(alpha) || 0));
+  return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${Number(clampedAlpha.toFixed(4))})`;
+}
 
 export function computeViewportLayout({
   cssWidth = 1280,
@@ -117,6 +136,8 @@ export function createRendererDomain(ctx = {}) {
   const dyingMonsterFades = new Map();
   const combatFx = createCombatFxManager();
   const atlasMotionTracker = createAtlasMotionTracker();
+  let nightMaskSurface = null;
+  let nightMaskCtx = null;
 
   function worldToIso(wx, wy) {
     return {
@@ -824,6 +845,26 @@ export function createRendererDomain(ctx = {}) {
         gCtx.beginPath();
         gCtx.arc(sx, sy - 8, coreR, 0, Math.PI * 2);
         gCtx.fill();
+      } else if (ef.type === 'arcane_leap_ring') {
+        const pxR = Math.max(8, Math.round((Number(ef.radius) || 1.15) * (TILE_W * 0.5) * (0.45 + t * 0.65)));
+        gCtx.globalAlpha = Math.max(0, 1 - t);
+        gCtx.strokeStyle = ef.outerColor || VALTRA_PALETTE_BY_KEY.arcane_violet;
+        gCtx.lineWidth = 3;
+        gCtx.beginPath();
+        gCtx.ellipse(Math.round(sx), Math.round(sy), pxR, Math.round(pxR * 0.5), 0, 0, Math.PI * 2);
+        gCtx.stroke();
+
+        const innerR = Math.max(4, Math.round(pxR * 0.58));
+        gCtx.strokeStyle = ef.innerColor || VALTRA_PALETTE_BY_KEY.arcane_azure;
+        gCtx.lineWidth = 2;
+        gCtx.beginPath();
+        gCtx.ellipse(Math.round(sx), Math.round(sy), innerR, Math.round(innerR * 0.5), 0, 0, Math.PI * 2);
+        gCtx.stroke();
+
+        if (typeof gCtx.fillRect === 'function') {
+          gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.holy_ivory;
+          gCtx.fillRect(Math.round(sx) - 2, Math.round(sy) - Math.round(10 + t * 14), 4, 4);
+        }
       } else if (ef.type === 'meteor_ring' || ef.type === 'stun_wave') {
         const pxR = ef.radius * (TILE_W * 0.5) * (0.4 + t * 0.65);
         gCtx.strokeStyle = ef.type === 'stun_wave' ? '#fde047' : (ef.color || '#f97316');
@@ -1838,39 +1879,233 @@ export function createRendererDomain(ctx = {}) {
     });
   }
 
-  function renderTorchLightingAndVignette(map) {
-    const gCtx = state.ctx;
-    const W = state.canvas.width;
-    const H = state.canvas.height;
+  function ensureNightLightmapMask(maskW, maskH) {
+    if (!canUseOffscreenDomCanvas()) return null;
+    if (!nightMaskSurface) {
+      nightMaskSurface = document.createElement('canvas');
+      nightMaskCtx = nightMaskSurface?.getContext?.('2d') || null;
+    }
+    if (!nightMaskSurface || !nightMaskCtx) return null;
+    if (nightMaskSurface.width !== maskW) nightMaskSurface.width = maskW;
+    if (nightMaskSurface.height !== maskH) nightMaskSurface.height = maskH;
+    nightMaskCtx.imageSmoothingEnabled = false;
+    return { surface: nightMaskSurface, ctx: nightMaskCtx };
+  }
 
-    gCtx.save();
-    gCtx.globalCompositeOperation = 'lighter';
-    map.props.forEach((p, idx) => {
-      if (p.type !== 'torch') return;
-      const { sx, sy } = worldToScreen(p.x, p.y);
-      if (sx < -200 || sx > W + 200 || sy < -200 || sy > H + 200) return;
+  function collectWorldLanternSources(map, W, H, lanternIntensity) {
+    const sources = [];
+    const player = state.player;
+    const zoom = Math.max(0.55, Math.min(1.6, Number(state.camera?.zoom) || 1));
+    const margin = 240;
 
-      const flicker = 115 + Math.sin(state.worldTime * 11 + idx * 1.7) * 12;
-      const grad = gCtx.createRadialGradient(sx, sy - 26, 6, sx, sy - 16, flicker);
-      grad.addColorStop(0, 'rgba(255, 168, 52, 0.24)');
-      grad.addColorStop(0.5, 'rgba(234, 88, 12, 0.09)');
-      grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      gCtx.fillStyle = grad;
-      gCtx.beginPath();
-      gCtx.arc(sx, sy - 16, flicker, 0, Math.PI * 2);
-      gCtx.fill();
+    const pushSource = (wx, wy, liftPx, radiusPx, coreKey, midKey, alphaScale = 1) => {
+      const { sx, sy } = worldToScreen(wx, wy);
+      const ly = sy - liftPx;
+      if (sx < -margin || sx > W + margin || ly < -margin || ly > H + margin) return;
+      sources.push({
+        sx: Math.round(sx),
+        sy: Math.round(ly),
+        radiusPx: Math.max(24, Math.round(radiusPx)),
+        coreKey,
+        midKey,
+        alphaScale
+      });
+    };
+
+    // 1) 맵 고정 횃불(torch) 오브젝트 — 전 시간대 은은한 불꽃, 황혼/야간 등불 시야원 확장
+    (map.props || []).forEach((p, idx) => {
+      if (p.type === 'torch') {
+        const flicker = 112 + Math.sin((state.worldTime || 0) * 11 + idx * 1.7) * 10;
+        pushSource(
+          p.x,
+          p.y,
+          20,
+          flicker * (0.9 + lanternIntensity * 0.22),
+          'flame_amber',
+          'flame_ember',
+          0.95
+        );
+      } else if (
+        lanternIntensity > 0.05 &&
+        map.isSafeZone &&
+        (p.type === 'monument' || p.type === 'sanctuary' || p.type === 'building')
+      ) {
+        pushSource(p.x, p.y, 26, 150 * zoom, 'holy_ivory', 'gold_legend', 0.88);
+      }
     });
-    gCtx.restore();
 
-    gCtx.save();
-    const outerR = Math.max(W, H) * 0.72;
-    const innerR = Math.min(W, H) * (map.isSafeZone ? 0.34 : 0.26);
-    const vig = gCtx.createRadialGradient(W * 0.5, H * 0.5, innerR, W * 0.5, H * 0.5, outerR);
-    vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
-    vig.addColorStop(1, map.isSafeZone ? 'rgba(6, 5, 4, 0.52)' : 'rgba(5, 7, 5, 0.68)');
-    gCtx.fillStyle = vig;
-    gCtx.fillRect(0, 0, W, H);
-    gCtx.restore();
+    if (lanternIntensity <= 0.02) {
+      return sources;
+    }
+
+    // 2) 내 캐릭터 등불 시야원 (성수 축성 중일 때는 성광 아이보리-황금 톤)
+    if (player && Number.isFinite(Number(player.x)) && Number.isFinite(Number(player.y))) {
+      const holyActive = (Number(player.buffs?.holyWaterRemainSec) || 0) > 0;
+      pushSource(
+        player.x,
+        player.y,
+        20,
+        152 * zoom,
+        holyActive ? 'holy_ivory' : 'gold_legend',
+        holyActive ? 'gold_legend' : 'flame_amber',
+        1.0
+      );
+    }
+
+    // 3) AOI 내 동일 맵 원격 플레이어 등불 시야원 (추가 패킷 0건, 기존 보간 좌표만 참조)
+    if (player && typeof RemotePlayers?.getPeersOnMap === 'function') {
+      const cullRadius = Math.max(
+        AOI_RADIUS_TILES,
+        Number(state.camera?.cullRadiusTiles) || AOI_RADIUS_TILES
+      );
+      const peers = RemotePlayers.getPeersOnMap(player.mapId) || [];
+      for (let i = 0; i < peers.length; i += 1) {
+        const peer = peers[i];
+        if (!peer || !isWithinAoiRadius(player, peer, cullRadius)) continue;
+        const rx = Number(peer.lastRenderX ?? peer.x);
+        const ry = Number(peer.lastRenderY ?? peer.y);
+        if (!Number.isFinite(rx) || !Number.isFinite(ry)) continue;
+        pushSource(rx, ry, 18, 112 * zoom, 'gold_legend', 'flame_amber', 0.78);
+      }
+    }
+
+    // 4) 포탈 비콘 시야원
+    (map.portals || []).forEach((pt) => {
+      pushSource(pt.x, pt.y, 22, 116 * zoom, 'holy_ivory', 'arcane_azure', 0.82);
+    });
+
+    // 5) whisper_isle(안전지대) 성소 광장 중심 및 NPC 등불 시야원
+    if (map.isSafeZone) {
+      if (Number.isFinite(Number(map.spawnX)) && Number.isFinite(Number(map.spawnY))) {
+        pushSource(map.spawnX, map.spawnY - 0.8, 24, 178 * zoom, 'holy_ivory', 'gold_legend', 0.95);
+      }
+      (map.npcs || []).forEach((npc) => {
+        pushSource(npc.x, npc.y, 18, 118 * zoom, 'gold_legend', 'flame_amber', 0.85);
+      });
+    }
+
+    return sources;
+  }
+
+  function renderTorchLightingAndVignette(map) {
+    if (state.powerSaveActive || PowerSaveManager.isPowerSaveActive()) return false;
+    const gCtx = state.ctx;
+    const canvas = state.canvas;
+    if (!gCtx || !canvas || !map) return false;
+    const W = canvas.width;
+    const H = canvas.height;
+    if (!(W > 0 && H > 0)) return false;
+
+    applyCrispPixelContext(gCtx);
+    const clock = state.worldClock || DEFAULT_DAY_WORLD_CLOCK;
+    const phaseId = clock.phaseId || 'day';
+    const ambientDarkness = Math.max(0, Math.min(0.85, Number(clock.ambientDarkness) || 0));
+    const lanternIntensity = Math.max(0, Math.min(1, Number(clock.lanternIntensity) || 0));
+    const sources = collectWorldLanternSources(map, W, H, lanternIntensity);
+
+    // 1) 시간대별 VALTRA_PALETTE_32 분위기 색조 & 픽셀 스텝 야간 암전 마스크
+    if (phaseId === 'dusk' && ambientDarkness > 0.01) {
+      gCtx.save();
+      gCtx.fillStyle = paletteKeyToRgba('flame_ember', ambientDarkness * 0.34);
+      gCtx.fillRect(0, 0, W, H);
+      gCtx.fillStyle = paletteKeyToRgba('cloth_indigo', ambientDarkness * 0.32);
+      gCtx.fillRect(0, 0, W, H);
+      gCtx.restore();
+    } else if (phaseId === 'dawn' && ambientDarkness > 0.01) {
+      gCtx.save();
+      gCtx.fillStyle = paletteKeyToRgba('cloth_indigo', ambientDarkness * 0.42);
+      gCtx.fillRect(0, 0, W, H);
+      gCtx.fillStyle = paletteKeyToRgba('gold_legend', ambientDarkness * 0.14);
+      gCtx.fillRect(0, 0, W, H);
+      gCtx.restore();
+    }
+
+    if (ambientDarkness >= 0.2) {
+      const pixelStep = 4;
+      const maskW = Math.max(16, Math.ceil(W / pixelStep));
+      const maskH = Math.max(16, Math.ceil(H / pixelStep));
+      const maskObj = ensureNightLightmapMask(maskW, maskH);
+      const darkAlpha = map.isSafeZone ? ambientDarkness * 0.78 : ambientDarkness;
+
+      if (maskObj && typeof maskObj.ctx.createRadialGradient === 'function') {
+        const mCtx = maskObj.ctx;
+        mCtx.save();
+        mCtx.globalCompositeOperation = 'source-over';
+        mCtx.clearRect(0, 0, maskW, maskH);
+        mCtx.fillStyle = paletteKeyToRgba('abyss_void', darkAlpha * 0.74);
+        mCtx.fillRect(0, 0, maskW, maskH);
+        mCtx.fillStyle = paletteKeyToRgba('cloth_indigo', darkAlpha * 0.62);
+        mCtx.fillRect(0, 0, maskW, maskH);
+
+        if (sources.length > 0 && lanternIntensity > 0.02) {
+          mCtx.globalCompositeOperation = 'destination-out';
+          for (let i = 0; i < sources.length; i += 1) {
+            const s = sources[i];
+            const mx = Math.round(s.sx / pixelStep);
+            const my = Math.round(s.sy / pixelStep);
+            const mr = Math.max(6, Math.round((s.radiusPx / pixelStep) * (0.65 + lanternIntensity * 0.35)));
+            const cutGrad = mCtx.createRadialGradient(mx, my, Math.max(1, Math.round(mr * 0.16)), mx, my, mr);
+            cutGrad.addColorStop(0, `rgba(0, 0, 0, ${Number(Math.min(0.96, 0.88 * s.alphaScale).toFixed(3))})`);
+            cutGrad.addColorStop(0.58, `rgba(0, 0, 0, ${Number((0.52 * s.alphaScale).toFixed(3))})`);
+            cutGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            mCtx.fillStyle = cutGrad;
+            mCtx.beginPath();
+            mCtx.arc(mx, my, mr, 0, Math.PI * 2);
+            mCtx.fill();
+          }
+        }
+        mCtx.restore();
+
+        gCtx.save();
+        gCtx.imageSmoothingEnabled = false;
+        gCtx.drawImage(maskObj.surface, 0, 0, maskW, maskH, 0, 0, W, H);
+        gCtx.restore();
+      } else {
+        // 헤드리스/오프스크린 미지원 환경 안전 폴백 (32색 팔레트 단일 색조)
+        gCtx.save();
+        gCtx.fillStyle = paletteKeyToRgba('cloth_indigo', darkAlpha * 0.55);
+        gCtx.fillRect(0, 0, W, H);
+        gCtx.restore();
+      }
+    }
+
+    // 2) 따뜻한 등불·횃불 광원 글로우 (VALTRA_PALETTE_32 색상만 사용)
+    if (sources.length > 0 && typeof gCtx.createRadialGradient === 'function') {
+      gCtx.save();
+      gCtx.globalCompositeOperation = 'lighter';
+      const glowScale = Math.max(0.45, lanternIntensity);
+      for (let i = 0; i < sources.length; i += 1) {
+        const s = sources[i];
+        const r = s.radiusPx;
+        const coreA = 0.22 * glowScale * s.alphaScale;
+        const midA = 0.09 * glowScale * s.alphaScale;
+        const grad = gCtx.createRadialGradient(s.sx, s.sy, 4, s.sx, s.sy, r);
+        grad.addColorStop(0, paletteKeyToRgba(s.coreKey, coreA));
+        grad.addColorStop(0.52, paletteKeyToRgba(s.midKey, midA));
+        grad.addColorStop(1, paletteKeyToRgba(s.midKey, 0));
+        gCtx.fillStyle = grad;
+        gCtx.beginPath();
+        gCtx.arc(s.sx, s.sy, r, 0, Math.PI * 2);
+        gCtx.fill();
+      }
+      gCtx.restore();
+    }
+
+    // 3) 다크 판타지 외곽 비네트 (VALTRA_PALETTE_32 abyss_void / shadow_obsidian)
+    if (typeof gCtx.createRadialGradient === 'function') {
+      gCtx.save();
+      const outerR = Math.max(W, H) * 0.72;
+      const innerR = Math.min(W, H) * (map.isSafeZone ? 0.34 : 0.26);
+      const vig = gCtx.createRadialGradient(W * 0.5, H * 0.5, innerR, W * 0.5, H * 0.5, outerR);
+      const edgeKey = map.isSafeZone ? 'shadow_obsidian' : 'abyss_void';
+      const edgeAlpha = (map.isSafeZone ? 0.48 : 0.64) + ambientDarkness * 0.14;
+      vig.addColorStop(0, paletteKeyToRgba(edgeKey, 0));
+      vig.addColorStop(1, paletteKeyToRgba(edgeKey, Math.min(0.82, edgeAlpha)));
+      gCtx.fillStyle = vig;
+      gCtx.fillRect(0, 0, W, H);
+      gCtx.restore();
+    }
+    return true;
   }
 
   function renderParticlesAndDamagePopups() {
@@ -1959,6 +2194,10 @@ export function createRendererDomain(ctx = {}) {
       } else if (ft.style === 'heal') {
         baseFontSize = 16;
         color = VALTRA_PALETTE_BY_KEY.venom_emerald;
+      } else if (ft.style === 'weakness') {
+        popScale = t < 0.18 ? 1 + (0.18 - t) * 1.8 : 1;
+        baseFontSize = 19;
+        color = VALTRA_PALETTE_BY_KEY.arcane_azure;
       } else if (ft.style === 'player_hit') {
         baseFontSize = 16;
         color = VALTRA_PALETTE_BY_KEY.blood_scarlet;
@@ -2063,6 +2302,7 @@ export function createRendererDomain(ctx = {}) {
     drawMonsterEntity,
     drawPlayerEntity,
     renderBossTelegraphs,
+    renderTorchLightingAndVignette,
     renderWorld,
     renderMinimap,
     combatFx

@@ -16,7 +16,7 @@ export function stepRangedBehavior(mob, ctx = {}, dt = 0.016) {
     return { state: 'chase', moved: false, attacked: false, fleeing: false };
   }
 
-  const { speed, attackRange, attackInterval, leashRange, atk } = getMonsterMetrics(mob);
+  const { speed, attackRange, attackInterval, leashRange, atk } = getMonsterMetrics(mob, ctx);
   const minRange = Number(mob.tpl?.minRange ?? Math.min(2.1, attackRange * 0.42));
   const dist = ctx.distToTarget ?? Math.hypot(target.x - mob.x, target.y - mob.y);
 

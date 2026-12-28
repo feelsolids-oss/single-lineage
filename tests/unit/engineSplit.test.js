@@ -157,7 +157,13 @@ describe('[PH-2] gameEngine.js 5모듈 분할 및 런타임 동등성 검증', (
     // (이전 BASELINE_P3_2: { kills: 46, totalExp: 18342, totalGold: 19810 } -> 보스 토벌 포함 kills=46 유지, 패턴 회피 24회/피격 0회/사망 0회 검증 완료)
     // [P12-1] 최소 보존 MP 20% 가드·0.25초 오토 틱 게이트·생존기(반격 태세) 자동 발동 반영 신규 스냅샷 기준선
     // (이전 BASELINE_P5_2: { kills: 46, totalExp: 17466, totalGold: 16702 } -> 의도된 정책 변경으로 재기준화, 동일 시드 결정론은 runA === runB 로 계속 검증)
-    const BASELINE_P5_2 = { kills: 47, totalExp: 9928, totalGold: 14548 };
+    // [Phase C2] 이동 주문서 2종 드롭 테이블 배분 및 물약 소진 시 스마트 위기 자동 귀환(속삭임 귀환 서) 반영 재기준화
+    // (이전 BASELINE_P12_1: { kills: 47, totalExp: 9928, totalGold: 14548 } -> 보스 토벌 후 물약 소진 시 사망 0회 안전 귀환 검증)
+    // [Phase C3] 언데드 태그 약점(서약의 장검·충격 스턴 vsTags) 및 정화의 성수 드롭·스마트 자동 복용 반영 재기준화
+    // (이전 BASELINE_C2: { kills: 39, totalExp: 9652, totalGold: 11692 } -> 언데드 특효 반영 및 사망 0회 안전 귀환 검증)
+    // [Phase C4] 제작 재료 5종 및 비전 각인서 보조 드롭 테이블 배분(PRNG 스트림 갱신) 반영 재기준화
+    // (이전 BASELINE_C3: { kills: 43, totalExp: 10112, totalGold: 17615 } -> 사망 0회 및 밸런스 밴드 전수 유지 검증)
+    const BASELINE_P5_2 = { kills: 41, totalExp: 9786, totalGold: 11310 };
     const runTenMinHunt = async (seed) => {
       const randSpy = vi.spyOn(Math, 'random').mockImplementation(createSeededRng(seed));
       let simClockMs = 1_700_000_000_000;

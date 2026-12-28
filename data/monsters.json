@@ -4,6 +4,9 @@
     {
       "id": "orc_warrior",
       "name": "오크 전사",
+      "tags": [
+        "humanoid"
+      ],
       "level": 2,
       "isBoss": false,
       "ai": "melee",
@@ -25,6 +28,9 @@
     {
       "id": "skeleton_archer",
       "name": "해골 병사 궁수",
+      "tags": [
+        "undead"
+      ],
       "level": 5,
       "isBoss": false,
       "ai": "ranged",
@@ -46,6 +52,9 @@
     {
       "id": "bear_kin",
       "name": "곰수인",
+      "tags": [
+        "beast"
+      ],
       "level": 13,
       "isBoss": false,
       "ai": "melee",
@@ -67,6 +76,9 @@
     {
       "id": "stone_golem",
       "name": "돌 골렘",
+      "tags": [
+        "construct"
+      ],
       "level": 22,
       "isBoss": false,
       "ai": "melee",
@@ -88,6 +100,10 @@
     {
       "id": "ember_tomb_lord",
       "name": "잿불왕 무덤군주",
+      "tags": [
+        "undead",
+        "fire"
+      ],
       "level": 35,
       "isBoss": true,
       "ai": "melee",
@@ -134,6 +150,9 @@
     {
       "id": "wolf_kin",
       "name": "이리수인",
+      "tags": [
+        "beast"
+      ],
       "level": 9,
       "isBoss": false,
       "ai": "melee",
@@ -155,6 +174,9 @@
     {
       "id": "hoof_archer",
       "name": "반마족 궁수",
+      "tags": [
+        "demon"
+      ],
       "level": 17,
       "isBoss": false,
       "ai": "ranged",
@@ -176,6 +198,9 @@
     {
       "id": "flame_imp",
       "name": "불꽃 임프",
+      "tags": [
+        "fire"
+      ],
       "level": 27,
       "isBoss": false,
       "ai": "flee",
@@ -198,6 +223,9 @@
     {
       "id": "ash_necromancer",
       "name": "잿빛 강령술사",
+      "tags": [
+        "undead"
+      ],
       "level": 36,
       "isBoss": false,
       "ai": "summoner",
@@ -222,6 +250,9 @@
     {
       "id": "meadow_hound",
       "name": "들판 들개",
+      "tags": [
+        "beast"
+      ],
       "level": 1,
       "isBoss": false,
       "ai": "melee",
@@ -243,6 +274,9 @@
     {
       "id": "reed_boar",
       "name": "갈대밭 멧돼지",
+      "tags": [
+        "beast"
+      ],
       "level": 2,
       "isBoss": false,
       "ai": "melee",
@@ -260,6 +294,254 @@
       "dropTable": "drops_reed_boar",
       "sprite": "bear_kin",
       "size": "medium"
+    },
+    {
+      "id": "crypt_pike_skeleton",
+      "name": "무덤 해골 창병",
+      "tags": [
+        "undead"
+      ],
+      "level": 39,
+      "isBoss": false,
+      "ai": "melee",
+      "attackType": "melee",
+      "hp": 3450,
+      "atk": 132,
+      "def": 144,
+      "exp": 1840,
+      "lawGain": 60,
+      "speed": 2.15,
+      "attackRange": 1.55,
+      "attackInterval": 1.35,
+      "aggroRange": 5.4,
+      "leashRange": 11.5,
+      "dropTable": "drops_crypt_pike_skeleton",
+      "sprite": "skeleton_archer",
+      "size": "medium"
+    },
+    {
+      "id": "decayed_arbalist",
+      "name": "부패한 석궁병",
+      "tags": [
+        "undead"
+      ],
+      "level": 43,
+      "isBoss": false,
+      "ai": "ranged",
+      "attackType": "bow",
+      "hp": 3650,
+      "atk": 148,
+      "def": 152,
+      "exp": 1990,
+      "lawGain": 66,
+      "speed": 2.2,
+      "attackRange": 5.2,
+      "attackInterval": 1.45,
+      "aggroRange": 6.2,
+      "leashRange": 12.5,
+      "dropTable": "drops_decayed_arbalist",
+      "sprite": "skeleton_archer",
+      "size": "medium"
+    },
+    {
+      "id": "abyss_grave_robber",
+      "name": "심연 도굴꾼",
+      "tags": [
+        "humanoid"
+      ],
+      "level": 46,
+      "isBoss": false,
+      "ai": "flee",
+      "attackType": "magic",
+      "fleeHpRatio": 0.15,
+      "hp": 3850,
+      "atk": 162,
+      "def": 160,
+      "exp": 2150,
+      "lawGain": 72,
+      "speed": 2.8,
+      "attackRange": 4.4,
+      "attackInterval": 1.3,
+      "aggroRange": 5.8,
+      "leashRange": 12.5,
+      "dropTable": "drops_abyss_grave_robber",
+      "sprite": "flame_imp",
+      "size": "small"
+    },
+    {
+      "id": "bloodstone_executor",
+      "name": "혈석 집행자",
+      "tags": [
+        "demon"
+      ],
+      "level": 50,
+      "isBoss": false,
+      "ai": "melee",
+      "attackType": "melee",
+      "hp": 4050,
+      "atk": 184,
+      "def": 168,
+      "exp": 2320,
+      "lawGain": 80,
+      "speed": 2.25,
+      "attackRange": 1.65,
+      "attackInterval": 1.4,
+      "aggroRange": 5.8,
+      "leashRange": 12.5,
+      "dropTable": "drops_bloodstone_executor",
+      "sprite": "bear_kin",
+      "size": "large"
+    },
+    {
+      "id": "ossuary_warden_morga",
+      "name": "납골당 수문장 모르가",
+      "tags": [
+        "undead",
+        "construct"
+      ],
+      "level": 49,
+      "isBoss": true,
+      "ai": "melee",
+      "attackType": "boss_flame",
+      "hp": 58000,
+      "atk": 205,
+      "def": 215,
+      "exp": 16500,
+      "lawGain": 260,
+      "speed": 2.5,
+      "attackRange": 2.0,
+      "attackInterval": 1.25,
+      "aggroRange": 8.8,
+      "leashRange": 16.5,
+      "dropTable": "drops_ossuary_warden_morga",
+      "sprite": "ember_tomb_lord",
+      "size": "large",
+      "patterns": [
+        {
+          "id": "morga_ossuary_quake",
+          "name": "납골당 충격파",
+          "shape": "circle",
+          "anchor": "self",
+          "radius": 2.7,
+          "triggerRange": 2.6,
+          "windupSec": 1.25,
+          "cooldownSec": 20.0,
+          "damageMultiplier": 1.65
+        },
+        {
+          "id": "morga_bone_cleave",
+          "name": "해골 수문장의 일격",
+          "shape": "line",
+          "anchor": "self",
+          "width": 2.0,
+          "length": 5.8,
+          "triggerRange": 3.4,
+          "windupSec": 1.15,
+          "cooldownSec": 15.0,
+          "damageMultiplier": 1.7
+        }
+      ]
+    },
+    {
+      "id": "void_necromancer",
+      "name": "공허의 강령 사제",
+      "tags": [
+        "undead"
+      ],
+      "level": 54,
+      "isBoss": false,
+      "ai": "summoner",
+      "attackType": "magic",
+      "summonMonsterId": "crypt_pike_skeleton",
+      "summonInterval": 10,
+      "maxSummons": 2,
+      "hp": 4080,
+      "atk": 206,
+      "def": 170,
+      "exp": 2380,
+      "lawGain": 88,
+      "speed": 1.95,
+      "attackRange": 5.0,
+      "attackInterval": 1.5,
+      "aggroRange": 6.4,
+      "leashRange": 13.5,
+      "dropTable": "drops_void_necromancer",
+      "sprite": "ash_necromancer",
+      "size": "medium"
+    },
+    {
+      "id": "abyss_iron_guard",
+      "name": "심연 철갑 수호병",
+      "tags": [
+        "construct"
+      ],
+      "level": 58,
+      "isBoss": false,
+      "ai": "melee",
+      "attackType": "melee",
+      "hp": 4160,
+      "atk": 228,
+      "def": 173,
+      "exp": 2520,
+      "lawGain": 96,
+      "speed": 1.85,
+      "attackRange": 1.7,
+      "attackInterval": 1.5,
+      "aggroRange": 5.6,
+      "leashRange": 12.5,
+      "dropTable": "drops_abyss_iron_guard",
+      "sprite": "stone_golem",
+      "size": "large"
+    },
+    {
+      "id": "abyss_lord_valkar",
+      "name": "심연의 패왕 발카르",
+      "tags": [
+        "demon",
+        "undead"
+      ],
+      "level": 60,
+      "isBoss": true,
+      "ai": "melee",
+      "attackType": "boss_flame",
+      "hp": 96000,
+      "atk": 258,
+      "def": 255,
+      "exp": 28000,
+      "lawGain": 380,
+      "speed": 2.65,
+      "attackRange": 2.1,
+      "attackInterval": 1.2,
+      "aggroRange": 9.2,
+      "leashRange": 17.5,
+      "dropTable": "drops_abyss_lord_valkar",
+      "sprite": "ember_tomb_lord",
+      "size": "large",
+      "patterns": [
+        {
+          "id": "valkar_abyssal_nova",
+          "name": "심연의 붕괴 파동",
+          "shape": "circle",
+          "anchor": "self",
+          "radius": 3.0,
+          "triggerRange": 2.8,
+          "windupSec": 1.25,
+          "cooldownSec": 19.0,
+          "damageMultiplier": 1.75
+        },
+        {
+          "id": "valkar_void_piercer",
+          "name": "공허의 심판 광선",
+          "shape": "line",
+          "anchor": "self",
+          "width": 2.1,
+          "length": 6.4,
+          "triggerRange": 3.8,
+          "windupSec": 1.1,
+          "cooldownSec": 14.0,
+          "damageMultiplier": 1.8
+        }
+      ]
     }
   ]
 }

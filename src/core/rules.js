@@ -110,8 +110,25 @@ export function normalizeAutoSettings(raw) {
   if (src.mpReservePct !== undefined && Number.isFinite(reserveNum)) {
     normalized.mpReservePct = Math.min(60, Math.max(0, Math.round(reserveNum)));
   }
-  for (const key of ['autoAttackSkill', 'autoSurvivalSkill', 'basicReplaceEnabled']) {
+  for (const key of [
+    'autoAttackSkill',
+    'autoSurvivalSkill',
+    'basicReplaceEnabled',
+    'autoReturnEnabled',
+    'autoReturnRequireNoPotion',
+    'autoLeapOnDanger',
+    'autoUseHolyWater'
+  ]) {
     if (typeof src[key] === 'boolean') normalized[key] = src[key];
+  }
+  if (src.autoReturnHpPct !== undefined && typeof src.autoReturnHpPct !== 'boolean') {
+    const rawHpPct = Number(src.autoReturnHpPct);
+    if (Number.isFinite(rawHpPct)) {
+      const scaled = rawHpPct > 0 && rawHpPct <= 1 ? rawHpPct * 100 : rawHpPct;
+      if (scaled >= 15 && scaled <= 45) {
+        normalized.autoReturnHpPct = Math.round(scaled / 5) * 5;
+      }
+    }
   }
   if (src.skillAuto && typeof src.skillAuto === 'object' && !Array.isArray(src.skillAuto)) {
     const cleanSkillAuto = {};
@@ -184,6 +201,203 @@ const GRADE_BASE_FEES = Object.freeze({
   legend: 2800
 });
 
+export const VALID_MONSTER_TAGS = Object.freeze([
+  'undead',
+  'fire',
+  'beast',
+  'construct',
+  'demon',
+  'humanoid'
+]);
+
+export const MONSTER_TAG_LABELS = Object.freeze({
+  undead: '언데드',
+  fire: '화염',
+  beast: '야수',
+  construct: '구조체',
+  demon: '마족',
+  humanoid: '인간형'
+});
+
+const VALID_MONSTER_TAG_SET = new Set(VALID_MONSTER_TAGS);
+
+export const HOLY_WATER_ITEM_ID = 'holy_water';
+export const HOLY_WATER_DURATION_SEC = 300;
+export const HOLY_WATER_UNDEAD_BONUS = 0.18;
+export const MAX_TAG_AFFINITY_BONUS = 0.35;
+
+export const NIGHT_UNDEAD_AWAKENING = Object.freeze({
+  atkMult: 1.11,
+  aggroRangeBonusTiles: 1.2,
+  expMult: 1.12,
+  curMult: 1.12
+});
+
+export function computeTagAffinityMultiplier({
+  targetTags = null,
+  weaponVsTags = null,
+  skillVsTags = null,
+  holyWaterActive = false,
+  holyWaterBonus = HOLY_WATER_UNDEAD_BONUS,
+  maxBonus = MAX_TAG_AFFINITY_BONUS
+} = {}) {
+  if (!Array.isArray(targetTags) || targetTags.length === 0) {
+    return {
+      multiplier: 1,
+      bonus: 0,
+      rawBonus: 0,
+      isWeaknessHit: false,
+      clamped: false,
+      matchedTags: []
+    };
+  }
+
+  const seen = new Set();
+  const matchedTags = [];
+  let rawBonus = 0;
+  const wMap = weaponVsTags && typeof weaponVsTags === 'object' ? weaponVsTags : null;
+  const sMap = skillVsTags && typeof skillVsTags === 'object' ? skillVsTags : null;
+  const effHolyBonus =
+    holyWaterActive && Number.isFinite(Number(holyWaterBonus)) && Number(holyWaterBonus) > 0
+      ? Number(holyWaterBonus)
+      : 0;
+
+  for (const rawTag of targetTags) {
+    const tag = typeof rawTag === 'string' ? rawTag.trim().toLowerCase() : '';
+    if (!tag || seen.has(tag) || !VALID_MONSTER_TAG_SET.has(tag)) continue;
+    seen.add(tag);
+
+    let tagBonus = 0;
+    if (wMap && Number.isFinite(Number(wMap[tag])) && Number(wMap[tag]) > 0) {
+      tagBonus += Number(wMap[tag]);
+    }
+    if (sMap && Number.isFinite(Number(sMap[tag])) && Number(sMap[tag]) > 0) {
+      tagBonus += Number(sMap[tag]);
+    }
+    if (tag === 'undead' && effHolyBonus > 0) {
+      tagBonus += effHolyBonus;
+    }
+
+    if (tagBonus > 0) {
+      rawBonus += tagBonus;
+      matchedTags.push(tag);
+    }
+  }
+
+  if (rawBonus <= 0) {
+    return {
+      multiplier: 1,
+      bonus: 0,
+      rawBonus: 0,
+      isWeaknessHit: false,
+      clamped: false,
+      matchedTags: []
+    };
+  }
+
+  const cap =
+    Number.isFinite(Number(maxBonus)) && Number(maxBonus) >= 0
+      ? Math.min(1.0, Number(maxBonus))
+      : MAX_TAG_AFFINITY_BONUS;
+  const clamped = rawBonus > cap + 1e-9;
+  const bonus = Number(Math.min(cap, rawBonus).toFixed(4));
+  const multiplier = Number((1 + bonus).toFixed(4));
+
+  return {
+    multiplier,
+    bonus,
+    rawBonus: Number(rawBonus.toFixed(4)),
+    isWeaknessHit: bonus > 0,
+    clamped,
+    matchedTags
+  };
+}
+
+export function resolveNightUndeadAwakening({
+  tags = null,
+  phaseId = 'day',
+  inSafeZone = false
+} = {}) {
+  const normPhase = typeof phaseId === 'string' ? phaseId.trim().toLowerCase() : 'day';
+  const hasUndead =
+    Array.isArray(tags) &&
+    tags.some((t) => typeof t === 'string' && t.trim().toLowerCase() === 'undead');
+
+  if (normPhase === 'night' && !inSafeZone && hasUndead) {
+    return {
+      active: true,
+      atkMult: NIGHT_UNDEAD_AWAKENING.atkMult,
+      aggroRangeBonusTiles: NIGHT_UNDEAD_AWAKENING.aggroRangeBonusTiles,
+      expMult: NIGHT_UNDEAD_AWAKENING.expMult,
+      curMult: NIGHT_UNDEAD_AWAKENING.curMult
+    };
+  }
+
+  return {
+    active: false,
+    atkMult: 1,
+    aggroRangeBonusTiles: 0,
+    expMult: 1,
+    curMult: 1
+  };
+}
+
+export function applyNightAwakeningMonsterMetrics({
+  atk = 0,
+  aggroRange = 0,
+  tags = null,
+  phaseId = 'day',
+  inSafeZone = false
+} = {}) {
+  const baseAtk = Math.max(0, Number(atk) || 0);
+  const baseAggro = Math.max(0, Number(aggroRange) || 0);
+  const awk = resolveNightUndeadAwakening({ tags, phaseId, inSafeZone });
+  if (!awk.active) {
+    return {
+      active: false,
+      atk: baseAtk,
+      aggroRange: baseAggro,
+      atkMult: 1,
+      aggroRangeBonusTiles: 0
+    };
+  }
+  return {
+    active: true,
+    atk: baseAtk > 0 ? Math.max(1, Math.round(baseAtk * awk.atkMult)) : 0,
+    aggroRange: Number((baseAggro + awk.aggroRangeBonusTiles).toFixed(4)),
+    atkMult: awk.atkMult,
+    aggroRangeBonusTiles: awk.aggroRangeBonusTiles
+  };
+}
+
+export function applyNightAwakeningKillRewards({
+  exp = 0,
+  cur = 0,
+  tags = null,
+  phaseId = 'day',
+  inSafeZone = false
+} = {}) {
+  const baseExp = Math.max(0, Math.floor(Number(exp) || 0));
+  const baseCur = Math.max(0, Math.floor(Number(cur) || 0));
+  const awk = resolveNightUndeadAwakening({ tags, phaseId, inSafeZone });
+  if (!awk.active) {
+    return {
+      active: false,
+      exp: baseExp,
+      cur: baseCur,
+      expMult: 1,
+      curMult: 1
+    };
+  }
+  return {
+    active: true,
+    exp: baseExp > 0 ? Math.max(1, Math.round(baseExp * awk.expMult)) : 0,
+    cur: baseCur > 0 ? Math.max(1, Math.round(baseCur * awk.curMult)) : 0,
+    expMult: awk.expMult,
+    curMult: awk.curMult
+  };
+}
+
 export function calcArmorMitigation(targetDef = 0, k = DEFENSE_CONSTANT) {
   const def = Number(targetDef) || 0;
   const c = Math.max(1, Number(k) || DEFENSE_CONSTANT);
@@ -191,15 +405,30 @@ export function calcArmorMitigation(targetDef = 0, k = DEFENSE_CONSTANT) {
   return 2 - c / (c - def);
 }
 
-export function calcMeleeDamage({
+export function calcCombatDamageWithAffinity({
   atk,
   targetDef = 0,
   damageMult = 1.0,
   variance = 1.0,
   isCrit = false,
-  isDouble = false
+  critDamageBonus = 0,
+  isDouble = false,
+  targetTags = null,
+  weaponVsTags = null,
+  skillVsTags = null,
+  holyWaterActive = false,
+  holyWaterBonus = HOLY_WATER_UNDEAD_BONUS,
+  maxTagAffinityBonus = MAX_TAG_AFFINITY_BONUS
 } = {}) {
   const mitigation = calcArmorMitigation(targetDef);
+  const affinity = computeTagAffinityMultiplier({
+    targetTags,
+    weaponVsTags,
+    skillVsTags,
+    holyWaterActive,
+    holyWaterBonus,
+    maxBonus: maxTagAffinityBonus
+  });
   let raw = Math.max(
     1,
     Math.max(0, Number(atk) || 0) *
@@ -207,9 +436,23 @@ export function calcMeleeDamage({
       Number(variance || 1) *
       mitigation
   );
-  if (isCrit) raw *= 1.60;
+  if (isCrit) raw *= 1.60 + Math.max(0, Number(critDamageBonus) || 0);
   if (isDouble) raw *= 1.75;
-  return Math.max(1, Math.round(raw));
+  if (affinity.multiplier > 1) {
+    raw *= affinity.multiplier;
+  }
+  const damage = Math.max(1, Math.round(raw));
+  return {
+    damage,
+    affinity,
+    isWeaknessHit: affinity.isWeaknessHit,
+    multiplier: affinity.multiplier,
+    matchedTags: affinity.matchedTags
+  };
+}
+
+export function calcMeleeDamage(opts = {}) {
+  return calcCombatDamageWithAffinity(opts).damage;
 }
 
 export function selectWizardSplashTargets(primaryTarget, candidates = [], opts = {}) {
@@ -428,6 +671,37 @@ const FALLBACK_SPRINT_RATES = Object.freeze({
   30: 0.01
 });
 
+export const BOUND_CATALYST_ITEM_ID = 'bound_abyss_crystal';
+export const DEFAULT_BOUND_ITEM_IDS = Object.freeze(
+  Array.from(
+    new Set(
+      (Array.isArray(itemsDocDefault?.items) ? itemsDocDefault.items : [])
+        .filter((it) => it && it.bound === true && typeof it.id === 'string')
+        .map((it) => it.id.trim())
+    )
+  )
+);
+const DEFAULT_BOUND_ITEM_SET = new Set(DEFAULT_BOUND_ITEM_IDS);
+
+export function isBoundItem(itemOrId, itemsById = null) {
+  if (!itemOrId) return false;
+  if (typeof itemOrId === 'object') {
+    if (itemOrId.bound === true || itemOrId.isBound === true) return true;
+    const rawId = String(
+      itemOrId.id || itemOrId.templateId || itemOrId.itemId || itemOrId.item_id || ''
+    ).trim();
+    if (!rawId) return false;
+    const tpl = itemsById && typeof itemsById === 'object' ? itemsById[rawId] : null;
+    if (tpl && (tpl.bound === true || tpl.isBound === true)) return true;
+    return DEFAULT_BOUND_ITEM_SET.has(rawId);
+  }
+  const cleanId = String(itemOrId).trim();
+  if (!cleanId) return false;
+  const tpl = itemsById && typeof itemsById === 'object' ? itemsById[cleanId] : null;
+  if (tpl && (tpl.bound === true || tpl.isBound === true)) return true;
+  return DEFAULT_BOUND_ITEM_SET.has(cleanId);
+}
+
 export function normalizeEnhanceRules(rawRules = null) {
   const src =
     rawRules && typeof rawRules === 'object'
@@ -540,7 +814,7 @@ export function normalizeEnhanceRules(rawRules = null) {
   });
 
   const catalyst = Object.freeze({
-    enabled: Boolean(src.catalyst?.enabled ?? false),
+    enabled: Boolean(src.catalyst?.enabled ?? true),
     requireCatalystFrom: Math.max(
       1,
       Math.floor(Number(src.catalyst?.requireCatalystFrom) || 7)
@@ -549,7 +823,7 @@ export function normalizeEnhanceRules(rawRules = null) {
       typeof src.catalyst?.catalystItemId === 'string' &&
       src.catalyst.catalystItemId.trim().length > 0
         ? src.catalyst.catalystItemId.trim()
-        : 'star_iron',
+        : BOUND_CATALYST_ITEM_ID,
     qty: Math.max(1, Math.floor(Number(src.catalyst?.qty) || 1))
   });
 
@@ -1458,6 +1732,10 @@ export {
   calcExpectedBasicDps,
   estimateSkillCycleMultiplier,
   calcExpectedCombatDps,
+  BASE_LEVEL_CLASS_SKILL_COUNTS,
+  TOME_CLASS_SKILL_COUNTS,
+  isTomeSkill,
+  hasLearnedTomeSkill,
   getSkillUnlockLevel,
   isSkillUnlocked,
   evaluateSkillUnlock,
@@ -1483,3 +1761,59 @@ export {
   resolveBindArrowDebuff,
   estimateSecondarySkillSustainProfile
 } from './combatContract.js';
+
+export {
+  WHISPER_RETURN_SCROLL_ID,
+  RANDOM_LEAP_SCROLL_ID,
+  LEGACY_RETURN_SCROLL_ID,
+  LEGACY_TELEPORT_SCROLL_ID,
+  RETURN_SCROLL_IDS,
+  LEAP_SCROLL_IDS,
+  MOVEMENT_SCROLL_IDS,
+  SAFE_RETURN_MAP_ID,
+  RANDOM_LEAP_COOLDOWN_SEC,
+  RANDOM_LEAP_MIN_SAFE_DIST_TILES,
+  RANDOM_LEAP_BOUND_MARGIN_TILES,
+  RANDOM_LEAP_PORTAL_CLEARANCE_TILES,
+  RANDOM_LEAP_ACTOR_RADIUS_TILES,
+  MOVEMENT_SCROLL_REJECT_CODES,
+  isSafeZoneMap,
+  resolveSafeReturnDestination,
+  isLeapTileWalkable,
+  findRandomLeapDestination,
+  evaluateWhisperReturnScroll,
+  evaluateRandomLeapScroll,
+  resolvePreferredScrollId
+} from './movementScrolls.js';
+
+export {
+  WORLD_CLOCK_CYCLE_MS,
+  DEFAULT_WORLD_PHASE_ID,
+  WORLD_PHASE_ORDER,
+  WORLD_PHASES,
+  DEFAULT_DAY_WORLD_CLOCK,
+  normalizeWorldPhaseId,
+  computeWorldLightingCoefficients,
+  createFixedWorldClock,
+  resolveWorldClock
+} from './worldClock.js';
+
+export {
+  CRAFT_MIN_QTY,
+  CRAFT_MAX_QTY,
+  CRAFT_MAX_STACK_CAP,
+  CRAFT_MAX_STACK_BAG_SLOTS,
+  CRAFT_MAX_EQUIP_BAG_SLOTS,
+  CRAFT_MAX_TOTAL_CHARACTER_ITEM_ROWS,
+  CRAFT_CATEGORIES,
+  CRAFT_CATEGORY_LABELS,
+  CRAFT_REJECT_CODES,
+  TOME_LEARN_CODES,
+  sanitizeUnlockedSkills,
+  extractCraftingInventorySnapshot,
+  clampCraftQuantity,
+  listCraftRecipes,
+  calcMaxCraftableQuantity,
+  evaluateCraftRecipe,
+  evaluateSkillTomeLearn
+} from './crafting.js';

@@ -123,22 +123,103 @@ export function createContentRegistry({ logger = console.warn } = {}) {
       errors.push({ domain, id, field, refDomain, refId, message });
     };
 
-    // 1. classes -> starterEquip[] in items
+    // 1. classes -> starterEquip[] in items & tome skills <-> skill_tome items
     if (itemsLoaded) {
       for (const [classId, cls] of buckets.get('classes').entries()) {
-        if (!Array.isArray(cls?.starterEquip)) continue;
-        cls.starterEquip.forEach((itemId, idx) => {
-          if (!has('items', itemId)) {
+        if (Array.isArray(cls?.starterEquip)) {
+          cls.starterEquip.forEach((itemId, idx) => {
+            if (!has('items', itemId)) {
+              pushRefError(
+                'classes',
+                classId,
+                `starterEquip[${idx}]`,
+                'items',
+                String(itemId ?? ''),
+                `Class "${classId}" starterEquip[${idx}] references missing item "${String(itemId ?? '')}".`
+              );
+            }
+          });
+        }
+
+        if (Array.isArray(cls?.skillTree)) {
+          cls.skillTree.forEach((sk, sIdx) => {
+            if (sk?.unlockType !== 'tome') return;
+            const tomeId = String(sk?.requiredTomeId ?? '');
+            const tomeItem = get('items', tomeId);
+            if (!tomeItem) {
+              pushRefError(
+                'classes',
+                classId,
+                `skillTree[${sIdx}].requiredTomeId`,
+                'items',
+                tomeId,
+                `Class "${classId}" skill "${sk?.id}" references missing requiredTomeId "${tomeId}".`
+              );
+              return;
+            }
+            if (tomeItem.kind !== 'skill_tome') {
+              pushRefError(
+                'classes',
+                classId,
+                `skillTree[${sIdx}].requiredTomeId`,
+                'items',
+                tomeId,
+                `Item "${tomeId}" referenced by skill "${sk?.id}" must have kind="skill_tome".`
+              );
+            }
+            if (tomeItem.skillId !== sk.id || tomeItem.requiredClass !== classId) {
+              pushRefError(
+                'classes',
+                classId,
+                `skillTree[${sIdx}].requiredTomeId`,
+                'items',
+                tomeId,
+                `Skill tome "${tomeId}" (class="${tomeItem.requiredClass}", skillId="${tomeItem.skillId}") does not match (${classId}, ${sk.id}).`
+              );
+            }
+            if (Number(tomeItem.requiredLevel) !== Number(sk.unlockLevel)) {
+              pushRefError(
+                'classes',
+                classId,
+                `skillTree[${sIdx}].unlockLevel`,
+                'items',
+                tomeId,
+                `Skill tome "${tomeId}" requiredLevel (${tomeItem.requiredLevel}) must match skill "${sk.id}" unlockLevel (${sk.unlockLevel}).`
+              );
+            }
+          });
+        }
+      }
+
+      if (classesLoaded) {
+        for (const [itemId, item] of buckets.get('items').entries()) {
+          if (item?.kind !== 'skill_tome') continue;
+          const targetCls = get('classes', item.requiredClass);
+          if (!targetCls) {
             pushRefError(
-              'classes',
-              classId,
-              `starterEquip[${idx}]`,
               'items',
-              String(itemId ?? ''),
-              `Class "${classId}" starterEquip[${idx}] references missing item "${String(itemId ?? '')}".`
+              itemId,
+              'requiredClass',
+              'classes',
+              String(item.requiredClass ?? ''),
+              `Skill tome "${itemId}" references missing requiredClass "${String(item.requiredClass ?? '')}".`
+            );
+            continue;
+          }
+          const matchedSkill = Array.isArray(targetCls.skillTree)
+            ? targetCls.skillTree.find((sk) => sk?.id === item.skillId)
+            : null;
+          if (!matchedSkill || matchedSkill.unlockType !== 'tome' || matchedSkill.requiredTomeId !== itemId) {
+            pushRefError(
+              'items',
+              itemId,
+              'skillId',
+              'classes',
+              item.requiredClass,
+              `Skill tome "${itemId}" does not match a tome-unlocked skill "${item.skillId}" in class "${item.requiredClass}".`
             );
           }
-        });
+        }
       }
     }
 

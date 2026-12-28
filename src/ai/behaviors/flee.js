@@ -35,7 +35,7 @@ export function stepFleeBehavior(mob, ctx = {}, dt = 0.016) {
     return { state: 'chase', moved: false, attacked: false, fleeing: false };
   }
 
-  const { speed, maxHp, attackRange, attackInterval, leashRange, atk } = getMonsterMetrics(mob);
+  const { speed, maxHp, attackRange, attackInterval, leashRange, atk } = getMonsterMetrics(mob, ctx);
   const fleeHpRatio = Math.max(
     0.05,
     Math.min(0.9, Number(mob.tpl?.fleeHpRatio ?? 0.35))

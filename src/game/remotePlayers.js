@@ -127,7 +127,12 @@ export function createRemotePlayersTracker(interpOptions = {}) {
       peer.snappedOnAoiEntryAt = nowMs;
       interp.pushSnapshot(peer.id, packetSnap || buildPeerSnapshot(peer), nowMs, { forceSnap: true });
     } else if (packetSnap) {
-      interp.pushSnapshot(peer.id, packetSnap, nowMs, { forceSnap: false });
+      const snapPacket = Boolean(packetSnap.snap === true || packetSnap.reason === 'leap');
+      if (snapPacket) {
+        peer.lastRenderX = undefined;
+        peer.lastRenderY = undefined;
+      }
+      interp.pushSnapshot(peer.id, packetSnap, nowMs, { forceSnap: snapPacket });
     } else if (pushIfAlreadyIn || !interp.sample(peer.id, nowMs)) {
       interp.pushSnapshot(peer.id, buildPeerSnapshot(peer), nowMs, { forceSnap: false });
     }

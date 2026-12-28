@@ -6,8 +6,11 @@ import { getUiIcon } from '../../src/gfx/uiAtlas.js';
 import { getMonsterMetrics } from '../../src/ai/behaviors/melee.js';
 import { updateMonsterAI } from '../../src/ai/monsterAI.js';
 import {
+  BASE_LEVEL_CLASS_SKILL_COUNTS,
+  TOME_CLASS_SKILL_COUNTS,
   ASYMMETRIC_CLASS_SKILL_COUNTS,
   CAST_REJECT_CODES,
+  isTomeSkill,
   getSkillUnlockLevel,
   isSkillUnlocked,
   evaluateSkillUnlock,
@@ -142,28 +145,61 @@ describe('[P-Skill-1] Phase 3-1 비대칭 스킬트리(2/4/2/6=14종)·법사 �
     vi.restoreAllMocks();
   });
 
-  it('1) 클래스별 2/4/2/6(총 14종) 비대칭 스킬 매핑·기존 8종 ID 호환·아이콘·단계별 해금 레벨 판정이 정확해야 한다', async () => {
-    expect(ASYMMETRIC_CLASS_SKILL_COUNTS).toEqual({
+  it('1) 기본 레벨 해금 14종(2/4/2/6) + 비전 각인서 해금 4종(1/1/1/1) = 총 18종(3/5/3/7) 비대칭 스킬 매핑·아이콘·단계별 해금 판정이 정확해야 한다', async () => {
+    expect(BASE_LEVEL_CLASS_SKILL_COUNTS).toEqual({
       knight: 2,
       elf: 4,
       dark: 2,
       wizard: 6
     });
+    expect(TOME_CLASS_SKILL_COUNTS).toEqual({
+      knight: 1,
+      elf: 1,
+      dark: 1,
+      wizard: 1
+    });
+    expect(ASYMMETRIC_CLASS_SKILL_COUNTS).toEqual({
+      knight: 3,
+      elf: 5,
+      dark: 3,
+      wizard: 7
+    });
 
-    const expectedByClass = {
+    const expectedLevelSkillsByClass = {
       knight: ['shock_stun', 'counter_stance'],
       elf: ['triple_arrow', 'gale_bow', 'soul_convert', 'bind_arrow'],
       dark: ['shadow_strike', 'shadow_evasion'],
       wizard: ['mana_bolt', 'single_heal', 'mana_shield', 'mana_drain', 'mass_heal', 'meteor_strike']
     };
+    const expectedTomeSkillsByClass = {
+      knight: ['ironwall_roar'],
+      elf: ['spirit_pierce_arrow'],
+      dark: ['abyss_fang'],
+      wizard: ['holy_light_judgment']
+    };
 
     const allIds = new Set();
-    for (const [cid, expectedTreeIds] of Object.entries(expectedByClass)) {
+    let totalBaseLevelCount = 0;
+    let totalTomeCount = 0;
+
+    for (const [cid, expectedBaseIds] of Object.entries(expectedLevelSkillsByClass)) {
+      const expectedTomeIds = expectedTomeSkillsByClass[cid];
+      const expectedTreeIds = [...expectedBaseIds, ...expectedTomeIds];
       const cls = GameData.CLASSES[cid];
       const defs = getClassSkillDefs(cls);
+      const baseDefs = defs.filter((s) => !isTomeSkill(s));
+      const tomeDefs = defs.filter((s) => isTomeSkill(s));
+
+      expect(baseDefs).toHaveLength(BASE_LEVEL_CLASS_SKILL_COUNTS[cid]);
+      expect(tomeDefs).toHaveLength(TOME_CLASS_SKILL_COUNTS[cid]);
       expect(defs).toHaveLength(ASYMMETRIC_CLASS_SKILL_COUNTS[cid]);
       expect(cls.skills).toHaveLength(ASYMMETRIC_CLASS_SKILL_COUNTS[cid]);
+      expect(baseDefs.map((s) => s.id)).toEqual(expectedBaseIds);
+      expect(tomeDefs.map((s) => s.id)).toEqual(expectedTomeIds);
       expect(defs.map((s) => s.id)).toEqual(expectedTreeIds);
+
+      totalBaseLevelCount += baseDefs.length;
+      totalTomeCount += tomeDefs.length;
 
       // 해금 레벨 오름차순 및 [1, 40] 범위·아이콘 검증
       let prevLv = 1;
@@ -178,10 +214,12 @@ describe('[P-Skill-1] Phase 3-1 비대칭 스킬트리(2/4/2/6=14종)·법사 �
         expect(icon.isFallback).toBe(false);
       }
     }
-    expect(allIds.size).toBe(14);
-    expect(Object.keys(GameData.SKILLS)).toHaveLength(14);
+    expect(totalBaseLevelCount).toBe(14);
+    expect(totalTomeCount).toBe(4);
+    expect(allIds.size).toBe(18);
+    expect(Object.keys(GameData.SKILLS)).toHaveLength(18);
 
-    // 해금 레벨 판정 분리 확인: 법사 Lv.1 -> 1종(mana_bolt), Lv.10 -> 3종, Lv.18 -> 5종, Lv.22 -> 6종 전수 해금
+    // 해금 레벨 판정 분리 확인: 법사 Lv.1 -> 1종(mana_bolt), Lv.10 -> 3종, Lv.18 -> 5종, Lv.22 -> 6종(기본), Lv.40 미각인 -> 여전히 6종, 각인 후 -> 7종
     const wizCls = GameData.CLASSES.wizard;
     expect(getUnlockedClassSkills(wizCls, 1).map((s) => s.id)).toEqual(['mana_bolt']);
     expect(getUnlockedClassSkills(wizCls, 10).map((s) => s.id)).toEqual([
@@ -197,6 +235,10 @@ describe('[P-Skill-1] Phase 3-1 비대칭 스킬트리(2/4/2/6=14종)·법사 �
       'mass_heal'
     ]);
     expect(getUnlockedClassSkills(wizCls, 22)).toHaveLength(6);
+    expect(getUnlockedClassSkills(wizCls, 40)).toHaveLength(6);
+    expect(
+      getUnlockedClassSkills(wizCls, 40, { unlockedSkills: ['holy_light_judgment'] })
+    ).toHaveLength(7);
 
     const meteorSk = findClassSkill(wizCls, 'meteor_strike');
     expect(evaluateSkillUnlock(meteorSk, 10)).toEqual({

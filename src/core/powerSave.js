@@ -30,6 +30,7 @@ export function createPowerSaveManager(deps = {}) {
   let wakeLockReason = null;
 
   let sessionStats = createEmptyStats();
+  let lastEmergencyReturn = null;
   const listeners = new Set();
   let visibilityBound = false;
   let visibilityHandler = null;
@@ -181,6 +182,9 @@ export function createPowerSaveManager(deps = {}) {
 
   function setAutoHuntActive(active) {
     autoHuntActive = Boolean(active);
+    if (autoHuntActive) {
+      lastEmergencyReturn = null;
+    }
     notify();
     return syncWakeLock();
   }
@@ -200,9 +204,41 @@ export function createPowerSaveManager(deps = {}) {
 
   function exitPowerSave() {
     powerSaveActive = false;
+    lastEmergencyReturn = null;
     sessionStats = createEmptyStats();
     notify();
     return syncWakeLock();
+  }
+
+  function recordEmergencyReturn(info = {}, nowMs = nowFn()) {
+    const itemName = String(info?.itemName || '속삭임 귀환 서').trim() || '속삭임 귀환 서';
+    const toMapName = String(info?.toMapName || '속삭임 섬').trim() || '속삭임 섬';
+    const hpPct = Number.isFinite(Number(info?.hpPct))
+      ? Math.max(0, Math.min(100, Math.round(Number(info.hpPct))))
+      : null;
+    lastEmergencyReturn = {
+      itemId: String(info?.itemId || 'whisper_return_scroll'),
+      itemName,
+      fromMapId: String(info?.fromMapId || ''),
+      fromMapName: String(info?.fromMapName || ''),
+      toMapId: String(info?.toMapId || 'whisper_isle'),
+      toMapName,
+      reason: String(info?.reason || 'CRISIS_HP'),
+      hpPct,
+      atMs: Number(nowMs) || nowFn(),
+      summaryText:
+        hpPct !== null
+          ? `🛡 긴급 귀환 발동 (HP ${hpPct}% · ${toMapName} 안전 대기)`
+          : `🛡 긴급 귀환 발동 (${itemName} · ${toMapName} 안전 대기)`
+    };
+    notify();
+    return { ...lastEmergencyReturn };
+  }
+
+  function clearEmergencyReturn() {
+    if (!lastEmergencyReturn) return;
+    lastEmergencyReturn = null;
+    notify();
   }
 
   function recordExpGain(amount) {
@@ -250,7 +286,8 @@ export function createPowerSaveManager(deps = {}) {
       expGained: sessionStats.expGained,
       goldGained: sessionStats.goldGained,
       itemsGained: sessionStats.itemsGained,
-      topItems
+      topItems,
+      emergencyReturn: lastEmergencyReturn ? { ...lastEmergencyReturn } : null
     };
   }
 
@@ -264,6 +301,7 @@ export function createPowerSaveManager(deps = {}) {
     unbindVisibilityListener();
     autoHuntActive = false;
     powerSaveActive = false;
+    lastEmergencyReturn = null;
     sessionStats = createEmptyStats();
     return releaseCurrentSentinel();
   }
@@ -278,6 +316,8 @@ export function createPowerSaveManager(deps = {}) {
     recordExpGain,
     recordGoldGain,
     recordItemGain,
+    recordEmergencyReturn,
+    clearEmergencyReturn,
     getSnapshot,
     subscribe,
     destroy,

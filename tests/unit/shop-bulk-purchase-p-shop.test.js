@@ -351,15 +351,21 @@ describe('[P-Shop] Phase 2 상점 대량 구매 · 터치 숫자 키패드 · �
     expect(shopDetailSlice).toContain('data-shop-action="CLEAR"');
     expect(shopDetailSlice).toContain('data-shop-action="BACKSPACE"');
 
-    // 0015_shop_bulk_purchase.sql 서버 단가표와 data/items.json SHOP_CATALOG 1:1 정합성 검증
-    const sql0015 = fs.readFileSync(
-      path.join(REPO_ROOT, 'supabase/migrations/0015_shop_bulk_purchase.sql'),
-      'utf8'
-    );
+    // 최신 api_shop_buy 마이그레이션 서버 단가표와 data/items.json SHOP_CATALOG 1:1 정합성 검증 (0015 원본 보존 포함)
+    const migrationsDir = path.join(REPO_ROOT, 'supabase/migrations');
+    expect(fs.existsSync(path.join(migrationsDir, '0015_shop_bulk_purchase.sql'))).toBe(true);
+    const shopMigrations = fs
+      .readdirSync(migrationsDir)
+      .filter((f) => f.endsWith('.sql'))
+      .sort()
+      .map((f) => fs.readFileSync(path.join(migrationsDir, f), 'utf8'))
+      .filter((txt) => /create\s+or\s+replace\s+function\s+public\.api_shop_buy\b/i.test(txt));
+    expect(shopMigrations.length).toBeGreaterThanOrEqual(1);
+    const latestShopSql = shopMigrations[shopMigrations.length - 1];
     const catalogRowRx = /\('([a-z0-9_]+)',\s*(\d+)::bigint,\s*(true|false),\s*(null|'weapon'|'helm'|'armor'|'sub')::text\)/g;
     const sqlCatalog = new Map();
     let m;
-    while ((m = catalogRowRx.exec(sql0015)) !== null) {
+    while ((m = catalogRowRx.exec(latestShopSql)) !== null) {
       sqlCatalog.set(m[1], {
         price: Number(m[2]),
         stackable: m[3] === 'true',

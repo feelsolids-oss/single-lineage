@@ -1,5 +1,5 @@
 /* ==========================================================================
-   autoPolicyPanel.js - Stage 12 (P12-2) 오토 마나·스킬 정책 패널 (레이아웃 분리 모듈)
+   autoPolicyPanel.js - Stage 12 (P12-2) & Phase C2 오토 마나·스킬·위기 탈출 정책 패널
    - 상태는 autoSettingsStore 가 소유, 이 모듈은 마크업/이벤트 바인딩만 담당
    - 고정 픽셀 대신 .auto-policy-panel 컨테이너(flex/grid, rem·% 단위)로 배치
    ========================================================================== */
@@ -16,16 +16,26 @@ function checkRow(id, label, checked) {
 
 export function buildAutoPolicyPanelHtml(cfg = {}) {
   const s = sanitizeAutoSettings(cfg);
-  const r = AUTO_SETTING_RANGES.mpReservePct;
+  const rMp = AUTO_SETTING_RANGES.mpReservePct;
+  const rRet = AUTO_SETTING_RANGES.autoReturnHpPct;
   return `
     <div class="auto-policy-panel" data-panel="auto-policy">
       <div class="ap-title">🔮 마나·스킬 자동 정책</div>
       <div class="ap-row ap-slider">
         <span class="ap-label">최소 보존 MP <strong id="lblAutoMpReserve">${s.mpReservePct}%</strong> (이하이면 공격 스킬 대신 평타)</span>
-        <input type="range" id="rngAutoMpReserve" min="${r.min}" max="${r.max}" step="${r.step}" value="${s.mpReservePct}" />
+        <input type="range" id="rngAutoMpReserve" min="${rMp.min}" max="${rMp.max}" step="${rMp.step}" value="${s.mpReservePct}" />
       </div>
       ${checkRow('chkAutoAttackSkill', '공격 스킬 자동 사용', s.autoAttackSkill)}
       ${checkRow('chkAutoSurvivalSkill', '생존·회복 스킬 자동 사용', s.autoSurvivalSkill)}
+      ${checkRow('chkAutoUseHolyWater', '언데드 교전 시 정화의 성수 자동 사용', s.autoUseHolyWater)}
+
+      <div class="ap-title">🛡 위기 탈출 자동 정책</div>
+      ${checkRow('chkAutoReturnEnabled', '위기 자동 귀환 (속삭임 귀환 서 · 물약 소진 또는 HP 15% 이하)', s.autoReturnEnabled)}
+      <div class="ap-row ap-slider">
+        <span class="ap-label">귀환 HP 임계치 <strong id="lblAutoReturnHpPct">${s.autoReturnHpPct}%</strong> (${rRet.min}%~${rRet.max}%)</span>
+        <input type="range" id="rngAutoReturnHpPct" min="${rRet.min}" max="${rRet.max}" step="${rRet.step}" value="${s.autoReturnHpPct}" />
+      </div>
+      ${checkRow('chkAutoLeapOnDanger', '위기 무작위 도약 (무작위 도약 서 자동 사용)', s.autoLeapOnDanger)}
     </div>`;
 }
 
@@ -44,4 +54,26 @@ export function bindAutoPolicyPanel(root, onChange) {
   if (atk) atk.onchange = (e) => onChange({ autoAttackSkill: Boolean(e.target.checked) });
   const sur = root?.querySelector('#chkAutoSurvivalSkill');
   if (sur) sur.onchange = (e) => onChange({ autoSurvivalSkill: Boolean(e.target.checked) });
+  const holy = root?.querySelector('#chkAutoUseHolyWater');
+  if (holy) {
+    holy.onchange = (e) => onChange({ autoUseHolyWater: Boolean(e.target.checked) });
+  }
+
+  const retOn = root?.querySelector('#chkAutoReturnEnabled');
+  if (retOn) {
+    retOn.onchange = (e) => onChange({ autoReturnEnabled: Boolean(e.target.checked) });
+  }
+  const rngRetHp = root?.querySelector('#rngAutoReturnHpPct');
+  const lblRetHp = root?.querySelector('#lblAutoReturnHpPct');
+  if (rngRetHp) {
+    rngRetHp.oninput = () => {
+      const v = sanitizeAutoSettings({ autoReturnHpPct: Number(rngRetHp.value) }).autoReturnHpPct;
+      if (lblRetHp) lblRetHp.textContent = `${v}%`;
+      onChange({ autoReturnHpPct: v, autoReturnPct: v });
+    };
+  }
+  const leapOn = root?.querySelector('#chkAutoLeapOnDanger');
+  if (leapOn) {
+    leapOn.onchange = (e) => onChange({ autoLeapOnDanger: Boolean(e.target.checked) });
+  }
 }

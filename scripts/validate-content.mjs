@@ -10,6 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+  VALID_MONSTER_TAGS,
   validateItemsDoc,
   validateClassesDoc,
   validateDropsDoc,
@@ -74,6 +75,7 @@ export function validateContentDir(dataDir = DEFAULT_DATA_DIR) {
       logger: null,
       strict: true,
       requireEnhanceRules: spec.domain === 'items',
+      requireCraftRecipes: spec.domain === 'items',
       requireLevelGrowthRules: spec.domain === 'classes'
     });
 
@@ -102,6 +104,9 @@ export function validateContentDir(dataDir = DEFAULT_DATA_DIR) {
     }
 
     validatedByDomain[spec.domain] = res.valid;
+    if (spec.domain === 'items') {
+      validatedByDomain.craftRecipes = Array.isArray(res.craftRecipes) ? res.craftRecipes : [];
+    }
   }
 
   // 3. 레지스트리 적재, 중복 ID 및 도메인 간 교차 참조 무결성 검사
@@ -180,6 +185,42 @@ export function validateContentDir(dataDir = DEFAULT_DATA_DIR) {
     });
   }
 
+  // 5. Phase C3: 몬스터 종족·원소 표준 태그 및 아이템/스킬 vsTags 무결성 정적 검증
+  const validTagSet = new Set(VALID_MONSTER_TAGS);
+  let taggedMonsters = 0;
+  for (const mob of registry.getAll('monsters')) {
+    const tags = Array.isArray(mob.tags) ? mob.tags : [];
+    if (tags.length > 0) taggedMonsters += 1;
+    for (const tag of tags) {
+      if (!validTagSet.has(tag)) {
+        allErrors.push({
+          category: 'tags',
+          file: 'data/monsters.json',
+          id: mob.id,
+          field: 'tags',
+          message: `Unknown monster tag "${tag}". Allowed: [${VALID_MONSTER_TAGS.join(', ')}].`
+        });
+      }
+    }
+  }
+  let vsTagItems = 0;
+  for (const item of registry.getAll('items')) {
+    if (item.vsTags && typeof item.vsTags === 'object') {
+      vsTagItems += 1;
+      for (const [tag, bonus] of Object.entries(item.vsTags)) {
+        if (!validTagSet.has(tag) || typeof bonus !== 'number' || !(bonus > 0 && bonus <= 1)) {
+          allErrors.push({
+            category: 'vsTags',
+            file: 'data/items.json',
+            id: item.id,
+            field: `vsTags.${tag}`,
+            message: `Invalid item vsTags entry (${tag}: ${JSON.stringify(bonus)}).`
+          });
+        }
+      }
+    }
+  }
+
   // P11-3: 아틀라스 매니페스트 정적 검증 (12조합 키·4액션·타일 유효성·경로 규칙)
   const atlasAudit = auditAtlasManifestStatic();
   for (const msg of atlasAudit.errors) {
@@ -189,11 +230,16 @@ export function validateContentDir(dataDir = DEFAULT_DATA_DIR) {
   const counts = {
     atlasSheets: Object.keys(ATLAS_MANIFEST.sheets).length,
     items: registry.count('items'),
+    craftRecipes: Array.isArray(validatedByDomain.craftRecipes)
+      ? validatedByDomain.craftRecipes.length
+      : 0,
     classes: registry.count('classes'),
     drops: registry.count('drops'),
     monsters: registry.count('monsters'),
     maps: registry.count('maps'),
-    talents: registry.count('talents')
+    talents: registry.count('talents'),
+    taggedMonsters,
+    vsTagItems
   };
 
   return {

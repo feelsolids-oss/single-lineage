@@ -11,6 +11,7 @@ import {
   getEnchantTierMeta,
   getEnchantChance,
   getEnchantBonus,
+  evaluateEnchantCatalyst,
   calcEnchantFee,
   calcEnchantPowerScore
 } from '../core/rules.js';
@@ -154,11 +155,19 @@ export function buildEnhanceAttemptViewModel({
   scrollCount = 0,
   curBalance = 0,
   scrollName = '강화 두루마리',
+  catalystCount = 0,
+  catalystName = '결속의 심연 결정',
+  useCatalyst = undefined,
   rules = ENHANCE_RULES
 } = {}) {
   const cfg = rules || ENHANCE_RULES;
   const cleanScrollCnt = Math.max(0, Math.floor(Number(scrollCount) || 0));
   const cleanCur = Math.max(0, Math.floor(Number(curBalance) || 0));
+  const cleanCatalystCnt = Math.max(0, Math.floor(Number(catalystCount) || 0));
+  const cleanCatalystName =
+    typeof catalystName === 'string' && catalystName.trim().length > 0
+      ? catalystName.trim()
+      : '결속의 심연 결정';
 
   if (!item) {
     return {
@@ -177,6 +186,18 @@ export function buildEnhanceAttemptViewModel({
       statDelta: null,
       fee: 0,
       shortOfFee: false,
+      catalystEnabled: Boolean(
+        typeof useCatalyst === 'boolean' ? useCatalyst : cfg.catalyst?.enabled
+      ),
+      catalystItemId: cfg.catalyst?.catalystItemId || 'bound_abyss_crystal',
+      catalystName: cleanCatalystName,
+      requireCatalystFrom: cfg.catalyst?.requireCatalystFrom || 7,
+      catalystRequired: false,
+      requiredCatalystQty: 0,
+      catalystCount: cleanCatalystCnt,
+      shortOfCatalyst: false,
+      catalystRatioText: '',
+      catalystLineText: '',
       canAttempt: false,
       buttonLabel: '🔨 모루 위에서 강화 시도',
       disableReason: '강화할 대상 장비를 선택하세요.'
@@ -217,6 +238,24 @@ export function buildEnhanceAttemptViewModel({
         Boolean(isBlessed)
       );
   const shortOfFee = !atCap && cleanCur < fee;
+  const catEval = evaluateEnchantCatalyst(
+    {
+      currentEnchant: curEnchant,
+      maxEnhance,
+      useCatalyst,
+      catalystStock: cleanCatalystCnt
+    },
+    cfg
+  );
+  const catalystRequired = Boolean(!atCap && catEval.catalystRequired);
+  const requiredCatalystQty = catalystRequired ? catEval.requiredQty : 0;
+  const shortOfCatalyst = Boolean(catalystRequired && !catEval.allowed);
+  const catalystRatioText = catalystRequired
+    ? `${catEval.availableQty.toLocaleString()} / ${requiredCatalystQty.toLocaleString()}`
+    : '';
+  const catalystLineText = catalystRequired
+    ? `${cleanCatalystName}: 보유 ${catEval.availableQty.toLocaleString()} / 필요 ${requiredCatalystQty.toLocaleString()}개`
+    : '';
 
   const targetRangeLabel = atCap
     ? `+${maxEnhance} MAX`
@@ -233,11 +272,15 @@ export function buildEnhanceAttemptViewModel({
     disableReason = `${badgeInfo.label} — 더 이상 강화할 수 없습니다.`;
   } else if (cleanScrollCnt <= 0) {
     disableReason = `[${scrollName}] 수량이 부족합니다. (잡화 상점 구매 가능)`;
+  } else if (shortOfCatalyst) {
+    disableReason = `+${catEval.requireCatalystFrom} 이상 강화에는 귀속 촉매 [${cleanCatalystName}]이(가) 부족합니다. (보유 ${catEval.availableQty.toLocaleString()} / 필요 ${requiredCatalystQty.toLocaleString()}개 · 지하 미궁 수급)`;
   } else if (shortOfFee) {
     disableReason = `강화 수수료 크로니아가 부족합니다. (필요: ${fee.toLocaleString()} / 부족: ${(fee - cleanCur).toLocaleString()} 크로니아)`;
   }
 
-  const canAttempt = Boolean(!atCap && cleanScrollCnt > 0 && !shortOfFee);
+  const canAttempt = Boolean(
+    !atCap && cleanScrollCnt > 0 && !shortOfCatalyst && !shortOfFee
+  );
   const buttonLabel = atCap
     ? badgeInfo.label
     : `🔨 모루 위에서 강화 시도 (${fee.toLocaleString()} 크로니아)`;
@@ -260,6 +303,16 @@ export function buildEnhanceAttemptViewModel({
     statDelta,
     fee,
     shortOfFee,
+    catalystEnabled: catEval.enabled,
+    catalystItemId: catEval.catalystItemId,
+    catalystName: cleanCatalystName,
+    requireCatalystFrom: catEval.requireCatalystFrom,
+    catalystRequired,
+    requiredCatalystQty,
+    catalystCount: catEval.availableQty,
+    shortOfCatalyst,
+    catalystRatioText,
+    catalystLineText,
     canAttempt,
     buttonLabel,
     disableReason

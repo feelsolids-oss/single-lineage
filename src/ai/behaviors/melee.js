@@ -3,6 +3,8 @@
    - DOM·Canvas·싱글톤 의존이 전혀 없는 순수 ES Module
    ========================================================================== */
 
+import { applyNightAwakeningMonsterMetrics } from '../../core/rules.js';
+
 export function isValidTarget(target) {
   return Boolean(
     target &&
@@ -21,7 +23,7 @@ export function faceIsoPoint(mob, tx, ty) {
   }
 }
 
-export function getMonsterMetrics(mob) {
+export function getMonsterMetrics(mob, ctx = null) {
   const tpl = mob?.tpl || {};
   const rawSpeed = Math.max(0.1, Number(tpl.speed ?? tpl.moveSpeed ?? 2.0));
   const slowMult =
@@ -33,7 +35,15 @@ export function getMonsterMetrics(mob) {
   const attackRange = Math.max(0.5, Number(tpl.attackRange ?? 1.45));
   const attackInterval = Math.max(0.25, Number(tpl.attackInterval ?? 1.4));
   const leashRange = Math.max(3.0, Number(tpl.leashRange ?? 11.0));
-  const atk = Math.max(0, Number(tpl.atk ?? 10));
+  const baseAtk = Math.max(0, Number(tpl.atk ?? 10));
+  const baseAggroRange = Math.max(0, Number(tpl.aggroRange ?? 4.8));
+  const awakened = applyNightAwakeningMonsterMetrics({
+    atk: baseAtk,
+    aggroRange: baseAggroRange,
+    tags: tpl.tags || mob?.tags || null,
+    phaseId: ctx?.worldPhase || 'day',
+    inSafeZone: Boolean(ctx?.inSafeZone)
+  });
   const actorRadius =
     tpl.size === 'large' ? 0.45 : tpl.size === 'small' ? 0.28 : 0.35;
 
@@ -42,8 +52,10 @@ export function getMonsterMetrics(mob) {
     maxHp,
     attackRange,
     attackInterval,
+    aggroRange: awakened.aggroRange,
     leashRange,
-    atk,
+    atk: awakened.atk,
+    nightAwakened: awakened.active,
     actorRadius
   };
 }
@@ -97,7 +109,7 @@ export function stepMeleeBehavior(mob, ctx = {}, dt = 0.016) {
     return { state: 'chase', moved: false, attacked: false, fleeing: false };
   }
 
-  const { speed, attackRange, attackInterval, atk } = getMonsterMetrics(mob);
+  const { speed, attackRange, attackInterval, atk } = getMonsterMetrics(mob, ctx);
   const dist = ctx.distToTarget ?? Math.hypot(target.x - mob.x, target.y - mob.y);
 
   faceIsoPoint(mob, target.x, target.y);

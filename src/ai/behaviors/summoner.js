@@ -23,7 +23,7 @@ export function stepSummonerBehavior(mob, ctx = {}, dt = 0.016) {
     };
   }
 
-  const { attackRange, actorRadius } = getMonsterMetrics(mob);
+  const { attackRange, aggroRange, actorRadius } = getMonsterMetrics(mob, ctx);
   const dist = ctx.distToTarget ?? Math.hypot(target.x - mob.x, target.y - mob.y);
 
   const summonMonsterId = mob.tpl?.summonMonsterId || 'skeleton_archer';
@@ -37,7 +37,7 @@ export function stepSummonerBehavior(mob, ctx = {}, dt = 0.016) {
       : Number(mob.activeSummonCount) || 0;
   const summonRange = Math.max(
     attackRange + 1.5,
-    Number(mob.tpl?.aggroRange ?? 6.0)
+    Number(aggroRange ?? mob.tpl?.aggroRange ?? 6.0)
   );
 
   if (

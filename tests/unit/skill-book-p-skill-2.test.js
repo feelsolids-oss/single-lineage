@@ -292,7 +292,14 @@ describe('[P-Skill-2] 전용 스킬창(마법서) 3칸 퀵슬롯·미해금 가�
     const customWiz = {
       classId: 'wizard',
       quickslots: ['single_heal', 'mana_shield', 'mana_drain'],
-      skillAuto: { single_heal: true, mana_shield: false, mana_drain: true, mass_heal: false, meteor_strike: true },
+      skillAuto: {
+        single_heal: true,
+        mana_shield: false,
+        mana_drain: true,
+        mass_heal: false,
+        meteor_strike: true,
+        holy_light_judgment: true
+      },
       basicReplaceEnabled: true
     };
     expect(saveStoredSkillBook({ id: 'char_A', classId: 'wizard' }, customWiz, { cls: wizCls, level: 25, storage })).toBe(

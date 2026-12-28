@@ -838,6 +838,11 @@ html, body {
   border-color: #a78bfa;
   color: #ede9fe;
 }
+.buff-pill.holy {
+  background: rgba(196, 154, 69, 0.28);
+  border-color: #f2c94c;
+  color: #fff6d6;
+}
 
 /* ==========================================================================
    우상단: 컴팩트 미니맵 + 핵심 메뉴 + 보조 팝오버 + 접이식 소셜 바
@@ -2265,6 +2270,33 @@ html, body {
   font-size: 12px;
   font-weight: 800;
   color: #86efac;
+}
+.forge-fee-line,
+.forge-catalyst-line {
+  margin: 3px 0;
+  font-size: 11.5px;
+  color: #e6dec8;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.forge-catalyst-line {
+  color: #c4b5fd;
+}
+.forge-fee-line.insufficient,
+.forge-catalyst-line.insufficient {
+  color: #fca5a5;
+}
+.forge-disable-reason {
+  margin: 6px 0;
+  padding: 5px 8px;
+  border-radius: 4px;
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  color: #fca5a5;
+  font-size: 11.5px;
+  font-weight: 700;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 
 /* 랭킹 테이블 (최대 20위 스크롤 지원) */
@@ -4807,5 +4839,711 @@ html[data-low-height="true"] .sb-toggle-btn {
 }
 html[data-low-height="true"] .sb-cast-now-btn {
   min-height: 34px;
+  font-size: 12px;
+}
+
+/* ==========================================================================
+   Phase C3: 월드 주야간 시간대 배지 & 타겟 종족·원소 태그 배지 (3모드 적응형)
+   ========================================================================== */
+.world-clock-badge {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 5px;
+  border-radius: 3px;
+  border: 1px solid #c49a45;
+  font-size: var(--hud-font-xs);
+  font-weight: 800;
+  line-height: 1.2;
+  white-space: nowrap;
+  letter-spacing: -0.02em;
+}
+.world-clock-badge.phase-dawn {
+  background: #2d3554;
+  border-color: #c49a45;
+  color: #fff6d6;
+}
+.world-clock-badge.phase-day {
+  background: #4b3a26;
+  border-color: #f2c94c;
+  color: #fff6d6;
+}
+.world-clock-badge.phase-dusk {
+  background: #7a1c1c;
+  border-color: #f2994a;
+  color: #fff6d6;
+}
+.world-clock-badge.phase-night {
+  background: #141816;
+  border-color: #3b82f6;
+  color: #c7d2da;
+}
+
+.target-tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+  margin-bottom: 2px;
+}
+.target-tag-row.hidden {
+  display: none;
+}
+
+.target-tag-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 4px;
+  border-radius: 2px;
+  border: 1px solid #6b737a;
+  background: #1f2428;
+  color: #e2d4b7;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.target-tag-pill.tag-undead {
+  background: #2a1d24;
+  border-color: #7c3aed;
+  color: #fff6d6;
+}
+.target-tag-pill.tag-fire {
+  background: #3b2d20;
+  border-color: #e06b28;
+  color: #f2c94c;
+}
+.target-tag-pill.tag-beast {
+  background: #182c1a;
+  border-color: #5c9e3c;
+  color: #e2d4b7;
+}
+.target-tag-pill.tag-construct {
+  background: #1f2428;
+  border-color: #94a1ad;
+  color: #c7d2da;
+}
+.target-tag-pill.tag-demon {
+  background: #2a1d24;
+  border-color: #c9302c;
+  color: #fff6d6;
+}
+.target-tag-pill.tag-humanoid {
+  background: #3b2d20;
+  border-color: #a67c52;
+  color: #e2d4b7;
+}
+.target-tag-pill.tag-night-awakened {
+  background: #2d3554;
+  border-color: #f2c94c;
+  color: #f2c94c;
+}
+
+html[data-layout-mode="portrait"] .minimap-panel {
+  width: clamp(128px, 35vw, 158px);
+}
+html[data-layout-mode="portrait"] .target-hud-bar {
+  width: min(244px, 96%);
+}
+html[data-layout-mode="landscape"][data-low-height="true"] .target-tag-pill,
+html[data-layout-mode="portrait"] .target-tag-pill {
+  font-size: 8.5px;
+  padding: 0 3px;
+}
+
+/* ==========================================================================
+   Phase C4: 대장장이 '철루' [강화 / 제작 공방] 탭 · 제작 공방 2단 모달 · 비전 각인서 스킬 배지
+   ========================================================================== */
+.forge-mode-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.forge-mode-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 6px 10px;
+  border-radius: 5px;
+  border: 1px solid #59472e;
+  background: #17130e;
+  color: #d6c5a5;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.forge-mode-tab-btn.active {
+  border-color: #ffd86b;
+  background: linear-gradient(180deg, #6e4f20, #3e2b10);
+  color: #fff7dc;
+  box-shadow: inset 0 0 0 1px rgba(255, 216, 107, 0.3);
+}
+.forge-craftable-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(22, 101, 52, 0.92);
+  border: 1px solid #4ade80;
+  color: #dcfce7;
+  font-size: 10px;
+  font-weight: 900;
+  line-height: 1;
+}
+
+.classic-modal.has-split-layout.is-craft-split {
+  max-width: min(94dvw, 860px);
+  max-height: 86dvh;
+}
+.classic-modal.has-split-layout.is-craft-split .modal-body-content {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 8px 10px;
+}
+.modal-split-layout.craft-split-layout.is-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.02fr) minmax(268px, 0.98fr);
+  gap: 10px;
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+.modal-split-layout.craft-split-layout.is-split .modal-split-left {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+}
+.modal-split-layout.craft-split-layout.is-split .modal-split-right {
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding-left: 10px;
+  border-left: 1px solid rgba(143, 111, 59, 0.36);
+}
+
+.craft-cat-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+.craft-cat-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 36px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  border: 1px solid #4e3f2a;
+  background: #16120d;
+  color: #cbbda6;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+  white-space: nowrap;
+}
+.craft-cat-btn.active {
+  border-color: #f0c252;
+  background: linear-gradient(180deg, rgba(84, 60, 24, 0.9), rgba(38, 28, 14, 0.95));
+  color: #fff3c4;
+}
+.craft-cat-ready-badge {
+  padding: 0 4px;
+  border-radius: 999px;
+  background: rgba(20, 83, 45, 0.85);
+  border: 1px solid rgba(74, 222, 128, 0.65);
+  color: #bbf7d0;
+  font-size: 9.5px;
+  font-weight: 900;
+}
+
+.craft-recipe-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.craft-recipe-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border-radius: 5px;
+  border: 1px solid #453827;
+  background: #16120d;
+  color: #f5ebd6;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+.craft-recipe-row.is-craftable {
+  border-color: rgba(74, 222, 128, 0.55);
+  background: linear-gradient(180deg, rgba(20, 46, 30, 0.42), rgba(20, 16, 12, 0.95));
+}
+.craft-recipe-row:hover {
+  border-color: rgba(212, 175, 55, 0.65);
+}
+.craft-recipe-row.selected {
+  border-color: #f0c252;
+  background: linear-gradient(180deg, rgba(72, 52, 22, 0.86), rgba(26, 20, 13, 0.96));
+  box-shadow: inset 0 0 0 1px rgba(240, 194, 82, 0.35);
+}
+.craft-row-icon {
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  image-rendering: pixelated;
+}
+.craft-row-body {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.craft-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.craft-row-name {
+  font-size: 12.5px;
+  color: #f7eedb;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.craft-row-name.grade-unique,
+.craft-result-title-row strong.grade-unique {
+  color: #d8b4fe;
+}
+.craft-row-name.grade-rare,
+.craft-result-title-row strong.grade-rare {
+  color: #93c5fd;
+}
+.craft-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  color: #cbb894;
+  font-variant-numeric: tabular-nums;
+}
+.craft-grade-pill {
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-size: 9.5px;
+  font-weight: 800;
+  border: 1px solid rgba(143, 111, 59, 0.5);
+  background: rgba(38, 30, 20, 0.8);
+  color: #fde68a;
+}
+.craft-grade-pill.grade-unique {
+  border-color: rgba(192, 132, 252, 0.6);
+  background: rgba(76, 29, 149, 0.45);
+  color: #f3e8ff;
+}
+.craft-learned-pill {
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-size: 9.5px;
+  font-weight: 800;
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  background: rgba(12, 74, 110, 0.55);
+  color: #bae6fd;
+}
+.craft-status-pill {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.craft-status-pill.is-craftable {
+  border: 1px solid rgba(74, 222, 128, 0.72);
+  background: rgba(20, 83, 45, 0.75);
+  color: #bbf7d0;
+}
+.craft-status-pill.is-short {
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  background: rgba(68, 22, 22, 0.6);
+  color: #fecaca;
+}
+
+.craft-detail-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.craft-gold-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 5px;
+  border: 1px solid rgba(143, 111, 59, 0.48);
+  background: rgba(20, 16, 11, 0.9);
+  font-size: 11.5px;
+  color: #d6c5a5;
+  font-variant-numeric: tabular-nums;
+}
+.craft-gold-strip strong {
+  color: #ffd86b;
+}
+.craft-gold-strip.is-short {
+  border-color: rgba(248, 113, 113, 0.65);
+}
+.craft-gold-strip.is-short span:last-child strong {
+  color: #fca5a5;
+}
+
+.craft-result-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 8px;
+  border-radius: 5px;
+  border: 1px solid #4e3f2a;
+  background: #17130e;
+}
+.craft-detail-icon {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  image-rendering: pixelated;
+}
+.craft-result-meta {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.craft-result-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin-bottom: 3px;
+}
+.craft-result-title-row strong {
+  font-size: 13.5px;
+  color: #fff3c4;
+}
+.craft-slot-pill {
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(212, 175, 55, 0.4);
+  background: rgba(212, 175, 55, 0.14);
+  color: #fde68a;
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.craft-result-desc {
+  font-size: 11px;
+  line-height: 1.38;
+  color: #d6c8b0;
+}
+
+.craft-stats-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.craft-stat-chip {
+  padding: 3px 7px;
+  border-radius: 4px;
+  border: 1px solid #453827;
+  background: rgba(16, 13, 10, 0.88);
+  font-size: 10.5px;
+  color: #b7a890;
+}
+.craft-stat-chip strong {
+  color: #86efac;
+  margin-left: 3px;
+}
+
+.craft-mat-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(143, 111, 59, 0.42);
+  background: rgba(16, 13, 10, 0.86);
+}
+.craft-section-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 800;
+  color: #e5d5b7;
+}
+.craft-mat-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.craft-mat-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 7px;
+  border-radius: 4px;
+  border: 1px solid #3c3122;
+  background: #13100c;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.craft-mat-row.is-ok {
+  border-color: rgba(74, 222, 128, 0.42);
+}
+.craft-mat-row.is-ok .craft-mat-qty {
+  color: #86efac;
+}
+.craft-mat-row.is-short {
+  border-color: rgba(248, 113, 113, 0.55);
+  background: rgba(58, 18, 18, 0.38);
+}
+.craft-mat-row.is-short .craft-mat-qty {
+  color: #fca5a5;
+}
+.craft-mat-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.craft-mat-icon {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  image-rendering: pixelated;
+}
+.craft-mat-name {
+  color: #f5ebd6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.craft-qty-bar {
+  display: grid;
+  grid-template-columns: repeat(2, 42px) minmax(0, 1fr) repeat(2, 42px) auto;
+  align-items: center;
+  gap: 4px;
+}
+.craft-qty-btn {
+  min-height: 38px;
+  padding: 4px 6px;
+  font-size: 11px;
+  font-weight: 800;
+  touch-action: manipulation;
+}
+.craft-qty-readout {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 6px;
+  border-radius: 4px;
+  border: 1px solid #4e3f2a;
+  background: #120f0b;
+  line-height: 1.2;
+}
+.craft-qty-readout strong {
+  font-size: 13px;
+  color: #ffd86b;
+}
+.craft-qty-readout span {
+  font-size: 9.5px;
+  color: #b7a890;
+}
+.craft-fixed-qty-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 4px;
+  border: 1px solid #3f3322;
+  background: rgba(18, 14, 10, 0.82);
+  font-size: 11px;
+  color: #cbb894;
+}
+.craft-fixed-qty-line strong {
+  color: #fde68a;
+}
+
+.craft-feedback {
+  padding: 5px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 1.35;
+}
+.craft-feedback.is-ok {
+  background: rgba(22, 65, 42, 0.55);
+  border: 1px solid rgba(74, 222, 128, 0.5);
+  color: #bbf7d0;
+}
+.craft-feedback.is-err {
+  background: rgba(88, 24, 24, 0.65);
+  border: 1px solid rgba(248, 113, 113, 0.55);
+  color: #fecaca;
+  font-weight: 700;
+}
+.craft-feedback.is-info {
+  background: rgba(25, 20, 14, 0.78);
+  border: 1px solid rgba(143, 111, 59, 0.4);
+  color: #fde68a;
+}
+
+.craft-submit-btn {
+  width: 100%;
+  min-height: var(--touch-min);
+  font-size: 13px;
+  font-weight: 800;
+  touch-action: manipulation;
+}
+
+/* 스킬창(K) 비전 각인서 상태 배지 및 즉시 습득 박스 */
+.sb-tag.is-tome-locked {
+  border-color: rgba(192, 132, 252, 0.65);
+  color: #f3e8ff;
+  background: rgba(88, 28, 135, 0.62);
+}
+.sb-tag.is-tome-unlocked {
+  border-color: rgba(240, 194, 82, 0.75);
+  color: #fef08a;
+  background: rgba(113, 63, 18, 0.65);
+}
+.sb-tag.is-tome-ready {
+  border-color: rgba(74, 222, 128, 0.7);
+  color: #bbf7d0;
+  background: rgba(20, 83, 45, 0.72);
+}
+.sb-tome-learn-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(192, 132, 252, 0.55);
+  background: rgba(46, 16, 101, 0.28);
+}
+.sb-tome-badge-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.sb-tome-req-name {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #e9d5ff;
+}
+.sb-tome-source-hint {
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: #d6c8b0;
+}
+.sb-tome-learn-btn {
+  width: 100%;
+  min-height: 40px;
+  font-size: 12px;
+  font-weight: 800;
+  touch-action: manipulation;
+}
+
+/* portrait 모드: 상단 컴팩트 레시피 목록 스크롤 + 하단 한 손 엄지 조작 */
+html[data-layout-mode="portrait"] .craft-split-layout.is-stacked .craft-recipe-list {
+  max-height: 27dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+}
+html[data-layout-mode="portrait"] .forge-mode-tab-btn,
+html[data-layout-mode="portrait"] .craft-cat-btn,
+html[data-layout-mode="portrait"] .craft-qty-btn,
+html[data-layout-mode="portrait"] .craft-submit-btn,
+html[data-layout-mode="portrait"] .sb-tome-learn-btn {
+  min-height: var(--touch-min);
+}
+html[data-layout-mode="portrait"] .craft-qty-bar {
+  grid-template-columns: repeat(2, 38px) minmax(0, 1fr) repeat(2, 38px) auto;
+}
+
+/* 저높이 가로 모드(<=500px): 86dvh 안에서 상하 잘림 없는 2단 분할 밀도 */
+html[data-low-height="true"] .forge-mode-tab-btn {
+  min-height: 30px;
+  padding: 3px 8px;
+  font-size: 11.5px;
+}
+html[data-low-height="true"] .craft-cat-btn {
+  min-height: 28px;
+  padding: 2px 5px;
+  font-size: 10.5px;
+}
+html[data-low-height="true"] .craft-recipe-row {
+  padding: 5px 7px;
+}
+html[data-low-height="true"] .craft-detail-panel {
+  gap: 4px;
+}
+html[data-low-height="true"] .craft-gold-strip,
+html[data-low-height="true"] .craft-fixed-qty-line {
+  padding: 3px 7px;
+  font-size: 10.5px;
+}
+html[data-low-height="true"] .craft-result-card,
+html[data-low-height="true"] .craft-mat-section,
+html[data-low-height="true"] .sb-tome-learn-box {
+  padding: 5px 7px;
+  gap: 4px;
+}
+html[data-low-height="true"] .craft-detail-icon {
+  width: 28px;
+  height: 28px;
+}
+html[data-low-height="true"] .craft-mat-row {
+  padding: 3px 6px;
+  font-size: 10.5px;
+}
+html[data-low-height="true"] .craft-qty-btn {
+  min-height: 30px;
+  font-size: 10.5px;
+}
+html[data-low-height="true"] .craft-feedback {
+  padding: 3px 6px;
+  font-size: 10px;
+}
+html[data-low-height="true"] .craft-submit-btn,
+html[data-low-height="true"] .sb-tome-learn-btn {
+  min-height: 34px;
+  padding: 4px 8px;
   font-size: 12px;
 }

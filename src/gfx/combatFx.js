@@ -131,6 +131,17 @@ export const FLOATER_STYLE_SPECS = Object.freeze({
     life: 0.9,
     liftPx: 38,
     bounce: false
+  }),
+  weakness: Object.freeze({
+    style: 'weakness',
+    fillColor: VALTRA_PALETTE_BY_KEY.arcane_azure,
+    accentColor: VALTRA_PALETTE_BY_KEY.gold_legend,
+    highlightColor: VALTRA_PALETTE_BY_KEY.holy_ivory,
+    outlineColor: VALTRA_PALETTE_BY_KEY.abyss_void,
+    baseFontSize: 19,
+    life: 0.96,
+    liftPx: 41,
+    bounce: true
   })
 });
 
@@ -178,6 +189,11 @@ export const PARTICLE_PALETTE_PRESETS = Object.freeze({
     VALTRA_PALETTE_BY_KEY.venom_emerald,
     VALTRA_PALETTE_BY_KEY.holy_ivory,
     VALTRA_PALETTE_BY_KEY.flora_fern
+  ]),
+  weakness: Object.freeze([
+    VALTRA_PALETTE_BY_KEY.holy_ivory,
+    VALTRA_PALETTE_BY_KEY.arcane_azure,
+    VALTRA_PALETTE_BY_KEY.gold_legend
   ])
 });
 
@@ -1237,6 +1253,12 @@ export function createCombatFxManager(options = {}) {
       const suffixed = str.endsWith('!') ? str : `${str}!`;
       return `✦ ${suffixed}`;
     }
+    if (normStyle === 'weakness') {
+      if (str.startsWith('✦')) {
+        return str.startsWith('✦ ') ? str : `✦ ${str.slice(1).trim()}`;
+      }
+      return `✦ ${str}`;
+    }
     if (normStyle === 'miss') {
       return str || 'MISS';
     }
@@ -1437,11 +1459,15 @@ export function createCombatFxManager(options = {}) {
 
         const txt = String(ft.text || '');
         if (
-          (res.slot.style === 'normal' || res.slot.style === 'crit') &&
+          (res.slot.style === 'normal' || res.slot.style === 'crit' || res.slot.style === 'weakness') &&
           !txt.includes('소환') &&
-          !txt.includes('기절')
+          !txt.includes('기절') &&
+          !txt.includes('축성')
         ) {
-          const fxType = resolveAttackEffectType(state, res.slot.style);
+          const fxType =
+            res.slot.style === 'weakness'
+              ? 'skill'
+              : resolveAttackEffectType(state, res.slot.style);
           spawnHitEffect({
             type: fxType,
             wx: ft.wx,
@@ -1451,6 +1477,15 @@ export function createCombatFxManager(options = {}) {
             direction: facingDir,
             ...(aoiOpts || {})
           });
+          if (res.slot.style === 'weakness') {
+            spawnParticles({
+              wx: ft.wx,
+              wy: ft.wy,
+              kind: 'weakness',
+              count: 6,
+              ...(aoiOpts || {})
+            });
+          }
         } else if (res.slot.style === 'player_hit') {
           spawnHitEffect({
             type: 'slash',
@@ -1552,8 +1587,8 @@ export function createCombatFxManager(options = {}) {
       ctx.textAlign = 'center';
       ctx.font = `900 ${fontSize}px "Malgun Gothic", sans-serif`;
 
-      if (fl.style === 'crit' && typeof ctx.fillRect === 'function') {
-        // 치명타 픽셀 인장 강조 아이콘 (1px 심연 테두리 + 호박/황금 코어)
+      if ((fl.style === 'crit' || fl.style === 'weakness') && typeof ctx.fillRect === 'function') {
+        // 치명타·약점 적중 픽셀 인장 강조 아이콘 (1px 심연 테두리 + 32색 성광/비전 코어)
         ctx.fillStyle = fl.outlineColor;
         ctx.fillRect(px - 3, py - fontSize - 7, 6, 6);
         ctx.fillStyle = fl.accentColor;

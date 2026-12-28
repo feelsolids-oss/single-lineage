@@ -10,7 +10,9 @@ import { MAX_LEVEL } from './levelCurve.js';
 import {
   getClassSkillDefs,
   findClassSkill,
+  isTomeSkill,
   isSkillUnlocked,
+  evaluateSkillUnlock,
   getSkillUnlockLevel,
   resolveManaBoltBasicReplacement
 } from './combatContract.js';
@@ -61,7 +63,7 @@ export function buildSkillBookStorageKey({ characterId = '', nickname = '', clas
  * - 평타 대체 패시브형(mana_bolt)은 액티브 퀵슬롯에 배정하지 않는다.
  * - level 지정 시 해금된 핵심 스킬 우선 배정(미해금 스킬은 자동 등록 차단).
  */
-export function getDefaultSkillQuickslots(cls, { level = null } = {}) {
+export function getDefaultSkillQuickslots(cls, { level = null, unlockedSkills = null } = {}) {
   const out = new Array(SKILL_QUICKSLOT_COUNT).fill(null);
   if (!cls || typeof cls !== 'object') return out;
 
@@ -90,7 +92,12 @@ export function getDefaultSkillQuickslots(cls, { level = null } = {}) {
   let cursor = 0;
   for (const sk of orderedDefs) {
     if (cursor >= SKILL_QUICKSLOT_COUNT) break;
-    if (filterByLevel && !isSkillUnlocked(sk, effLv)) continue;
+    // 비전 각인서(unlockType='tome') 스킬은 습득(unlockedSkills)하지 않은 경우 기본 퀵슬롯 자동 배정에서 항상 제외
+    if (filterByLevel) {
+      if (!isSkillUnlocked(sk, effLv, { unlockedSkills })) continue;
+    } else if (isTomeSkill(sk) && !isSkillUnlocked(sk, effLv, { unlockedSkills })) {
+      continue;
+    }
     out[cursor] = sk.id;
     cursor += 1;
   }
@@ -100,11 +107,17 @@ export function getDefaultSkillQuickslots(cls, { level = null } = {}) {
 /**
  * 3칸 퀵슬롯 배열 정화: 길이 3 고정, 타 직업/미존재/평타대체/중복/미해금(옵션) 제거
  */
-export function sanitizeSkillQuickslots(rawSlots, { cls = null, level = null, fallbackToDefault = true } = {}) {
+export function sanitizeSkillQuickslots(
+  rawSlots,
+  { cls = null, level = null, unlockedSkills = null, fallbackToDefault = true } = {}
+) {
   if (!Array.isArray(rawSlots)) {
-    return fallbackToDefault ? getDefaultSkillQuickslots(cls, { level }) : new Array(SKILL_QUICKSLOT_COUNT).fill(null);
+    return fallbackToDefault
+      ? getDefaultSkillQuickslots(cls, { level, unlockedSkills })
+      : new Array(SKILL_QUICKSLOT_COUNT).fill(null);
   }
   const enforceLevel = level !== null && level !== undefined;
+  const hasExplicitUnlockedSkills = unlockedSkills !== null && unlockedSkills !== undefined;
   const effLv = enforceLevel ? Math.max(1, Math.floor(Number(level) || 1)) : MAX_LEVEL;
   const seen = new Set();
   const out = new Array(SKILL_QUICKSLOT_COUNT).fill(null);
@@ -114,7 +127,10 @@ export function sanitizeSkillQuickslots(rawSlots, { cls = null, level = null, fa
     if (typeof rawId !== 'string' || !rawId.trim()) continue;
     const sk = findClassSkill(cls, rawId.trim());
     if (!sk || sk.isBasicReplace) continue;
-    if (enforceLevel && !isSkillUnlocked(sk, effLv)) continue;
+    if (enforceLevel && !isSkillUnlocked(sk, effLv, { unlockedSkills })) continue;
+    if (!enforceLevel && hasExplicitUnlockedSkills && isTomeSkill(sk) && !isSkillUnlocked(sk, effLv, { unlockedSkills })) {
+      continue;
+    }
     if (seen.has(sk.id)) continue;
     seen.add(sk.id);
     out[i] = sk.id;
@@ -131,8 +147,17 @@ export function sanitizeSkillQuickslots(rawSlots, { cls = null, level = null, fa
  * - { type: 'SWAP', fromIndex: 0|1|2, toIndex: 0|1|2 }
  * - { type: 'RESET_DEFAULT' }
  */
-export function reduceSkillQuickslots(currentSlots, action, { cls = null, level = 1 } = {}) {
-  const prev = sanitizeSkillQuickslots(currentSlots, { cls, level: null, fallbackToDefault: true });
+export function reduceSkillQuickslots(
+  currentSlots,
+  action,
+  { cls = null, level = 1, unlockedSkills = null } = {}
+) {
+  const prev = sanitizeSkillQuickslots(currentSlots, {
+    cls,
+    level: null,
+    unlockedSkills,
+    fallbackToDefault: true
+  });
   if (!action || typeof action !== 'object') {
     return { ok: false, code: SKILL_QUICKSLOT_CODES.UNCHANGED, slots: prev, changed: false };
   }
@@ -156,7 +181,8 @@ export function reduceSkillQuickslots(currentSlots, action, { cls = null, level 
           skillId: sk.id
         };
       }
-      if (!isSkillUnlocked(sk, level)) {
+      const unlockEval = evaluateSkillUnlock(sk, level, { unlockedSkills });
+      if (!unlockEval.unlocked) {
         return {
           ok: false,
           code: SKILL_QUICKSLOT_CODES.SKILL_LOCKED,
@@ -164,7 +190,11 @@ export function reduceSkillQuickslots(currentSlots, action, { cls = null, level 
           changed: false,
           skillId: sk.id,
           requiredLevel: getSkillUnlockLevel(sk),
-          currentLevel: Math.max(1, Math.floor(Number(level) || 1))
+          currentLevel: Math.max(1, Math.floor(Number(level) || 1)),
+          unlockType: unlockEval.unlockType || 'level',
+          requiredTomeId: unlockEval.requiredTomeId || null,
+          tomeLearned: unlockEval.tomeLearned ?? true,
+          lockReason: unlockEval.lockReason || 'LOCKED_LEVEL'
         };
       }
 
@@ -235,7 +265,7 @@ export function reduceSkillQuickslots(currentSlots, action, { cls = null, level 
     }
 
     case 'RESET_DEFAULT': {
-      const defaults = getDefaultSkillQuickslots(cls, { level });
+      const defaults = getDefaultSkillQuickslots(cls, { level, unlockedSkills });
       const changed = defaults.some((id, i) => id !== prev[i]);
       return {
         ok: true,
@@ -250,7 +280,7 @@ export function reduceSkillQuickslots(currentSlots, action, { cls = null, level 
   }
 }
 
-export function createDefaultSkillBookState({ cls = null, level = null } = {}) {
+export function createDefaultSkillBookState({ cls = null, level = null, unlockedSkills = null } = {}) {
   const defs = getClassSkillDefs(cls);
   const skillAuto = {};
   let hasBasicReplace = false;
@@ -264,15 +294,15 @@ export function createDefaultSkillBookState({ cls = null, level = null } = {}) {
   }
   return {
     classId: cls?.id || 'knight',
-    quickslots: getDefaultSkillQuickslots(cls, { level }),
+    quickslots: getDefaultSkillQuickslots(cls, { level, unlockedSkills }),
     skillAuto,
     basicReplaceEnabled: hasBasicReplace ? false : false
   };
 }
 
 /** 손상·버전 불일치·타 클래스·범위 오류 입력을 항상 유효한 스킬북 상태로 정화 */
-export function sanitizeSkillBookState(raw, { cls = null, level = null } = {}) {
-  const defaults = createDefaultSkillBookState({ cls, level });
+export function sanitizeSkillBookState(raw, { cls = null, level = null, unlockedSkills = null } = {}) {
+  const defaults = createDefaultSkillBookState({ cls, level, unlockedSkills });
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return defaults;
   }
@@ -281,7 +311,7 @@ export function sanitizeSkillBookState(raw, { cls = null, level = null } = {}) {
   }
 
   const quickslots = Array.isArray(raw.quickslots)
-    ? sanitizeSkillQuickslots(raw.quickslots, { cls, level, fallbackToDefault: false })
+    ? sanitizeSkillQuickslots(raw.quickslots, { cls, level, unlockedSkills, fallbackToDefault: false })
     : defaults.quickslots;
 
   const skillAuto = { ...defaults.skillAuto };
@@ -307,8 +337,8 @@ export function sanitizeSkillBookState(raw, { cls = null, level = null } = {}) {
   };
 }
 
-export function serializeSkillBookState(state, { cls = null, level = null } = {}) {
-  const clean = sanitizeSkillBookState(state, { cls, level });
+export function serializeSkillBookState(state, { cls = null, level = null, unlockedSkills = null } = {}) {
+  const clean = sanitizeSkillBookState(state, { cls, level, unlockedSkills });
   return JSON.stringify({
     v: SKILL_BOOK_SCHEMA_VERSION,
     classId: clean.classId,
@@ -316,18 +346,18 @@ export function serializeSkillBookState(state, { cls = null, level = null } = {}
   });
 }
 
-export function deserializeSkillBookState(text, { cls = null, level = null } = {}) {
+export function deserializeSkillBookState(text, { cls = null, level = null, unlockedSkills = null } = {}) {
   try {
     const parsed = JSON.parse(String(text));
     if (!parsed || typeof parsed !== 'object' || parsed.v !== SKILL_BOOK_SCHEMA_VERSION) {
-      return createDefaultSkillBookState({ cls, level });
+      return createDefaultSkillBookState({ cls, level, unlockedSkills });
     }
     if (cls?.id && parsed.classId && parsed.classId !== cls.id) {
-      return createDefaultSkillBookState({ cls, level });
+      return createDefaultSkillBookState({ cls, level, unlockedSkills });
     }
-    return sanitizeSkillBookState(parsed.state, { cls, level });
+    return sanitizeSkillBookState(parsed.state, { cls, level, unlockedSkills });
   } catch (_) {
-    return createDefaultSkillBookState({ cls, level });
+    return createDefaultSkillBookState({ cls, level, unlockedSkills });
   }
 }
 
@@ -340,7 +370,10 @@ function resolveStorage(storage) {
   }
 }
 
-export function loadStoredSkillBook(identity, { cls = null, level = null, storage } = {}) {
+export function loadStoredSkillBook(
+  identity,
+  { cls = null, level = null, unlockedSkills = null, storage } = {}
+) {
   const st = resolveStorage(storage);
   if (!st) return null;
   const key = buildSkillBookStorageKey({
@@ -351,13 +384,17 @@ export function loadStoredSkillBook(identity, { cls = null, level = null, storag
   try {
     const text = st.getItem(key);
     if (text === null || text === undefined) return null;
-    return deserializeSkillBookState(text, { cls, level });
+    return deserializeSkillBookState(text, { cls, level, unlockedSkills });
   } catch (_) {
     return null;
   }
 }
 
-export function saveStoredSkillBook(identity, state, { cls = null, level = null, storage } = {}) {
+export function saveStoredSkillBook(
+  identity,
+  state,
+  { cls = null, level = null, unlockedSkills = null, storage } = {}
+) {
   const st = resolveStorage(storage);
   if (!st) return false;
   const key = buildSkillBookStorageKey({
@@ -366,7 +403,7 @@ export function saveStoredSkillBook(identity, state, { cls = null, level = null,
     classId: identity?.classId || cls?.id || 'knight'
   });
   try {
-    st.setItem(key, serializeSkillBookState(state, { cls, level }));
+    st.setItem(key, serializeSkillBookState(state, { cls, level, unlockedSkills }));
     return true;
   } catch (_) {
     return false;
@@ -378,8 +415,15 @@ export function saveStoredSkillBook(identity, state, { cls = null, level = null,
  */
 export function applyStoredSkillBookToPlayer(player, { cls = null, storage } = {}) {
   if (!player || typeof player !== 'object' || !cls) return null;
-  const stored = loadStoredSkillBook(player, { cls, level: player.level, storage });
-  const resolved = stored || createDefaultSkillBookState({ cls, level: player.level });
+  const unlockedSkills = player.unlockedSkills ?? player.unlocked_skills ?? [];
+  const stored = loadStoredSkillBook(player, {
+    cls,
+    level: player.level,
+    unlockedSkills,
+    storage
+  });
+  const resolved =
+    stored || createDefaultSkillBookState({ cls, level: player.level, unlockedSkills });
 
   player.skillQuickslots = [...resolved.quickslots];
   if (!player.autoSettings || typeof player.autoSettings !== 'object') {

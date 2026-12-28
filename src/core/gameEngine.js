@@ -9,6 +9,7 @@ import { createEntitiesDomain } from '../game/entities.js';
 import { createRendererDomain } from '../game/renderer.js';
 import { createInputDomain } from '../game/input.js';
 import { createLoopDomain } from '../game/loop.js';
+import { resolveWorldClock } from './worldClock.js';
 
 function assembleGameEngine() {
   const net = {
@@ -56,6 +57,8 @@ function assembleGameEngine() {
 
   const state = {
     net,
+    worldClockProvider: resolveWorldClock,
+    worldClock: resolveWorldClock(Date.now()),
     callbacks: {
       onLog: () => {},
       onHudUpdate: () => {},
@@ -146,7 +149,12 @@ function assembleGameEngine() {
     getCameraFovPreset: { value: renderer.getCameraFovPreset },
     setCameraFovPreset: { value: renderer.setCameraFovPreset },
     toggleCameraFovPreset: { value: renderer.toggleCameraFovPreset },
-    syncViewportNow: { value: renderer.syncViewportNow }
+    syncViewportNow: { value: renderer.syncViewportNow },
+    getWorldClock: { value: loop.getWorldClock },
+    setWorldClockOverride: { value: loop.setWorldClockOverride },
+    setWorldClockProvider: { value: loop.setWorldClockProvider },
+    craftItem: { value: combat.craftItem },
+    learnSkillTome: { value: combat.learnSkillTome }
   });
 }
 

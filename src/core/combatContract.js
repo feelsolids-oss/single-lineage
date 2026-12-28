@@ -328,6 +328,10 @@ export function calcExpectedSwingDamage({
   swingPowerMult = 1.0,
   critChance = 0,
   doubleHitChance = 0,
+  targetTags = null,
+  weaponVsTags = null,
+  skillVsTags = null,
+  holyWaterActive = false,
   calcDamageFn = null
 } = {}) {
   const pC = clampNumber(critChance, 0, 1, 0);
@@ -341,7 +345,11 @@ export function calcExpectedSwingDamage({
         targetDef,
         damageMult: mult,
         isCrit,
-        isDouble
+        isDouble,
+        targetTags,
+        weaponVsTags,
+        skillVsTags,
+        holyWaterActive
       });
     }
     const def = Number(targetDef) || 0;
@@ -375,6 +383,9 @@ export function calcExpectedBasicDps({
   swingPowerMult = 1.0,
   extraSplashTargets = 0,
   splashDamageMult = 0.45,
+  targetTags = null,
+  weaponVsTags = null,
+  holyWaterActive = false,
   calcDamageFn = null
 } = {}) {
   const interval = Math.max(MIN_ATTACK_INTERVAL_SEC, Number(attackInterval) || 0.86);
@@ -385,6 +396,9 @@ export function calcExpectedBasicDps({
     swingPowerMult,
     critChance,
     doubleHitChance,
+    targetTags,
+    weaponVsTags,
+    holyWaterActive,
     calcDamageFn
   });
 
@@ -397,6 +411,9 @@ export function calcExpectedBasicDps({
       swingPowerMult: (Number(swingPowerMult) || 1.0) * (Number(splashDamageMult) || 0.45),
       critChance,
       doubleHitChance: 0,
+      targetTags,
+      weaponVsTags,
+      holyWaterActive,
       calcDamageFn
     });
     avgTotalPerAttack += splashCnt * avgSplashSwing;
@@ -457,6 +474,9 @@ export function calcExpectedCombatDps({
   stats,
   targetDef = 0,
   includeAoe = true,
+  targetTags = null,
+  weaponVsTags = null,
+  holyWaterActive = false,
   calcDamageFn = null
 } = {}) {
   const interval = Math.max(
@@ -469,6 +489,9 @@ export function calcExpectedCombatDps({
     swingPowerMult: stats?.swingPowerMult ?? 1.0,
     critChance: stats?.crit ?? cls?.critChance ?? 0,
     doubleHitChance: stats?.doubleHitChance ?? cls?.doubleHitChance ?? 0,
+    targetTags,
+    weaponVsTags,
+    holyWaterActive,
     calcDamageFn
   });
   const hitRate = clampNumber(stats?.hitRate ?? cls?.hitRate, 0.05, 1.0, 0.9);
@@ -497,12 +520,39 @@ export const CAST_REJECT_CODES = Object.freeze({
   OUT_OF_RANGE: 'OUT_OF_RANGE'
 });
 
-export const ASYMMETRIC_CLASS_SKILL_COUNTS = Object.freeze({
+export const BASE_LEVEL_CLASS_SKILL_COUNTS = Object.freeze({
   knight: 2,
   elf: 4,
   dark: 2,
   wizard: 6
 });
+
+export const TOME_CLASS_SKILL_COUNTS = Object.freeze({
+  knight: 1,
+  elf: 1,
+  dark: 1,
+  wizard: 1
+});
+
+export const ASYMMETRIC_CLASS_SKILL_COUNTS = Object.freeze({
+  knight: 3,
+  elf: 5,
+  dark: 3,
+  wizard: 7
+});
+
+export function isTomeSkill(skill) {
+  return Boolean(skill && typeof skill === 'object' && skill.unlockType === 'tome');
+}
+
+export function hasLearnedTomeSkill(skillId, unlockedSkills = null) {
+  const cleanId = String(skillId || '').trim();
+  if (!cleanId || !unlockedSkills) return false;
+  if (unlockedSkills instanceof Set) return unlockedSkills.has(cleanId);
+  if (Array.isArray(unlockedSkills)) return unlockedSkills.includes(cleanId);
+  if (typeof unlockedSkills === 'object') return Boolean(unlockedSkills[cleanId]);
+  return false;
+}
 
 export function getSkillUnlockLevel(skill) {
   if (!skill || typeof skill !== 'object') return 1;
@@ -511,22 +561,58 @@ export function getSkillUnlockLevel(skill) {
   return Math.min(MAX_LEVEL, lv);
 }
 
-export function isSkillUnlocked(skill, level = 1, { bypassUnlock = false } = {}) {
+export function isSkillUnlocked(
+  skill,
+  level = 1,
+  { bypassUnlock = false, unlockedSkills = null } = {}
+) {
   if (!skill || typeof skill !== 'object') return false;
   if (bypassUnlock === true) return true;
   const curLv = Math.max(1, Math.floor(Number(level) || 1));
-  return curLv >= getSkillUnlockLevel(skill);
+  if (curLv < getSkillUnlockLevel(skill)) return false;
+  if (isTomeSkill(skill)) {
+    return hasLearnedTomeSkill(skill.id, unlockedSkills);
+  }
+  return true;
 }
 
-export function evaluateSkillUnlock(skill, level = 1, { bypassUnlock = false } = {}) {
+export function evaluateSkillUnlock(
+  skill,
+  level = 1,
+  { bypassUnlock = false, unlockedSkills = null } = {}
+) {
   const requiredLevel = getSkillUnlockLevel(skill);
   const currentLevel = Math.max(1, Math.floor(Number(level) || 1));
-  const unlocked = Boolean(skill && (bypassUnlock === true || currentLevel >= requiredLevel));
+  const levelMet = Boolean(skill && (bypassUnlock === true || currentLevel >= requiredLevel));
+  const deficitLevels = levelMet ? 0 : Math.max(0, requiredLevel - currentLevel);
+
+  if (!isTomeSkill(skill)) {
+    return {
+      unlocked: levelMet,
+      requiredLevel,
+      currentLevel,
+      deficitLevels
+    };
+  }
+
+  const tomeLearned = bypassUnlock === true || hasLearnedTomeSkill(skill.id, unlockedSkills);
+  const unlocked = Boolean(skill && levelMet && tomeLearned);
+  let lockReason = null;
+  if (!unlocked) {
+    if (!levelMet && !tomeLearned) lockReason = 'LOCKED_LEVEL_AND_TOME';
+    else if (!tomeLearned) lockReason = 'LOCKED_TOME';
+    else lockReason = 'LOCKED_LEVEL';
+  }
+
   return {
     unlocked,
     requiredLevel,
     currentLevel,
-    deficitLevels: unlocked ? 0 : Math.max(0, requiredLevel - currentLevel)
+    deficitLevels,
+    unlockType: 'tome',
+    requiredTomeId: skill.requiredTomeId || null,
+    tomeLearned,
+    lockReason
   };
 }
 
@@ -725,6 +811,53 @@ export const SKILL_CAST_PROFILES = Object.freeze({
     cancelLockSec: 0.12,
     rangeBonusTiles: 0.7
   }),
+  ironwall_roar: Object.freeze({
+    skillId: 'ironwall_roar',
+    category: 'stance_buff',
+    motionFamily: 'cast',
+    targetType: 'self',
+    allowInSafeZone: true,
+    castLeadSec: 0.1,
+    gcdSec: 0.28,
+    animDurationSec: 0.36,
+    cancelLockSec: 0.1
+  }),
+  spirit_pierce_arrow: Object.freeze({
+    skillId: 'spirit_pierce_arrow',
+    category: 'physical_skill',
+    motionFamily: 'attack',
+    targetType: 'enemy',
+    allowInSafeZone: false,
+    castLeadSec: 0,
+    gcdSec: 0.26,
+    animDurationSec: 0.36,
+    cancelLockSec: 0.12,
+    rangeBonusTiles: 1.1
+  }),
+  holy_light_judgment: Object.freeze({
+    skillId: 'holy_light_judgment',
+    category: 'magic_spell',
+    motionFamily: 'cast',
+    targetType: 'enemy',
+    allowInSafeZone: false,
+    castLeadSec: 0.2,
+    gcdSec: 0.3,
+    animDurationSec: 0.38,
+    cancelLockSec: 0.14,
+    rangeBonusTiles: 0.9,
+    aoeRadiusTiles: 2.6
+  }),
+  abyss_fang: Object.freeze({
+    skillId: 'abyss_fang',
+    category: 'stance_buff',
+    motionFamily: 'cast',
+    targetType: 'self',
+    allowInSafeZone: true,
+    castLeadSec: 0.08,
+    gcdSec: 0.28,
+    animDurationSec: 0.34,
+    cancelLockSec: 0.1
+  }),
   light_of_heal: Object.freeze({
     skillId: 'light_of_heal',
     category: 'magic_spell',
@@ -856,7 +989,8 @@ export function evaluateSkillCast({
   target = null,
   distanceTiles = null,
   inSafeZone = false,
-  enforceUnlockLevel = false
+  enforceUnlockLevel = false,
+  unlockedSkills = null
 } = {}) {
   const spec = resolveSkillCastSpec(skill, cls, derivedStats);
   if (!spec) {
@@ -868,7 +1002,9 @@ export function evaluateSkillCast({
   }
 
   if (enforceUnlockLevel) {
-    const unlockCheck = evaluateSkillUnlock(skill, player.level);
+    const unlockCheck = evaluateSkillUnlock(skill, player.level, {
+      unlockedSkills: unlockedSkills ?? player.unlockedSkills ?? player.unlocked_skills ?? null
+    });
     if (!unlockCheck.unlocked) {
       return {
         allowed: false,
@@ -876,7 +1012,11 @@ export function evaluateSkillCast({
         spec,
         requiredLevel: unlockCheck.requiredLevel,
         currentLevel: unlockCheck.currentLevel,
-        deficitLevels: unlockCheck.deficitLevels
+        deficitLevels: unlockCheck.deficitLevels,
+        unlockType: unlockCheck.unlockType || 'level',
+        requiredTomeId: unlockCheck.requiredTomeId || null,
+        tomeLearned: unlockCheck.tomeLearned ?? true,
+        lockReason: unlockCheck.lockReason || 'LOCKED_LEVEL'
       };
     }
   }
@@ -1161,6 +1301,8 @@ export function buildClassWeaponDpsMatrix({
   targetDef = 84,
   hasteActive = false,
   polymorphId = null,
+  targetTags = null,
+  holyWaterActive = false,
   calcDamageFn = null,
   getEnchantBonusFn = null
 } = {}) {
@@ -1230,6 +1372,9 @@ export function buildClassWeaponDpsMatrix({
         critChance: crit,
         doubleHitChance: stats.doubleHitChance,
         swingPowerMult: speedProfile.swingPowerMult,
+        targetTags,
+        weaponVsTags: weapon.vsTags || null,
+        holyWaterActive,
         calcDamageFn
       });
 
@@ -1239,6 +1384,9 @@ export function buildClassWeaponDpsMatrix({
           stats,
           targetDef,
           includeAoe: false,
+          targetTags,
+          weaponVsTags: weapon.vsTags || null,
+          holyWaterActive,
           calcDamageFn
         }).toFixed(2)
       );

@@ -420,6 +420,16 @@
           "toMap": "whisper_isle",
           "toX": 13.0,
           "toY": 15.2
+        },
+        {
+          "id": "portal_hellfire_to_crypt_b1",
+          "name": "망각의 지하 묘지 입구",
+          "subLabel": "[Lv.37~44 · 지하 미궁 1층]",
+          "x": 35.5,
+          "y": 5.5,
+          "toMap": "forgotten_crypt_b1",
+          "toX": 6.5,
+          "toY": 29.5
         }
       ]
     },
@@ -489,6 +499,240 @@
           "toMap": "ash_forest",
           "toX": 6.8,
           "toY": 6.8
+        }
+      ]
+    },
+    {
+      "id": "forgotten_crypt_b1",
+      "name": "망각의 지하 묘지 1층",
+      "type": "dungeon",
+      "tileset": "valley_ruins",
+      "width": 36,
+      "height": 36,
+      "safe": false,
+      "monsterSyncMode": "shared",
+      "hasBoss": false,
+      "bossMonsterId": null,
+      "killsForBoss": 0,
+      "recommendedLevel": "Lv.37~44",
+      "zoneTag": "지하 미궁 1층 · Lv.37~44",
+      "sortOrder": 6,
+      "spawnX": 6.5,
+      "spawnY": 29.5,
+      "seed": 881037,
+      "bgm": "field_valley",
+      "ambient": "wind",
+      "props": [
+        { "type": "torch", "x": 4.2, "y": 27.6, "radius": 0.35 },
+        { "type": "torch", "x": 7.8, "y": 31.8, "radius": 0.35 },
+        { "type": "torch", "x": 28.8, "y": 5.2, "radius": 0.35 },
+        { "type": "torch", "x": 32.0, "y": 8.8, "radius": 0.35 },
+        { "type": "ruin_pillar", "x": 16.5, "y": 17.5, "radius": 0.6 },
+        { "type": "ruin_pillar", "x": 19.5, "y": 17.5, "radius": 0.6 }
+      ],
+      "npcs": [],
+      "spawns": [
+        {
+          "monsterId": "crypt_pike_skeleton",
+          "count": 5,
+          "respawnSec": 7.0,
+          "area": { "cx": 12.5, "cy": 24.5, "spread": 4.6 }
+        },
+        {
+          "monsterId": "crypt_pike_skeleton",
+          "count": 5,
+          "respawnSec": 7.0,
+          "area": { "cx": 15.5, "cy": 13.0, "spread": 4.8 }
+        },
+        {
+          "monsterId": "decayed_arbalist",
+          "count": 4,
+          "respawnSec": 7.5,
+          "area": { "cx": 23.5, "cy": 23.0, "spread": 4.8 }
+        },
+        {
+          "monsterId": "decayed_arbalist",
+          "count": 4,
+          "respawnSec": 7.5,
+          "area": { "cx": 24.5, "cy": 12.5, "spread": 4.5 }
+        }
+      ],
+      "portals": [
+        {
+          "id": "portal_crypt_b1_to_hellfire",
+          "name": "업화 벌판 출구",
+          "subLabel": "[업화 벌판 이동]",
+          "x": 4.5,
+          "y": 31.0,
+          "toMap": "hellfire_plain",
+          "toX": 33.5,
+          "toY": 6.8
+        },
+        {
+          "id": "portal_crypt_b1_to_b2",
+          "name": "지하 묘지 2층 심부 계단",
+          "subLabel": "[Lv.45~52 · 중층 보스]",
+          "x": 31.0,
+          "y": 6.0,
+          "toMap": "forgotten_crypt_b2",
+          "toX": 6.8,
+          "toY": 33.0
+        }
+      ]
+    },
+    {
+      "id": "forgotten_crypt_b2",
+      "name": "망각의 지하 묘지 2층",
+      "type": "dungeon",
+      "tileset": "valley_ruins",
+      "width": 40,
+      "height": 40,
+      "safe": false,
+      "monsterSyncMode": "shared",
+      "hasBoss": true,
+      "bossSpawnX": 22.0,
+      "bossSpawnY": 19.0,
+      "bossMonsterId": "ossuary_warden_morga",
+      "killsForBoss": 18,
+      "recommendedLevel": "Lv.45~52",
+      "zoneTag": "지하 미궁 2층 · Lv.45~52",
+      "sortOrder": 7,
+      "spawnX": 6.8,
+      "spawnY": 33.0,
+      "seed": 882045,
+      "bgm": "field_valley",
+      "ambient": "wind",
+      "props": [
+        { "type": "torch", "x": 4.0, "y": 31.8, "radius": 0.35 },
+        { "type": "torch", "x": 7.8, "y": 36.2, "radius": 0.35 },
+        { "type": "torch", "x": 19.0, "y": 16.0, "radius": 0.35 },
+        { "type": "torch", "x": 25.0, "y": 16.0, "radius": 0.35 },
+        { "type": "torch", "x": 19.0, "y": 22.0, "radius": 0.35 },
+        { "type": "torch", "x": 25.0, "y": 22.0, "radius": 0.35 },
+        { "type": "ruin_pillar", "x": 18.8, "y": 19.0, "radius": 0.6 },
+        { "type": "ruin_pillar", "x": 25.2, "y": 19.0, "radius": 0.6 },
+        { "type": "torch", "x": 32.8, "y": 4.2, "radius": 0.35 },
+        { "type": "torch", "x": 36.8, "y": 8.6, "radius": 0.35 }
+      ],
+      "npcs": [],
+      "spawns": [
+        {
+          "monsterId": "abyss_grave_robber",
+          "count": 5,
+          "respawnSec": 7.0,
+          "area": { "cx": 13.0, "cy": 27.5, "spread": 4.8 }
+        },
+        {
+          "monsterId": "abyss_grave_robber",
+          "count": 4,
+          "respawnSec": 7.5,
+          "area": { "cx": 13.5, "cy": 13.0, "spread": 4.6 }
+        },
+        {
+          "monsterId": "bloodstone_executor",
+          "count": 5,
+          "respawnSec": 7.5,
+          "area": { "cx": 29.0, "cy": 28.0, "spread": 4.8 }
+        },
+        {
+          "monsterId": "bloodstone_executor",
+          "count": 4,
+          "respawnSec": 8.0,
+          "area": { "cx": 29.5, "cy": 13.5, "spread": 4.6 }
+        }
+      ],
+      "portals": [
+        {
+          "id": "portal_crypt_b2_to_b1",
+          "name": "지하 묘지 1층 상행 계단",
+          "subLabel": "[Lv.37~44 · 지하 1층]",
+          "x": 4.8,
+          "y": 34.5,
+          "toMap": "forgotten_crypt_b1",
+          "toX": 29.0,
+          "toY": 7.4
+        },
+        {
+          "id": "portal_crypt_b2_to_b3",
+          "name": "심연의 제단 봉인문",
+          "subLabel": "[Lv.53~60 · 최상위 보스]",
+          "x": 35.0,
+          "y": 6.0,
+          "toMap": "abyss_altar_b3",
+          "toX": 7.0,
+          "toY": 35.0
+        }
+      ]
+    },
+    {
+      "id": "abyss_altar_b3",
+      "name": "심연의 제단 3층",
+      "type": "dungeon",
+      "tileset": "hellfire_waste",
+      "width": 42,
+      "height": 42,
+      "safe": false,
+      "monsterSyncMode": "shared",
+      "hasBoss": true,
+      "bossSpawnX": 29.5,
+      "bossSpawnY": 12.5,
+      "bossMonsterId": "abyss_lord_valkar",
+      "killsForBoss": 18,
+      "recommendedLevel": "Lv.53~60",
+      "zoneTag": "지하 미궁 3층 · Lv.53~60",
+      "sortOrder": 8,
+      "spawnX": 7.0,
+      "spawnY": 35.0,
+      "seed": 883053,
+      "bgm": "field_hellfire",
+      "ambient": "ember",
+      "props": [
+        { "type": "torch", "x": 4.2, "y": 33.5, "radius": 0.35 },
+        { "type": "torch", "x": 8.2, "y": 38.2, "radius": 0.35 },
+        { "type": "torch", "x": 26.2, "y": 9.2, "radius": 0.35 },
+        { "type": "torch", "x": 32.8, "y": 9.2, "radius": 0.35 },
+        { "type": "torch", "x": 26.2, "y": 15.8, "radius": 0.35 },
+        { "type": "torch", "x": 32.8, "y": 15.8, "radius": 0.35 },
+        { "type": "ruin_pillar", "x": 26.0, "y": 12.5, "radius": 0.6 },
+        { "type": "ruin_pillar", "x": 33.0, "y": 12.5, "radius": 0.6 }
+      ],
+      "npcs": [],
+      "spawns": [
+        {
+          "monsterId": "void_necromancer",
+          "count": 4,
+          "respawnSec": 8.0,
+          "area": { "cx": 14.0, "cy": 28.0, "spread": 4.8 }
+        },
+        {
+          "monsterId": "void_necromancer",
+          "count": 4,
+          "respawnSec": 8.5,
+          "area": { "cx": 15.0, "cy": 14.0, "spread": 4.8 }
+        },
+        {
+          "monsterId": "abyss_iron_guard",
+          "count": 5,
+          "respawnSec": 8.0,
+          "area": { "cx": 28.5, "cy": 28.5, "spread": 5.0 }
+        },
+        {
+          "monsterId": "abyss_iron_guard",
+          "count": 5,
+          "respawnSec": 8.5,
+          "area": { "cx": 21.5, "cy": 20.5, "spread": 4.6 }
+        }
+      ],
+      "portals": [
+        {
+          "id": "portal_altar_b3_to_b2",
+          "name": "지하 묘지 2층 봉인문",
+          "subLabel": "[Lv.45~52 · 지하 2층]",
+          "x": 5.0,
+          "y": 36.5,
+          "toMap": "forgotten_crypt_b2",
+          "toX": 33.0,
+          "toY": 7.4
         }
       ]
     }

@@ -114,11 +114,8 @@ export function updateMonsterAI(mob, ctx = {}, dt = 0.016) {
     };
   }
 
-  const { speed, maxHp } = getMonsterMetrics(mob);
+  const { speed, maxHp, aggroRange, leashRange } = getMonsterMetrics(mob, ctx);
   if (!mob.maxHp || mob.maxHp < 1) mob.maxHp = maxHp;
-
-  const aggroRange = Math.max(0, Number(mob.tpl?.aggroRange ?? 4.8));
-  const leashRange = Math.max(3.0, Number(mob.tpl?.leashRange ?? 11.0));
   const homeX = mob.homeX ?? mob.x;
   const homeY = mob.homeY ?? mob.y;
   const distFromHome = Math.hypot(mob.x - homeX, mob.y - homeY);

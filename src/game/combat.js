@@ -32,12 +32,17 @@ import { SoundEngine } from '../audio/soundEngine.js';
 import { GameData } from '../data/gameData.js';
 import { PowerSaveManager } from '../core/powerSave.js';
 import { createPartyExpBatcher } from '../core/expBatcher.js';
+import { buildSaveSignature } from '../core/saveGate.js';
 import { POLL_POLICY } from '../core/pollPolicy.js';
 import {
   decideAutoActions,
+  evaluateAutoCrisisEscape,
+  evaluateAutoHolyWater,
+  isSkillAutoEnabled,
   createAutoTickGate,
   isEngagedMonster
 } from '../core/autoPolicy.js';
+import { VALTRA_PALETTE_BY_KEY } from '../ui/palette.js';
 import {
   saveStoredAutoSettings
 } from '../core/autoSettingsStore.js';
@@ -59,6 +64,11 @@ import {
   calcExpNeeded,
   calcClassBaseStatsAtLevel,
   calcMeleeDamage,
+  calcCombatDamageWithAffinity,
+  HOLY_WATER_ITEM_ID,
+  HOLY_WATER_DURATION_SEC,
+  applyNightAwakeningMonsterMetrics,
+  applyNightAwakeningKillRewards,
   evaluateEnchantCatalyst,
   rollEnchantStep,
   calcEnchantFee,
@@ -84,6 +94,9 @@ import {
   MOTION_STATES,
   findClassSkill,
   getClassSkillDefs,
+  sanitizeUnlockedSkills,
+  evaluateCraftRecipe,
+  evaluateSkillTomeLearn,
   evaluateSkillUnlock,
   resolveAttackSpeedProfile,
   evaluateSkillCast,
@@ -96,7 +109,15 @@ import {
   resolveSingleHealTarget,
   resolveManaShieldDamage,
   resolveManaDrainEffect,
-  resolveBindArrowDebuff
+  resolveBindArrowDebuff,
+  WHISPER_RETURN_SCROLL_ID,
+  RANDOM_LEAP_SCROLL_ID,
+  MOVEMENT_SCROLL_REJECT_CODES,
+  isSafeZoneMap,
+  isSkillUnlocked,
+  evaluateWhisperReturnScroll,
+  evaluateRandomLeapScroll,
+  resolvePreferredScrollId
 } from '../core/rules.js';
 
 const NEWBIE_PROTECT_LEVEL = 10;
@@ -526,14 +547,23 @@ export function createCombatDomain(ctx = {}) {
       atkSpeedMult *= 1 + galeAtkSpeedBonus;
     }
 
+    const abyssSk = cls.skillsById?.abyss_fang || null;
+    const abyssActive = Boolean(abyssSk && (player.buffs?.abyssFangRemainSec || 0) > 0);
+    if (abyssActive) {
+      crit += Math.max(0, Number(abyssSk.critBonus) || 0.14);
+    }
+    const abyssCritDamageBonus = abyssActive ? Math.max(0, Number(abyssSk.critDamageBonus) || 0.25) : 0;
+    const abyssDoubleBonus = abyssActive ? Math.max(0, Number(abyssSk.doubleHitBonus) || 0.16) : 0;
+
     const totalHitBonus = (talentModifiers.hitBonus || 0) + galeHitBonus;
     const hitRate =
       totalHitBonus > 0
         ? Math.min(0.99, cls.hitRate + totalHitBonus)
         : cls.hitRate;
+    const totalDoubleBonus = (talentModifiers.doubleHitBonus || 0) + abyssDoubleBonus;
     const doubleHitChance =
-      talentModifiers.doubleHitBonus > 0
-        ? Math.min(0.6, (cls.doubleHitChance || 0) + talentModifiers.doubleHitBonus)
+      totalDoubleBonus > 0
+        ? Math.min(0.65, (cls.doubleHitChance || 0) + totalDoubleBonus)
         : cls.doubleHitChance || 0;
 
     player.hp = player.hp > 0 ? Math.max(1, Math.min(player.hp, maxHp)) : Math.min(player.hp, maxHp);
@@ -563,6 +593,7 @@ export function createCombatDomain(ctx = {}) {
       atk,
       def,
       crit: Math.min(0.78, crit),
+      critDamageBonus: abyssCritDamageBonus,
       hitRate,
       doubleHitChance,
       attackRange: speedProfile.attackRange,
@@ -647,26 +678,81 @@ export function createCombatDomain(ctx = {}) {
     return state.partySynergy || EMPTY_PARTY_SYNERGY;
   }
 
+  function hasCastableHealSkillNow(player, actorState) {
+    if (!player || !actorState) return false;
+    if ((actorState.skillGcdTimer || 0) > 0) return false;
+    if ((actorState.stunTimer || 0) > 0 || actorState.cannotAct === true) return false;
+    const cls = GameData.CLASSES[player.classId];
+    if (!cls) return false;
+    const settings = player.autoSettings || {};
+    const defs = getClassSkillDefs(cls);
+    const mpCur = Math.max(0, Number(player.mp) || 0);
+    for (const sk of defs) {
+      if (!sk || !sk.id) continue;
+      const isHeal =
+        sk.id === 'mass_heal' || sk.id === 'single_heal' || Number(sk.healBase) > 0;
+      if (!isHeal) continue;
+      if (!isSkillUnlocked(sk, player.level)) continue;
+      if (!isSkillAutoEnabled(sk.id, 'survival', settings)) continue;
+      if (getSkillCooldownRemaining(cls, sk.id) > 0) continue;
+      if (mpCur >= (Number(sk.mpCost) || 0)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function updateAutoPotionAndReturn() {
     const player = state.player;
     const derivedStats = state.derivedStats;
     const actorState = state.actorState;
     if (!player || !derivedStats || player.hp <= 0) return;
-    const hpPct = (player.hp / derivedStats.maxHp) * 100;
+    if (!player.autoSettings || typeof player.autoSettings !== 'object') {
+      player.autoSettings = normalizeAutoSettings(null);
+    }
+    const hpPct = (player.hp / Math.max(1, derivedStats.maxHp)) * 100;
     const curMap = GameData.MAPS[player.mapId];
+    const inSafeZone = isSafeZoneMap(curMap);
 
-    if (curMap && !curMap.isSafeZone && hpPct <= player.autoSettings.autoReturnPct) {
-      if ((player.consumables.return_scroll || 0) > 0) {
-        if (actorState.autoHunt) {
-          actorState.autoHunt = false;
-          PowerSaveManager.setAutoHuntActive(false);
+    if (curMap && !inSafeZone) {
+      const crisis = evaluateAutoCrisisEscape({
+        hp: player.hp,
+        maxHp: derivedStats.maxHp,
+        inSafeZone,
+        settings: player.autoSettings,
+        cooldowns: {
+          leap: actorState.leapScrollCd || 0,
+          potion: actorState.potionCd || 0
+        },
+        stock: player.consumables || {},
+        hasCastableSelfHeal: hasCastableHealSkillNow(player, actorState)
+      });
+
+      if (crisis.shouldReturn && crisis.returnItemId) {
+        const scrollTpl = GameData.CONSUMABLES[crisis.returnItemId];
+        const scrollLabel = scrollTpl?.name || '속삭임 귀환 서';
+        const used = useConsumableItem(crisis.returnItemId, true, {
+          crisisReason: crisis.returnReason
+        });
+        if (used) {
+          const reasonKor =
+            crisis.returnReason === 'CRITICAL_HP'
+              ? `치명적 저체력(HP ${Math.round(hpPct)}%)`
+              : `회복 수단 소진 및 HP ${Math.round(hpPct)}% 이하`;
+          actions.log?.(
+            `🛡 [위기 자동 귀환] ${reasonKor} 감지로 [${scrollLabel}]을(를) 자동 사용해 속삭임 섬 안전 대기 상태로 전환했습니다!`,
+            'warn'
+          );
+          return;
         }
-        useConsumableItem('return_scroll', true);
-        actions.log?.(
-          `[자동 귀환] HP가 ${player.autoSettings.autoReturnPct}% 이하로 떨어져 귀환 두루마리를 자동 사용했습니다!`,
-          'warn'
-        );
-        return;
+      } else if (
+        crisis.shouldLeap &&
+        crisis.leapItemId &&
+        (actorState.autoHunt || isPlayerInActualCombat())
+      ) {
+        useConsumableItem(crisis.leapItemId, true, {
+          crisisReason: crisis.leapReason
+        });
       }
     }
 
@@ -797,6 +883,66 @@ export function createCombatDomain(ctx = {}) {
         'warn'
       );
     }
+
+    // [Phase C3] 언데드 교전/타겟팅 시에만 정화의 성수 자동 복용 (비언데드 및 안전지대 낭비 0건)
+    const curMap = GameData.MAPS[player.mapId];
+    const inSafeZone = Boolean(
+      !curMap ||
+        curMap.isSafeZone ||
+        curMap.safe ||
+        actions.isPointInSafePad?.(curMap, player.x, player.y)
+    );
+    const holyStock = Math.max(0, Math.floor(Number(player.consumables?.[HOLY_WATER_ITEM_ID] || 0)));
+    const autoHolyOn = player.autoSettings.autoUseHolyWater !== false;
+    if (holyStock >= 1 || !autoHolyOn) {
+      state.autoBuffWaitLogged.holy_water = false;
+    }
+
+    const activeTarget =
+      actorState.targetMonster && actorState.targetMonster.hp > 0
+        ? actorState.targetMonster
+        : null;
+    const targetTags = activeTarget ? activeTarget.tpl?.tags || activeTarget.tags || [] : null;
+    let engagedUndead = false;
+    if (!activeTarget && (autoHunt || inCombat) && !inSafeZone) {
+      const monsters = state.monsters || [];
+      for (let i = 0; i < monsters.length; i += 1) {
+        const m = monsters[i];
+        if (
+          m &&
+          m.hp > 0 &&
+          isEngagedMonster(m) &&
+          Math.hypot(m.x - player.x, m.y - player.y) <= 8 &&
+          Array.isArray(m.tpl?.tags) &&
+          m.tpl.tags.includes('undead')
+        ) {
+          engagedUndead = true;
+          break;
+        }
+      }
+    }
+
+    if (autoHunt || inCombat || activeTarget) {
+      const holyCheck = evaluateAutoHolyWater({
+        autoUseHolyWater: autoHolyOn,
+        hp: player.hp,
+        inSafeZone,
+        holyWaterRemainSec: Number(player.buffs.holyWaterRemainSec || 0),
+        holyWaterStock: holyStock,
+        targetTags,
+        engagedUndead
+      });
+      if (holyCheck.shouldConsume) {
+        state.autoBuffWaitLogged.holy_water = false;
+        useConsumableItem(HOLY_WATER_ITEM_ID, true);
+      } else if (holyCheck.waitingForStock && !state.autoBuffWaitLogged.holy_water) {
+        state.autoBuffWaitLogged.holy_water = true;
+        actions.log?.(
+          '[자동 축성] 정화의 성수가 소진되어 재보충 시까지 일반 타격으로 교전을 지속합니다. (AUTO 유지)',
+          'info'
+        );
+      }
+    }
   }
 
   // 시전·공격 거부 피드백: 상태·네트워크 변경 없이 로그 1줄만 출력하며, 동일 사유는 0.6초(월드 시간) 내 중복 억제
@@ -925,19 +1071,25 @@ export function createCombatDomain(ctx = {}) {
       },
       buffs: {
         secondaryActive: stanceActive,
+        holyWaterRemainSec: player.buffs?.holyWaterRemainSec || 0,
         counterStanceRemainSec: player.buffs?.counterStanceRemainSec || 0,
         shadowEvasionRemainSec: player.buffs?.shadowEvasionRemainSec || 0,
         galeBowRemainSec: player.buffs?.galeBowRemainSec || 0,
-        manaShieldRemainSec: player.buffs?.manaShieldRemainSec || 0
+        manaShieldRemainSec: player.buffs?.manaShieldRemainSec || 0,
+        ironwallRoarRemainSec: player.buffs?.ironwallRoarRemainSec || 0,
+        abyssFangRemainSec: player.buffs?.abyssFangRemainSec || 0
       },
+      stock: player.consumables || {},
       primary: cls.primarySkill || null,
       secondary: sec,
       skills: skillDefs,
       engagedCount,
       injuredAllyCount,
       targetBindRemainSec: targetMob?.bindTimer || 0,
+      targetTags: targetMob?.tpl?.tags || targetMob?.tags || null,
       hasTarget: Boolean(targetMob),
-      enforceUnlockLevel: true
+      enforceUnlockLevel: true,
+      unlockedSkills: player.unlockedSkills || []
     });
 
     // 소모품(물약·버프)은 updateAutoPotionAndReturn / updateAutoBuffs 경로가 단독 처리 (중복 소모 금지)
@@ -1001,6 +1153,7 @@ export function createCombatDomain(ctx = {}) {
 
       if (rep.replaceWithManaBolt) {
         player.mp = Math.max(0, player.mp - rep.mpCost);
+        const manaBoltSk = findClassSkill(cls, 'mana_bolt');
         const skillBonus = Number(derivedStats.talentModifiers?.skillDamageBonus) || 0;
         const boltMult = rep.damageMult * (1 + skillBonus) * swingPowerMult;
         actions.spawnProjectile?.({
@@ -1012,7 +1165,8 @@ export function createCombatDomain(ctx = {}) {
           speed: 13.2,
           damageMult: boltMult,
           color: '#38bdf8',
-          isSkill: true
+          isSkill: true,
+          skillVsTags: manaBoltSk?.vsTags || null
         });
         return {
           ok: true,
@@ -1049,6 +1203,18 @@ export function createCombatDomain(ctx = {}) {
     return { ok: true, code: 'OK', attackVariant: 'basic', replacedBySkill: null, mpSpent: 0 };
   }
 
+  function resolveEquippedWeaponVsTags() {
+    const weaponInst = state.player?.equipment?.weapon;
+    if (!weaponInst) return null;
+    const tpl =
+      GameData.EQUIP_TEMPLATES[weaponInst.templateId || weaponInst.itemId] || weaponInst;
+    return tpl?.vsTags || weaponInst.vsTags || null;
+  }
+
+  function isHolyWaterBuffActive() {
+    return (Number(state.player?.buffs?.holyWaterRemainSec) || 0) > 0;
+  }
+
   function resolvePlayerHitOnMonster(mob, damageMult = 1.0, opts = {}) {
     const derivedStats = state.derivedStats;
     if (!mob || mob.hp <= 0 || !derivedStats) return;
@@ -1066,14 +1232,21 @@ export function createCombatDomain(ctx = {}) {
     const aoeSynergyMult = opts.isAoe
       ? Math.max(1, Number(derivedStats.partySynergy?.aoeDamageMult) || 1)
       : 1;
-    const finalDmg = calcMeleeDamage({
+    const dmgRes = calcCombatDamageWithAffinity({
       atk: derivedStats.atk,
       targetDef: mob.def ?? mob.tpl.def ?? 0,
       damageMult: aoeSynergyMult > 1 ? damageMult * aoeSynergyMult : damageMult,
       variance,
       isCrit,
-      isDouble
+      critDamageBonus: Number(derivedStats.critDamageBonus) || 0,
+      isDouble,
+      targetTags: mob.tpl?.tags || mob.tags || null,
+      weaponVsTags: resolveEquippedWeaponVsTags(),
+      skillVsTags: opts.skillVsTags || null,
+      holyWaterActive: isHolyWaterBuffActive()
     });
+    const finalDmg = dmgRes.damage;
+    const isWeaknessHit = dmgRes.isWeaknessHit;
     const sharedMode = resolveCurrentSharedCombatMode();
     const selfId = String(state.activeCharacterId || state.player?.id || '').trim();
     const predictedKill = mob.hp <= finalDmg;
@@ -1118,19 +1291,35 @@ export function createCombatDomain(ctx = {}) {
     }
 
     if (!opts.suppressBurst) {
+      const burstColor = isWeaknessHit
+        ? isCrit || isDouble
+          ? VALTRA_PALETTE_BY_KEY.gold_legend
+          : VALTRA_PALETTE_BY_KEY.arcane_azure
+        : isDouble
+          ? VALTRA_PALETTE_BY_KEY.blood_scarlet
+          : isCrit
+            ? VALTRA_PALETTE_BY_KEY.gold_legend
+            : VALTRA_PALETTE_BY_KEY.holy_ivory;
       actions.spawnBurstParticles?.(
         mob.x,
         mob.y,
-        isDouble ? '#ef4444' : isCrit ? '#fde047' : '#ffffff',
-        isCrit || isDouble ? 13 : 6
+        burstColor,
+        isCrit || isDouble ? 13 : isWeaknessHit ? 10 : 6
       );
     }
 
-    const label = isDouble ? `이중타격! ${finalDmg}` : isCrit ? `${finalDmg}!` : `${finalDmg}`;
-    actions.addFloatingText?.(mob.x, mob.y, label, isCrit || isDouble ? 'crit' : 'normal', null, {
+    const baseLabel = isDouble ? `이중타격! ${finalDmg}` : isCrit ? `${finalDmg}!` : `${finalDmg}`;
+    const label = isWeaknessHit ? `✦${baseLabel}` : baseLabel;
+    const floaterStyle = isWeaknessHit
+      ? 'weakness'
+      : isCrit || isDouble
+        ? 'crit'
+        : 'normal';
+    actions.addFloatingText?.(mob.x, mob.y, label, floaterStyle, null, {
       source: 'self',
       isSkill: Boolean(opts.isSkill),
-      isCrit: Boolean(isCrit || isDouble)
+      isCrit: Boolean(isCrit || isDouble),
+      isWeaknessHit
     });
 
     let appliedStunSec = 0;
@@ -1271,7 +1460,15 @@ export function createCombatDomain(ctx = {}) {
     if (!castCheck.allowed) {
       const c = castCheck.code;
       if (c === CAST_REJECT_CODES.SKILL_LOCKED) {
-        emitCastFeedback(c, `[${sk.name}] 스킬은 Lv.${castCheck.requiredLevel} 달성 시 해금됩니다.`, 'warn');
+        if (castCheck.unlockType === 'tome' && !castCheck.tomeLearned) {
+          emitCastFeedback(
+            c,
+            `[${sk.name}] 스킬은 Lv.${castCheck.requiredLevel} 및 [비전 각인서] 습득 후 사용할 수 있습니다.`,
+            'warn'
+          );
+        } else {
+          emitCastFeedback(c, `[${sk.name}] 스킬은 Lv.${castCheck.requiredLevel} 달성 시 해금됩니다.`, 'warn');
+        }
       } else if (c === CAST_REJECT_CODES.SAFE_ZONE_BLOCKED) {
         emitCastFeedback(c, '안전지대에서는 공격 스킬을 사용할 수 없습니다.');
       } else if (c === CAST_REJECT_CODES.CASTER_STUNNED) {
@@ -1339,6 +1536,7 @@ export function createCombatDomain(ctx = {}) {
       });
       resolvePlayerHitOnMonster(target, skillMult, {
         isSkill: true,
+        skillVsTags: sk.vsTags || null,
         guaranteedHit: true,
         stunDuration: sk.stunDuration,
         heavyShake: true,
@@ -1370,7 +1568,9 @@ export function createCombatDomain(ctx = {}) {
             speed: 16.5,
             damageMult: skillMult,
             color: '#4ade80',
-            guaranteedHit: true
+            guaranteedHit: true,
+            isSkill: true,
+            skillVsTags: sk.vsTags || null
           });
         }, i * 95);
         state.pendingSkillTimers?.add(tid);
@@ -1420,6 +1620,7 @@ export function createCombatDomain(ctx = {}) {
         victims.forEach((m) => {
           resolvePlayerHitOnMonster(m, skillMult, {
             isSkill: true,
+            skillVsTags: sk.vsTags || null,
             guaranteedHit: true,
             isAoe: true,
             silentSlash: true
@@ -1449,6 +1650,7 @@ export function createCombatDomain(ctx = {}) {
       });
       resolvePlayerHitOnMonster(target, skillMult, {
         isSkill: true,
+        skillVsTags: sk.vsTags || null,
         guaranteedHit: true,
         guaranteedCrit: true,
         heavyShake: true
@@ -1710,9 +1912,15 @@ export function createCombatDomain(ctx = {}) {
 
   function persistLocalSkillBook(player, cls) {
     if (!player || !cls) return false;
+    const unlockedSkills = sanitizeUnlockedSkills(player.unlockedSkills);
     const quickslots = Array.isArray(player.skillQuickslots)
-      ? sanitizeSkillQuickslots(player.skillQuickslots, { cls, level: null, fallbackToDefault: true })
-      : getDefaultSkillQuickslots(cls, { level: player.level });
+      ? sanitizeSkillQuickslots(player.skillQuickslots, {
+          cls,
+          level: null,
+          unlockedSkills,
+          fallbackToDefault: true
+        })
+      : getDefaultSkillQuickslots(cls, { level: player.level, unlockedSkills });
     player.skillQuickslots = quickslots;
     return saveStoredSkillBook(
       player,
@@ -1722,7 +1930,7 @@ export function createCombatDomain(ctx = {}) {
         skillAuto: player.autoSettings?.skillAuto || {},
         basicReplaceEnabled: Boolean(player.autoSettings?.basicReplaceEnabled)
       },
-      { cls, level: null }
+      { cls, level: null, unlockedSkills }
     );
   }
 
@@ -1773,13 +1981,14 @@ export function createCombatDomain(ctx = {}) {
     if (!player) return { ok: false, code: 'NO_PLAYER' };
     const cls = GameData.CLASSES[player.classId];
     if (!cls) return { ok: false, code: 'NO_CLASS' };
+    const unlockedSkills = player.unlockedSkills || [];
     const current = Array.isArray(player.skillQuickslots)
       ? player.skillQuickslots
-      : getDefaultSkillQuickslots(cls, { level: player.level });
+      : getDefaultSkillQuickslots(cls, { level: player.level, unlockedSkills });
     const res = reduceSkillQuickslots(
       current,
       { type: 'ASSIGN', slotIndex, skillId },
-      { cls, level: player.level }
+      { cls, level: player.level, unlockedSkills }
     );
     if (!res.ok) return res;
     player.skillQuickslots = [...res.slots];
@@ -1793,13 +2002,14 @@ export function createCombatDomain(ctx = {}) {
     if (!player) return { ok: false, code: 'NO_PLAYER' };
     const cls = GameData.CLASSES[player.classId];
     if (!cls) return { ok: false, code: 'NO_CLASS' };
+    const unlockedSkills = player.unlockedSkills || [];
     const current = Array.isArray(player.skillQuickslots)
       ? player.skillQuickslots
-      : getDefaultSkillQuickslots(cls, { level: player.level });
+      : getDefaultSkillQuickslots(cls, { level: player.level, unlockedSkills });
     const res = reduceSkillQuickslots(
       current,
       { type: 'CLEAR', slotIndex },
-      { cls, level: player.level }
+      { cls, level: player.level, unlockedSkills }
     );
     if (!res.ok) return res;
     player.skillQuickslots = [...res.slots];
@@ -1813,10 +2023,11 @@ export function createCombatDomain(ctx = {}) {
     if (!player) return { ok: false, code: 'NO_PLAYER' };
     const cls = GameData.CLASSES[player.classId];
     if (!cls) return { ok: false, code: 'NO_CLASS' };
+    const unlockedSkills = player.unlockedSkills || [];
     const res = reduceSkillQuickslots(
       player.skillQuickslots,
       { type: 'RESET_DEFAULT' },
-      { cls, level: player.level }
+      { cls, level: player.level, unlockedSkills }
     );
     player.skillQuickslots = [...res.slots];
     persistLocalSkillBook(player, cls);
@@ -1831,23 +2042,43 @@ export function createCombatDomain(ctx = {}) {
     if (!cls) return null;
     const defs = getClassSkillDefs(cls);
     const settings = player.autoSettings || {};
+    const unlockedSkills = sanitizeUnlockedSkills(player.unlockedSkills);
     const quickslots = Array.isArray(player.skillQuickslots)
-      ? sanitizeSkillQuickslots(player.skillQuickslots, { cls, level: null, fallbackToDefault: true })
-      : getDefaultSkillQuickslots(cls, { level: player.level });
+      ? sanitizeSkillQuickslots(player.skillQuickslots, {
+          cls,
+          level: null,
+          unlockedSkills,
+          fallbackToDefault: true
+        })
+      : getDefaultSkillQuickslots(cls, { level: player.level, unlockedSkills });
     return {
       classId: cls.id,
       level: player.level,
+      unlockedSkills,
       quickslots,
       basicReplaceEnabled: Boolean(settings.basicReplaceEnabled),
       skills: defs.map((sk) => {
-        const unlock = evaluateSkillUnlock(sk, player.level);
+        const unlock = evaluateSkillUnlock(sk, player.level, { unlockedSkills });
         const perAuto =
           typeof settings.skillAuto?.[sk.id] === 'boolean' ? settings.skillAuto[sk.id] : true;
+        const tomeItem =
+          unlock.requiredTomeId && GameData.SKILL_TOMES
+            ? GameData.SKILL_TOMES[unlock.requiredTomeId] || null
+            : null;
         return {
           ...sk,
           unlocked: unlock.unlocked,
           requiredLevel: unlock.requiredLevel,
           deficitLevels: unlock.deficitLevels,
+          unlockType: unlock.unlockType || (sk.unlockType === 'tome' ? 'tome' : 'level'),
+          requiredTomeId: unlock.requiredTomeId || sk.requiredTomeId || null,
+          requiredTomeName: tomeItem?.name || null,
+          tomeLearned: unlock.tomeLearned ?? true,
+          lockReason: unlock.lockReason || (unlock.unlocked ? null : 'LOCKED_LEVEL'),
+          ownedTomeCount:
+            unlock.requiredTomeId && player.consumables
+              ? Math.max(0, Math.floor(Number(player.consumables[unlock.requiredTomeId]) || 0))
+              : 0,
           cooldownRemaining: getSkillCooldownRemaining(cls, sk.id),
           autoEnabled: sk.isBasicReplace ? Boolean(settings.basicReplaceEnabled) : perAuto,
           basicReplaceEnabled: sk.isBasicReplace ? Boolean(settings.basicReplaceEnabled) : undefined
@@ -1961,7 +2192,15 @@ export function createCombatDomain(ctx = {}) {
     if (!castCheck.allowed) {
       const c = castCheck.code;
       if (c === CAST_REJECT_CODES.SKILL_LOCKED) {
-        emitCastFeedback(c, `[${sk.name}] 스킬은 Lv.${castCheck.requiredLevel} 달성 시 해금됩니다.`, 'warn');
+        if (castCheck.unlockType === 'tome' && !castCheck.tomeLearned) {
+          emitCastFeedback(
+            c,
+            `[${sk.name}] 스킬은 Lv.${castCheck.requiredLevel} 및 [비전 각인서] 습득 후 사용할 수 있습니다.`,
+            'warn'
+          );
+        } else {
+          emitCastFeedback(c, `[${sk.name}] 스킬은 Lv.${castCheck.requiredLevel} 달성 시 해금됩니다.`, 'warn');
+        }
       } else if (c === CAST_REJECT_CODES.SAFE_ZONE_BLOCKED) {
         emitCastFeedback(c, '안전지대에서는 공격 스킬을 사용할 수 없습니다.');
       } else if (c === CAST_REJECT_CODES.CASTER_STUNNED) {
@@ -1990,7 +2229,9 @@ export function createCombatDomain(ctx = {}) {
         counterStanceRemainSec: 0,
         shadowEvasionRemainSec: 0,
         galeBowRemainSec: 0,
-        manaShieldRemainSec: 0
+        manaShieldRemainSec: 0,
+        ironwallRoarRemainSec: 0,
+        abyssFangRemainSec: 0
       };
     }
 
@@ -2048,6 +2289,7 @@ export function createCombatDomain(ctx = {}) {
         color: '#22c55e',
         guaranteedHit: true,
         isSkill: true,
+        skillVsTags: sk.vsTags || null,
         bindDuration: sk.bindDuration,
         slowRatio: sk.slowRatio
       });
@@ -2146,6 +2388,7 @@ export function createCombatDomain(ctx = {}) {
       const dealt =
         resolvePlayerHitOnMonster(validTarget, skillMult, {
           isSkill: true,
+          skillVsTags: sk.vsTags || null,
           guaranteedHit: true,
           silentSlash: true
         }) || 0;
@@ -2173,6 +2416,146 @@ export function createCombatDomain(ctx = {}) {
         damageDealt: dealt,
         mpRecovered: drainRes.mpRecovered
       };
+    }
+
+    if (sk.id === 'ironwall_roar') {
+      const dur = Math.max(1, Number(sk.duration) || 8);
+      const radius = Math.max(1, Number(sk.aggroRadius) || 5.5);
+      player.buffs.ironwallRoarRemainSec = dur;
+      const selfId = String(state.activeCharacterId || player.id || player.nickname || 'self').trim();
+      const sharedMode = resolveCurrentSharedCombatMode();
+      let provokedCount = 0;
+      if (!inSafeZone) {
+        for (const m of monsters) {
+          if (!m || !(m.hp > 0)) continue;
+          const d = Math.hypot(m.x - player.x, m.y - player.y);
+          if (d <= radius) {
+            m.provoked = true;
+            m.targetActorId = selfId;
+            if (!m.aiState || m.aiState === 'idle' || m.aiState === 'patrol') {
+              m.aiState = 'chase';
+            }
+            provokedCount += 1;
+            if (selfId) {
+              recordMonsterEngagement(m, selfId, { aggro: 320, meleeHit: true });
+              if (sharedMode.isHost) {
+                recordMonsterThreat(m, {
+                  attackerId: selfId,
+                  damage: Math.max(1, Math.round(Number(derivedStats.atk) || 40)),
+                  isStun: true,
+                  nowMs: Date.now()
+                });
+              }
+            }
+          }
+        }
+      }
+      SoundEngine.playSwordSlash?.(true);
+      state.groundEffects?.push({
+        type: 'meteor_ring',
+        x: player.x,
+        y: player.y,
+        radius: Math.min(2.4, radius * 0.42),
+        life: 0.42,
+        maxLife: 0.42,
+        color: VALTRA_PALETTE_BY_KEY.gold_legend
+      });
+      actions.spawnBurstParticles?.(player.x, player.y, VALTRA_PALETTE_BY_KEY.gold_legend, 16);
+      actions.addFloatingText?.(player.x, player.y, '철벽의 포효!', 'crit');
+      actions.log?.(
+        `[${sk.name}] 전장의 포효로 주변 적(${provokedCount}기)의 위협을 집중시키고 ${dur}초간 받는 피해를 ${Math.round((Number(sk.damageReduction) || 0.2) * 100)}% 추가 감쇄합니다!`,
+        'combat'
+      );
+      return {
+        ok: true,
+        code: CAST_REJECT_CODES.OK,
+        spec,
+        pose: nextPose,
+        buffDurationSec: dur,
+        provokedCount
+      };
+    }
+
+    if (sk.id === 'spirit_pierce_arrow') {
+      SoundEngine.playBowShoot?.();
+      actions.spawnBurstParticles?.(player.x, player.y, VALTRA_PALETTE_BY_KEY.emerald_leaf, 10);
+      actions.spawnProjectile?.({
+        fromPlayer: true,
+        kind: 'spirit_pierce_arrow',
+        x: player.x,
+        y: player.y,
+        target: validTarget,
+        speed: 18.4,
+        damageMult: skillMult,
+        color: VALTRA_PALETTE_BY_KEY.emerald_leaf,
+        guaranteedHit: true,
+        isSkill: true,
+        skillVsTags: sk.vsTags || null
+      });
+      actions.log?.(
+        `[${sk.name}] ${validTarget.tpl?.name || '적'}을 향해 정령의 관통살을 쏘아 올립니다!`,
+        'combat'
+      );
+      return { ok: true, code: CAST_REJECT_CODES.OK, spec, pose: nextPose };
+    }
+
+    if (sk.id === 'holy_light_judgment') {
+      const tx = validTarget.x;
+      const ty = validTarget.y;
+      const radius = Math.max(1.0, Number(sk.aoeRadius) || 2.6);
+      SoundEngine.playMagicExplosion?.();
+      actions.triggerShake?.(8.5, 0.26);
+      state.groundEffects?.push({
+        type: 'meteor_ring',
+        x: tx,
+        y: ty,
+        radius,
+        life: 0.48,
+        maxLife: 0.48,
+        color: VALTRA_PALETTE_BY_KEY.gold_legend
+      });
+      actions.spawnBurstParticles?.(tx, ty, VALTRA_PALETTE_BY_KEY.holy_ivory, 24);
+      const victims = monsters.filter(
+        (m) => m && m.hp > 0 && Math.hypot(m.x - tx, m.y - ty) <= radius
+      );
+      let totalDamage = 0;
+      for (const m of victims) {
+        const dealt =
+          resolvePlayerHitOnMonster(m, skillMult, {
+            isSkill: true,
+            skillVsTags: sk.vsTags || null,
+            guaranteedHit: true,
+            isAoe: true,
+            silentSlash: true
+          }) || 0;
+        totalDamage += dealt;
+      }
+      actions.log?.(
+        `[${sk.name}] 성광의 비전 폭발이 ${victims.length}기의 적을 심판합니다! (총 ${totalDamage} 피해)`,
+        'combat'
+      );
+      return {
+        ok: true,
+        code: CAST_REJECT_CODES.OK,
+        spec,
+        pose: nextPose,
+        hitCount: victims.length,
+        totalDamage
+      };
+    }
+
+    if (sk.id === 'abyss_fang') {
+      const dur = Math.max(1, Number(sk.duration) || 9);
+      player.buffs.abyssFangRemainSec = dur;
+      recalcStats();
+      SoundEngine.playPotionDrink?.();
+      actions.spawnBurstParticles?.(player.x, player.y, VALTRA_PALETTE_BY_KEY.blood_scarlet, 16);
+      actions.addFloatingText?.(player.x, player.y, '심연 송곳니!', 'crit');
+      actions.log?.(
+        `[${sk.name}] ${dur}초간 치명타 확률 +${Math.round((Number(sk.critBonus) || 0.14) * 100)}%p, 치명타 피해 +${Math.round((Number(sk.critDamageBonus) || 0.25) * 100)}%p, 이중타격 +${Math.round((Number(sk.doubleHitBonus) || 0.16) * 100)}%p 각성합니다!`,
+        'combat'
+      );
+      return { ok: true, code: CAST_REJECT_CODES.OK, spec, pose: nextPose, buffDurationSec: dur };
     }
 
     return { ok: false, code: CAST_REJECT_CODES.NO_SKILL };
@@ -2284,6 +2667,16 @@ export function createCombatDomain(ctx = {}) {
       dmg = shieldRes.finalIncomingDamage;
     }
 
+    if ((player.buffs?.ironwallRoarRemainSec || 0) > 0) {
+      const roarSk = GameData.SKILLS?.ironwall_roar || null;
+      const roarRes = resolveManaShieldDamage({
+        incomingDamage: dmg,
+        shieldActive: true,
+        damageReduction: Number(roarSk?.damageReduction ?? 0.2)
+      });
+      dmg = roarRes.finalIncomingDamage;
+    }
+
     let counterRes = null;
     const counterActive = Boolean((player.buffs?.counterStanceRemainSec || 0) > 0);
     if (counterActive && attackKind === 'melee') {
@@ -2299,7 +2692,13 @@ export function createCombatDomain(ctx = {}) {
         attackerDef: attacker ? (attacker.def ?? attacker.tpl?.def ?? 0) : 0,
         attackerAlive: Boolean(attacker && attacker.hp > 0),
         rng: Math.random,
-        calcDamageFn: calcMeleeDamage
+        calcDamageFn: (dOpts) =>
+          calcMeleeDamage({
+            ...dOpts,
+            targetTags: attacker?.tpl?.tags || attacker?.tags || null,
+            weaponVsTags: resolveEquippedWeaponVsTags(),
+            holyWaterActive: isHolyWaterBuffActive()
+          })
       });
       dmg = counterRes.finalIncomingDamage;
     }
@@ -2445,8 +2844,15 @@ export function createCombatDomain(ctx = {}) {
       return { hit: false, dodged: true, damage: 0 };
     }
 
+    const awakenedBossMetrics = applyNightAwakeningMonsterMetrics({
+      atk: boss?.tpl?.atk ?? 10,
+      aggroRange: boss?.tpl?.aggroRange ?? 8.5,
+      tags: boss?.tpl?.tags || boss?.tags || null,
+      phaseId: state.worldClock?.phaseId || 'day',
+      inSafeZone: Boolean(curMap?.isSafeZone)
+    });
     const rawDmg = calcBossPatternDamage({
-      bossAtk: boss?.tpl?.atk ?? 10,
+      bossAtk: awakenedBossMetrics.atk,
       targetDef: derivedStats.def,
       damageMultiplier: pattern?.damageMultiplier,
       fixedDamage: pattern?.fixedDamage
@@ -2462,6 +2868,14 @@ export function createCombatDomain(ctx = {}) {
         incomingDamage: dmg,
         shieldActive: true,
         damageReduction: Number(shieldSk?.damageReduction ?? 0.22)
+      }).finalIncomingDamage;
+    }
+    if ((player.buffs?.ironwallRoarRemainSec || 0) > 0) {
+      const roarSk = GameData.SKILLS?.ironwall_roar || null;
+      dmg = resolveManaShieldDamage({
+        incomingDamage: dmg,
+        shieldActive: true,
+        damageReduction: Number(roarSk?.damageReduction ?? 0.2)
       }).finalIncomingDamage;
     }
 
@@ -2520,13 +2934,16 @@ export function createCombatDomain(ctx = {}) {
     actorState.interactTarget = null;
     actorState.attackCooldown = 0;
     const hadGaleBow = Boolean((player.buffs?.galeBowRemainSec || 0) > 0);
+    const hadAbyssFang = Boolean((player.buffs?.abyssFangRemainSec || 0) > 0);
     if (player.buffs && typeof player.buffs === 'object') {
       player.buffs.counterStanceRemainSec = 0;
       player.buffs.shadowEvasionRemainSec = 0;
       player.buffs.galeBowRemainSec = 0;
       player.buffs.manaShieldRemainSec = 0;
+      player.buffs.ironwallRoarRemainSec = 0;
+      player.buffs.abyssFangRemainSec = 0;
     }
-    if (hadGaleBow) recalcStats();
+    if (hadGaleBow || hadAbyssFang) recalcStats();
     cancelPendingCombatActions({ resetMotion: true });
     player.hp = Math.floor(derivedStats.maxHp * 0.65);
     player.mp = Math.floor(derivedStats.maxMp * 0.65);
@@ -2604,18 +3021,30 @@ export function createCombatDomain(ctx = {}) {
         .catch(() => {});
     }
 
+    const curMap = GameData.MAPS[player.mapId];
+    const currentPhaseId = state.worldClock?.phaseId || 'day';
+    const rawGoldAmt = GameData.RULES.rollCurrencyDrop(mobTpl.goldMin, mobTpl.goldMax);
+    const awakenedRewards = applyNightAwakeningKillRewards({
+      exp: mobTpl.exp,
+      cur: rawGoldAmt,
+      tags: mobTpl.tags || null,
+      phaseId: currentPhaseId,
+      inSafeZone: Boolean(curMap?.isSafeZone)
+    });
+    const rewardExp = awakenedRewards.exp;
+    const goldAmt = awakenedRewards.cur;
+
     const activePartyCount = Number(
       state.socialState.party?.member_count || state.socialState.partyMembers?.length || 0
     );
     if (activePartyCount >= 2 && (SessionManager.getToken() || state.socialState?.party?.id)) {
-      distributePartyKillExp(mobTpl, mobRef).catch(() => {
-        if (state.player) grantExp(mobTpl.exp, mobTpl.name);
+      distributePartyKillExp({ ...mobTpl, exp: rewardExp }, mobRef).catch(() => {
+        if (state.player) grantExp(rewardExp, mobTpl.name);
       });
     } else {
-      grantExp(mobTpl.exp, mobTpl.name);
+      grantExp(rewardExp, mobTpl.name);
     }
 
-    const goldAmt = GameData.RULES.rollCurrencyDrop(mobTpl.goldMin, mobTpl.goldMax);
     if (goldAmt > 0) {
       actions.spawnGroundDrop?.({
         kind: 'gold',
@@ -3100,8 +3529,8 @@ export function createCombatDomain(ctx = {}) {
     const slotMap = {
       1: 'red_potion',
       2: 'conc_potion',
-      3: 'teleport_scroll',
-      4: 'return_scroll',
+      3: resolvePreferredScrollId({ consumables: state.player.consumables, kind: 'leap' }),
+      4: resolvePreferredScrollId({ consumables: state.player.consumables, kind: 'return' }),
       5: 'weapon_scroll',
       6: 'armor_scroll',
       7: 'haste_potion'
@@ -3139,7 +3568,69 @@ export function createCombatDomain(ctx = {}) {
     }
   }
 
-  function useConsumableItem(itemId, isAuto = false) {
+  function resetStuckWatchdogAfterJump(player) {
+    if (!state.stuckWatchdog || !player) return;
+    state.stuckWatchdog.anchorX = player.x;
+    state.stuckWatchdog.anchorY = player.y;
+    state.stuckWatchdog.timer = 0;
+    state.stuckWatchdog.collisionTicks = 0;
+    state.stuckWatchdog.strikes = 0;
+    if (state.stuckWatchdog.detour) {
+      state.stuckWatchdog.detour.sign = 0;
+      state.stuckWatchdog.detour.prop = null;
+      state.stuckWatchdog.detour.timer = 0;
+      state.stuckWatchdog.detour.hitStreak = 0;
+    }
+    if (state.evasionState) {
+      state.evasionState.active = false;
+      state.evasionState.telegraphId = null;
+      state.evasionState.chosenSide = 0;
+    }
+  }
+
+  function transitionToWhisperIsleReturn({ itemId, tpl, isAuto = false, crisisReason = null }) {
+    const player = state.player;
+    const derivedStats = state.derivedStats;
+    const actorState = state.actorState;
+    const prevMap = GameData.MAPS[player.mapId];
+    const destMap = GameData.MAPS.whisper_isle;
+    const wasAuto = Boolean(actorState.autoHunt);
+
+    if (wasAuto || isAuto) {
+      actorState.autoHunt = false;
+      actorState.autoSafeStandby = true;
+      PowerSaveManager.setAutoHuntActive(false);
+    }
+    if (isAuto) {
+      const hpPct = Math.round(
+        (Math.max(0, Number(player.hp) || 0) / Math.max(1, Number(derivedStats?.maxHp) || 1)) * 100
+      );
+      const record = PowerSaveManager.recordEmergencyReturn({
+        itemId,
+        itemName: tpl?.name || '속삭임 귀환 서',
+        fromMapId: prevMap?.id || player.mapId,
+        fromMapName: prevMap?.name || player.mapId,
+        toMapId: destMap?.id || 'whisper_isle',
+        toMapName: destMap?.name || '속삭임 섬',
+        reason: crisisReason || 'CRISIS_HP',
+        hpPct
+      });
+      actorState.lastEmergencyReturn = record;
+    }
+
+    actorState.targetMonster = null;
+    actorState.moveTarget = null;
+    actorState.interactTarget = null;
+    cancelPendingCombatActions({ resetMotion: true });
+    SoundEngine.playTeleport();
+    actions.spawnBurstParticles?.(player.x, player.y, VALTRA_PALETTE_BY_KEY.gold_legend, 16);
+    actions.triggerScreenFlash?.(VALTRA_PALETTE_BY_KEY.holy_ivory, 0.24);
+    actions.enterMap?.('whisper_isle', destMap?.spawnX, destMap?.spawnY);
+    state.saveGate?.markDirty?.('MAP_RETURN');
+    actions.saveCurrentCharacter?.(true);
+  }
+
+  function useConsumableItem(itemId, isAuto = false, extraOpts = null) {
     const player = state.player;
     const derivedStats = state.derivedStats;
     const actorState = state.actorState;
@@ -3147,6 +3638,161 @@ export function createCombatDomain(ctx = {}) {
     const count = player.consumables[itemId] || 0;
     const tpl = GameData.CONSUMABLES[itemId];
     if (!tpl) return false;
+
+    if (tpl.slot === 'material' || tpl.kind === 'material') {
+      if (!isAuto) {
+        actions.log?.(
+          `⚒ [${tpl.name}] 속삭임 섬 대장장이 철루의 [제작 공방] 또는 고강화 촉매로 사용하는 재료입니다.`,
+          'info'
+        );
+      }
+      return false;
+    }
+
+    if (tpl.kind === 'skill_tome') {
+      if (!isAuto && typeof actions.learnSkillTome === 'function') {
+        actions.learnSkillTome(itemId);
+      }
+      return false;
+    }
+
+    if (itemId === WHISPER_RETURN_SCROLL_ID) {
+      const curMap = GameData.MAPS[player.mapId];
+      const evalRes = evaluateWhisperReturnScroll({
+        currentMap: curMap,
+        targetMap: GameData.MAPS.whisper_isle,
+        stock: count,
+        isDead: player.hp <= 0
+      });
+      if (!evalRes.ok) {
+        if (evalRes.code === MOVEMENT_SCROLL_REJECT_CODES.ALREADY_IN_SAFE_ZONE) {
+          if (!isAuto) {
+            actions.addFloatingText?.(player.x, player.y - 0.2, '안전지대 보호', 'heal');
+            actions.log?.(
+              `🛡 [${tpl.name}] 이미 안전지대(속삭임 섬)에 머무르고 있어 수량이 차감되지 않습니다.`,
+              'info'
+            );
+          }
+        } else if (evalRes.code === MOVEMENT_SCROLL_REJECT_CODES.OUT_OF_STOCK && !isAuto) {
+          actions.log?.(`[${tpl.name}] 수량이 부족합니다. 상점에서 구매할 수 있습니다.`, 'warn');
+        }
+        return false;
+      }
+
+      player.consumables[itemId] = evalRes.nextStock;
+      transitionToWhisperIsleReturn({
+        itemId,
+        tpl,
+        isAuto,
+        crisisReason: extraOpts?.crisisReason || null
+      });
+      if (!isAuto) {
+        actions.log?.(
+          `📜 [${tpl.name}] 성소의 인도를 받아 속삭임 섬 안전지대로 즉시 귀환했습니다.`,
+          'exp'
+        );
+      }
+      state.callbacks?.onInventoryChanged?.();
+      return true;
+    }
+
+    if (itemId === RANDOM_LEAP_SCROLL_ID) {
+      const map = GameData.MAPS[player.mapId];
+      const evalRes = evaluateRandomLeapScroll({
+        map,
+        fromX: player.x,
+        fromY: player.y,
+        stock: count,
+        cooldownRemainSec: actorState.leapScrollCd || 0,
+        isDead: player.hp <= 0,
+        rng: typeof extraOpts?.rng === 'function' ? extraOpts.rng : Math.random,
+        isBlockedFn:
+          typeof actions.isBlockedByProp === 'function'
+            ? (wx, wy, rad) => Boolean(actions.isBlockedByProp(map, wx, wy, rad))
+            : null
+      });
+      if (!evalRes.ok) {
+        if (evalRes.code === MOVEMENT_SCROLL_REJECT_CODES.OUT_OF_STOCK && !isAuto) {
+          actions.log?.(`[${tpl.name}] 수량이 부족합니다. 상점에서 구매할 수 있습니다.`, 'warn');
+        } else if (evalRes.code === MOVEMENT_SCROLL_REJECT_CODES.COOLDOWN_ACTIVE && !isAuto) {
+          emitCastFeedback(
+            'LEAP_SCROLL_CD',
+            `⏳ [${tpl.name}] 재사용 대기 중입니다. (${evalRes.cooldownRemainSec.toFixed(1)}초 남음)`,
+            'info'
+          );
+        } else if (evalRes.code === MOVEMENT_SCROLL_REJECT_CODES.NO_VALID_DESTINATION && !isAuto) {
+          actions.log?.(`⚠ [${tpl.name}] 도약 가능한 안전 보행 타일을 찾지 못했습니다.`, 'warn');
+        }
+        return false;
+      }
+
+      const oldX = player.x;
+      const oldY = player.y;
+      player.consumables[itemId] = evalRes.nextStock;
+      actorState.leapScrollCd = evalRes.cooldownSec;
+
+      state.groundEffects?.push({
+        type: 'arcane_leap_ring',
+        x: oldX,
+        y: oldY,
+        radius: 1.05,
+        life: 0.32,
+        maxLife: 0.32,
+        outerColor: VALTRA_PALETTE_BY_KEY.arcane_violet,
+        innerColor: VALTRA_PALETTE_BY_KEY.arcane_azure
+      });
+      actions.spawnBurstParticles?.(oldX, oldY, VALTRA_PALETTE_BY_KEY.arcane_violet, 14);
+
+      player.x = evalRes.toX;
+      player.y = evalRes.toY;
+      actions.ensurePlayerUnstuck?.(map);
+
+      actorState.moveTarget = null;
+      actorState.targetMonster = null;
+      actorState.interactTarget = null;
+      resetStuckWatchdogAfterJump(player);
+      cancelPendingCombatActions({ resetMotion: true });
+
+      if (typeof SoundEngine.playArcaneLeap === 'function') {
+        SoundEngine.playArcaneLeap();
+      } else {
+        SoundEngine.playTeleport();
+      }
+
+      state.groundEffects?.push({
+        type: 'arcane_leap_ring',
+        x: player.x,
+        y: player.y,
+        radius: 1.2,
+        life: 0.38,
+        maxLife: 0.38,
+        outerColor: VALTRA_PALETTE_BY_KEY.arcane_azure,
+        innerColor: VALTRA_PALETTE_BY_KEY.holy_ivory
+      });
+      actions.spawnBurstParticles?.(player.x, player.y, VALTRA_PALETTE_BY_KEY.arcane_azure, 18);
+      actions.triggerScreenFlash?.(VALTRA_PALETTE_BY_KEY.arcane_azure, 0.18);
+
+      state.saveGate?.markDirty?.('RANDOM_LEAP');
+      actions.flushPriorityNetState?.('leap', { anim: 'idle', snap: true });
+      if (state.activeCharacterId) {
+        state.net?.RealtimeClient?.sendFx?.({
+          id: state.activeCharacterId,
+          type: 'burst',
+          map: player.mapId,
+          x: Number(player.x.toFixed(2)),
+          y: Number(player.y.toFixed(2)),
+          color: VALTRA_PALETTE_BY_KEY.arcane_azure
+        });
+      }
+      actions.log?.(
+        isAuto
+          ? `⚡ [위기 무작위 도약] 위험을 피해 ${evalRes.distance.toFixed(1)}타일 거리로 비전 도약했습니다!`
+          : `⚡ [${tpl.name}] 비전 균열을 넘어 ${evalRes.distance.toFixed(1)}타일 거리로 도약했습니다!`,
+        'exp'
+      );
+      state.callbacks?.onInventoryChanged?.();
+      return true;
+    }
 
     if (count <= 0) {
       if (!isAuto) actions.log?.(`[${tpl.name}] 수량이 부족합니다. 상점에서 구매할 수 있습니다.`, 'warn');
@@ -3177,6 +3823,21 @@ export function createCombatDomain(ctx = {}) {
           : `[속도 향상 물약] 몸이 가벼워지며 공격속도와 이동속도가 빨라집니다! (${tpl.duration}초)`,
         'drop'
       );
+    } else if (itemId === HOLY_WATER_ITEM_ID) {
+      player.consumables[itemId] -= 1;
+      const dur = Math.max(1, Number(tpl.duration) || HOLY_WATER_DURATION_SEC);
+      player.buffs.holyWaterRemainSec = dur;
+      SoundEngine.playPotionDrink();
+      if (!isAuto) {
+        actions.spawnBurstParticles?.(player.x, player.y, VALTRA_PALETTE_BY_KEY.holy_ivory, 16);
+      }
+      actions.addFloatingText?.(player.x, player.y - 0.15, '성수 축성!', 'weakness');
+      actions.log?.(
+        isAuto
+          ? `[자동 축성] 언데드 교전을 감지하여 [정화의 성수]를 자동 사용했습니다! (${dur}초간 언데드 대상 피해 +18%)`
+          : `[정화의 성수] 무기에 성광이 축성되어 ${dur}초 동안 언데드 대상 추가 피해 +18% 효과가 부여됩니다!`,
+        'drop'
+      );
     } else if (itemId === 'teleport_scroll') {
       player.consumables[itemId] -= 1;
       const map = GameData.MAPS[player.mapId];
@@ -3190,24 +3851,22 @@ export function createCombatDomain(ctx = {}) {
       actions.ensurePlayerUnstuck?.(map);
       actorState.moveTarget = null;
       actorState.targetMonster = null;
+      actorState.interactTarget = null;
+      resetStuckWatchdogAfterJump(player);
       cancelPendingCombatActions({ resetMotion: true });
-      actions.flushPriorityNetState?.('map_change', { anim: 'idle' });
+      state.saveGate?.markDirty?.('TELEPORT_SCROLL');
+      actions.flushPriorityNetState?.('map_change', { anim: 'idle', snap: true });
       actions.triggerScreenFlash?.('rgba(147, 197, 253, 1)', 0.22);
       actions.spawnBurstParticles?.(player.x, player.y, '#93c5fd', 18);
       actions.log?.('[순간이동 두루마리] 공간이 일그러지며 새로운 위치로 순간이동했습니다.', 'exp');
     } else if (itemId === 'return_scroll') {
       player.consumables[itemId] -= 1;
-      if (actorState.autoHunt) {
-        actorState.autoHunt = false;
-        PowerSaveManager.setAutoHuntActive(false);
-      }
-      actorState.targetMonster = null;
-      actorState.moveTarget = null;
-      actorState.interactTarget = null;
-      cancelPendingCombatActions({ resetMotion: true });
-      SoundEngine.playTeleport();
-      actions.triggerScreenFlash?.('rgba(147, 197, 253, 1)', 0.26);
-      actions.enterMap?.('whisper_isle');
+      transitionToWhisperIsleReturn({
+        itemId,
+        tpl,
+        isAuto,
+        crisisReason: extraOpts?.crisisReason || null
+      });
     }
 
     state.callbacks?.onInventoryChanged?.();
@@ -3336,14 +3995,12 @@ export function createCombatDomain(ctx = {}) {
       isBlessed,
       rngFn,
       maxEnhance,
-      opts
-        ? {
-            useCatalyst: catEval.enabled,
-            requireCatalystFrom: catEval.requireCatalystFrom,
-            catalystItemId: catEval.catalystItemId,
-            catalystStock: catEval.availableQty
-          }
-        : null
+      {
+        useCatalyst: catEval.enabled,
+        requireCatalystFrom: catEval.requireCatalystFrom,
+        catalystItemId: catEval.catalystItemId,
+        catalystStock: catEval.availableQty
+      }
     );
 
     if (!roll.canAttempt) {
@@ -3644,6 +4301,9 @@ export function createCombatDomain(ctx = {}) {
     player.powerScore = Math.max(120, Math.floor(Number(c.power_score ?? player.powerScore ?? 120)));
     player.alignment = clampAlignment(rpcRes.alignment ?? player.alignment ?? 500);
     player.guild = rpcRes.guild || null;
+    if (c.unlocked_skills !== undefined) {
+      player.unlockedSkills = sanitizeUnlockedSkills(c.unlocked_skills);
+    }
 
     const nextEquip = { weapon: null, helm: null, armor: null, sub: null };
     const nextConsumables = {};
@@ -3729,6 +4389,354 @@ export function createCombatDomain(ctx = {}) {
     state.callbacks?.onHudUpdate?.();
     emitSocialStateEvent();
     return { ok: true, character: c };
+  }
+
+  function applyAuthoritativeInventorySnapshot({
+    cur = null,
+    items = null,
+    warehouse = null,
+    unlockedSkills = null
+  } = {}) {
+    const player = state.player;
+    if (!player) return;
+
+    if (cur !== null && cur !== undefined && Number.isFinite(Number(cur))) {
+      player.cur = Math.max(0, Math.floor(Number(cur)));
+      player.gold = player.cur;
+    }
+
+    if (unlockedSkills !== null && unlockedSkills !== undefined) {
+      player.unlockedSkills = sanitizeUnlockedSkills(unlockedSkills);
+    }
+
+    if (Array.isArray(items)) {
+      const nextEquip = { weapon: null, helm: null, armor: null, sub: null };
+      const nextConsumables = {};
+      const nextBagEquips = [];
+      items.forEach((row, idx) => {
+        if (!row || !row.item_id) return;
+        if (row.equipped) {
+          const inst = hydrateEquipFromRpcRow(row, idx);
+          if (Object.prototype.hasOwnProperty.call(nextEquip, inst.slot)) {
+            nextEquip[inst.slot] = inst;
+          }
+          return;
+        }
+        const isKnownCons = Boolean(
+          GameData.CONSUMABLES[row.item_id] || GameData.MATERIALS?.[row.item_id]
+        );
+        const isKnownEquip = Boolean(GameData.EQUIP_TEMPLATES[row.item_id]);
+        const isStackable =
+          isKnownCons ||
+          (!isKnownEquip && !row.equip_slot && (row.bag_slot === null || Number(row.bag_slot) < 50));
+        if (isStackable) {
+          nextConsumables[row.item_id] =
+            (nextConsumables[row.item_id] || 0) + Math.max(1, Number(row.qty || 1));
+        } else {
+          nextBagEquips.push(hydrateEquipFromRpcRow(row, idx));
+        }
+      });
+      // 모든 등록 CONSUMABLES 키 기본 0 슬롯 보장
+      for (const id of Object.keys(GameData.CONSUMABLES)) {
+        if (nextConsumables[id] === undefined) nextConsumables[id] = 0;
+      }
+      player.equipment = nextEquip;
+      player.consumables = nextConsumables;
+      player.bagEquips = nextBagEquips;
+    }
+
+    if (Array.isArray(warehouse)) {
+      if (!player.warehouse) player.warehouse = { cur: 0, gold: 0, equips: [] };
+      player.warehouse.equips = warehouse
+        .filter((row) => row && row.item_id)
+        .map((row, idx) => hydrateEquipFromRpcRow(row, 1000 + idx));
+    }
+
+    recalcStats();
+
+    if (state.saveGate && typeof StorageService.buildProgressPatch === 'function') {
+      try {
+        const patch = StorageService.buildProgressPatch(player);
+        if (patch) {
+          state.saveGate.markSaved({
+            signature: buildSaveSignature(patch),
+            x: player.x,
+            y: player.y,
+            mapId: player.mapId,
+            nowSec: Number(state.worldTime) || 0
+          });
+        }
+      } catch (_) {}
+    }
+    state.autoSaveTimer = 0;
+    state.callbacks?.onInventoryChanged?.();
+    state.callbacks?.onHudUpdate?.();
+  }
+
+  async function flushDirtyProgressBeforeAuthorityRpc() {
+    const player = state.player;
+    if (!player) return { ok: false, code: 'NO_PLAYER', error: '활성 캐릭터가 없습니다.' };
+
+    const activeToken = SessionManager.getToken() || StorageService.getSession()?.token || '';
+    if (partyExpBatcher.pendingKills() > 0 && activeToken) {
+      await flushPartyExpBatchNow('FLUSH_BEFORE_AUTHORITY_RPC');
+    }
+
+    let shouldFlush = !activeToken;
+    if (!shouldFlush && state.saveGate) {
+      if (state.saveGate.isDirty?.()) {
+        shouldFlush = true;
+      } else if (typeof StorageService.buildProgressPatch === 'function') {
+        try {
+          const patch = StorageService.buildProgressPatch(player);
+          const sig = patch ? buildSaveSignature(patch) : null;
+          if (sig !== null) {
+            const verdict = state.saveGate.evaluate({
+              signature: sig,
+              x: player.x,
+              y: player.y,
+              mapId: player.mapId,
+              nowSec: Number(state.worldTime) || 0
+            });
+            shouldFlush = Boolean(verdict.shouldSave);
+          }
+        } catch (_) {
+          shouldFlush = true;
+        }
+      }
+    }
+
+    if (shouldFlush && typeof actions.saveCurrentCharacter === 'function') {
+      const saveRes = await actions.saveCurrentCharacter(true, { force: true });
+      if (saveRes && saveRes.ok === false) {
+        return {
+          ok: false,
+          code: saveRes.code || 'PRE_SAVE_FLUSH_FAILED',
+          error:
+            saveRes.error ||
+            '미저장 진행도를 서버에 먼저 동기화하지 못해 요청이 중단되었습니다.'
+        };
+      }
+    }
+
+    return { ok: true, flushed: shouldFlush };
+  }
+
+  async function craftItem(recipeId, qty = 1) {
+    const player = state.player;
+    if (!player) return { ok: false, code: 'NO_PLAYER', error: '활성 캐릭터가 없습니다.' };
+
+    const recipe = GameData.CRAFT_RECIPES_BY_ID?.[String(recipeId || '').trim()] || null;
+    const preEval = evaluateCraftRecipe({
+      recipe,
+      qty,
+      player,
+      itemsById: GameData.ITEMS
+    });
+    if (!preEval.canCraft) {
+      const errText =
+        preEval.code === 'INSUFFICIENT_MATERIALS'
+          ? '제작 재료가 부족합니다.'
+          : preEval.code === 'INSUFFICIENT_CRONIA'
+            ? '제작 비용(크로니아)이 부족합니다.'
+            : preEval.code === 'INVENTORY_FULL'
+              ? '가방 빈 슬롯이 부족합니다.'
+              : preEval.code === 'STACK_CAP_EXCEEDED'
+                ? '보유 한도(9,999개)를 초과할 수 없습니다.'
+                : preEval.code === 'NON_STACKABLE_MULTI_QTY'
+                  ? '장비 아이템은 1개씩만 제작할 수 있습니다.'
+                  : '제작 조건을 만족하지 않습니다.';
+      return {
+        ok: false,
+        code: preEval.code,
+        error: errText,
+        evaluation: preEval
+      };
+    }
+
+    state.socialMutationLockCount += 1;
+    emitSocialStateEvent();
+    try {
+      const flushRes = await flushDirtyProgressBeforeAuthorityRpc();
+      if (!flushRes.ok) {
+        actions.log?.(`⚠ [제작 중단] ${flushRes.error}`, 'warn');
+        return flushRes;
+      }
+
+      const rpcRes = await StorageService.craftItem(recipe.id, preEval.effectiveQty);
+      if (!rpcRes || rpcRes.ok !== true) {
+        const failMsg = rpcRes?.error || '서버에서 제작 요청이 거부되었습니다.';
+        actions.log?.(`⚠ [제작 실패] ${failMsg}`, 'warn');
+        return {
+          ok: false,
+          code: rpcRes?.code || 'CRAFT_FAILED',
+          error: failMsg
+        };
+      }
+
+      if (Array.isArray(rpcRes.items)) {
+        applyAuthoritativeInventorySnapshot({
+          cur: rpcRes.cur,
+          items: rpcRes.items,
+          warehouse: rpcRes.warehouse
+        });
+      } else {
+        await reloadAuthoritativeCharacter({ preserveLocalPosition: true });
+      }
+
+      SoundEngine.playEnchantSuccess?.();
+      actions.spawnBurstParticles?.(player.x, player.y, VALTRA_PALETTE_BY_KEY.gold_legend, 18);
+      actions.addFloatingText?.(
+        player.x,
+        player.y - 0.25,
+        `⚒ ${preEval.resultItem.name} x${rpcRes.result_qty}`,
+        'crit'
+      );
+      actions.log?.(
+        `⚒ [제작 완료] [${preEval.resultItem.name}] ${rpcRes.result_qty}개 제작 성공! (-${Number(rpcRes.total_cost || preEval.totalCroniaCost).toLocaleString()} 크로니아)`,
+        'enchant-ok'
+      );
+      return {
+        ok: true,
+        recipeId: recipe.id,
+        qty: rpcRes.qty,
+        resultItemId: rpcRes.result_item_id,
+        resultItemName: preEval.resultItem.name,
+        resultQty: rpcRes.result_qty,
+        totalCost: rpcRes.total_cost,
+        cur: player.cur
+      };
+    } finally {
+      state.socialMutationLockCount = Math.max(0, state.socialMutationLockCount - 1);
+      emitSocialStateEvent();
+      state.callbacks?.onHudUpdate?.();
+    }
+  }
+
+  async function learnSkillTome(tomeItemId) {
+    const player = state.player;
+    if (!player) return { ok: false, code: 'NO_PLAYER', error: '활성 캐릭터가 없습니다.' };
+
+    const cleanTomeId = String(tomeItemId || '').trim();
+    const tomeItem = GameData.SKILL_TOMES?.[cleanTomeId] || GameData.ITEMS?.[cleanTomeId] || null;
+    const skillDef = tomeItem?.skillId ? GameData.SKILLS?.[tomeItem.skillId] || null : null;
+    const preEval = evaluateSkillTomeLearn({
+      player,
+      tomeItem,
+      skill: skillDef,
+      unlockedSkills: player.unlockedSkills
+    });
+
+    if (!preEval.allowed) {
+      const targetClsName = GameData.CLASSES?.[preEval.requiredClass]?.name || preEval.requiredClass;
+      const errText =
+        preEval.code === 'ALREADY_LEARNED'
+          ? `이미 습득한 스킬([${skillDef?.name || preEval.skillId}])입니다. 각인서가 소모되지 않았습니다.`
+          : preEval.code === 'CLASS_MISMATCH'
+            ? `[${tomeItem?.name || cleanTomeId}]은(는) [${targetClsName}] 전용 비전 각인서입니다.`
+            : preEval.code === 'LEVEL_TOO_LOW'
+              ? `[${tomeItem?.name || cleanTomeId}] 습득에는 Lv.${preEval.requiredLevel} 이상이 필요합니다. (현재 Lv.${preEval.currentLevel})`
+              : preEval.code === 'TOME_NOT_OWNED'
+                ? '가방에 해당 비전 각인서를 보유하고 있지 않습니다.'
+                : '유효하지 않은 비전 각인서입니다.';
+      actions.log?.(`⚠ [각인서 습득 불가] ${errText}`, 'warn');
+      return {
+        ok: false,
+        code: preEval.code,
+        error: errText,
+        evaluation: preEval
+      };
+    }
+
+    state.socialMutationLockCount += 1;
+    emitSocialStateEvent();
+    try {
+      const flushRes = await flushDirtyProgressBeforeAuthorityRpc();
+      if (!flushRes.ok) {
+        actions.log?.(`⚠ [각인서 습득 중단] ${flushRes.error}`, 'warn');
+        return flushRes;
+      }
+
+      const rpcRes = await StorageService.learnSkillTome(cleanTomeId);
+      if (!rpcRes || rpcRes.ok !== true) {
+        if (rpcRes?.code === 'ALREADY_LEARNED' && Array.isArray(rpcRes.unlocked_skills)) {
+          player.unlockedSkills = sanitizeUnlockedSkills(rpcRes.unlocked_skills);
+          state.callbacks?.onHudUpdate?.();
+        }
+        const failMsg = rpcRes?.error || '비전 각인서 습득 처리에 실패했습니다.';
+        actions.log?.(`⚠ [각인서 습득 실패] ${failMsg}`, 'warn');
+        return {
+          ok: false,
+          code: rpcRes?.code || 'LEARN_TOME_FAILED',
+          error: failMsg
+        };
+      }
+
+      if (Array.isArray(rpcRes.items)) {
+        applyAuthoritativeInventorySnapshot({
+          cur: rpcRes.cur ?? player.cur,
+          items: rpcRes.items,
+          warehouse: rpcRes.warehouse,
+          unlockedSkills: rpcRes.unlocked_skills
+        });
+      } else {
+        player.unlockedSkills = sanitizeUnlockedSkills(rpcRes.unlocked_skills);
+        await reloadAuthoritativeCharacter({ preserveLocalPosition: true });
+      }
+
+      // 빈 스킬 퀵슬롯(3칸 중 null 슬롯)이 남아 있다면 새로 해금된 상위 스킬을 자동 배치해 즉시 사용 편의 제공
+      const cls = GameData.CLASSES?.[player.classId];
+      let autoAssignedSlot = null;
+      if (cls) {
+        const curSlots = Array.isArray(player.skillQuickslots)
+          ? sanitizeSkillQuickslots(player.skillQuickslots, {
+              cls,
+              level: null,
+              unlockedSkills: player.unlockedSkills,
+              fallbackToDefault: true
+            })
+          : getDefaultSkillQuickslots(cls, {
+              level: player.level,
+              unlockedSkills: player.unlockedSkills
+            });
+        const emptyIdx = curSlots.findIndex((s) => s === null);
+        if (emptyIdx >= 0 && !curSlots.includes(rpcRes.skill_id)) {
+          const assignRes = assignSkillQuickslot(emptyIdx, rpcRes.skill_id);
+          if (assignRes?.ok) {
+            autoAssignedSlot = emptyIdx;
+          }
+        } else {
+          persistLocalSkillBook(player, cls);
+        }
+      }
+
+      const learnedSkillName = skillDef?.name || rpcRes.skill_id;
+      SoundEngine.playLevelUp?.();
+      actions.triggerScreenFlash?.('rgba(242, 201, 76, 0.85)', 0.22);
+      actions.spawnBurstParticles?.(player.x, player.y, VALTRA_PALETTE_BY_KEY.gold_legend, 26);
+      actions.addFloatingText?.(
+        player.x,
+        player.y - 0.3,
+        `✦ 비전 해금: ${learnedSkillName}!`,
+        'crit'
+      );
+      actions.log?.(
+        `📖 [비전 각인 완료] 상위 스킬 [${learnedSkillName}]을(를) 영구 습득했습니다!${autoAssignedSlot !== null ? ` (스킬 퀵슬롯 ${autoAssignedSlot + 1}번 자동 장착)` : ' (스킬창[K]에서 퀵슬롯에 장착할 수 있습니다)'}`,
+        'enchant-ok'
+      );
+      return {
+        ok: true,
+        tomeItemId: cleanTomeId,
+        skillId: rpcRes.skill_id,
+        skillName: learnedSkillName,
+        unlockedSkills: [...player.unlockedSkills],
+        autoAssignedSlot
+      };
+    } finally {
+      state.socialMutationLockCount = Math.max(0, state.socialMutationLockCount - 1);
+      emitSocialStateEvent();
+      state.callbacks?.onHudUpdate?.();
+    }
   }
 
   // [P12-3] 소셜 5종을 api_social_snapshot 1회 요청으로 조회. 미배포·실패 시 기존 5회 개별 호출로 자동 폴백
@@ -4364,6 +5372,8 @@ export function createCombatDomain(ctx = {}) {
     getSocialState,
     emitSocialStateEvent,
     reloadAuthoritativeCharacter,
+    craftItem,
+    learnSkillTome,
     refreshSocialState,
     runSocialAssetMutation,
     distributePartyKillExp,

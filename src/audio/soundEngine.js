@@ -552,6 +552,31 @@ export const SoundEngine = (() => {
     return true;
   }
 
+  // 비전 공간 도약(무작위 도약 서) 효과음
+  function playArcaneLeap() {
+    if (!canPlaySfx('arcane_leap')) return false;
+    const ac = ensureContext();
+    if (!ac) return false;
+
+    createNoise(ac, 0.18, 'bandpass', 2800, 1.8, 0.18, 0, true);
+    playTone(ac, {
+      type: 'triangle',
+      freq: 520,
+      endFreq: 1240,
+      duration: 0.14,
+      gainVal: 0.15
+    });
+    playTone(ac, {
+      type: 'sine',
+      freq: 1046.5,
+      endFreq: 660,
+      startOffset: 0.08,
+      duration: 0.16,
+      gainVal: 0.12
+    });
+    return true;
+  }
+
   // 5. 강화 성공 팡파레
   function playEnchantSuccess(enchantLevel = 1) {
     if (!canPlaySfx('enchant_success')) return false;
@@ -873,6 +898,7 @@ export const SoundEngine = (() => {
     playPotionDrink,
     playHeal,
     playTeleport,
+    playArcaneLeap,
     playEnchantSuccess,
     playEnchantVaporize,
     playGoldDrop,

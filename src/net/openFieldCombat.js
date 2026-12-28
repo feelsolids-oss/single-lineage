@@ -394,7 +394,7 @@ export function evaluateCombatFloatingText({
       allow: true,
       text: rawText,
       style,
-      emphasized: style === 'crit' || isCrit || isStatus,
+      emphasized: style === 'crit' || style === 'weakness' || isCrit || isStatus,
       reason: 'SELF_OR_SYSTEM'
     };
   }

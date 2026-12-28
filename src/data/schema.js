@@ -28,6 +28,26 @@ export const VALID_ITEM_GRADES = Object.freeze(['common', 'rare', 'unique', 'leg
 
 export const VALID_MONSTER_AIS = Object.freeze(['melee', 'ranged', 'flee', 'summoner']);
 
+export const VALID_MONSTER_TAGS = Object.freeze([
+  'undead',
+  'fire',
+  'beast',
+  'construct',
+  'demon',
+  'humanoid'
+]);
+
+export const MONSTER_TAG_LABELS = Object.freeze({
+  undead: '언데드',
+  fire: '화염',
+  beast: '야수',
+  construct: '구조체',
+  demon: '마족',
+  humanoid: '인간형'
+});
+
+const VALID_MONSTER_TAG_SET = new Set(VALID_MONSTER_TAGS);
+
 export const VALID_BOSS_PATTERN_SHAPES = Object.freeze(['circle', 'line', 'cone']);
 
 export const VALID_MAP_TYPES = Object.freeze(['town', 'field', 'dungeon']);
@@ -35,6 +55,12 @@ export const VALID_MAP_TYPES = Object.freeze(['town', 'field', 'dungeon']);
 export const VALID_MONSTER_SYNC_MODES = Object.freeze(['shared', 'local']);
 
 export const VALID_TALENT_BRANCHES = Object.freeze(['offense', 'survival', 'hybrid']);
+
+export const VALID_CRAFT_CATEGORIES = Object.freeze(['weapon', 'armor', 'arcane']);
+
+export const VALID_SKILL_UNLOCK_TYPES = Object.freeze(['level', 'tome']);
+
+export const VALID_PLAYABLE_CLASSES = Object.freeze(['knight', 'elf', 'wizard', 'dark']);
 
 export const VALID_TALENT_EFFECT_KEYS = Object.freeze([
   'bonusAtk',
@@ -65,7 +91,8 @@ const OPTIONAL_ITEM_NUMBER_FIELDS = Object.freeze([
   'weight',
   'heal',
   'mp',
-  'duration'
+  'duration',
+  'cooldownSec'
 ]);
 
 function isPlainObject(value) {
@@ -82,6 +109,68 @@ function isFiniteNumber(value) {
 
 function isNonEmptyStringArray(value) {
   return Array.isArray(value) && value.length > 0 && value.every((v) => isNonEmptyString(v));
+}
+
+function validateMonsterTagsArray(rawTags, fail, fieldName = 'tags') {
+  if (rawTags === undefined) {
+    return [];
+  }
+  if (!Array.isArray(rawTags)) {
+    fail(fieldName, `Optional field "${fieldName}" must be an array of valid monster tags.`);
+    return [];
+  }
+  const normalized = [];
+  const seen = new Set();
+  rawTags.forEach((rawTag, idx) => {
+    if (!isNonEmptyString(rawTag) || !VALID_MONSTER_TAG_SET.has(rawTag)) {
+      fail(
+        `${fieldName}[${idx}]`,
+        `Tag ${JSON.stringify(rawTag)} must be one of [${VALID_MONSTER_TAGS.join(', ')}].`
+      );
+      return;
+    }
+    if (seen.has(rawTag)) {
+      fail(`${fieldName}[${idx}]`, `Duplicate monster tag "${rawTag}".`);
+      return;
+    }
+    seen.add(rawTag);
+    normalized.push(rawTag);
+  });
+  return normalized;
+}
+
+function validateVsTagsMap(rawVsTags, fail, fieldName = 'vsTags') {
+  if (rawVsTags === undefined) {
+    return undefined;
+  }
+  if (!isPlainObject(rawVsTags)) {
+    fail(fieldName, `Optional field "${fieldName}" must be an object mapping tag -> bonus ratio.`);
+    return undefined;
+  }
+  const entries = Object.entries(rawVsTags);
+  if (entries.length === 0) {
+    fail(fieldName, `Optional field "${fieldName}" must contain at least one tag bonus.`);
+    return undefined;
+  }
+  const cleaned = {};
+  for (const [tag, val] of entries) {
+    if (!VALID_MONSTER_TAG_SET.has(tag)) {
+      fail(
+        `${fieldName}.${tag}`,
+        `Tag "${tag}" in "${fieldName}" must be one of [${VALID_MONSTER_TAGS.join(', ')}].`
+      );
+      continue;
+    }
+    if (!isFiniteNumber(val) || val <= 0 || val > 1.0) {
+      fail(
+        `${fieldName}.${tag}`,
+        `Affinity bonus for "${tag}" must satisfy 0 < bonus <= 1.0 (received ${JSON.stringify(val)}).`
+      );
+      continue;
+    }
+    cleaned[tag] = val;
+  }
+  return cleaned;
 }
 
 function createReporter(file, logger, errors) {
@@ -299,11 +388,134 @@ export function validateEnhanceRules(
     if (!Number.isInteger(catalyst.qty) || catalyst.qty < 1) {
       report('$enhanceRules', 'catalyst.qty', 'Field "catalyst.qty" must be integer >= 1.');
     }
+    if (!isNonEmptyString(catalyst.catalystItemId) || !ID_PATTERN.test(catalyst.catalystItemId)) {
+      report(
+        '$enhanceRules',
+        'catalyst.catalystItemId',
+        'Field "catalyst.catalystItemId" must be a valid item id (/^[a-z0-9_]+$/).'
+      );
+    }
   }
 
   return {
     ok: errors.length === 0,
     valid: errors.length === 0 ? enhanceRules : null,
+    errors
+  };
+}
+
+export function validateCraftRecipes(
+  craftRecipes,
+  { file = 'data/items.json', logger = console.warn, itemsById = null } = {}
+) {
+  const errors = [];
+  const report = createReporter(file, logger, errors);
+
+  if (!Array.isArray(craftRecipes) || craftRecipes.length === 0) {
+    report('$craftRecipes', 'craftRecipes', 'Field "craftRecipes" must be a non-empty array.');
+    return { ok: false, valid: [], errors };
+  }
+
+  const valid = [];
+  const seenRecipeIds = new Set();
+
+  craftRecipes.forEach((recipe, idx) => {
+    const fallbackId = `$craftRecipes[${idx}]`;
+    if (!isPlainObject(recipe)) {
+      report(fallbackId, '$entry', 'Craft recipe entry must be an object.');
+      return;
+    }
+
+    const recipeId = isNonEmptyString(recipe.id) ? recipe.id : fallbackId;
+    let entryOk = true;
+    const fail = (field, msg) => {
+      entryOk = false;
+      report(recipeId, field, msg);
+    };
+
+    if (!isNonEmptyString(recipe.id) || !ID_PATTERN.test(recipe.id)) {
+      fail('id', 'Required lowercase alphanumeric/underscore recipe id (/^[a-z0-9_]+$/).');
+    } else if (seenRecipeIds.has(recipe.id)) {
+      fail('id', `Duplicate craft recipe id "${recipe.id}".`);
+    }
+
+    if (!isNonEmptyString(recipe.name)) {
+      fail('name', 'Required non-empty recipe name string.');
+    }
+
+    if (!isNonEmptyString(recipe.category) || !VALID_CRAFT_CATEGORIES.includes(recipe.category)) {
+      fail('category', `Recipe category must be one of [${VALID_CRAFT_CATEGORIES.join(', ')}].`);
+    }
+
+    if (!isNonEmptyString(recipe.resultItemId) || !ID_PATTERN.test(recipe.resultItemId)) {
+      fail('resultItemId', 'Required valid resultItemId (/^[a-z0-9_]+$/).');
+    } else if (itemsById && !itemsById.has(recipe.resultItemId)) {
+      fail('resultItemId', `Craft recipe "${recipeId}" references missing resultItemId "${recipe.resultItemId}".`);
+    }
+
+    const resultItem = itemsById && isNonEmptyString(recipe.resultItemId) ? itemsById.get(recipe.resultItemId) : null;
+    if (!Number.isInteger(recipe.resultQty) || recipe.resultQty < 1 || recipe.resultQty > 99) {
+      fail('resultQty', 'Required integer resultQty in [1, 99].');
+    } else if (resultItem && resultItem.stackable === false && recipe.resultQty !== 1) {
+      fail('resultQty', `Non-stackable crafted item "${recipe.resultItemId}" must have resultQty === 1.`);
+    }
+
+    if (!Number.isInteger(recipe.croniaCost) || recipe.croniaCost < 0) {
+      fail('croniaCost', 'Required integer croniaCost >= 0.');
+    }
+
+    if (recipe.sortOrder !== undefined && (!Number.isInteger(recipe.sortOrder) || recipe.sortOrder < 0)) {
+      fail('sortOrder', 'Optional field "sortOrder" must be an integer >= 0.');
+    }
+
+    if (!Array.isArray(recipe.materials) || recipe.materials.length === 0) {
+      fail('materials', 'Required non-empty array of { itemId, qty } materials.');
+    } else {
+      const seenMatIds = new Set();
+      recipe.materials.forEach((mat, mIdx) => {
+        const mField = `materials[${mIdx}]`;
+        if (!isPlainObject(mat)) {
+          fail(mField, 'Material entry must be an object.');
+          return;
+        }
+        if (!isNonEmptyString(mat.itemId) || !ID_PATTERN.test(mat.itemId)) {
+          fail(`${mField}.itemId`, 'Required valid material itemId (/^[a-z0-9_]+$/).');
+        } else {
+          if (seenMatIds.has(mat.itemId)) {
+            fail(`${mField}.itemId`, `Duplicate material itemId "${mat.itemId}" in recipe "${recipeId}".`);
+          }
+          seenMatIds.add(mat.itemId);
+          if (mat.itemId === recipe.resultItemId) {
+            fail(`${mField}.itemId`, `Material "${mat.itemId}" cannot equal resultItemId.`);
+          }
+          if (itemsById) {
+            const matItem = itemsById.get(mat.itemId);
+            if (!matItem) {
+              fail(`${mField}.itemId`, `Craft recipe "${recipeId}" references missing material itemId "${mat.itemId}".`);
+            } else if (matItem.stackable !== true) {
+              fail(`${mField}.itemId`, `Craft material "${mat.itemId}" must be a stackable item.`);
+            }
+          }
+        }
+        if (!Number.isInteger(mat.qty) || mat.qty < 1 || mat.qty > 999) {
+          fail(`${mField}.qty`, 'Required integer material qty in [1, 999].');
+        }
+      });
+    }
+
+    if (entryOk) {
+      seenRecipeIds.add(recipe.id);
+      valid.push({
+        ...recipe,
+        sortOrder: Number.isInteger(recipe.sortOrder) ? recipe.sortOrder : (idx + 1) * 10,
+        materials: recipe.materials.map((m) => ({ itemId: m.itemId, qty: m.qty }))
+      });
+    }
+  });
+
+  return {
+    ok: errors.length === 0,
+    valid,
     errors
   };
 }
@@ -314,7 +526,8 @@ export function validateItemsDoc(
     file = 'data/items.json',
     logger = console.warn,
     strict = false,
-    requireEnhanceRules = false
+    requireEnhanceRules = false,
+    requireCraftRecipes = false
   } = {}
 ) {
   const errors = [];
@@ -380,6 +593,10 @@ export function validateItemsDoc(
       fail('stackable', 'Required boolean.');
     }
 
+    if (item.bound !== undefined && typeof item.bound !== 'boolean') {
+      fail('bound', 'Optional field "bound" must be boolean.');
+    }
+
     if (!isNonEmptyString(item.sprite)) {
       fail('sprite', 'Required non-empty sprite identifier string.');
     }
@@ -410,6 +627,31 @@ export function validateItemsDoc(
       );
     }
 
+    if (item.kind === 'skill_tome') {
+      if (item.slot !== 'consumable' || item.stackable !== true) {
+        fail('kind', 'Skill tome items (kind="skill_tome") must have slot="consumable" and stackable=true.');
+      }
+      if (!isNonEmptyString(item.skillId) || !ID_PATTERN.test(item.skillId)) {
+        fail('skillId', 'Skill tome requires valid skillId (/^[a-z0-9_]+$/).');
+      }
+      if (!isNonEmptyString(item.requiredClass) || !VALID_PLAYABLE_CLASSES.includes(item.requiredClass)) {
+        fail(
+          'requiredClass',
+          `Skill tome requires requiredClass in [${VALID_PLAYABLE_CLASSES.join(', ')}].`
+        );
+      }
+      if (
+        !Number.isInteger(item.requiredLevel) ||
+        item.requiredLevel < 1 ||
+        item.requiredLevel > EXPECTED_MAX_LEVEL
+      ) {
+        fail(
+          'requiredLevel',
+          `Skill tome requires integer requiredLevel in [1, ${EXPECTED_MAX_LEVEL}].`
+        );
+      }
+    }
+
     if (enforceEnhanceContract && item.stackable === false) {
       if (item.maxEnhance !== EXPECTED_MAX_ENHANCE) {
         fail(
@@ -419,16 +661,42 @@ export function validateItemsDoc(
       }
     }
 
+    let normalizedVsTags;
+    if (item.vsTags !== undefined) {
+      const effectiveSlot = item.equipSlot || item.slot;
+      if (effectiveSlot !== 'weapon' && item.slot !== 'consumable') {
+        fail('vsTags', 'Optional field "vsTags" is only allowed on weapon or consumable items.');
+      } else {
+        normalizedVsTags = validateVsTagsMap(item.vsTags, fail, 'vsTags');
+      }
+    }
+
     if (entryOk) {
       seenIds.add(item.id);
-      valid.push(item);
+      valid.push(
+        normalizedVsTags !== undefined ? { ...item, vsTags: normalizedVsTags } : item
+      );
     }
   });
+
+  const enforceCraftContract = requireCraftRecipes || doc.craftRecipes !== undefined;
+  let validCraftRecipes = [];
+  if (enforceCraftContract) {
+    const validItemsMap = new Map(valid.map((it) => [it.id, it]));
+    const crRes = validateCraftRecipes(doc.craftRecipes, {
+      file,
+      logger,
+      itemsById: validItemsMap
+    });
+    errors.push(...crRes.errors);
+    validCraftRecipes = crRes.valid;
+  }
 
   return {
     ok: strict ? errors.length === 0 : true,
     valid,
     enhanceRules: validEnhanceRules,
+    craftRecipes: validCraftRecipes,
     errors
   };
 }
@@ -675,6 +943,28 @@ export function validateClassesDoc(
           if (!isFiniteNumber(sk.cooldown) || sk.cooldown < 0) {
             fail(sField('cooldown'), 'Required finite number cooldown >= 0.');
           }
+          if (sk.unlockType !== undefined && !VALID_SKILL_UNLOCK_TYPES.includes(sk.unlockType)) {
+            fail(
+              sField('unlockType'),
+              `Optional field "unlockType" must be one of [${VALID_SKILL_UNLOCK_TYPES.join(', ')}].`
+            );
+          }
+          if (sk.unlockType === 'tome') {
+            if (!isNonEmptyString(sk.requiredTomeId) || !ID_PATTERN.test(sk.requiredTomeId)) {
+              fail(
+                sField('requiredTomeId'),
+                'Tome-unlocked skill (unlockType="tome") requires a valid requiredTomeId (/^[a-z0-9_]+$/).'
+              );
+            }
+          } else if (sk.requiredTomeId !== undefined) {
+            fail(
+              sField('requiredTomeId'),
+              'Field "requiredTomeId" is only allowed when unlockType === "tome".'
+            );
+          }
+          if (sk.vsTags !== undefined) {
+            validateVsTagsMap(sk.vsTags, fail, sField('vsTags'));
+          }
         });
 
         if (isNonEmptyStringArray(cls.skills)) {
@@ -689,13 +979,18 @@ export function validateClassesDoc(
     }
 
     for (const skKey of ['primarySkill', 'secondarySkill']) {
-      if (isPlainObject(cls[skKey]) && cls[skKey].unlockLevel !== undefined) {
-        const ul = cls[skKey].unlockLevel;
-        if (!Number.isInteger(ul) || ul < 1 || ul > EXPECTED_MAX_LEVEL) {
-          fail(
-            `${skKey}.unlockLevel`,
-            `Optional integer unlockLevel must be in [1, ${EXPECTED_MAX_LEVEL}].`
-          );
+      if (isPlainObject(cls[skKey])) {
+        if (cls[skKey].unlockLevel !== undefined) {
+          const ul = cls[skKey].unlockLevel;
+          if (!Number.isInteger(ul) || ul < 1 || ul > EXPECTED_MAX_LEVEL) {
+            fail(
+              `${skKey}.unlockLevel`,
+              `Optional integer unlockLevel must be in [1, ${EXPECTED_MAX_LEVEL}].`
+            );
+          }
+        }
+        if (cls[skKey].vsTags !== undefined) {
+          validateVsTagsMap(cls[skKey].vsTags, fail, `${skKey}.vsTags`);
         }
       }
     }
@@ -885,6 +1180,8 @@ export function validateMonstersDoc(
       fail('sprite', 'Required non-empty sprite string.');
     }
 
+    const normalizedTags = validateMonsterTagsArray(mob.tags, fail, 'tags');
+
     if (mob.patterns !== undefined) {
       if (!Array.isArray(mob.patterns)) {
         fail('patterns', 'Optional field "patterns" must be an array.');
@@ -993,7 +1290,10 @@ export function validateMonstersDoc(
 
     if (entryOk) {
       seenIds.add(mob.id);
-      valid.push(mob);
+      valid.push({
+        ...mob,
+        tags: normalizedTags
+      });
     }
   });
 

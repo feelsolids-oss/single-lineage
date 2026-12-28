@@ -51,6 +51,7 @@ export const PRIORITY_BYPASS_EVENTS = Object.freeze(
     'item_pickup',
     'map_change',
     'map_enter',
+    'leap',
     'stop_snap'
   ])
 );

@@ -92,8 +92,23 @@ function buildSkillMetricsHtml(sk, level) {
   if (Number(sk.damageReduction) > 0) {
     pills.push(`<span class="sb-metric">피해감소 <strong>${Math.round(sk.damageReduction * 100)}%</strong></span>`);
   }
+  if (Number(sk.aggroRadius) > 0) {
+    pills.push(`<span class="sb-metric">위협집중 <strong>${sk.aggroRadius}타일</strong></span>`);
+  }
   if (Number(sk.atkSpeedBonus) > 0) {
     pills.push(`<span class="sb-metric">공속 <strong>+${Math.round(sk.atkSpeedBonus * 100)}%</strong></span>`);
+  }
+  if (Number(sk.critBonus) > 0) {
+    pills.push(`<span class="sb-metric">치명확률 <strong>+${Math.round(sk.critBonus * 100)}%</strong></span>`);
+  }
+  if (Number(sk.critDamageBonus) > 0) {
+    pills.push(`<span class="sb-metric">치명위력 <strong>+${Math.round(sk.critDamageBonus * 100)}%</strong></span>`);
+  }
+  if (Number(sk.doubleHitBonus) > 0) {
+    pills.push(`<span class="sb-metric">이중타격 <strong>+${Math.round(sk.doubleHitBonus * 100)}%</strong></span>`);
+  }
+  if (Number(sk.vsTags?.undead) > 0) {
+    pills.push(`<span class="sb-metric">언데드 특효 <strong>+${Math.round(sk.vsTags.undead * 100)}%</strong></span>`);
   }
   return pills.join('');
 }
@@ -108,11 +123,13 @@ export function createSkillBookPanelController({
   setSkillAutoEnabled,
   setBasicReplaceEnabled,
   useClassSkill,
+  learnSkillTome,
   drawIconToCanvas,
   onAfterMutate
 } = {}) {
   let selectedSkillId = null;
   let feedback = null;
+  let learnInFlight = false;
 
   function clearFeedback() {
     feedback = null;
@@ -142,7 +159,13 @@ export function createSkillBookPanelController({
       tree.level,
       tree.basicReplaceEnabled,
       tree.quickslots,
-      tree.skills.map((s) => [s.id, s.unlocked, s.autoEnabled])
+      tree.skills.map((s) => [
+        s.id,
+        s.unlocked,
+        s.autoEnabled,
+        Boolean(s.tomeLearned),
+        Number(s.ownedTomeCount || 0)
+      ])
     ]);
   }
 
@@ -201,9 +224,18 @@ export function createSkillBookPanelController({
         const autoTag = !sk.isBasicReplace
           ? `<span class="sb-tag ${sk.autoEnabled ? 'is-auto-on' : 'is-auto-off'}">${sk.autoEnabled ? 'AUTO' : '수동'}</span>`
           : '';
-        const lockTag = sk.unlocked
-          ? `<span class="sb-tag is-unlocked">Lv.${sk.unlockLevel}</span>`
-          : `<span class="sb-tag is-locked">🔒 Lv.${sk.unlockLevel}</span>`;
+        const isTomeUnlock = sk.unlockType === 'tome';
+        const lockTag = isTomeUnlock
+          ? sk.unlocked
+            ? `<span class="sb-tag is-tome-unlocked">✦ 비전 Lv.${sk.unlockLevel}</span>`
+            : `<span class="sb-tag is-tome-locked">[Lv.${sk.unlockLevel} · 비전 각인서 필요]</span>${
+                Number(sk.ownedTomeCount) > 0
+                  ? `<span class="sb-tag is-tome-ready">각인서 보유(${sk.ownedTomeCount})</span>`
+                  : ''
+              }`
+          : sk.unlocked
+            ? `<span class="sb-tag is-unlocked">Lv.${sk.unlockLevel}</span>`
+            : `<span class="sb-tag is-locked">🔒 Lv.${sk.unlockLevel}</span>`;
 
         return `
           <button type="button" class="sb-skill-row ${isSel ? 'selected' : ''} ${sk.unlocked ? '' : 'is-locked'}" data-sb-skill-id="${escapeHtml(sk.id)}">
@@ -293,8 +325,54 @@ export function createSkillBookPanelController({
           </div>
         `;
 
+      const isSelectedTome = selected.unlockType === 'tome';
+      const reqTomeLabel = selected.requiredTomeName || `비전 각인서: ${selected.name}`;
+      const ownedTomeCnt = Math.max(0, Number(selected.ownedTomeCount) || 0);
+      const canLearnTomeNow =
+        isSelectedTome &&
+        !selected.unlocked &&
+        ownedTomeCnt > 0 &&
+        tree.level >= selected.unlockLevel &&
+        typeof learnSkillTome === 'function';
+
+      const tomeLearnBoxHtml =
+        isSelectedTome && !selected.unlocked
+          ? `
+            <div class="sb-tome-learn-box">
+              <div class="sb-tome-badge-line">
+                <span class="sb-tag is-tome-locked">[Lv.${selected.unlockLevel} · 비전 각인서 필요]</span>
+                <span class="sb-tome-req-name">${escapeHtml(reqTomeLabel)}</span>
+              </div>
+              <div class="sb-tome-source-hint">
+                획득처: 상급 몬스터·잿불왕 무덤군주 희귀 드롭 또는 대장장이 철루 [제작 공방] 비전 합성 (인벤토리 클릭 시 즉시 습득)
+              </div>
+              ${
+                ownedTomeCnt > 0 && typeof learnSkillTome === 'function'
+                  ? `<button type="button" class="btn-classic gold sb-tome-learn-btn" data-sb-action="learn-tome" ${canLearnTomeNow && !learnInFlight ? '' : 'disabled'}>
+                      ${
+                        learnInFlight
+                          ? '비전 각인 처리 중...'
+                          : tree.level >= selected.unlockLevel
+                            ? `📖 [${escapeHtml(reqTomeLabel)}] 지금 습득 (보유 ${ownedTomeCnt}개)`
+                            : `🔒 Lv.${selected.unlockLevel} 달성 후 습득 가능 (각인서 ${ownedTomeCnt}개 보유)`
+                      }
+                    </button>`
+                  : ''
+              }
+            </div>
+          `
+          : '';
+
       const lockNoticeHtml = !selected.unlocked
-        ? `<div class="sb-feedback is-err">🔒 Lv.${selected.unlockLevel} 달성 시 해금됩니다. (현재 Lv.${tree.level}, ${selected.deficitLevels}레벨 필요)</div>`
+        ? feedback
+          ? `<div class="sb-feedback is-${feedback.tone === 'err' ? 'err' : 'ok'}">${escapeHtml(feedback.text)}</div>`
+          : isSelectedTome
+            ? `<div class="sb-feedback is-err">🔒 [Lv.${selected.unlockLevel} · 비전 각인서 필요] — ${
+                tree.level < selected.unlockLevel
+                  ? `Lv.${selected.unlockLevel} 달성(현재 Lv.${tree.level}) 및 [${escapeHtml(reqTomeLabel)}] 습득이 필요합니다.`
+                  : `레벨 조건을 충족했습니다. 인벤토리에서 [${escapeHtml(reqTomeLabel)}]을(를) 사용하면 영구 해금됩니다.`
+              }</div>`
+            : `<div class="sb-feedback is-err">🔒 Lv.${selected.unlockLevel} 달성 시 해금됩니다. (현재 Lv.${tree.level}, ${selected.deficitLevels}레벨 필요)</div>`
         : feedback
           ? `<div class="sb-feedback is-${feedback.tone === 'err' ? 'err' : 'ok'}">${escapeHtml(feedback.text)}</div>`
           : `<div class="sb-feedback is-info">설정은 기기 로컬 저장소에 즉시 보관되며, 단축키 K 또는 ESC로 닫습니다.</div>`;
@@ -316,13 +394,20 @@ export function createSkillBookPanelController({
             ${buildSkillMetricsHtml(selected, tree.level)}
           </div>
 
+          ${tomeLearnBoxHtml}
           ${slotButtonsHtml}
           ${lockNoticeHtml}
 
           ${
             !selected.isBasicReplace
               ? `<button type="button" class="btn-classic primary sb-cast-now-btn" data-sb-action="cast-now" ${selected.unlocked ? '' : 'disabled'}>
-                  ${selected.unlocked ? `[${escapeHtml(selected.name)}] 즉시 시전` : `Lv.${selected.unlockLevel} 해금 필요`}
+                  ${
+                    selected.unlocked
+                      ? `[${escapeHtml(selected.name)}] 즉시 시전`
+                      : isSelectedTome
+                        ? `[Lv.${selected.unlockLevel} · 비전 각인서 필요]`
+                        : `Lv.${selected.unlockLevel} 해금 필요`
+                  }
                 </button>`
               : ''
           }
@@ -376,7 +461,14 @@ export function createSkillBookPanelController({
           setFeedback('ok', `[${selected.name}] 스킬을 퀵슬롯 [${badge}]에 배정했습니다.`);
           onAfterMutate?.();
         } else if (res?.code === SKILL_QUICKSLOT_CODES.SKILL_LOCKED) {
-          setFeedback('err', `Lv.${res.requiredLevel} 달성 후 퀵슬롯에 등록할 수 있습니다.`);
+          if (selected.unlockType === 'tome' && !selected.tomeLearned) {
+            setFeedback(
+              'err',
+              `[Lv.${res.requiredLevel} · 비전 각인서 필요] — 각인서를 습득한 뒤 퀵슬롯에 등록할 수 있습니다.`
+            );
+          } else {
+            setFeedback('err', `Lv.${res.requiredLevel} 달성 후 퀵슬롯에 등록할 수 있습니다.`);
+          }
         } else {
           setFeedback('err', '퀵슬롯 배정에 실패했습니다.');
         }
@@ -430,6 +522,37 @@ export function createSkillBookPanelController({
       });
     }
 
+    const learnTomeBtn = containerEl.querySelector('[data-sb-action="learn-tome"]');
+    if (learnTomeBtn) {
+      learnTomeBtn.addEventListener('click', async () => {
+        if (!selected || !selected.requiredTomeId || learnInFlight || typeof learnSkillTome !== 'function') {
+          return;
+        }
+        learnInFlight = true;
+        clearFeedback();
+        render(containerEl);
+        try {
+          const res = await learnSkillTome(selected.requiredTomeId);
+          if (res?.ok) {
+            setFeedback(
+              'ok',
+              `✦ 비전 각인 완료! 상위 스킬 [${res.skillName || selected.name}] 잠금이 해제되었습니다!`
+            );
+            onAfterMutate?.();
+          } else {
+            setFeedback('err', res?.error || '비전 각인서 습득에 실패했습니다.');
+          }
+        } catch (err) {
+          setFeedback('err', err?.message || '비전 각인서 습득 중 오류가 발생했습니다.');
+        } finally {
+          learnInFlight = false;
+          if (containerEl.isConnected) {
+            render(containerEl);
+          }
+        }
+      });
+    }
+
     const castNowBtn = containerEl.querySelector('[data-sb-action="cast-now"]');
     if (castNowBtn) {
       castNowBtn.addEventListener('click', () => {
@@ -438,7 +561,14 @@ export function createSkillBookPanelController({
         if (res?.ok) {
           setFeedback('ok', `[${selected.name}] 스킬을 시전했습니다.`);
         } else if (res?.code === 'SKILL_LOCKED') {
-          setFeedback('err', `Lv.${res.requiredLevel} 달성 시 시전할 수 있습니다.`);
+          if (selected.unlockType === 'tome' && !selected.tomeLearned) {
+            setFeedback(
+              'err',
+              `[Lv.${res.requiredLevel} · 비전 각인서 필요] — 각인서를 습득해야 시전할 수 있습니다.`
+            );
+          } else {
+            setFeedback('err', `Lv.${res.requiredLevel} 달성 시 시전할 수 있습니다.`);
+          }
         } else {
           setFeedback('err', '현재 조건(MP/쿨다운/대상/안전지대)에서 시전할 수 없습니다.');
         }

@@ -288,7 +288,7 @@ function buildAllManifestSheets() {
     });
   }
 
-  // 3) 몬스터 10종 + 필드 보스 1종 (data/monsters.json 11종 전수 매핑)
+  // 3) 몬스터 16종 + 필드/미궁 보스 3종 (data/monsters.json 19종 전수 매핑)
   const monsterSpecs = [
     { monsterId: 'meadow_hound', archetypeId: 'beast_hound', label: '들판 들개', spriteBankId: 'wolf_kin', isBoss: false },
     { monsterId: 'reed_boar', archetypeId: 'beast_boar', label: '갈대밭 멧돼지', spriteBankId: 'bear_kin', isBoss: false },
@@ -300,7 +300,15 @@ function buildAllManifestSheets() {
     { monsterId: 'stone_golem', archetypeId: 'construct_golem', label: '돌 골렘', spriteBankId: 'stone_golem', isBoss: false },
     { monsterId: 'flame_imp', archetypeId: 'fiend_imp', label: '불꽃 임프', spriteBankId: 'flame_imp', isBoss: false },
     { monsterId: 'ash_necromancer', archetypeId: 'undead_necromancer', label: '잿빛 강령술사', spriteBankId: 'ash_necromancer', isBoss: false },
-    { monsterId: 'ember_tomb_lord', archetypeId: 'boss_tomb_lord', label: '잿불왕 무덤군주', spriteBankId: 'ember_tomb_lord', isBoss: true }
+    { monsterId: 'ember_tomb_lord', archetypeId: 'boss_tomb_lord', label: '잿불왕 무덤군주', spriteBankId: 'ember_tomb_lord', isBoss: true },
+    { monsterId: 'crypt_pike_skeleton', archetypeId: 'undead_skeleton', label: '무덤 해골 창병', spriteBankId: 'skeleton_archer', isBoss: false },
+    { monsterId: 'decayed_arbalist', archetypeId: 'undead_skeleton', label: '부패한 석궁병', spriteBankId: 'skeleton_archer', isBoss: false },
+    { monsterId: 'abyss_grave_robber', archetypeId: 'fiend_imp', label: '심연 도굴꾼', spriteBankId: 'flame_imp', isBoss: false },
+    { monsterId: 'bloodstone_executor', archetypeId: 'brute_brawler', label: '혈석 집행자', spriteBankId: 'bear_kin', isBoss: false },
+    { monsterId: 'ossuary_warden_morga', archetypeId: 'boss_tomb_lord', label: '납골당 수문장 모르가', spriteBankId: 'ember_tomb_lord', isBoss: true },
+    { monsterId: 'void_necromancer', archetypeId: 'undead_necromancer', label: '공허의 강령 사제', spriteBankId: 'ash_necromancer', isBoss: false },
+    { monsterId: 'abyss_iron_guard', archetypeId: 'construct_golem', label: '심연 철갑 수호병', spriteBankId: 'stone_golem', isBoss: false },
+    { monsterId: 'abyss_lord_valkar', archetypeId: 'boss_tomb_lord', label: '심연의 패왕 발카르', spriteBankId: 'ember_tomb_lord', isBoss: true }
   ];
   for (const m of monsterSpecs) {
     const atlasKey = m.isBoss ? `boss_${m.monsterId}` : `mob_${m.monsterId}`;
@@ -522,13 +530,13 @@ export function resolveMonsterAtlasKey(mobInput) {
       ? mobInput
       : String(mobInput.monsterId || tpl?.id || mobInput.id || tpl?.sprite || '');
   const cleanId = rawId.trim().toLowerCase();
+  if (MONSTER_ID_TO_ATLAS_KEY[cleanId]) return MONSTER_ID_TO_ATLAS_KEY[cleanId];
   const isBoss = Boolean(
     (typeof mobInput === 'object' && (mobInput.isBoss || tpl?.isBoss)) ||
       cleanId === 'ember_tomb_lord' ||
       cleanId === 'hell_skeleton_lord'
   );
   if (isBoss) return 'boss_ember_tomb_lord';
-  if (MONSTER_ID_TO_ATLAS_KEY[cleanId]) return MONSTER_ID_TO_ATLAS_KEY[cleanId];
 
   const hint = `${cleanId} ${String(tpl?.sprite || '').toLowerCase()}`;
   if (hint.includes('hoof') || hint.includes('centaur')) return 'mob_hoof_archer';

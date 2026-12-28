@@ -8,6 +8,7 @@
 
 import { MAX_LEVEL } from './levelCurve.js';
 import {
+  isTomeSkill,
   isSkillUnlocked,
   resolveManaBoltBasicReplacement
 } from './combatContract.js';
@@ -73,6 +74,9 @@ export function canSpendAttackMp({ mp = 0, maxMp = 0, mpCost = 0, reserveRatio =
 export const AUTO_POLICY = Object.freeze({
   tickIntervalSec: 0.25, // 오토 의사결정 평가 최소 주기 (GCD 0.28s 와 동기)
   potionHpRatio: 0.7, // 설정값(autoPotionPct) 미지정 시 기본
+  returnHpRatio: 0.25, // 위기 자동 귀환 기본 HP 상한 (25%)
+  criticalReturnHpRatio: 0.15, // 물약 보유 중에도 즉시 긴급 귀환하는 치명적 저체력 상한 (15%)
+  leapCooldownSec: 1.5, // 무작위 도약 서 재사용 대기시간 (1.5s)
   singleHealHpRatio: 0.72, // 중경상 생명 치유 발동 HP 상한
   healSkillHpRatio: 0.6, // 광역 치유 기본(단독 보유 시) 발동 HP 상한
   massHealUrgentHpRatio: 0.5, // 생명 치유와 병행 시 위급 광역 치유 발동 HP 상한
@@ -88,7 +92,8 @@ export const SURVIVAL_SKILL_IDS = Object.freeze({
   single_heal: 'single_heal',
   counter_stance: 'stance',
   shadow_evasion: 'stance',
-  mana_shield: 'shield'
+  mana_shield: 'shield',
+  ironwall_roar: 'stance'
 });
 
 export const AUTO_HALT_REASONS = Object.freeze({
@@ -253,6 +258,160 @@ export function selectAutoTarget({
 }
 
 // ---------------------------------------------------------------------------
+// 3-b. 위기 탈출(속삭임 귀환 서 · 무작위 도약 서) 순수 의사결정 헬퍼
+// ---------------------------------------------------------------------------
+function resolveAutoReturnRatioFromSettings(settings = {}) {
+  const src = settings && typeof settings === 'object' ? settings : {};
+  if (src.autoReturnHpPct !== undefined && typeof src.autoReturnHpPct !== 'boolean') {
+    const raw = Number(src.autoReturnHpPct);
+    if (Number.isFinite(raw)) {
+      const pct = raw > 0 && raw <= 1 ? raw * 100 : raw;
+      if (pct >= 15 && pct <= 45) {
+        return (Math.round(pct / 5) * 5) / 100;
+      }
+    }
+    return AUTO_POLICY.returnHpRatio;
+  }
+  if (src.autoReturnPct !== undefined && typeof src.autoReturnPct !== 'boolean') {
+    const leg = Number(src.autoReturnPct);
+    if (Number.isFinite(leg) && leg >= 0 && leg <= 50) {
+      return leg / 100;
+    }
+  }
+  return AUTO_POLICY.returnHpRatio;
+}
+
+export function evaluateAutoCrisisEscape({
+  hp = 0,
+  maxHp = 1,
+  inSafeZone = false,
+  returning = false,
+  settings = {},
+  cooldowns = {},
+  stock = {},
+  hasCastableSelfHeal = false
+} = {}) {
+  const src = settings && typeof settings === 'object' ? settings : {};
+  const bag = stock && typeof stock === 'object' ? stock : {};
+  const cds = cooldowns && typeof cooldowns === 'object' ? cooldowns : {};
+  const hpRatio = Math.max(0, (Number(hp) || 0) / Math.max(1, Number(maxHp) || 1));
+  const returnHpRatio = resolveAutoReturnRatioFromSettings(src);
+  const criticalHpRatio = Math.min(returnHpRatio, AUTO_POLICY.criticalReturnHpRatio);
+
+  if (inSafeZone || returning || !(Number(hp) > 0)) {
+    return {
+      shouldReturn: false,
+      returnItemId: null,
+      returnReason: null,
+      shouldLeap: false,
+      leapItemId: null,
+      leapReason: null,
+      hpRatio,
+      returnHpRatio,
+      criticalHpRatio
+    };
+  }
+
+  const autoReturnEnabled =
+    typeof src.autoReturnEnabled === 'boolean'
+      ? src.autoReturnEnabled
+      : src.autoReturnHpPct === undefined && Number(src.autoReturnPct) === 0
+        ? false
+        : true;
+  const requireNoPotion =
+    typeof src.autoReturnRequireNoPotion === 'boolean' ? src.autoReturnRequireNoPotion : true;
+  const totalPotions =
+    Math.max(0, Math.floor(Number(bag.red_potion) || 0)) +
+    Math.max(0, Math.floor(Number(bag.conc_potion) || 0));
+  const hasRecoveryMeans = totalPotions > 0 || Boolean(hasCastableSelfHeal);
+
+  const returnItemId =
+    (Number(bag.whisper_return_scroll) || 0) > 0
+      ? 'whisper_return_scroll'
+      : (Number(bag.return_scroll) || 0) > 0
+        ? 'return_scroll'
+        : null;
+
+  let shouldReturn = false;
+  let returnReason = null;
+  if (autoReturnEnabled && returnItemId && returnHpRatio > 0) {
+    if (hpRatio <= criticalHpRatio) {
+      shouldReturn = true;
+      returnReason = 'CRITICAL_HP';
+    } else if (hpRatio <= returnHpRatio && (!requireNoPotion || !hasRecoveryMeans)) {
+      shouldReturn = true;
+      returnReason = requireNoPotion ? 'NO_POTION_LOW_HP' : 'LOW_HP_THRESHOLD';
+    }
+  }
+
+  const autoLeapEnabled = src.autoLeapOnDanger === true;
+  const leapCdRem = Math.max(0, Number(cds.leap ?? cds.leapScrollCd ?? 0) || 0);
+  const leapItemId = (Number(bag.random_leap_scroll) || 0) > 0 ? 'random_leap_scroll' : null;
+  let shouldLeap = false;
+  let leapReason = null;
+  if (autoLeapEnabled && !shouldReturn && leapCdRem <= 0 && leapItemId && returnHpRatio > 0) {
+    const dangerThreshold = Math.max(returnHpRatio, AUTO_POLICY.returnHpRatio);
+    if (hpRatio <= dangerThreshold) {
+      shouldLeap = true;
+      leapReason = !hasRecoveryMeans ? 'DANGER_NO_POTION' : 'DANGER_LOW_HP';
+    }
+  }
+
+  return {
+    shouldReturn,
+    returnItemId,
+    returnReason,
+    shouldLeap,
+    leapItemId,
+    leapReason,
+    hpRatio,
+    returnHpRatio,
+    criticalHpRatio
+  };
+}
+
+/**
+ * [Phase C3] 언데드 교전 시에만 발동하는 정화의 성수 순수 자동 복용 판정:
+ * - 안전지대(whisper_isle 등) 발동 0건
+ * - 비언데드(야수/골렘/마족/화염 단독/무타겟 등) 사냥터 발동 0건
+ * - 이미 성수 버프가 활성(holyWaterRemainSec > 0) 중이면 중복 복용 0건
+ */
+export function evaluateAutoHolyWater({
+  autoUseHolyWater = true,
+  hp = 0,
+  inSafeZone = false,
+  holyWaterRemainSec = 0,
+  holyWaterStock = 0,
+  targetTags = null,
+  engagedUndead = false
+} = {}) {
+  if (autoUseHolyWater === false) {
+    return { shouldConsume: false, reason: 'TOGGLE_OFF', waitingForStock: false };
+  }
+  if (!(Number(hp) > 0)) {
+    return { shouldConsume: false, reason: 'PLAYER_DEAD', waitingForStock: false };
+  }
+  if (inSafeZone) {
+    return { shouldConsume: false, reason: 'SAFE_ZONE_BLOCKED', waitingForStock: false };
+  }
+  const hasUndeadTag =
+    (Array.isArray(targetTags) &&
+      targetTags.some((t) => typeof t === 'string' && t.trim().toLowerCase() === 'undead')) ||
+    engagedUndead === true;
+  if (!hasUndeadTag) {
+    return { shouldConsume: false, reason: 'NOT_UNDEAD_TARGET', waitingForStock: false };
+  }
+  if (Number(holyWaterRemainSec) > 0) {
+    return { shouldConsume: false, reason: 'BUFF_ACTIVE', waitingForStock: false };
+  }
+  const cleanStock = Math.max(0, Math.floor(Number(holyWaterStock) || 0));
+  if (cleanStock < 1) {
+    return { shouldConsume: false, reason: 'OUT_OF_STOCK', waitingForStock: true };
+  }
+  return { shouldConsume: true, reason: 'UNDEAD_ENGAGED', waitingForStock: false };
+}
+
+// ---------------------------------------------------------------------------
 // 4. 우선순위 의사결정 (14종 비대칭 스킬트리 + 평타 대체 마력 탄환 연동)
 // ---------------------------------------------------------------------------
 /**
@@ -283,12 +442,14 @@ export function decideAutoActions(snap = {}) {
     injuredAllyCount = 0,
     targetBindRemainSec = 0,
     hasTarget = false,
-    enforceUnlockLevel = true
+    enforceUnlockLevel = true,
+    unlockedSkills = null
   } = snap;
 
   const hasExplicitLevel = snap.level !== undefined && snap.level !== null;
   const effLevel = hasExplicitLevel ? Math.max(1, Math.floor(Number(snap.level) || 1)) : MAX_LEVEL;
   const checkUnlock = Boolean(enforceUnlockLevel && hasExplicitLevel);
+  const enforceTomeUnlock = Boolean(enforceUnlockLevel);
 
   const reserveRatio = Number.isFinite(Number(snap.reserveRatio))
     ? Number(snap.reserveRatio)
@@ -329,6 +490,7 @@ export function decideAutoActions(snap = {}) {
   const base = {
     consumables: [],
     skill: null,
+    escapeAction: null,
     attackMode: 'none',
     basicAttackVariant: 'basic',
     basicReplace
@@ -362,8 +524,13 @@ export function decideAutoActions(snap = {}) {
     return 0;
   };
 
-  const isUnlockedForSnap = (sk) =>
-    Boolean(sk && (!checkUnlock || isSkillUnlocked(sk, effLevel)));
+  const isUnlockedForSnap = (sk) => {
+    if (!sk) return false;
+    if (isTomeSkill(sk) && enforceTomeUnlock) {
+      return isSkillUnlocked(sk, effLevel, { unlockedSkills });
+    }
+    return Boolean(!checkUnlock || isSkillUnlocked(sk, effLevel, { unlockedSkills }));
+  };
 
   const canCastReady = (skId, roleGroup) => {
     const sk = skillById.get(skId);
@@ -381,6 +548,69 @@ export function decideAutoActions(snap = {}) {
     category
   });
 
+  // 1-0) 생존 최우선 — 위기 탈출 (속삭임 귀환 서 / 무작위 도약 서)
+  const massSk = canCastReady('mass_heal', 'survival');
+  const singleSk = canCastReady('single_heal', 'survival');
+  const massAffordable = Boolean(massSk && mpCur >= (Number(massSk.mpCost) || 0));
+  const singleAffordable = Boolean(singleSk && mpCur >= (Number(singleSk.mpCost) || 0));
+  const legHealCand =
+    secondary && SURVIVAL_SKILL_IDS[secondary.id] === 'heal' && secondary.id !== 'mass_heal'
+      ? canCastReady(secondary.id, 'survival')
+      : null;
+  const legHealAffordable = Boolean(legHealCand && mpCur >= (Number(legHealCand.mpCost) || 0));
+  const hasCastableSelfHeal = massAffordable || singleAffordable || legHealAffordable;
+
+  const crisis = evaluateAutoCrisisEscape({
+    hp,
+    maxHp,
+    inSafeZone,
+    returning,
+    settings,
+    cooldowns,
+    stock,
+    hasCastableSelfHeal
+  });
+
+  if (crisis.shouldReturn) {
+    return {
+      halted: false,
+      haltReason: AUTO_HALT_REASONS.NONE,
+      consumables: [
+        {
+          id: crisis.returnItemId,
+          priority: 0,
+          category: 'crisis_return',
+          reason: crisis.returnReason
+        }
+      ],
+      skill: null,
+      escapeAction: {
+        type: 'return',
+        itemId: crisis.returnItemId,
+        reason: crisis.returnReason
+      },
+      attackMode: 'none',
+      basicAttackVariant: 'basic',
+      basicReplace,
+      reserve
+    };
+  }
+
+  let escapeAction = null;
+  if (crisis.shouldLeap) {
+    consumables.push({
+      id: crisis.leapItemId,
+      priority: 1,
+      category: 'crisis_leap',
+      reason: crisis.leapReason
+    });
+    escapeAction = {
+      type: 'leap',
+      itemId: crisis.leapItemId,
+      reason: crisis.leapReason
+    };
+  }
+
   // 1) 생존 최우선 — 회복 물약
   const potionPct = Number.isFinite(Number(settings.autoPotionPct))
     ? Number(settings.autoPotionPct) / 100
@@ -391,10 +621,6 @@ export function decideAutoActions(snap = {}) {
   }
 
   // 1-a) 생존 최우선 — 치유 스킬 (위급/다수 부상 시 광역 치유 vs 중경상 시 저마나 생명 치유, 보존 MP 제한 없음)
-  const massSk = canCastReady('mass_heal', 'survival');
-  const singleSk = canCastReady('single_heal', 'survival');
-  const massAffordable = Boolean(massSk && mpCur >= (Number(massSk.mpCost) || 0));
-  const singleAffordable = Boolean(singleSk && mpCur >= (Number(singleSk.mpCost) || 0));
   const singleAvailableInPool = Boolean(
     skillById.has('single_heal') &&
       isUnlockedForSnap(skillById.get('single_heal')) &&
@@ -443,11 +669,17 @@ export function decideAutoActions(snap = {}) {
     if (skId === 'gale_bow') {
       return Boolean((buffs.galeBowRemainSec || 0) > 0 || buffs.galeBowActive);
     }
+    if (skId === 'ironwall_roar') {
+      return Boolean((buffs.ironwallRoarRemainSec || 0) > 0 || buffs.ironwallRoarActive);
+    }
+    if (skId === 'abyss_fang') {
+      return Boolean((buffs.abyssFangRemainSec || 0) > 0 || buffs.abyssFangActive);
+    }
     return Boolean(buffs.secondaryActive);
   };
 
   if (!skill && engagedCount >= 1 && hpRatio <= AUTO_POLICY.stanceHpRatio) {
-    for (const stanceId of ['counter_stance', 'shadow_evasion', 'mana_shield']) {
+    for (const stanceId of ['counter_stance', 'ironwall_roar', 'shadow_evasion', 'mana_shield']) {
       const stSk = canCastReady(stanceId, 'survival');
       if (stSk && !isStanceBuffActive(stanceId) && mpCur >= (Number(stSk.mpCost) || 0)) {
         skill = makeSkillAction(stSk, 1, 'survival');
@@ -506,6 +738,31 @@ export function decideAutoActions(snap = {}) {
     consumables.push({ id: 'poly_scroll', priority: 3 });
   }
 
+  const resolvedTargetTags = Array.isArray(snap.targetTags)
+    ? snap.targetTags
+    : Array.isArray(snap.target?.tpl?.tags)
+      ? snap.target.tpl.tags
+      : Array.isArray(snap.target?.tags)
+        ? snap.target.tags
+        : null;
+  const holyCheck = evaluateAutoHolyWater({
+    autoUseHolyWater: settings.autoUseHolyWater !== false,
+    hp,
+    inSafeZone,
+    holyWaterRemainSec: buffs.holyWaterRemainSec || 0,
+    holyWaterStock: stock.holy_water || 0,
+    targetTags: resolvedTargetTags,
+    engagedUndead: Boolean(snap.engagedUndead)
+  });
+  if (holyCheck.shouldConsume) {
+    consumables.push({
+      id: 'holy_water',
+      priority: 3,
+      category: 'sanctify_undead',
+      reason: holyCheck.reason
+    });
+  }
+
   if (!skill && (hasTarget || engagedCount >= 1)) {
     const shieldSk = canCastReady('mana_shield', 'survival');
     if (
@@ -528,6 +785,28 @@ export function decideAutoActions(snap = {}) {
     }
   }
 
+  if (!skill && (hasTarget || engagedCount >= 1)) {
+    const roarSk = canCastReady('ironwall_roar', 'survival');
+    if (
+      roarSk &&
+      !isStanceBuffActive('ironwall_roar') &&
+      canSpendAttackMp({ mp: mpCur, maxMp: mpCap, mpCost: roarSk.mpCost, reserveRatio }).allowed
+    ) {
+      skill = makeSkillAction(roarSk, 3, 'buff');
+    }
+  }
+
+  if (!skill && (hasTarget || engagedCount >= 1)) {
+    const abyssSk = canCastReady('abyss_fang', 'attack');
+    if (
+      abyssSk &&
+      !isStanceBuffActive('abyss_fang') &&
+      canSpendAttackMp({ mp: mpCur, maxMp: mpCap, mpCost: abyssSk.mpCost, reserveRatio }).allowed
+    ) {
+      skill = makeSkillAction(abyssSk, 3, 'buff');
+    }
+  }
+
   // 4) 견제·주력 공격기 — 보존 MP 이상 + 쿨다운 완료 + 타겟 존재
   if (!skill && hasTarget && gcdReady) {
     // 요정 속박 화살: 대상이 아직 속박/둔화 상태가 아닐 때 거리 유지용 선제 발동
@@ -541,6 +820,32 @@ export function decideAutoActions(snap = {}) {
     }
   }
 
+  // 상위 각인서 공격기: 정령의 관통살(고계수 확정 명중) · 성광 심판(언데드 특효 또는 상위 폭발)
+  if (!skill && hasTarget && gcdReady) {
+    const targetHasUndead =
+      Array.isArray(resolvedTargetTags) &&
+      resolvedTargetTags.some((t) => typeof t === 'string' && t.trim().toLowerCase() === 'undead');
+    if (targetHasUndead) {
+      const holySk = canCastReady('holy_light_judgment', 'attack');
+      if (
+        holySk &&
+        canSpendAttackMp({ mp: mpCur, maxMp: mpCap, mpCost: holySk.mpCost, reserveRatio }).allowed
+      ) {
+        skill = makeSkillAction(holySk, 4, 'attack');
+      }
+    }
+  }
+
+  if (!skill && hasTarget && gcdReady) {
+    const pierceSk = canCastReady('spirit_pierce_arrow', 'attack');
+    if (
+      pierceSk &&
+      canSpendAttackMp({ mp: mpCur, maxMp: mpCap, mpCost: pierceSk.mpCost, reserveRatio }).allowed
+    ) {
+      skill = makeSkillAction(pierceSk, 4, 'attack');
+    }
+  }
+
   if (!skill && hasTarget && gcdReady && primary) {
     const priSk = canCastReady(primary.id, 'attack');
     if (
@@ -551,12 +856,19 @@ export function decideAutoActions(snap = {}) {
     }
   }
 
-  // primary가 미지정되었거나 잠금/OFF일 때 남은 공격형 스킬 순회 폴백
+  // primary가 미지정되었거나 잠금/쿨다운/OFF일 때 남은 공격형 스킬(성광 심판 포함) 순회 폴백
   if (!skill && hasTarget && gcdReady) {
     for (const cand of skillById.values()) {
       if (!cand || cand.isBasicReplace) continue;
       if (cand.id === primary?.id || cand.id === 'bind_arrow' || cand.id === 'mana_drain') continue;
-      if (SURVIVAL_SKILL_IDS[cand.id] || cand.id === 'soul_convert' || cand.id === 'gale_bow') continue;
+      if (
+        SURVIVAL_SKILL_IDS[cand.id] ||
+        cand.id === 'soul_convert' ||
+        cand.id === 'gale_bow' ||
+        cand.id === 'abyss_fang'
+      ) {
+        continue;
+      }
       if (!(Number(cand.damageMult) > 0)) continue;
       const atkSk = canCastReady(cand.id, 'attack');
       if (
@@ -574,6 +886,7 @@ export function decideAutoActions(snap = {}) {
     haltReason: AUTO_HALT_REASONS.NONE,
     consumables,
     skill,
+    escapeAction,
     // 스킬을 못 쓰는 모든 경우(MP 보존·쿨다운·GCD) 평타(또는 마력 탄환 치환 평타)로 폴백 → 전투 루프 정지 없음
     attackMode: hasTarget ? (skill?.category === 'attack' ? 'skill' : 'normal') : 'none',
     basicAttackVariant: hasTarget && basicReplace.replaceWithManaBolt ? 'mana_bolt' : 'basic',
@@ -598,9 +911,19 @@ export function resolveAutoAlerts({
   maxMp = 1,
   redPotion = 0,
   concPotion = 0,
-  autoHunt = false
+  autoHunt = false,
+  emergencyReturn = null,
+  autoSafeStandby = false,
+  inSafeZone = false
 } = {}) {
   const alerts = [];
+  if (emergencyReturn || (autoSafeStandby && inSafeZone)) {
+    const customText =
+      typeof emergencyReturn === 'object' && typeof emergencyReturn?.summaryText === 'string'
+        ? emergencyReturn.summaryText
+        : '🛡 긴급 귀환 발동 (속삭임 섬 안전 대기)';
+    alerts.push({ code: 'EMERGENCY_RETURN', text: customText });
+  }
   const hpRatio = Math.max(0, (Number(hp) || 0) / Math.max(1, Number(maxHp) || 1));
   const mpRatio = Math.max(0, (Number(mp) || 0) / Math.max(1, Number(maxMp) || 1));
   if (hpRatio <= POWER_SAVE_ALERT.lowHpRatio) alerts.push({ code: 'LOW_HP', text: '⚠ 저체력' });

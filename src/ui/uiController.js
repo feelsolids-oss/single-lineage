@@ -24,7 +24,7 @@ import {
 } from '../core/partySynergy.js';
 import { PowerSaveManager } from '../core/powerSave.js';
 import { resolveAutoAlerts } from '../core/autoPolicy.js';
-import { saveStoredAutoSettings } from '../core/autoSettingsStore.js';
+import { sanitizeAutoSettings, saveStoredAutoSettings } from '../core/autoSettingsStore.js';
 import { POLL_POLICY, createJitteredPoller, resolvePollMode } from '../core/pollPolicy.js';
 import { buildAutoPolicyPanelHtml, bindAutoPolicyPanel } from './autoPolicyPanel.js';
 import {
@@ -51,7 +51,9 @@ import {
 let lastPowerSaveRenderAt = 0; // OLED 절전 오버레이 갱신 스로틀
 import { createTalentPanelController, syncTalentHudBadge } from './talentPanel.js';
 import { createSkillBookPanelController } from './skillBookPanel.js';
+import { createCraftingPanelController, resolveCraftModalSplit } from './craftingPanel.js';
 import { buildEnhanceAttemptViewModel } from './enhanceView.js';
+import { evaluateCraftRecipe } from '../core/crafting.js';
 import {
   SKILL_QUICKSLOT_HOTKEYS,
   resolveSkillModalSplit,
@@ -68,8 +70,55 @@ import {
   getAlignmentTier,
   SALVAGE_STAR_IRON_YIELD,
   canSalvageDuplicateLegendary,
-  salvageDuplicateLegendary
+  salvageDuplicateLegendary,
+  RANDOM_LEAP_COOLDOWN_SEC,
+  resolvePreferredScrollId,
+  MONSTER_TAG_LABELS,
+  DEFAULT_DAY_WORLD_CLOCK,
+  resolveNightUndeadAwakening
 } from '../core/rules.js';
+
+export function buildTargetTagBadgesModel({
+  tags = [],
+  phaseId = 'day',
+  inSafeZone = false
+} = {}) {
+  const badges = [];
+  const seen = new Set();
+  const safeTags = Array.isArray(tags) ? tags : [];
+
+  for (const rawTag of safeTags) {
+    const key = typeof rawTag === 'string' ? rawTag.trim().toLowerCase() : '';
+    if (!key || seen.has(key)) continue;
+    const korLabel = MONSTER_TAG_LABELS[key];
+    if (!korLabel) continue;
+    seen.add(key);
+    badges.push({
+      key,
+      label: korLabel,
+      text: `[${korLabel}]`,
+      className: `target-tag-pill tag-${key}`,
+      isAwakening: false
+    });
+  }
+
+  const awakening = resolveNightUndeadAwakening({
+    tags: safeTags,
+    phaseId,
+    inSafeZone
+  });
+  if (awakening.active) {
+    badges.push({
+      key: 'night-awakened',
+      label: '야간 각성',
+      text: '[야간 각성]',
+      className: 'target-tag-pill tag-night-awakened',
+      isAwakening: true
+    });
+  }
+
+  return badges;
+}
 
 export function formatRoomFullBannerMessage(
   roomCode = '1234',
@@ -119,12 +168,15 @@ export function initUI() {
   let shopFeedback = null; // { tone: 'ok' | 'err' | 'info', text: string }
   let forgeScrollId = 'weapon_scroll';
   let forgeTargetUid = null;
+  let forgeModeTab = 'enhance'; // 'enhance' | 'craft'
+  let tomeLearnInFlight = false;
   let lastAvatarSpriteKey = '';
   let legendaryBadgeTimer = null;
   let wasLegendaryOnCooldown = false;
   let deathToastHideTimer = null;
   let lastTalentModalSignature = '';
   let lastSkillBookModalSignature = '';
+  let lastCraftModalSignature = '';
   let lastQuickslotsSignature = '';
 
   const talentPanel = createTalentPanelController({
@@ -148,6 +200,7 @@ export function initUI() {
     setSkillAutoEnabled: (skillId, enabled) => GameEngine.setSkillAutoEnabled?.(skillId, enabled),
     setBasicReplaceEnabled: (enabled) => GameEngine.setBasicReplaceEnabled?.(enabled),
     useClassSkill: (skillId, opts) => GameEngine.useClassSkill?.(skillId, opts),
+    learnSkillTome: (tomeItemId) => GameEngine.learnSkillTome?.(tomeItemId),
     drawIconToCanvas: (cvs, iconKey) => drawUiIconToCanvas(cvs, iconKey),
     onAfterMutate: () => {
       const stNow = GameEngine.getState();
@@ -156,6 +209,17 @@ export function initUI() {
         setupSecondarySkillButton(stNow.player.classId);
       }
       lastSkillBookModalSignature = skillBookPanel.getLiveSignature();
+      updateHud();
+    }
+  });
+
+  const craftingPanel = createCraftingPanelController({
+    getState: () => GameEngine.getState(),
+    getLayoutState: () => currentLayoutState,
+    craftItem: (recipeId, qty) => GameEngine.craftItem?.(recipeId, qty),
+    drawIconToCanvas: (cvs, iconKey) => drawUiIconToCanvas(cvs, iconKey),
+    onAfterMutate: () => {
+      lastCraftModalSignature = craftingPanel.getLiveSignature();
       updateHud();
     }
   });
@@ -203,6 +267,7 @@ export function initUI() {
     targetHudBar: document.getElementById('targetHudBar'),
     targetNameText: document.getElementById('targetNameText'),
     targetStatusBadge: document.getElementById('targetStatusBadge'),
+    targetTagRow: document.getElementById('targetTagRow'),
     targetHpFill: document.getElementById('targetHpFill'),
     targetHpValue: document.getElementById('targetHpValue'),
     bossGaugeBar: document.getElementById('bossGaugeBar'),
@@ -221,6 +286,7 @@ export function initUI() {
     hudGoldText: document.getElementById('hudGoldText'),
     hudPolyBadge: document.getElementById('hudPolyBadge'),
     hudHasteBadge: document.getElementById('hudHasteBadge'),
+    hudHolyWaterBadge: document.getElementById('hudHolyWaterBadge'),
     hudCounterBadge: document.getElementById('hudCounterBadge'),
     hudEvasionBadge: document.getElementById('hudEvasionBadge'),
     hudGaleBadge: document.getElementById('hudGaleBadge'),
@@ -232,6 +298,7 @@ export function initUI() {
 
     minimapPanel: document.getElementById('minimapPanel'),
     minimapZoneName: document.getElementById('minimapZoneName'),
+    hudWorldClockBadge: document.getElementById('hudWorldClockBadge'),
     btnMinimapToggle: document.getElementById('btnMinimapToggle'),
     hudOnlineBadge: document.getElementById('hudOnlineBadge'),
     btnHudTalent: document.getElementById('btnHudTalent'),
@@ -845,9 +912,14 @@ export function initUI() {
     const skillSplitActive =
       activeModalType === 'skills' &&
       resolveSkillModalSplit(nextState, { minSplitWidthPx: LAYOUT_THRESHOLDS.splitModalMinWidthPx });
+    const craftSplitActive =
+      activeModalType === 'forge' &&
+      forgeModeTab === 'craft' &&
+      resolveCraftModalSplit(nextState, { minSplitWidthPx: LAYOUT_THRESHOLDS.splitModalMinWidthPx });
     if (els.classicModalBox) {
       els.classicModalBox.classList.toggle('is-shop-split', shopSplitActive);
       els.classicModalBox.classList.toggle('is-skill-split', skillSplitActive);
+      els.classicModalBox.classList.toggle('is-craft-split', craftSplitActive);
     }
     if (els.modalBodyContent) {
       const splitNode = els.modalBodyContent.querySelector(`.${MODAL_SPLIT_CLASSES.container}`);
@@ -857,7 +929,9 @@ export function initUI() {
             ? shopSplitActive
             : activeModalType === 'skills'
               ? skillSplitActive
-              : nextState.isSplitModal;
+              : activeModalType === 'forge' && forgeModeTab === 'craft'
+                ? craftSplitActive
+                : nextState.isSplitModal;
         splitNode.classList.toggle(MODAL_SPLIT_CLASSES.splitState, useSplit);
         splitNode.classList.toggle(MODAL_SPLIT_CLASSES.stackedState, !useSplit);
       }
@@ -1278,15 +1352,57 @@ export function initUI() {
     return `skill_${cls?.id || 'knight'}`;
   }
 
+  function resolveMovementQuickslotMeta(consumables, kind) {
+    const activeId = resolvePreferredScrollId({ consumables, kind });
+    if (kind === 'leap') {
+      const isNew = activeId === 'random_leap_scroll';
+      return {
+        id: activeId,
+        label: isNew ? '무작위도약' : '순간이동',
+        icon: isNew ? 'scroll_random_leap' : 'scroll_blue',
+        titleText: isNew
+          ? '무작위 도약 서 (단축키 3 · 1.5초 쿨타임 · 유효 타일 도약)'
+          : '순간이동 두루마리 (단축키 3)'
+      };
+    }
+    const isWhisper = activeId === 'whisper_return_scroll';
+    return {
+      id: activeId,
+      label: isWhisper ? '속삭임귀환' : '귀환서',
+      icon: isWhisper ? 'scroll_whisper_return' : 'scroll_return',
+      titleText: isWhisper
+        ? '속삭임 귀환 서 (단축키 4 · 속삭임 섬 성소 귀환 · 안전지대 미소모)'
+        : '귀환 두루마리 (단축키 4)'
+    };
+  }
+
   function buildQuickslotsUI(classId) {
     const cls = GameData.CLASSES[classId] || GameData.CLASSES.knight;
+    const livePlayer = GameEngine.getState()?.player || null;
+    const leapSlot = resolveMovementQuickslotMeta(livePlayer?.consumables, 'leap');
+    const retSlot = resolveMovementQuickslotMeta(livePlayer?.consumables, 'return');
     const tree = GameEngine.getSkillTreeState?.();
     const skillMap = new Map((tree?.skills || cls.skillTree || []).map((s) => [s.id, s]));
     const defs = [
       { key: 1, keyBadge: '1', id: 'red_potion', label: '붉은물약', icon: 'potion_red' },
       { key: 2, keyBadge: '2', id: 'conc_potion', label: '농축물약', icon: 'potion_orange' },
-      { key: 3, keyBadge: '3', id: 'teleport_scroll', label: '순간이동', icon: 'scroll_blue' },
-      { key: 4, keyBadge: '4', id: 'return_scroll', label: '귀환서', icon: 'scroll_return' },
+      {
+        key: 3,
+        keyBadge: '3',
+        id: leapSlot.id,
+        label: leapSlot.label,
+        icon: leapSlot.icon,
+        titleText: leapSlot.titleText
+      },
+      {
+        key: 4,
+        keyBadge: '4',
+        id: retSlot.id,
+        label: retSlot.label,
+        icon: retSlot.icon,
+        titleText: retSlot.titleText,
+        hasAutoReturnBadge: true
+      },
       { key: 5, keyBadge: '5', id: 'weapon_scroll', label: '무기강화', icon: 'scroll_weapon' },
       { key: 6, keyBadge: '6', id: 'armor_scroll', label: '갑주강화', icon: 'scroll_armor' },
       { key: 7, keyBadge: '7', id: 'haste_potion', label: '초록물약', icon: 'potion_green' }
@@ -1376,6 +1492,12 @@ export function initUI() {
         autoTag.id = 'qsAuto_7';
         autoTag.textContent = 'AUTO';
         div.appendChild(autoTag);
+      } else if (slot.hasAutoReturnBadge) {
+        const autoRetTag = document.createElement('span');
+        autoRetTag.className = 'qs-auto-badge hidden';
+        autoRetTag.id = 'qsAuto_4';
+        autoRetTag.textContent = 'AUTO';
+        div.appendChild(autoRetTag);
       }
 
       div.addEventListener('click', () => {
@@ -1442,6 +1564,12 @@ export function initUI() {
     if (activeModalType === 'skills') {
       const liveSkillSig = skillBookPanel.getLiveSignature();
       if (liveSkillSig && liveSkillSig !== lastSkillBookModalSignature) {
+        renderActiveModal();
+      }
+    }
+    if (activeModalType === 'forge' && forgeModeTab === 'craft' && !craftingPanel.isBusy()) {
+      const liveCraftSig = craftingPanel.getLiveSignature();
+      if (liveCraftSig && liveCraftSig !== lastCraftModalSignature) {
         renderActiveModal();
       }
     }
@@ -1537,6 +1665,15 @@ export function initUI() {
       els.hudHasteBadge.classList.add('hidden');
     }
 
+    if (els.hudHolyWaterBadge) {
+      if ((p.buffs?.holyWaterRemainSec || 0) > 0) {
+        els.hudHolyWaterBadge.classList.remove('hidden');
+        els.hudHolyWaterBadge.textContent = `성수 ${Math.ceil(p.buffs.holyWaterRemainSec)}s`;
+      } else {
+        els.hudHolyWaterBadge.classList.add('hidden');
+      }
+    }
+
     if (els.hudCounterBadge) {
       if ((p.buffs?.counterStanceRemainSec || 0) > 0) {
         els.hudCounterBadge.classList.remove('hidden');
@@ -1602,6 +1739,17 @@ export function initUI() {
       } else {
         els.hudBasicReplaceBadge.classList.add('hidden');
       }
+    }
+
+    const worldClock = st.worldClock || DEFAULT_DAY_WORLD_CLOCK;
+    if (els.hudWorldClockBadge) {
+      const phaseId = worldClock.phaseId || 'day';
+      const phaseLabel = worldClock.label || '낮';
+      els.hudWorldClockBadge.textContent = phaseLabel;
+      els.hudWorldClockBadge.className = `world-clock-badge phase-${phaseId}`;
+      els.hudWorldClockBadge.title = `월드 시간대: ${phaseLabel}${
+        phaseId === 'night' ? ' (야간 언데드 각성 활성)' : ''
+      }`;
     }
 
     // 미니맵 지역명 및 실시간 동접 인원 배지 표시 (보스 미존재 안전파밍 사냥터 가드 포함)
@@ -1672,11 +1820,34 @@ export function initUI() {
       } else {
         els.targetStatusBadge.classList.add('hidden');
       }
+      if (els.targetTagRow) {
+        const tagBadges = buildTargetTagBadgesModel({
+          tags: m.tpl?.tags || m.tags || [],
+          phaseId: worldClock.phaseId || 'day',
+          inSafeZone: Boolean(map?.isSafeZone)
+        });
+        if (tagBadges.length > 0) {
+          els.targetTagRow.classList.remove('hidden');
+          els.targetTagRow.innerHTML = tagBadges
+            .map(
+              (b) =>
+                `<span class="${escapeHtml(b.className)}" data-target-tag="${escapeHtml(b.key)}">${escapeHtml(b.text)}</span>`
+            )
+            .join('');
+        } else {
+          els.targetTagRow.innerHTML = '';
+          els.targetTagRow.classList.add('hidden');
+        }
+      }
       const mPct = Math.max(0, Math.min(100, (m.hp / m.maxHp) * 100));
       els.targetHpFill.style.width = `${mPct}%`;
       els.targetHpValue.textContent = `${m.hp} / ${m.maxHp}`;
     } else {
       els.targetHudBar.classList.add('hidden');
+      if (els.targetTagRow) {
+        els.targetTagRow.innerHTML = '';
+        els.targetTagRow.classList.add('hidden');
+      }
     }
 
     // AUTO 버튼 및 자동버프(초록물약·변신서) 컴팩트 토글 상태 동기화
@@ -1740,8 +1911,31 @@ export function initUI() {
       qs7AutoTag.classList.toggle('hidden', !autoGreenOn);
     }
 
-    // 퀵슬롯 1~8 수량 & 쿨타임 갱신
-    const slotIds = ['red_potion', 'conc_potion', 'teleport_scroll', 'return_scroll', 'weapon_scroll', 'armor_scroll', 'haste_potion'];
+    // 퀵슬롯 1~8 수량 & 쿨타임 갱신 (3번 도약서 / 4번 귀환서는 보유 주문서 우선 자동 전환)
+    const leapSlotMeta = resolveMovementQuickslotMeta(p.consumables, 'leap');
+    const retSlotMeta = resolveMovementQuickslotMeta(p.consumables, 'return');
+    const syncMoveQuickslotDom = (slotNum, meta) => {
+      const slotEl = els.quickslotsBar?.querySelector(`.quickslot[data-slot-key="${slotNum}"]`);
+      if (!slotEl || slotEl.dataset.itemId === meta.id) return;
+      slotEl.dataset.itemId = meta.id;
+      slotEl.title = meta.titleText;
+      const lblEl = slotEl.querySelector('.qs-name');
+      if (lblEl) lblEl.textContent = meta.label;
+      const cvsEl = slotEl.querySelector('canvas');
+      if (cvsEl) drawUiIconToCanvas(cvsEl, meta.icon);
+    };
+    syncMoveQuickslotDom(3, leapSlotMeta);
+    syncMoveQuickslotDom(4, retSlotMeta);
+
+    const slotIds = [
+      'red_potion',
+      'conc_potion',
+      leapSlotMeta.id,
+      retSlotMeta.id,
+      'weapon_scroll',
+      'armor_scroll',
+      'haste_potion'
+    ];
     slotIds.forEach((itemId, idx) => {
       const num = idx + 1;
       const cnt = p.consumables[itemId] || 0;
@@ -1751,6 +1945,22 @@ export function initUI() {
         el.classList.toggle('empty', cnt <= 0);
       }
     });
+
+    const qsCd3 = document.getElementById('qsCd_3');
+    if (qsCd3) {
+      const leapCdRem = Math.max(0, Number(a.leapScrollCd) || 0);
+      const leapCdPct =
+        leapCdRem > 0 ? Math.min(100, (leapCdRem / RANDOM_LEAP_COOLDOWN_SEC) * 100) : 0;
+      qsCd3.style.height = `${leapCdPct}%`;
+    }
+    const qs4AutoTag = document.getElementById('qsAuto_4');
+    if (qs4AutoTag) {
+      const autoRetOn =
+        typeof p.autoSettings?.autoReturnEnabled === 'boolean'
+          ? p.autoSettings.autoReturnEnabled
+          : p.autoSettings?.autoReturnPct !== 0;
+      qs4AutoTag.classList.toggle('hidden', !autoRetOn);
+    }
 
     const cls = GameData.CLASSES[p.classId];
     const currentQuickslotsSig = JSON.stringify([
@@ -1787,7 +1997,9 @@ export function initUI() {
         if (els.subSkillCdOverlay) els.subSkillCdOverlay.style.height = `${ratio}%`;
         const isBuffActive = Boolean(
           (sid === 'counter_stance' && (p.buffs?.counterStanceRemainSec || 0) > 0) ||
+            (sid === 'ironwall_roar' && (p.buffs?.ironwallRoarRemainSec || 0) > 0) ||
             (sid === 'shadow_evasion' && (p.buffs?.shadowEvasionRemainSec || 0) > 0) ||
+            (sid === 'abyss_fang' && (p.buffs?.abyssFangRemainSec || 0) > 0) ||
             (sid === 'gale_bow' && (p.buffs?.galeBowRemainSec || 0) > 0) ||
             (sid === 'mana_shield' && (p.buffs?.manaShieldRemainSec || 0) > 0)
         );
@@ -1799,6 +2011,15 @@ export function initUI() {
   // ==========================================================================
   // 4. 모달 창 열기 / 닫기 & 인벤토리·두루마리 강화·대장간·변신·상점·창고·랭킹·자동설정
   // ==========================================================================
+  function resolveCatalystUiParams(player) {
+    const catId = GameData.ENCHANT_RULES?.catalyst?.catalystItemId || 'bound_abyss_crystal';
+    const catTpl = GameData.CONSUMABLES?.[catId] || GameData.ITEMS?.[catId] || null;
+    return {
+      catalystName: catTpl?.name || '결속의 심연 결정',
+      catalystCount: Math.max(0, Math.floor(Number(player?.consumables?.[catId] || 0)))
+    };
+  }
+
   function setEnchantPendingMode(scrollId) {
     enchantPendingScrollId = scrollId;
     if (scrollId) {
@@ -1817,6 +2038,18 @@ export function initUI() {
     const st = GameEngine.getState();
     if (!st.player) return;
 
+    if (
+      type === 'forge' &&
+      activeModalType === 'forge' &&
+      !els.modalBackdrop.classList.contains('hidden') &&
+      (extraParam === 'enhance' || extraParam === 'craft') &&
+      forgeModeTab !== extraParam
+    ) {
+      forgeModeTab = extraParam;
+      renderActiveModal();
+      return;
+    }
+
     if (type !== 'enchant_select' && activeModalType === type && !els.modalBackdrop.classList.contains('hidden')) {
       closeModal();
       return;
@@ -1829,6 +2062,11 @@ export function initUI() {
     } else {
       if (activeModalType === 'talent' && type !== 'talent') {
         talentPanel.close();
+      }
+      if (type === 'forge') {
+        if (extraParam === 'craft' || extraParam === 'enhance') {
+          forgeModeTab = extraParam;
+        }
       }
       activeModalType = type;
       if (type !== 'inventory') {
@@ -1867,8 +2105,10 @@ export function initUI() {
     activeModalType = null;
     talentPanel.close();
     skillBookPanel.close();
+    craftingPanel.close();
     lastTalentModalSignature = '';
     lastSkillBookModalSignature = '';
+    lastCraftModalSignature = '';
     if (socialModalPollTimer) {
       clearInterval(socialModalPollTimer);
       socialModalPollTimer = null;
@@ -1883,6 +2123,7 @@ export function initUI() {
       els.classicModalBox.classList.remove(MODAL_SPLIT_CLASSES.modalHost);
       els.classicModalBox.classList.remove('is-shop-split');
       els.classicModalBox.classList.remove('is-skill-split');
+      els.classicModalBox.classList.remove('is-craft-split');
     }
     shopBuyInFlight = false;
     shopFeedback = null;
@@ -1893,6 +2134,55 @@ export function initUI() {
 
   const SPLIT_CAPABLE_MODALS = new Set(['inventory', 'shop', 'autosetting', 'skills']);
 
+  function renderForgeModeTabs(st) {
+    if (!els.modalTabsSlot) return;
+    const p = st?.player;
+    const itemsById = GameData.ITEMS || {};
+    let craftableCount = 0;
+    if (p && Array.isArray(GameData.CRAFT_RECIPES)) {
+      for (const r of GameData.CRAFT_RECIPES) {
+        if (evaluateCraftRecipe({ recipe: r, qty: 1, player: p, itemsById }).canCraft) {
+          craftableCount += 1;
+        }
+      }
+    }
+    els.modalTabsSlot.classList.remove('hidden');
+    els.modalTabsSlot.innerHTML = `
+      <div class="forge-mode-tabs" role="tablist" aria-label="대장장이 철루 기능 전환">
+        <button
+          type="button"
+          class="forge-mode-tab-btn ${forgeModeTab === 'enhance' ? 'active' : ''}"
+          data-forge-mode="enhance"
+          role="tab"
+          aria-selected="${forgeModeTab === 'enhance' ? 'true' : 'false'}"
+        >
+          🔨 강화
+        </button>
+        <button
+          type="button"
+          class="forge-mode-tab-btn ${forgeModeTab === 'craft' ? 'active' : ''}"
+          data-forge-mode="craft"
+          role="tab"
+          aria-selected="${forgeModeTab === 'craft' ? 'true' : 'false'}"
+        >
+          <span>⚒ 제작 공방</span>
+          ${craftableCount > 0 ? `<span class="forge-craftable-dot">${craftableCount}</span>` : ''}
+        </button>
+      </div>
+    `;
+    els.modalTabsSlot.querySelectorAll('[data-forge-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (craftingPanel.isBusy()) return;
+        const nextMode = btn.dataset.forgeMode === 'craft' ? 'craft' : 'enhance';
+        if (nextMode !== forgeModeTab) {
+          forgeModeTab = nextMode;
+          lastEnchantFeedback = null;
+          renderActiveModal();
+        }
+      });
+    });
+  }
+
   function renderActiveModal() {
     if (!activeModalType) return;
     const st = GameEngine.getState();
@@ -1902,11 +2192,16 @@ export function initUI() {
     if (els.classicModalBox) {
       els.classicModalBox.classList.toggle(
         MODAL_SPLIT_CLASSES.modalHost,
-        SPLIT_CAPABLE_MODALS.has(activeModalType)
+        SPLIT_CAPABLE_MODALS.has(activeModalType) ||
+          (activeModalType === 'forge' && forgeModeTab === 'craft')
       );
     }
 
-    if (els.modalTabsSlot && !SOCIAL_MODAL_TYPES.has(activeModalType)) {
+    if (
+      els.modalTabsSlot &&
+      !SOCIAL_MODAL_TYPES.has(activeModalType) &&
+      activeModalType !== 'forge'
+    ) {
       els.modalTabsSlot.innerHTML = '';
       els.modalTabsSlot.classList.add('hidden');
     }
@@ -1934,8 +2229,15 @@ export function initUI() {
         break;
       }
       case 'forge':
-        els.modalTitleText.textContent = '🔨 강화의 대장장이 철루';
-        renderForgeModal(st);
+        renderForgeModeTabs(st);
+        if (forgeModeTab === 'craft') {
+          els.modalTitleText.textContent = '⚒ 대장장이 철루 · 제작 공방';
+          craftingPanel.render(els.modalBodyContent);
+          lastCraftModalSignature = craftingPanel.getLiveSignature();
+        } else {
+          els.modalTitleText.textContent = '🔨 강화의 대장장이 철루';
+          renderForgeModal(st);
+        }
         break;
       case 'polymorph':
         els.modalTitleText.textContent = '💀 클래식 변신 목록';
@@ -2044,15 +2346,30 @@ export function initUI() {
       drawUiIconToCanvas(cvs, tpl.iconType || tpl.sprite || tpl.id);
 
       const info = document.createElement('div');
+      const isTomeCard = tpl.kind === 'skill_tome';
+      const isMatCard = tpl.slot === 'material' || tpl.kind === 'material';
+      const isLearnedTomeCard =
+        isTomeCard &&
+        tpl.skillId &&
+        Array.isArray(p.unlockedSkills) &&
+        p.unlockedSkills.includes(tpl.skillId);
+      const subBadgeHtml = isTomeCard
+        ? `<div class="item-meta-line" style="color:${isLearnedTomeCard ? '#93c5fd' : '#fde047'}; font-weight:800;">${
+            isLearnedTomeCard ? '습득 완료 (거래 가능)' : `비전 각인 · Lv.${tpl.requiredLevel || 32}`
+          }</div>`
+        : isMatCard
+          ? `<div class="item-meta-line" style="color:#a7f3d0;">제작 재료</div>`
+          : '';
       info.innerHTML = `
         <div class="item-title">${tpl.name}</div>
         <div class="item-meta-line">수량: <strong>${count}개</strong></div>
+        ${subBadgeHtml}
       `;
       top.appendChild(cvs);
       top.appendChild(info);
       card.appendChild(top);
 
-      card.addEventListener('click', () => {
+      card.addEventListener('click', async () => {
         if (tpl.kind === 'scroll_enchant') {
           lastEnchantFeedback = null;
           if (enchantPendingScrollId === tpl.id) {
@@ -2063,9 +2380,51 @@ export function initUI() {
           renderInventoryModal(GameEngine.getState());
         } else if (tpl.id === 'poly_scroll') {
           openModal('polymorph');
+        } else if (tpl.kind === 'skill_tome') {
+          if (tomeLearnInFlight) return;
+          setEnchantPendingMode(null);
+          tomeLearnInFlight = true;
+          try {
+            const res = await GameEngine.learnSkillTome(tpl.id);
+            if (res?.ok) {
+              const liveSt = GameEngine.getState();
+              if (liveSt?.player?.classId) {
+                buildQuickslotsUI(liveSt.player.classId);
+                setupSecondarySkillButton(liveSt.player.classId);
+              }
+              lastEnchantFeedback = {
+                vaporized: false,
+                text: `✦ 비전 각인 완료! 상위 스킬 [${res.skillName}] 잠금이 해제되었습니다! (스킬창 [K]에서 퀵슬롯·오토 확인)`
+              };
+            } else {
+              lastEnchantFeedback = {
+                vaporized: false,
+                text: `⚠ ${res?.error || '비전 각인서를 습득할 수 없습니다.'}`
+              };
+            }
+          } finally {
+            tomeLearnInFlight = false;
+            updateHud();
+            if (activeModalType === 'inventory') {
+              renderInventoryModal(GameEngine.getState());
+            }
+          }
+        } else if (tpl.slot === 'material' || tpl.kind === 'material') {
+          setEnchantPendingMode(null);
+          lastEnchantFeedback = {
+            vaporized: false,
+            text: `⚒ [${tpl.name}] (${count}개 보유) — 속삭임 섬 대장장이 철루의 [제작 공방]에서 장비 단조 및 비전 각인서 합성에 사용합니다.`
+          };
+          renderInventoryModal(GameEngine.getState());
         } else {
-          GameEngine.useConsumableItem(tpl.id, false);
-          if (tpl.id === 'return_scroll' || tpl.id === 'teleport_scroll') {
+          const used = GameEngine.useConsumableItem(tpl.id, false);
+          if (
+            used &&
+            (tpl.id === 'whisper_return_scroll' ||
+              tpl.id === 'random_leap_scroll' ||
+              tpl.id === 'return_scroll' ||
+              tpl.id === 'teleport_scroll')
+          ) {
             closeModal();
           } else {
             renderInventoryModal(GameEngine.getState());
@@ -2131,18 +2490,23 @@ export function initUI() {
 
       let rateHtml = '';
       if (isValidEnchantTarget) {
+        const catParams = resolveCatalystUiParams(p);
         const vm = buildEnhanceAttemptViewModel({
           item,
           template: tpl,
           isBlessed: Boolean(pendingScroll.blessed),
           scrollCount: Math.max(0, Math.floor(Number(p.consumables[enchantPendingScrollId] || 0))),
           curBalance: curVal,
-          scrollName: pendingScroll.name
+          scrollName: pendingScroll.name,
+          ...catParams
         });
+        const catInline = vm.catalystRequired
+          ? ` · 촉매 ${escapeHtml(vm.catalystRatioText)}`
+          : '';
         rateHtml = vm.atCap
           ? `<div class="item-meta-line" style="color:${vm.textColor}; font-weight:800;">${escapeHtml(vm.tierLabel)}</div>`
           : `<div class="item-meta-line" style="color:${vm.textColor}; font-weight:800;">
-              ${escapeHtml(vm.tierLabel)} · 성공 ${vm.chancePctText} · ${escapeHtml(vm.statDelta.primaryStatText)} · 수수료 ${vm.fee.toLocaleString()}
+              ${escapeHtml(vm.tierLabel)} · 성공 ${vm.chancePctText} · ${escapeHtml(vm.statDelta.primaryStatText)} · 수수료 ${vm.fee.toLocaleString()}${catInline}
             </div>`;
       }
 
@@ -2227,13 +2591,15 @@ export function initUI() {
         const scrollCount = p.consumables[scrollKey] || 0;
         const blessCount = p.consumables.blessed_scroll || 0;
 
+        const catParams = resolveCatalystUiParams(p);
         const normalVm = buildEnhanceAttemptViewModel({
           item,
           template: tpl,
           isBlessed: false,
           scrollCount,
           curBalance: curVal,
-          scrollName: item.equipCategory === 'weapon' ? '무기 강화 두루마리' : '방어구 강화 두루마리'
+          scrollName: item.equipCategory === 'weapon' ? '무기 강화 두루마리' : '방어구 강화 두루마리',
+          ...catParams
         });
         const blessVm = buildEnhanceAttemptViewModel({
           item,
@@ -2241,11 +2607,20 @@ export function initUI() {
           isBlessed: true,
           scrollCount: blessCount,
           curBalance: curVal,
-          scrollName: '축복의 강화 서'
+          scrollName: '축복의 강화 서',
+          ...catParams
         });
         const detailTierHtml = normalVm.atCap
           ? `<div style="font-size:11.5px; color:${normalVm.textColor}; font-weight:800; margin-top:4px;">${escapeHtml(normalVm.tierLabel)}</div>`
           : `<div style="font-size:11.5px; color:${normalVm.textColor}; font-weight:800; margin-top:4px;">${escapeHtml(normalVm.tierLabel)} · 성공 ${normalVm.chancePctText} · ${escapeHtml(normalVm.statDelta.previewLine)}</div>`;
+        const detailCatalystHtml =
+          !normalVm.atCap && normalVm.catalystRequired
+            ? `<div class="forge-catalyst-line ${normalVm.shortOfCatalyst ? 'insufficient' : ''}">🔮 귀속 촉매 [${escapeHtml(normalVm.catalystName)}]: <strong>보유 ${normalVm.catalystCount.toLocaleString()} / 필요 ${normalVm.requiredCatalystQty.toLocaleString()}개</strong></div>`
+            : '';
+        const detailDisableHtml =
+          !normalVm.atCap && !normalVm.canAttempt && normalVm.disableReason
+            ? `<div class="forge-disable-reason">⚠ ${escapeHtml(normalVm.disableReason)}</div>`
+            : '';
 
         detail.innerHTML = `
           <div class="item-detail-header">
@@ -2257,6 +2632,8 @@ export function initUI() {
             공격력 +${(tpl.atk || 0) + bonus.atk} | 방어력 +${(tpl.def || 0) + bonus.def} | 추가 HP +${(tpl.bonusHp || 0) + bonus.hp}
           </div>
           ${detailTierHtml}
+          ${detailCatalystHtml}
+          ${detailDisableHtml}
           <div class="item-detail-actions" id="invDetailActions"></div>
         `;
         detailPane.appendChild(detail);
@@ -2324,7 +2701,7 @@ export function initUI() {
         if (blessCount > 0 && !atCap) {
           const btnBless = document.createElement('button');
           btnBless.className = 'btn-classic gold';
-          btnBless.disabled = curVal < blessFee;
+          btnBless.disabled = !blessVm.canAttempt;
           btnBless.textContent = `축복 강화 (${blessCount}장, +1~+3 도약 · ${blessFee.toLocaleString()} 크로니아)`;
           btnBless.onclick = () => {
             const res = GameEngine.performEnchant('blessed_scroll', item.uid);
@@ -2479,6 +2856,7 @@ export function initUI() {
           <div style="margin-top:12px; display:flex; flex-wrap:wrap; gap:8px;">
             <button class="btn-classic gold" id="btnGoInvFromEq" style="flex:1;">인벤토리 / 두루마리 강화</button>
             <button class="btn-classic" id="btnGoForgeFromEq" style="flex:1;">대장간 모루 강화</button>
+            <button class="btn-classic" id="btnGoCraftFromEq" style="flex:1;">⚒ 철루 제작 공방</button>
             <button class="btn-classic" id="btnGoTalentFromEq" style="flex:1;">✦ 직업 특성 트리 (${st.talents?.allocatedPoints ?? 0}/${st.talents?.earnedPoints ?? 0}pt)</button>
           </div>
         </div>
@@ -2516,7 +2894,9 @@ export function initUI() {
     });
 
     body.querySelector('#btnGoInvFromEq').onclick = () => openModal('inventory');
-    body.querySelector('#btnGoForgeFromEq').onclick = () => openModal('forge');
+    body.querySelector('#btnGoForgeFromEq').onclick = () => openModal('forge', 'enhance');
+    const btnGoCraft = body.querySelector('#btnGoCraftFromEq');
+    if (btnGoCraft) btnGoCraft.onclick = () => openModal('forge', 'craft');
     const btnGoTalent = body.querySelector('#btnGoTalentFromEq');
     if (btnGoTalent) btnGoTalent.onclick = () => openModal('talent');
   }
@@ -2547,6 +2927,7 @@ export function initUI() {
       ? GameData.EQUIP_TEMPLATES[targetItem.templateId || targetItem.itemId] || null
       : null;
     const scrollCnt = Math.max(0, Math.floor(Number(p.consumables[forgeScrollId] || 0)));
+    const catParams = resolveCatalystUiParams(p);
 
     const forgeVm = buildEnhanceAttemptViewModel({
       item: targetItem,
@@ -2554,7 +2935,8 @@ export function initUI() {
       isBlessed,
       scrollCount: scrollCnt,
       curBalance: curVal,
-      scrollName: scrollTpl.name
+      scrollName: scrollTpl.name,
+      ...catParams
     });
     const curEnchant = forgeVm.curEnchant;
     const maxEnhance = forgeVm.maxEnhance;
@@ -2573,17 +2955,23 @@ export function initUI() {
           💰 강화 수수료: <strong>${requiredFee.toLocaleString()} 크로니아</strong> (보유: ${curVal.toLocaleString()} 크로니아)
         </div>`
         : '';
+    const catalystLineHtml =
+      forgeVm.hasTarget && !atCap && forgeVm.catalystRequired
+        ? `<div class="forge-catalyst-line ${forgeVm.shortOfCatalyst ? 'insufficient' : ''}">
+          🔮 귀속 촉매 [${escapeHtml(forgeVm.catalystName)}]: <strong>보유 ${forgeVm.catalystCount.toLocaleString()} / 필요 ${forgeVm.requiredCatalystQty.toLocaleString()}개</strong>
+        </div>`
+        : '';
     const disableReason = forgeVm.disableReason;
     const canStrike = forgeVm.canAttempt;
 
-    body.innerHTML = `<div class="inv-gold-bar"><span>보유 크로니아: <strong>${curVal.toLocaleString()} 크로니아</strong></span><span style="font-size:11px;color:#cbb894">축복의 강화 서 사용 시 성공 확률 보정 및 +1 ~ +3 도약!</span></div>` +
+    body.innerHTML = `<div class="inv-gold-bar" style="flex-wrap:wrap;gap:6px"><span>보유 크로니아: <strong>${curVal.toLocaleString()} 크로니아</strong> · ${escapeHtml(catParams.catalystName)}: <strong>${catParams.catalystCount.toLocaleString()}개</strong></span><span style="font-size:11px;color:#cbb894">+7 이상 강화 시 귀속 촉매 1개 소모 · 축복 서 +1~+3 도약!</span></div>` +
       `<div class="sub-tabs">` +
       `<button class="sub-tab-btn ${forgeScrollId === 'weapon_scroll' ? 'active' : ''}" data-fscroll="weapon_scroll">무기 강화 두루마리 (${p.consumables.weapon_scroll || 0})</button>` +
       `<button class="sub-tab-btn ${forgeScrollId === 'armor_scroll' ? 'active' : ''}" data-fscroll="armor_scroll">방어구 강화 두루마리 (${p.consumables.armor_scroll || 0})</button>` +
       `<button class="sub-tab-btn ${forgeScrollId === 'blessed_scroll' ? 'active' : ''}" data-fscroll="blessed_scroll">축복의 강화 서 (${p.consumables.blessed_scroll || 0})</button></div>` +
       `<div class="forge-box"><div style="font-size:12px;color:#d6c39d">"무기 +6·방어구 +4까진 안전 강화, +9까진 증발 각오! +10부터 +30까진 실패해도 장비와 강화가 그대로 유지된다네."</div>` +
       `<div class="forge-slots"><div class="forge-slot ${scrollCnt > 0 ? 'filled' : ''}"><span class="equip-icon-frame rarity-rare" id="forgeScrollIconSlot"></span><strong style="color:#f2c94c">${scrollTpl.name}</strong><span>보유: ${scrollCnt}장 · ${isBlessed ? '예상 +1~+3 도약' : '예상 +1 상승'}</span></div><span style="font-size:20px;color:#a66d46">+</span><div class="forge-slot ${targetItem ? 'filled' : ''}"><span class="equip-icon-frame rarity-${escapeHtml(targetItem?.rarity || 'common')}" id="forgeTargetIconSlot"></span><strong style="color:#fff7d6">${targetItem ? `+${curEnchant} ${targetItem.name}` : '대상 장비 없음'}</strong><span style="color:#9aa6b5">${targetItem ? `${targetItem.equipCategory === 'weapon' ? '무기' : '방어구'} (상한 +${maxEnhance})` : '-'}</span></div></div>` +
-      `${rateBadge}${statPreviewHtml}${feeLineHtml}${disableReason ? `<div class="forge-disable-reason">⚠ ${escapeHtml(disableReason)}</div>` : ''}` +
+      `${rateBadge}${statPreviewHtml}${feeLineHtml}${catalystLineHtml}${disableReason ? `<div class="forge-disable-reason">⚠ ${escapeHtml(disableReason)}</div>` : ''}` +
       `${lastEnchantFeedback ? `<div style="margin:8px 0;font-size:12.5px;font-weight:800;color:${lastEnchantFeedback.vaporized ? '#93c5fd' : '#ffd86b'}">${escapeHtml(lastEnchantFeedback.text)}</div>` : ''}` +
       `<div><button class="btn-classic gold" id="btnStrikeAnvil" style="padding:10px 24px;font-size:14px" ${canStrike ? '' : 'disabled'}>${escapeHtml(forgeVm.buttonLabel)}</button></div></div>` +
       `<div style="font-size:12px;font-weight:800;color:#cfa863;margin-bottom:6px">강화할 장비 선택</div><div class="item-grid" id="forgeEquipGrid"></div>`;
@@ -2620,8 +3008,12 @@ export function initUI() {
         isBlessed,
         scrollCount: scrollCnt,
         curBalance: curVal,
-        scrollName: scrollTpl.name
+        scrollName: scrollTpl.name,
+        ...catParams
       });
+      const eqCatInline = eqVm.catalystRequired
+        ? ` · 촉매 ${escapeHtml(eqVm.catalystRatioText)}`
+        : '';
       const card = document.createElement('div');
       card.className = `item-slot-card rarity-${eq.rarity} ${eq.uid === forgeTargetUid ? 'enchant-target-glow' : ''}`;
       const top = document.createElement('div');
@@ -2633,7 +3025,7 @@ export function initUI() {
       const txtBox = document.createElement('div');
       txtBox.innerHTML = `
         <div class="item-title ${eqLv >= 7 ? 'high-enchant' : ''}">+${eqLv} ${escapeHtml(eq.name)}</div>
-        <div class="item-meta-line">${eqVm.atCap ? escapeHtml(eqVm.tierLabel) : `${eqVm.chancePctText} · ${escapeHtml(eqVm.statDelta.primaryStatText)} · ${eqVm.fee.toLocaleString()} 크로니아`}</div>
+        <div class="item-meta-line">${eqVm.atCap ? escapeHtml(eqVm.tierLabel) : `${eqVm.chancePctText} · ${escapeHtml(eqVm.statDelta.primaryStatText)} · ${eqVm.fee.toLocaleString()} 크로니아${eqCatInline}`}</div>
       `;
       top.appendChild(cvs);
       top.appendChild(txtBox);
@@ -3595,6 +3987,7 @@ export function initUI() {
 
   function renderAutoSettingModal(st) {
     const p = st.player;
+    p.autoSettings = { ...(p.autoSettings || {}), ...sanitizeAutoSettings(p.autoSettings) };
     const cfg = p.autoSettings;
     const body = els.modalBodyContent;
 
@@ -3629,14 +4022,13 @@ export function initUI() {
           </div>
 
           <div class="setting-group">
-            <div style="font-size:13px; font-weight:800; color:#ffd86b; margin-bottom:6px;">🧪 자동 생존 설정</div>
+            <div style="font-size:13px; font-weight:800; color:#ffd86b; margin-bottom:6px;">🧪 자동 생존 및 이동 주문서 현황</div>
             <div class="setting-row">
               <span>붉은 회복약 자동 복용 HP 기준: <strong id="lblAutoPot" style="color:#4ade80;">${cfg.autoPotionPct}%</strong> 이하</span>
               <input type="range" id="rngAutoPot" min="20" max="90" step="5" value="${cfg.autoPotionPct}" />
             </div>
             <div class="setting-row">
-              <span>귀환 두루마리 긴급 사용 HP 기준: <strong id="lblAutoRet" style="color:#f87171;">${cfg.autoReturnPct}%</strong> 이하</span>
-              <input type="range" id="rngAutoRet" min="0" max="50" step="5" value="${cfg.autoReturnPct}" />
+              <span>이동·축성 보유: <strong>속삭임 귀환 서 ${p.consumables.whisper_return_scroll || 0}장</strong> · <strong>무작위 도약 서 ${p.consumables.random_leap_scroll || 0}장</strong> · <strong>정화의 성수 ${p.consumables.holy_water || 0}개</strong></span>
             </div>
           </div>
 
@@ -3704,22 +4096,19 @@ export function initUI() {
       };
     }
 
-    const persistAuto = () => saveStoredAutoSettings(cfg);
+    const persistAuto = () => {
+      saveStoredAutoSettings(cfg);
+      updateHud();
+    };
     const rngPot = body.querySelector('#rngAutoPot');
     const lblPot = body.querySelector('#lblAutoPot');
-    rngPot.oninput = () => {
-      cfg.autoPotionPct = Number(rngPot.value);
-      lblPot.textContent = `${cfg.autoPotionPct}%`;
-      persistAuto();
-    };
-
-    const rngRet = body.querySelector('#rngAutoRet');
-    const lblRet = body.querySelector('#lblAutoRet');
-    rngRet.oninput = () => {
-      cfg.autoReturnPct = Number(rngRet.value);
-      lblRet.textContent = `${cfg.autoReturnPct}%`;
-      persistAuto();
-    };
+    if (rngPot) {
+      rngPot.oninput = () => {
+        cfg.autoPotionPct = Number(rngPot.value);
+        if (lblPot) lblPot.textContent = `${cfg.autoPotionPct}%`;
+        persistAuto();
+      };
+    }
 
     bindAutoPolicyPanel(body, (patch) => {
       Object.assign(cfg, patch);
@@ -4810,6 +5199,9 @@ export function initUI() {
     }
 
     const isAutoOn = Boolean(st?.actorState?.autoHunt);
+    const inSafeMap = Boolean(GameData.MAPS[p?.mapId]?.isSafeZone);
+    const emergencyRecord = ps.emergencyReturn || st?.actorState?.lastEmergencyReturn || null;
+    const isSafeStandby = Boolean(!isAutoOn && inSafeMap && (emergencyRecord || st?.actorState?.autoSafeStandby));
     if (els.psAlert) {
       const alerts = p && d
         ? resolveAutoAlerts({
@@ -4819,7 +5211,10 @@ export function initUI() {
             maxMp: d.maxMp,
             redPotion: p.consumables?.red_potion || 0,
             concPotion: p.consumables?.conc_potion || 0,
-            autoHunt: isAutoOn
+            autoHunt: isAutoOn,
+            emergencyReturn: emergencyRecord,
+            autoSafeStandby: Boolean(st?.actorState?.autoSafeStandby),
+            inSafeZone: inSafeMap
           })
         : [];
       els.psAlert.textContent = alerts.length > 0 ? alerts.map((a) => a.text).join(' · ') : '';
@@ -4827,7 +5222,11 @@ export function initUI() {
     }
     if (els.psAutoStatus) {
       els.psAutoStatus.className = `ps-auto-pill ${isAutoOn ? 'on' : 'off'}`;
-      els.psAutoStatus.textContent = isAutoOn ? 'AUTO ON' : 'AUTO OFF';
+      els.psAutoStatus.textContent = isAutoOn
+        ? 'AUTO ON'
+        : isSafeStandby
+          ? '안전 대기 (긴급 귀환)'
+          : 'AUTO OFF';
     }
 
     if (els.psExpGained) els.psExpGained.textContent = `+${ps.expGained.toLocaleString()}`;
@@ -5002,7 +5401,11 @@ export function initUI() {
     onOpenModal: openModal,
     onInventoryChanged: () => {
       updateHud();
-      if (activeModalType === 'inventory' || activeModalType === 'equipment') {
+      if (
+        activeModalType === 'inventory' ||
+        activeModalType === 'equipment' ||
+        (activeModalType === 'forge' && forgeModeTab === 'craft' && !craftingPanel.isBusy())
+      ) {
         renderActiveModal();
       }
     }

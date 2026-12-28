@@ -15,7 +15,10 @@ import { fileURLToPath } from 'node:url';
 import {
   MAX_LEVEL,
   MAX_ENHANCE_LEVEL,
+  ENHANCE_RULES,
+  BOUND_CATALYST_ITEM_ID,
   LEGENDARY_COOLDOWN_SECONDS,
+  normalizeEnhanceRules,
   calcExpNeeded,
   calcClassBaseStatsAtLevel,
   calcMeleeDamage,
@@ -407,10 +410,23 @@ function chooseBestFieldMonster(cls, level, stats, fieldMonsters) {
   return bestMob;
 }
 
-function simulateUpgradeSink(prevLoadout, nextLoadout, itemsById, rng, useCatalyst = false) {
+function simulateUpgradeSink(
+  prevLoadout,
+  nextLoadout,
+  itemsById,
+  rng,
+  useCatalyst = false,
+  enhanceRules = ENHANCE_RULES
+) {
+  const cfg = enhanceRules || ENHANCE_RULES;
+  const catalystCfg = cfg.catalyst || ENHANCE_RULES.catalyst;
+  const catalystId = catalystCfg.catalystItemId || BOUND_CATALYST_ITEM_ID;
+  const requireFrom = Math.max(1, Number(catalystCfg.requireCatalystFrom) || 7);
+  const catalystUnitQty = Math.max(1, Number(catalystCfg.qty) || 1);
   const weaponScrollPrice = Number(itemsById.weapon_scroll?.price) || 1500;
   const armorScrollPrice = Number(itemsById.armor_scroll?.price) || 1200;
-  const catalystPrice = Number(itemsById.star_iron?.price) || 1400;
+  const catalystTpl = itemsById[catalystId] || itemsById.star_iron;
+  const catalystPrice = (Number(catalystTpl?.price) || 1400) * catalystUnitQty;
   let totalUpgradeCost = 0;
 
   for (const slot of EQUIP_SLOTS) {
@@ -442,14 +458,22 @@ function simulateUpgradeSink(prevLoadout, nextLoadout, itemsById, rng, useCataly
           { grade: nextEntry.tpl.grade, enchant: curLv },
           false
         );
-        const catalystCost = useCatalyst && curLv >= 6 ? catalystPrice : 0;
+        const catalystCost =
+          useCatalyst && curLv + 1 >= requireFrom ? catalystPrice : 0;
         cost += scrollPrice + fee + catalystCost;
         const res = rollEnchantStep(
           equipCategory,
           curLv,
           false,
           rng,
-          nextEntry.tpl.maxEnhance || MAX_ENHANCE_LEVEL
+          nextEntry.tpl.maxEnhance || MAX_ENHANCE_LEVEL,
+          {
+            useCatalyst,
+            requireCatalystFrom: requireFrom,
+            catalystItemId: catalystId,
+            catalystStock: Infinity,
+            rules: cfg
+          }
         );
         if (res.success) {
           curLv = res.nextEnchant;
@@ -818,7 +842,8 @@ export function runBalanceSimulation(options = {}) {
             loadout,
             itemsById,
             streamRng,
-            Boolean(policy.useCatalyst)
+            Boolean(policy.useCatalyst),
+            normalizeEnhanceRules(docs.items?.enhanceRules)
           );
         }
         currentTier = tier;

@@ -60,7 +60,8 @@
       "doubleHitChance": 0,
       "skills": [
         "shock_stun",
-        "counter_stance"
+        "counter_stance",
+        "ironwall_roar"
       ],
       "primarySkill": {
         "id": "shock_stun",
@@ -72,6 +73,9 @@
         "cooldown": 6,
         "damageMult": 2.25,
         "stunDuration": 2,
+        "vsTags": {
+          "undead": 0.08
+        },
         "desc": "대검으로 강타하여 225% 물리 피해와 함께 적을 2초간 기절시킵니다."
       },
       "secondarySkill": {
@@ -99,6 +103,9 @@
           "cooldown": 6,
           "damageMult": 2.25,
           "stunDuration": 2,
+          "vsTags": {
+            "undead": 0.08
+          },
           "desc": "대검으로 강타하여 225% 물리 피해와 함께 적을 2초간 기절시킵니다."
         },
         {
@@ -114,6 +121,21 @@
           "counterChance": 0.45,
           "counterDamageMult": 1.15,
           "desc": "8초간 받는 근접 물리 피해를 25% 줄이고, 근접 피격 시 45% 확률로 공격자에게 115% 반격 피해를 되돌려줍니다."
+        },
+        {
+          "id": "ironwall_roar",
+          "name": "철벽의 포효",
+          "unlockLevel": 32,
+          "unlockType": "tome",
+          "requiredTomeId": "tome_ironwall_roar",
+          "kind": "buff",
+          "icon": "skill_ironwall_roar",
+          "mpCost": 18,
+          "cooldown": 16,
+          "duration": 8,
+          "damageReduction": 0.2,
+          "aggroRadius": 5.5,
+          "desc": "전장의 포효로 반경 5.5타일 내 적의 위협을 집중시키고, 8초간 받는 모든 피해를 20% 추가 감쇄합니다."
         }
       ],
       "starterEquip": [
@@ -151,7 +173,8 @@
         "triple_arrow",
         "soul_convert",
         "gale_bow",
-        "bind_arrow"
+        "bind_arrow",
+        "spirit_pierce_arrow"
       ],
       "primarySkill": {
         "id": "triple_arrow",
@@ -163,6 +186,9 @@
         "cooldown": 4.5,
         "damageMult": 0.96,
         "shots": 3,
+        "vsTags": {
+          "undead": 0.08
+        },
         "desc": "바람의 화살 3발을 초고속으로 연속 발사합니다 (96% × 3회 타격)."
       },
       "secondarySkill": {
@@ -190,6 +216,9 @@
           "cooldown": 4.5,
           "damageMult": 0.96,
           "shots": 3,
+          "vsTags": {
+            "undead": 0.08
+          },
           "desc": "바람의 화살 3발을 초고속으로 연속 발사합니다 (96% × 3회 타격)."
         },
         {
@@ -230,7 +259,28 @@
           "damageMult": 1.55,
           "bindDuration": 2.5,
           "slowRatio": 0.6,
+          "vsTags": {
+            "beast": 0.1
+          },
           "desc": "덩굴 마력이 깃든 화살로 단일 대상에게 155% 원거리 물리 피해를 입히고 2.5초간 이동속도를 60% 둔화시킵니다."
+        },
+        {
+          "id": "spirit_pierce_arrow",
+          "name": "정령의 관통살",
+          "unlockLevel": 32,
+          "unlockType": "tome",
+          "requiredTomeId": "tome_spirit_pierce_arrow",
+          "kind": "attack",
+          "icon": "skill_spirit_pierce",
+          "mpCost": 20,
+          "cooldown": 7.5,
+          "damageMult": 3.15,
+          "guaranteedHit": true,
+          "vsTags": {
+            "undead": 0.1,
+            "construct": 0.1
+          },
+          "desc": "정령의 마력을 응축한 고계수 관통 화살을 발사해 단일 대상에게 315% 확정 명중 원거리 피해를 입힙니다."
         }
       ],
       "starterEquip": [
@@ -270,7 +320,8 @@
         "mana_bolt",
         "single_heal",
         "mana_shield",
-        "mana_drain"
+        "mana_drain",
+        "holy_light_judgment"
       ],
       "primarySkill": {
         "id": "meteor_strike",
@@ -282,6 +333,10 @@
         "cooldown": 6.5,
         "damageMult": 2.65,
         "aoeRadius": 2.85,
+        "vsTags": {
+          "undead": 0.12,
+          "construct": 0.08
+        },
         "desc": "하늘에서 거대한 유성을 소환해 대상과 반경 내 모든 적에게 265% 광역 폭발 피해를 입힙니다."
       },
       "secondarySkill": {
@@ -308,6 +363,10 @@
           "mpCost": 5,
           "cooldown": 0,
           "damageMult": 1.38,
+          "vsTags": {
+            "undead": 0.08,
+            "construct": 0.08
+          },
           "desc": "평타 대체 토글 활성 시 기본 공격 주기를 소비하여 138% 단일 마법 탄환을 발사합니다. 보존 MP 이하 시 MP 0 일반 단일 평타로 자동 전환됩니다."
         },
         {
@@ -371,7 +430,28 @@
           "cooldown": 6.5,
           "damageMult": 2.65,
           "aoeRadius": 2.85,
+          "vsTags": {
+            "undead": 0.12,
+            "construct": 0.08
+          },
           "desc": "하늘에서 거대한 유성을 소환해 대상과 반경 내 모든 적에게 265% 광역 폭발 피해를 입힙니다."
+        },
+        {
+          "id": "holy_light_judgment",
+          "name": "성광 심판",
+          "unlockLevel": 34,
+          "unlockType": "tome",
+          "requiredTomeId": "tome_holy_light_judgment",
+          "kind": "attack",
+          "icon": "skill_holy_judgment",
+          "mpCost": 26,
+          "cooldown": 8,
+          "damageMult": 2.95,
+          "aoeRadius": 2.6,
+          "vsTags": {
+            "undead": 0.25
+          },
+          "desc": "성광의 비전 폭발을 일으켜 반경 2.6타일 내 적에게 295% 마법 피해를 입히며, 언데드 태그 적에게 +25% 특효 시너지를 발휘합니다."
         }
       ],
       "starterEquip": [
@@ -407,7 +487,8 @@
       "doubleHitChance": 0.28,
       "skills": [
         "shadow_strike",
-        "shadow_evasion"
+        "shadow_evasion",
+        "abyss_fang"
       ],
       "primarySkill": {
         "id": "shadow_strike",
@@ -419,6 +500,10 @@
         "cooldown": 5,
         "damageMult": 2.8,
         "guaranteedCrit": true,
+        "vsTags": {
+          "demon": 0.1,
+          "humanoid": 0.08
+        },
         "desc": "그림자를 타고 적에게 파고들어 확정 치명타 쌍수 참격(280%)을 가합니다."
       },
       "secondarySkill": {
@@ -445,6 +530,10 @@
           "cooldown": 5,
           "damageMult": 2.8,
           "guaranteedCrit": true,
+          "vsTags": {
+            "demon": 0.1,
+            "humanoid": 0.08
+          },
           "desc": "그림자를 타고 적에게 파고들어 확정 치명타 쌍수 참격(280%)을 가합니다."
         },
         {
@@ -459,6 +548,22 @@
           "meleeEvasionBonus": 0.28,
           "rangedEvasionBonus": 0.28,
           "desc": "7초간 그림자 장막을 둘러 근·원거리 회피율을 28% 상승시킵니다."
+        },
+        {
+          "id": "abyss_fang",
+          "name": "심연 송곳니",
+          "unlockLevel": 32,
+          "unlockType": "tome",
+          "requiredTomeId": "tome_abyss_fang",
+          "kind": "buff",
+          "icon": "skill_abyss_fang",
+          "mpCost": 18,
+          "cooldown": 16,
+          "duration": 9,
+          "critBonus": 0.14,
+          "critDamageBonus": 0.25,
+          "doubleHitBonus": 0.16,
+          "desc": "9초간 암살 본능을 각성하여 치명타 확률 +14%p, 치명타 피해량 +25%p, 이중타격 확률 +16%p를 끌어올립니다."
         }
       ],
       "starterEquip": [

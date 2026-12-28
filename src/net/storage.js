@@ -19,7 +19,8 @@ import {
   calcClassBaseStatsAtLevel,
   clampRankingLimit,
   normalizeAutoSettings,
-  sanitizePlayerTalents
+  sanitizePlayerTalents,
+  sanitizeUnlockedSkills
 } from '../core/rules.js';
 
 export const StorageService = (() => {
@@ -322,7 +323,10 @@ export const StorageService = (() => {
         className: d.className || CLASS_LABELS[d.classId] || '철갑기사',
         autoSettings: normalizeAutoSettings(d.autoSettings),
         polymorph: d.polymorph || { activeId: null, remainSec: 0 },
-        buffs: d.buffs || { hasteRemainSec: 0 },
+        buffs: {
+          hasteRemainSec: Math.max(0, Number(d.buffs?.hasteRemainSec) || 0),
+          holyWaterRemainSec: Math.max(0, Number(d.buffs?.holyWaterRemainSec) || 0)
+        },
         stats: d.stats || { kills: 0, bossKills: 0, maxEnchantReached: 0 },
         talents: sanitizePlayerTalents(d, getGameDataRef()?.TALENT_TREES)
       },
@@ -347,6 +351,7 @@ export const StorageService = (() => {
       iconType: tpl?.iconType || (slot === 'weapon' ? 'sword_iron' : 'armor_plate'),
       rarity: tpl?.rarity || 'common',
       grade: tpl?.grade || 'common',
+      vsTags: tpl?.vsTags ? { ...tpl.vsTags } : undefined,
       enchant: enhanceVal,
       enhance: enhanceVal
     };
@@ -441,9 +446,17 @@ export const StorageService = (() => {
         activeId: null,
         remainSec: 0
       },
-      buffs: prefs.buffs || {
-        hasteRemainSec: 0
+      buffs: {
+        hasteRemainSec: Math.max(0, Number(prefs.buffs?.hasteRemainSec) || 0),
+        holyWaterRemainSec: Math.max(0, Number(prefs.buffs?.holyWaterRemainSec) || 0),
+        counterStanceRemainSec: 0,
+        shadowEvasionRemainSec: 0,
+        galeBowRemainSec: 0,
+        manaShieldRemainSec: 0,
+        ironwallRoarRemainSec: 0,
+        abyssFangRemainSec: 0
       },
+      unlockedSkills: sanitizeUnlockedSkills(c.unlocked_skills),
       stats: prefs.stats || {
         kills: 0,
         bossKills: 0,
@@ -1243,6 +1256,167 @@ export const StorageService = (() => {
     }
   }
 
+  // ---- 공개 API 7: 서버 권위 대장장이 철루 제작(api_craft_item) & 비전 각인서 습득(api_learn_skill_tome) ----
+  async function craftItem(recipeId, qty = 1) {
+    const cleanRecipeId = String(recipeId || '').trim();
+    const cleanQty = Math.floor(Number(qty));
+    if (!cleanRecipeId || !/^[a-z0-9_]+$/.test(cleanRecipeId)) {
+      return {
+        ok: false,
+        source: 'validation',
+        code: 'INVALID_RECIPE',
+        error: '유효하지 않은 제작 레시피입니다.'
+      };
+    }
+    if (!Number.isInteger(cleanQty) || cleanQty < 1 || cleanQty > 99) {
+      return {
+        ok: false,
+        source: 'validation',
+        code: 'INVALID_QTY',
+        error: '제작 수량은 1~99 사이의 정수여야 합니다.'
+      };
+    }
+
+    const activeToken = currentSession?.token || readSessionStorage()?.token || null;
+    if (!activeToken) {
+      showSaveAlertBanner('NO_SESSION', '서버 세션이 없어 제작을 진행할 수 없습니다. 다시 로그인해주세요.');
+      return {
+        ok: false,
+        source: 'offline',
+        code: 'NO_SESSION',
+        error: '서버 세션이 없어 제작을 진행할 수 없습니다.'
+      };
+    }
+
+    try {
+      const res = await callRpc('api_craft_item', {
+        p_session_token: activeToken,
+        p_recipe_id: cleanRecipeId,
+        p_qty: cleanQty
+      });
+
+      if (res?.ok === false && res?.code === 'INVALID_SESSION') {
+        clearSession();
+        showSaveAlertBanner('INVALID_SESSION', '');
+      }
+
+      if (!res || res.ok !== true) {
+        return {
+          ok: false,
+          source: 'remote',
+          code: res?.code || 'CRAFT_FAILED',
+          error: res?.error || '아이템 제작 처리에 실패했습니다.',
+          cur: res?.cur,
+          required_cur: res?.required_cur,
+          missing_item_id: res?.missing_item_id,
+          required_qty: res?.required_qty,
+          owned_qty: res?.owned_qty
+        };
+      }
+
+      hideSaveAlertBanner();
+      return {
+        ok: true,
+        source: 'remote',
+        recipe_id: res.recipe_id || cleanRecipeId,
+        qty: Number(res.qty || cleanQty),
+        result_item_id: res.result_item_id,
+        result_qty: Number(res.result_qty || cleanQty),
+        stackable: Boolean(res.stackable),
+        total_cost: Number(res.total_cost || 0),
+        before_cur: Number(res.before_cur ?? 0),
+        cur: Number(res.cur ?? 0),
+        granted_row_id: res.granted_row_id ?? null,
+        items: Array.isArray(res.items) ? res.items : null,
+        warehouse: Array.isArray(res.warehouse) ? res.warehouse : null
+      };
+    } catch (err) {
+      const msg = showSaveAlertBanner(
+        'NETWORK_ERROR',
+        '서버와 통신할 수 없어 제작을 완료하지 못했습니다. 연결 상태를 확인해주세요.'
+      );
+      return {
+        ok: false,
+        source: 'remote',
+        code: err?.code || 'NETWORK_ERROR',
+        error: msg
+      };
+    }
+  }
+
+  async function learnSkillTome(tomeItemId) {
+    const cleanTomeId = String(tomeItemId || '').trim();
+    if (!cleanTomeId || !/^[a-z0-9_]+$/.test(cleanTomeId)) {
+      return {
+        ok: false,
+        source: 'validation',
+        code: 'INVALID_TOME',
+        error: '유효하지 않은 비전 각인서입니다.'
+      };
+    }
+
+    const activeToken = currentSession?.token || readSessionStorage()?.token || null;
+    if (!activeToken) {
+      showSaveAlertBanner('NO_SESSION', '서버 세션이 없어 비전 각인서를 습득할 수 없습니다. 다시 로그인해주세요.');
+      return {
+        ok: false,
+        source: 'offline',
+        code: 'NO_SESSION',
+        error: '서버 세션이 없어 비전 각인서를 습득할 수 없습니다.'
+      };
+    }
+
+    try {
+      const res = await callRpc('api_learn_skill_tome', {
+        p_session_token: activeToken,
+        p_tome_item_id: cleanTomeId
+      });
+
+      if (res?.ok === false && res?.code === 'INVALID_SESSION') {
+        clearSession();
+        showSaveAlertBanner('INVALID_SESSION', '');
+      }
+
+      if (!res || res.ok !== true) {
+        return {
+          ok: false,
+          source: 'remote',
+          code: res?.code || 'LEARN_TOME_FAILED',
+          error: res?.error || '비전 각인서 습득 처리에 실패했습니다.',
+          skill_id: res?.skill_id || null,
+          required_class: res?.required_class || null,
+          required_level: res?.required_level || null,
+          unlocked_skills: Array.isArray(res?.unlocked_skills)
+            ? sanitizeUnlockedSkills(res.unlocked_skills)
+            : null
+        };
+      }
+
+      hideSaveAlertBanner();
+      return {
+        ok: true,
+        source: 'remote',
+        tome_item_id: res.tome_item_id || cleanTomeId,
+        skill_id: res.skill_id,
+        unlocked_skills: sanitizeUnlockedSkills(res.unlocked_skills),
+        cur: res.cur !== undefined ? Number(res.cur) : null,
+        items: Array.isArray(res.items) ? res.items : null,
+        warehouse: Array.isArray(res.warehouse) ? res.warehouse : null
+      };
+    } catch (err) {
+      const msg = showSaveAlertBanner(
+        'NETWORK_ERROR',
+        '서버와 통신할 수 없어 비전 각인서 습득을 완료하지 못했습니다. 연결 상태를 확인해주세요.'
+      );
+      return {
+        ok: false,
+        source: 'remote',
+        code: err?.code || 'NETWORK_ERROR',
+        error: msg
+      };
+    }
+  }
+
   return {
     MAX_CHARACTER_LEVEL,
     MAX_PLAYERS_PER_ROOM,
@@ -1266,10 +1440,14 @@ export const StorageService = (() => {
     getRankings,
     getLegendaryCooldown,
     claimLegendaryDrop,
-    buyShopItem
+    buyShopItem,
+    craftItem,
+    learnSkillTome
   };
 })();
 
 export const getLegendaryCooldown = StorageService.getLegendaryCooldown;
 export const claimLegendaryDrop = StorageService.claimLegendaryDrop;
 export const buyShopItem = StorageService.buyShopItem;
+export const craftItem = StorageService.craftItem;
+export const learnSkillTome = StorageService.learnSkillTome;

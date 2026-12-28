@@ -115,6 +115,8 @@ export function loadAllContent(
   const MATERIALS = {};
   const CONSUMABLES = {};
   const EQUIP_TEMPLATES = {};
+  const SKILL_TOMES = {};
+  const SKILL_TOMES_BY_SKILL_ID = {};
 
   for (const item of registry.getAll('items')) {
     const rarity = item.rarity || GRADE_TO_RARITY[item.grade] || 'common';
@@ -123,11 +125,13 @@ export function loadAllContent(
     if (item.stackable === true) {
       const normalized = {
         ...item,
+        bound: Boolean(item.bound),
         rarity,
         iconType,
         healHp: Number(item.healHp ?? item.heal ?? 0),
         shortName: item.shortName || item.name,
-        kind: item.kind || (item.slot === 'material' ? 'material' : 'misc')
+        kind: item.kind || (item.slot === 'material' ? 'material' : 'misc'),
+        vsTags: item.vsTags ? { ...item.vsTags } : undefined
       };
       ITEMS[item.id] = normalized;
       if (item.slot === 'consumable' || item.slot === 'material') {
@@ -136,12 +140,19 @@ export function loadAllContent(
       if (item.slot === 'material') {
         MATERIALS[item.id] = normalized;
       }
+      if (normalized.kind === 'skill_tome') {
+        SKILL_TOMES[item.id] = normalized;
+        if (normalized.skillId) {
+          SKILL_TOMES_BY_SKILL_ID[normalized.skillId] = normalized;
+        }
+      }
     } else {
       const resolvedSlot =
         item.equipSlot ||
         (VALID_RUNTIME_EQUIP_SLOTS.has(item.slot) ? item.slot : 'sub');
       const normalized = {
         ...item,
+        bound: Boolean(item.bound),
         templateId: item.id,
         slot: resolvedSlot,
         equipCategory:
@@ -153,6 +164,7 @@ export function loadAllContent(
         bonusHp: Number(item.bonusHp ?? 0),
         bonusMp: Number(item.bonusMp ?? 0),
         critBonus: Number(item.critBonus ?? 0),
+        vsTags: item.vsTags ? { ...item.vsTags } : undefined,
         classes: Array.isArray(item.classes)
           ? [...item.classes]
           : ['knight', 'elf', 'wizard', 'dark']
@@ -184,7 +196,10 @@ export function loadAllContent(
         ...sk,
         classId: cls.id,
         unlockLevel: Math.max(1, Math.min(MAX_LEVEL, Math.floor(Number(sk.unlockLevel) || 1))),
-        isBasicReplace: Boolean(sk.isBasicReplace)
+        unlockType: sk.unlockType === 'tome' ? 'tome' : 'level',
+        requiredTomeId: sk.unlockType === 'tome' ? String(sk.requiredTomeId || '') : null,
+        isBasicReplace: Boolean(sk.isBasicReplace),
+        vsTags: sk.vsTags ? { ...sk.vsTags } : undefined
       }))
       .sort((a, b) => a.unlockLevel - b.unlockLevel || String(a.id).localeCompare(String(b.id)));
     const skillsById = {};
@@ -195,6 +210,18 @@ export function loadAllContent(
 
     CLASSES[cls.id] = {
       ...cls,
+      primarySkill: cls.primarySkill
+        ? {
+            ...cls.primarySkill,
+            vsTags: cls.primarySkill.vsTags ? { ...cls.primarySkill.vsTags } : undefined
+          }
+        : cls.primarySkill,
+      secondarySkill: cls.secondarySkill
+        ? {
+            ...cls.secondarySkill,
+            vsTags: cls.secondarySkill.vsTags ? { ...cls.secondarySkill.vsTags } : undefined
+          }
+        : cls.secondarySkill,
       skillTree: normalizedTree,
       skillsById,
       hpPerLv: Number(cls.hpPerLv ?? cls.growth?.hpPerLevel ?? 20),
@@ -244,6 +271,7 @@ export function loadAllContent(
 
     MONSTERS[mob.id] = {
       ...mob,
+      tags: Array.isArray(mob.tags) ? [...mob.tags] : [],
       maxHp: mob.hp,
       moveSpeed: mob.speed,
       goldMin,
@@ -289,6 +317,13 @@ export function loadAllContent(
     }
   }
 
+  const CRAFT_RECIPES = Array.isArray(rItems.craftRecipes)
+    ? [...rItems.craftRecipes].sort(
+        (a, b) => (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0) || String(a.id).localeCompare(String(b.id))
+      )
+    : [];
+  const CRAFT_RECIPES_BY_ID = Object.fromEntries(CRAFT_RECIPES.map((r) => [r.id, r]));
+
   const ENHANCE_RULES = normalizeEnhanceRules(sourceDocs.items?.enhanceRules);
   const LEVEL_GROWTH_RULES = normalizeLevelGrowthRules(sourceDocs.classes?.levelGrowthRules);
 
@@ -300,6 +335,10 @@ export function loadAllContent(
     ITEMS,
     MATERIALS,
     CONSUMABLES,
+    SKILL_TOMES,
+    SKILL_TOMES_BY_SKILL_ID,
+    CRAFT_RECIPES,
+    CRAFT_RECIPES_BY_ID,
     EQUIP_TEMPLATES,
     SHOP_CATALOG,
     CLASSES,

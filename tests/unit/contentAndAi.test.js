@@ -135,12 +135,12 @@ describe('schema.js & registry.js — 콘텐츠 JSON 검증, 중복 차단, 교�
 });
 
 describe('loader.js & mapGen.js — 실제 데이터 5종 적재 및 무코드(0줄 변경) 확장', () => {
-  it('현재 저장소의 data/*.json 5종 로드 시 에러 0건으로 맵 6종·몬스터 11종·드롭 11종·직업 4종·전체 아이템이 적재되어야 한다', () => {
+  it('현재 저장소의 data/*.json 5종 로드 시 에러 0건으로 맵 9종·몬스터 19종·드롭 19종·직업 4종·전체 아이템이 적재되어야 한다', () => {
     const content = loadAllContent(DEFAULT_CONTENT_DOCS, { logger: null });
     expect(content.errors).toEqual([]);
-    expect(content.registry.count('maps')).toBe(6);
-    expect(content.registry.count('monsters')).toBe(11);
-    expect(content.registry.count('drops')).toBe(11);
+    expect(content.registry.count('maps')).toBe(9);
+    expect(content.registry.count('monsters')).toBe(19);
+    expect(content.registry.count('drops')).toBe(19);
     expect(content.registry.count('classes')).toBe(4);
     expect(content.registry.count('items')).toBe(DEFAULT_CONTENT_DOCS.items.items.length);
     expect(Object.keys(content.MAPS)).toEqual([
@@ -149,7 +149,10 @@ describe('loader.js & mapGen.js — 실제 데이터 5종 적재 및 무코드(0
       'waveend_isle',
       'scale_valley',
       'hellfire_plain',
-      'dawn_meadow'
+      'dawn_meadow',
+      'forgotten_crypt_b1',
+      'forgotten_crypt_b2',
+      'abyss_altar_b3'
     ]);
   });
 

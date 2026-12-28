@@ -59,11 +59,14 @@ export function createEntitiesDomain(ctx = {}) {
       secondarySkillCd: 0,
       skillCooldowns: {},
       potionCd: 0,
+      leapScrollCd: 0,
       portalCd: 0,
       moveTarget: null,
       targetMonster: null,
       interactTarget: null,
       autoHunt: false,
+      autoSafeStandby: false,
+      lastEmergencyReturn: null,
       hitFlashTimer: 0
     };
   }
@@ -219,6 +222,7 @@ export function createEntitiesDomain(ctx = {}) {
     }
 
     if (!map.isSafeZone) {
+      state.actorState.autoSafeStandby = false;
       state.forestBossKillGauge = 0;
       initForestMonsters(map);
       if (!silent) {
@@ -1388,11 +1392,20 @@ export function createEntitiesDomain(ctx = {}) {
     const derivedStats = state.derivedStats;
     const actorState = state.actorState;
 
-    if (map.id === 'whisper_isle') {
-      const portal = map.portals[0];
+    if (map.isSafeZone || map.safe || map.id === 'whisper_isle') {
+      if (actorState.autoSafeStandby) {
+        actorState.targetMonster = null;
+        actorState.moveTarget = null;
+        actorState.interactTarget = null;
+        actorState.pose = 'idle';
+        return;
+      }
+      const portal = map.portals?.[0];
       if (portal) {
         moveToward(map, portal.x, portal.y, dt);
         actorState.pose = 'walk';
+      } else {
+        actorState.pose = 'idle';
       }
       return;
     }
@@ -1888,6 +1901,8 @@ export function createEntitiesDomain(ctx = {}) {
     const aiCtx = {
       target: player && player.hp > 0 ? player : null,
       isTargetInSafeZone: targetInSafe,
+      inSafeZone: Boolean(map.isSafeZone || map.safe),
+      worldPhase: state.worldClock?.phaseId || 'day',
       isPointInSafePad: (nx, ny) => isPointInSafePad(map, nx, ny),
       canMoveTo: canMoveMonster,
       countActiveSummons: (summoner) =>
@@ -2088,6 +2103,7 @@ export function createEntitiesDomain(ctx = {}) {
             actions.resolvePlayerHitOnMonster?.(p.target, p.damageMult, {
               guaranteedHit: p.guaranteedHit,
               isSkill: Boolean(p.isSkill),
+              skillVsTags: p.skillVsTags || null,
               bindDuration: p.bindDuration,
               slowRatio: p.slowRatio,
               silentSlash: p.kind === 'magic_bolt' || p.kind === 'mana_bolt'
@@ -2254,9 +2270,14 @@ export function createEntitiesDomain(ctx = {}) {
     state.actorState.autoHunt = !state.actorState.autoHunt;
     PowerSaveManager.setAutoHuntActive(state.actorState.autoHunt);
     if (state.actorState.autoHunt) {
+      state.actorState.autoSafeStandby = false;
+      state.actorState.lastEmergencyReturn = null;
+      PowerSaveManager.clearEmergencyReturn?.();
       state.actorState.moveTarget = null;
+      const retPct =
+        player?.autoSettings?.autoReturnHpPct ?? player?.autoSettings?.autoReturnPct ?? 25;
       actions.log?.(
-        `[AUTO] 자동사냥을 시작합니다. (자동 물약: ${player.autoSettings.autoPotionPct}%, 자동 귀환: ${player.autoSettings.autoReturnPct}%)`,
+        `[AUTO] 자동사냥을 시작합니다. (자동 물약: ${player.autoSettings.autoPotionPct}%, 위기 귀환: ${retPct}%)`,
         'drop'
       );
     } else {

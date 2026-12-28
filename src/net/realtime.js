@@ -1046,6 +1046,7 @@ export function createRealtimeClient(customConfig = {}) {
       priorityFlushCount += 1;
     }
 
+    const isSnapMove = Boolean(sample.snap === true || decision.reason === 'leap');
     const payload = {
       id: currentCharacterId,
       name: sample.name || currentProfile?.name || '',
@@ -1059,6 +1060,7 @@ export function createRealtimeClient(customConfig = {}) {
       anim: String(sample.anim ?? sample.pose ?? 'idle'),
       priority: Boolean(decision.priority),
       reason: decision.reason || 'move',
+      ...(isSnapMove ? { snap: true } : {}),
       sendIntervalMs: moveThrottle.getIntervalMs(),
       ts: Number(nowMs)
     };

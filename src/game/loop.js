@@ -36,7 +36,10 @@ import {
   getAlignmentTier,
   normalizeAutoSettings,
   sanitizePlayerTalents,
-  stepMotionTimers
+  stepMotionTimers,
+  DEFAULT_DAY_WORLD_CLOCK,
+  createFixedWorldClock,
+  resolveWorldClock
 } from '../core/rules.js';
 
 export const MAX_FRAME_DT = 0.05;
@@ -68,6 +71,47 @@ export function createLoopDomain(ctx = {}) {
   if (state.mpConnectSeq === undefined) state.mpConnectSeq = 0;
   if (state.mapHandoffSeq === undefined) state.mapHandoffSeq = 0;
   if (state.lastSnapshotX === undefined) state.lastSnapshotX = NaN;
+  if (!state.worldClock) state.worldClock = DEFAULT_DAY_WORLD_CLOCK;
+
+  function syncWorldClock(wallNow) {
+    if (state.worldClockOverride) {
+      state.worldClock = state.worldClockOverride;
+      return state.worldClock;
+    }
+    if (typeof state.worldClockProvider === 'function') {
+      state.worldClock = state.worldClockProvider(wallNow) || DEFAULT_DAY_WORLD_CLOCK;
+      return state.worldClock;
+    }
+    if (!state.worldClock) {
+      state.worldClock = DEFAULT_DAY_WORLD_CLOCK;
+    }
+    return state.worldClock;
+  }
+
+  function getWorldClock() {
+    return state.worldClock || DEFAULT_DAY_WORLD_CLOCK;
+  }
+
+  function setWorldClockOverride(clockOrPhase = null, phaseProgress = 0.5) {
+    if (!clockOrPhase) {
+      state.worldClockOverride = null;
+      return syncWorldClock(state.lastWallTickAt || Date.now());
+    }
+    if (typeof clockOrPhase === 'string') {
+      state.worldClockOverride = createFixedWorldClock(clockOrPhase, phaseProgress);
+    } else if (typeof clockOrPhase === 'number' && Number.isFinite(clockOrPhase)) {
+      state.worldClockOverride = resolveWorldClock(clockOrPhase);
+    } else if (typeof clockOrPhase === 'object' && clockOrPhase.phaseId) {
+      state.worldClockOverride = clockOrPhase;
+    }
+    state.worldClock = state.worldClockOverride || DEFAULT_DAY_WORLD_CLOCK;
+    return state.worldClock;
+  }
+
+  function setWorldClockProvider(providerFn = null) {
+    state.worldClockProvider = typeof providerFn === 'function' ? providerFn : null;
+    return syncWorldClock(state.lastWallTickAt || Date.now());
+  }
   if (state.lastSnapshotY === undefined) state.lastSnapshotY = NaN;
   if (state.lastSnapshotMap === undefined) state.lastSnapshotMap = '';
   if (!state.frameTimestamps) state.frameTimestamps = [];
@@ -342,6 +386,9 @@ export function createLoopDomain(ctx = {}) {
       }
     }
     if (actorState.potionCd > 0) actorState.potionCd -= dt;
+    if ((actorState.leapScrollCd || 0) > 0) {
+      actorState.leapScrollCd = Math.max(0, actorState.leapScrollCd - dt);
+    }
     if (actorState.portalCd > 0) actorState.portalCd -= dt;
     if (actorState.hitFlashTimer > 0) actorState.hitFlashTimer -= dt;
 
@@ -351,6 +398,12 @@ export function createLoopDomain(ctx = {}) {
       if (player.buffs.hasteRemainSec === 0) {
         actions.log?.('속도 향상 물약의 가속 효과가 종료되었습니다.', 'info');
         buffExpired = true;
+      }
+    }
+    if ((player.buffs.holyWaterRemainSec || 0) > 0) {
+      player.buffs.holyWaterRemainSec = Math.max(0, player.buffs.holyWaterRemainSec - dt);
+      if (player.buffs.holyWaterRemainSec === 0) {
+        actions.log?.('[정화의 성수] 성광 축성 효과가 종료되었습니다.', 'info');
       }
     }
     if ((player.buffs.counterStanceRemainSec || 0) > 0) {
@@ -376,6 +429,19 @@ export function createLoopDomain(ctx = {}) {
       player.buffs.manaShieldRemainSec = Math.max(0, player.buffs.manaShieldRemainSec - dt);
       if (player.buffs.manaShieldRemainSec === 0) {
         actions.log?.('[마력 보호막] 비전 보호막이 소멸했습니다.', 'info');
+      }
+    }
+    if ((player.buffs.ironwallRoarRemainSec || 0) > 0) {
+      player.buffs.ironwallRoarRemainSec = Math.max(0, player.buffs.ironwallRoarRemainSec - dt);
+      if (player.buffs.ironwallRoarRemainSec === 0) {
+        actions.log?.('[철벽의 포효] 수호 포효 효과가 종료되었습니다.', 'info');
+      }
+    }
+    if ((player.buffs.abyssFangRemainSec || 0) > 0) {
+      player.buffs.abyssFangRemainSec = Math.max(0, player.buffs.abyssFangRemainSec - dt);
+      if (player.buffs.abyssFangRemainSec === 0) {
+        actions.log?.('[심연 송곳니] 암살 각성 효과가 종료되었습니다.', 'info');
+        buffExpired = true;
       }
     }
 
@@ -516,6 +582,7 @@ export function createLoopDomain(ctx = {}) {
     const dt = Math.max(0, Math.min(MAX_FRAME_DT, Number(dtRaw) || 0));
     state.worldTime += dt;
     state.lastWallTickAt = wallNow;
+    syncWorldClock(wallNow);
 
     state.frameTimestamps.push(perfNow);
     const fpsCutoff = perfNow - 1000;
@@ -1121,6 +1188,11 @@ export function createLoopDomain(ctx = {}) {
     player.mapId = actions.normalizeMapId ? actions.normalizeMapId(player.mapId) : (player.mapId || 'whisper_isle');
 
     player.autoSettings = normalizeAutoSettings(player.autoSettings);
+    player.unlockedSkills = Array.isArray(player.unlockedSkills)
+      ? player.unlockedSkills.filter((s) => typeof s === 'string' && s.trim().length > 0)
+      : Array.isArray(player.unlocked_skills)
+        ? player.unlocked_skills.filter((s) => typeof s === 'string' && s.trim().length > 0)
+        : [];
     applyStoredAutoSettings(player); // [P12-2] 로컬 저장 오토 정책(버전 키) 복원, 손상 시 기본값 폴백
     applyStoredSkillBookToPlayer(player, { cls: GameData.CLASSES[player.classId] }); // [P-Skill-2] 캐릭터·클래스별 스킬 퀵슬롯/오토 설정 로컬 복원
     player.talents = sanitizePlayerTalents(player, GameData.TALENT_TREES);
@@ -1132,13 +1204,17 @@ export function createLoopDomain(ctx = {}) {
     if (!player.buffs || typeof player.buffs !== 'object') {
       player.buffs = {
         hasteRemainSec: 0,
+        holyWaterRemainSec: 0,
         counterStanceRemainSec: 0,
         shadowEvasionRemainSec: 0,
         galeBowRemainSec: 0,
-        manaShieldRemainSec: 0
+        manaShieldRemainSec: 0,
+        ironwallRoarRemainSec: 0,
+        abyssFangRemainSec: 0
       };
     } else {
       player.buffs.hasteRemainSec = Math.max(0, Number(player.buffs.hasteRemainSec) || 0);
+      player.buffs.holyWaterRemainSec = Math.max(0, Number(player.buffs.holyWaterRemainSec) || 0);
       player.buffs.counterStanceRemainSec = Math.max(
         0,
         Number(player.buffs.counterStanceRemainSec) || 0
@@ -1154,6 +1230,14 @@ export function createLoopDomain(ctx = {}) {
       player.buffs.manaShieldRemainSec = Math.max(
         0,
         Number(player.buffs.manaShieldRemainSec) || 0
+      );
+      player.buffs.ironwallRoarRemainSec = Math.max(
+        0,
+        Number(player.buffs.ironwallRoarRemainSec) || 0
+      );
+      player.buffs.abyssFangRemainSec = Math.max(
+        0,
+        Number(player.buffs.abyssFangRemainSec) || 0
       );
     }
     if (state.actorState) {
@@ -1291,6 +1375,7 @@ export function createLoopDomain(ctx = {}) {
       player: state.player,
       derivedStats: state.derivedStats,
       actorState: state.actorState,
+      worldClock: state.worldClock || DEFAULT_DAY_WORLD_CLOCK,
       monsters,
       activeTelegraphs: state.activeTelegraphs || [],
       activeMonsterCount: monsters.filter((m) => m.hp > 0).length,
@@ -1337,6 +1422,9 @@ export function createLoopDomain(ctx = {}) {
     startSession,
     saveCurrentCharacter,
     getNetMetrics,
+    getWorldClock,
+    setWorldClockOverride,
+    setWorldClockProvider,
     getState
   };
 }

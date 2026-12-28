@@ -102,7 +102,9 @@ export function createInterpBuffer(options = {}) {
     if (snapshot.maxHp !== undefined) nextSnap.maxHp = Number(snapshot.maxHp);
     else if (last && last.maxHp !== undefined) nextSnap.maxHp = last.maxHp;
 
-    const forceSnap = Boolean(opts?.forceSnap);
+    const forceSnap = Boolean(
+      opts?.forceSnap || snapshot?.snap === true || snapshot?.reason === 'leap'
+    );
     const shouldSnap =
       forceSnap ||
       !last ||

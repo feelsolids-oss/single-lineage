@@ -21,6 +21,18 @@
         "chance": 0.06
       },
       {
+        "itemId": "whisper_return_scroll",
+        "min": 1,
+        "max": 1,
+        "chance": 0.03
+      },
+      {
+        "itemId": "random_leap_scroll",
+        "min": 1,
+        "max": 1,
+        "chance": 0.035
+      },
+      {
         "itemId": "armor_scroll",
         "min": 1,
         "max": 1,
@@ -37,6 +49,18 @@
         "min": 1,
         "max": 1,
         "chance": 0.02
+      },
+      {
+        "itemId": "ash_iron_ore",
+        "min": 1,
+        "max": 1,
+        "chance": 0.1
+      },
+      {
+        "itemId": "mutated_beast_hide",
+        "min": 1,
+        "max": 1,
+        "chance": 0.07
       }
     ],
     "drops_skeleton_archer": [
@@ -57,6 +81,12 @@
         "min": 1,
         "max": 1,
         "chance": 0.1
+      },
+      {
+        "itemId": "random_leap_scroll",
+        "min": 1,
+        "max": 1,
+        "chance": 0.04
       },
       {
         "itemId": "weapon_scroll",
@@ -81,6 +111,24 @@
         "min": 1,
         "max": 1,
         "chance": 0.01
+      },
+      {
+        "itemId": "holy_water",
+        "min": 1,
+        "max": 1,
+        "chance": 0.07
+      },
+      {
+        "itemId": "ancient_bone_shard",
+        "min": 1,
+        "max": 1,
+        "chance": 0.11
+      },
+      {
+        "itemId": "arcane_parchment_scrap",
+        "min": 1,
+        "max": 1,
+        "chance": 0.035
       }
     ],
     "drops_wolf_kin": [
@@ -109,10 +157,22 @@
         "chance": 0.04
       },
       {
+        "itemId": "whisper_return_scroll",
+        "min": 1,
+        "max": 1,
+        "chance": 0.03
+      },
+      {
         "itemId": "ar_boots_1",
         "min": 1,
         "max": 1,
         "chance": 0.018
+      },
+      {
+        "itemId": "mutated_beast_hide",
+        "min": 1,
+        "max": 1,
+        "chance": 0.12
       }
     ],
     "drops_bear_kin": [
@@ -147,6 +207,18 @@
         "chance": 0.05
       },
       {
+        "itemId": "whisper_return_scroll",
+        "min": 1,
+        "max": 1,
+        "chance": 0.035
+      },
+      {
+        "itemId": "random_leap_scroll",
+        "min": 1,
+        "max": 1,
+        "chance": 0.035
+      },
+      {
         "itemId": "wp_knight_2",
         "min": 1,
         "max": 1,
@@ -169,6 +241,24 @@
         "min": 1,
         "max": 1,
         "chance": 0.012
+      },
+      {
+        "itemId": "mutated_beast_hide",
+        "min": 1,
+        "max": 2,
+        "chance": 0.13
+      },
+      {
+        "itemId": "ash_iron_ore",
+        "min": 1,
+        "max": 1,
+        "chance": 0.11
+      },
+      {
+        "itemId": "arcane_parchment_scrap",
+        "min": 1,
+        "max": 1,
+        "chance": 0.04
       }
     ],
     "drops_hoof_archer": [
@@ -191,6 +281,12 @@
         "chance": 0.1
       },
       {
+        "itemId": "random_leap_scroll",
+        "min": 1,
+        "max": 1,
+        "chance": 0.04
+      },
+      {
         "itemId": "weapon_scroll",
         "min": 1,
         "max": 1,
@@ -207,6 +303,18 @@
         "min": 1,
         "max": 1,
         "chance": 0.008
+      },
+      {
+        "itemId": "mutated_beast_hide",
+        "min": 1,
+        "max": 1,
+        "chance": 0.1
+      },
+      {
+        "itemId": "ash_iron_ore",
+        "min": 1,
+        "max": 1,
+        "chance": 0.09
       }
     ],
     "drops_stone_golem": [
@@ -239,6 +347,18 @@
         "min": 1,
         "max": 1,
         "chance": 0.008
+      },
+      {
+        "itemId": "whisper_return_scroll",
+        "min": 1,
+        "max": 1,
+        "chance": 0.04
+      },
+      {
+        "itemId": "random_leap_scroll",
+        "min": 1,
+        "max": 1,
+        "chance": 0.04
       },
       {
         "itemId": "sword_oath",
@@ -275,6 +395,36 @@
         "min": 1,
         "max": 1,
         "chance": 0.01
+      },
+      {
+        "itemId": "ash_iron_ore",
+        "min": 1,
+        "max": 2,
+        "chance": 0.16
+      },
+      {
+        "itemId": "ancient_bone_shard",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
+      },
+      {
+        "itemId": "arcane_parchment_scrap",
+        "min": 1,
+        "max": 1,
+        "chance": 0.05
+      },
+      {
+        "itemId": "tome_ironwall_roar",
+        "min": 1,
+        "max": 1,
+        "chance": 0.0045
+      },
+      {
+        "itemId": "tome_spirit_pierce_arrow",
+        "min": 1,
+        "max": 1,
+        "chance": 0.0035
       }
     ],
     "drops_flame_imp": [
@@ -313,6 +463,42 @@
         "min": 1,
         "max": 1,
         "chance": 0.012
+      },
+      {
+        "itemId": "whisper_return_scroll",
+        "min": 1,
+        "max": 1,
+        "chance": 0.04
+      },
+      {
+        "itemId": "random_leap_scroll",
+        "min": 1,
+        "max": 1,
+        "chance": 0.045
+      },
+      {
+        "itemId": "hellfire_ember",
+        "min": 1,
+        "max": 1,
+        "chance": 0.11
+      },
+      {
+        "itemId": "arcane_parchment_scrap",
+        "min": 1,
+        "max": 1,
+        "chance": 0.06
+      },
+      {
+        "itemId": "tome_spirit_pierce_arrow",
+        "min": 1,
+        "max": 1,
+        "chance": 0.004
+      },
+      {
+        "itemId": "tome_abyss_fang",
+        "min": 1,
+        "max": 1,
+        "chance": 0.0045
       }
     ],
     "drops_ash_necromancer": [
@@ -357,6 +543,60 @@
         "min": 1,
         "max": 1,
         "chance": 0.012
+      },
+      {
+        "itemId": "whisper_return_scroll",
+        "min": 1,
+        "max": 1,
+        "chance": 0.045
+      },
+      {
+        "itemId": "random_leap_scroll",
+        "min": 1,
+        "max": 1,
+        "chance": 0.045
+      },
+      {
+        "itemId": "holy_water",
+        "min": 1,
+        "max": 2,
+        "chance": 0.16
+      },
+      {
+        "itemId": "ancient_bone_shard",
+        "min": 1,
+        "max": 2,
+        "chance": 0.14
+      },
+      {
+        "itemId": "hellfire_ember",
+        "min": 1,
+        "max": 1,
+        "chance": 0.09
+      },
+      {
+        "itemId": "arcane_parchment_scrap",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
+      },
+      {
+        "itemId": "tome_holy_light_judgment",
+        "min": 1,
+        "max": 1,
+        "chance": 0.005
+      },
+      {
+        "itemId": "tome_ironwall_roar",
+        "min": 1,
+        "max": 1,
+        "chance": 0.0035
+      },
+      {
+        "itemId": "tome_abyss_fang",
+        "min": 1,
+        "max": 1,
+        "chance": 0.0035
       }
     ],
     "drops_ember_tomb_lord": [
@@ -425,6 +665,72 @@
         "min": 1,
         "max": 1,
         "chance": 0.15
+      },
+      {
+        "itemId": "whisper_return_scroll",
+        "min": 1,
+        "max": 2,
+        "chance": 0.4
+      },
+      {
+        "itemId": "random_leap_scroll",
+        "min": 1,
+        "max": 2,
+        "chance": 0.4
+      },
+      {
+        "itemId": "holy_water",
+        "min": 2,
+        "max": 4,
+        "chance": 0.65
+      },
+      {
+        "itemId": "hellfire_ember",
+        "min": 2,
+        "max": 4,
+        "chance": 0.65
+      },
+      {
+        "itemId": "arcane_parchment_scrap",
+        "min": 2,
+        "max": 4,
+        "chance": 0.55
+      },
+      {
+        "itemId": "ancient_bone_shard",
+        "min": 2,
+        "max": 3,
+        "chance": 0.5
+      },
+      {
+        "itemId": "bound_abyss_crystal",
+        "min": 1,
+        "max": 2,
+        "chance": 0.45
+      },
+      {
+        "itemId": "tome_ironwall_roar",
+        "min": 1,
+        "max": 1,
+        "chance": 0.06
+      },
+      {
+        "itemId": "tome_spirit_pierce_arrow",
+        "min": 1,
+        "max": 1,
+        "chance": 0.06
+      },
+      {
+        "itemId": "tome_holy_light_judgment",
+        "min": 1,
+        "max": 1,
+        "chance": 0.06
+      },
+      {
+        "itemId": "tome_abyss_fang",
+        "min": 1,
+        "max": 1,
+        "chance": 0.06
       }
     ],
     "drops_meadow_hound": [
@@ -459,6 +765,18 @@
         "chance": 0.05
       },
       {
+        "itemId": "whisper_return_scroll",
+        "min": 1,
+        "max": 1,
+        "chance": 0.03
+      },
+      {
+        "itemId": "random_leap_scroll",
+        "min": 1,
+        "max": 1,
+        "chance": 0.03
+      },
+      {
         "itemId": "ar_cloak_1",
         "min": 1,
         "max": 1,
@@ -469,6 +787,12 @@
         "min": 1,
         "max": 1,
         "chance": 0.015
+      },
+      {
+        "itemId": "mutated_beast_hide",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
       }
     ],
     "drops_reed_boar": [
@@ -519,7 +843,198 @@
         "min": 1,
         "max": 1,
         "chance": 0.012
+      },
+      {
+        "itemId": "whisper_return_scroll",
+        "min": 1,
+        "max": 1,
+        "chance": 0.03
+      },
+      {
+        "itemId": "random_leap_scroll",
+        "min": 1,
+        "max": 1,
+        "chance": 0.03
+      },
+      {
+        "itemId": "mutated_beast_hide",
+        "min": 1,
+        "max": 1,
+        "chance": 0.1
+      },
+      {
+        "itemId": "ash_iron_ore",
+        "min": 1,
+        "max": 1,
+        "chance": 0.06
       }
+    ],
+    "drops_crypt_pike_skeleton": [
+      { "itemId": "cur", "min": 310, "max": 490, "chance": 1 },
+      { "itemId": "conc_potion", "min": 1, "max": 2, "chance": 0.28 },
+      { "itemId": "haste_potion", "min": 1, "max": 1, "chance": 0.12 },
+      { "itemId": "whisper_return_scroll", "min": 1, "max": 1, "chance": 0.045 },
+      { "itemId": "random_leap_scroll", "min": 1, "max": 1, "chance": 0.045 },
+      { "itemId": "weapon_scroll", "min": 1, "max": 1, "chance": 0.032 },
+      { "itemId": "armor_scroll", "min": 1, "max": 1, "chance": 0.034 },
+      { "itemId": "blessed_scroll", "min": 1, "max": 1, "chance": 0.014 },
+      { "itemId": "holy_water", "min": 1, "max": 2, "chance": 0.16 },
+      { "itemId": "ancient_bone_shard", "min": 1, "max": 2, "chance": 0.16 },
+      { "itemId": "ash_iron_ore", "min": 1, "max": 2, "chance": 0.14 },
+      { "itemId": "arcane_parchment_scrap", "min": 1, "max": 1, "chance": 0.07 },
+      { "itemId": "bound_abyss_crystal", "min": 1, "max": 1, "chance": 0.06 },
+      { "itemId": "sword_oath", "min": 1, "max": 1, "chance": 0.01 },
+      { "itemId": "ar_armor_hero", "min": 1, "max": 1, "chance": 0.01 },
+      { "itemId": "tome_ironwall_roar", "min": 1, "max": 1, "chance": 0.004 }
+    ],
+    "drops_decayed_arbalist": [
+      { "itemId": "cur", "min": 360, "max": 560, "chance": 1 },
+      { "itemId": "conc_potion", "min": 1, "max": 2, "chance": 0.3 },
+      { "itemId": "haste_potion", "min": 1, "max": 1, "chance": 0.13 },
+      { "itemId": "whisper_return_scroll", "min": 1, "max": 1, "chance": 0.045 },
+      { "itemId": "random_leap_scroll", "min": 1, "max": 1, "chance": 0.045 },
+      { "itemId": "weapon_scroll", "min": 1, "max": 1, "chance": 0.035 },
+      { "itemId": "armor_scroll", "min": 1, "max": 1, "chance": 0.035 },
+      { "itemId": "blessed_scroll", "min": 1, "max": 1, "chance": 0.016 },
+      { "itemId": "holy_water", "min": 1, "max": 2, "chance": 0.16 },
+      { "itemId": "ancient_bone_shard", "min": 1, "max": 2, "chance": 0.16 },
+      { "itemId": "star_iron", "min": 1, "max": 1, "chance": 0.06 },
+      { "itemId": "arcane_parchment_scrap", "min": 1, "max": 1, "chance": 0.08 },
+      { "itemId": "bound_abyss_crystal", "min": 1, "max": 1, "chance": 0.075 },
+      { "itemId": "wp_elf_3", "min": 1, "max": 1, "chance": 0.012 },
+      { "itemId": "ar_sub_hero", "min": 1, "max": 1, "chance": 0.01 },
+      { "itemId": "tome_spirit_pierce_arrow", "min": 1, "max": 1, "chance": 0.0045 }
+    ],
+    "drops_abyss_grave_robber": [
+      { "itemId": "cur", "min": 410, "max": 630, "chance": 1 },
+      { "itemId": "conc_potion", "min": 1, "max": 2, "chance": 0.3 },
+      { "itemId": "haste_potion", "min": 1, "max": 1, "chance": 0.15 },
+      { "itemId": "poly_scroll", "min": 1, "max": 1, "chance": 0.08 },
+      { "itemId": "whisper_return_scroll", "min": 1, "max": 1, "chance": 0.045 },
+      { "itemId": "random_leap_scroll", "min": 1, "max": 1, "chance": 0.05 },
+      { "itemId": "weapon_scroll", "min": 1, "max": 1, "chance": 0.036 },
+      { "itemId": "armor_scroll", "min": 1, "max": 1, "chance": 0.036 },
+      { "itemId": "blessed_scroll", "min": 1, "max": 1, "chance": 0.018 },
+      { "itemId": "star_iron", "min": 1, "max": 1, "chance": 0.07 },
+      { "itemId": "ancient_dragon_relic", "min": 1, "max": 1, "chance": 0.055 },
+      { "itemId": "arcane_parchment_scrap", "min": 1, "max": 1, "chance": 0.085 },
+      { "itemId": "bound_abyss_crystal", "min": 1, "max": 1, "chance": 0.095 },
+      { "itemId": "dual_obsidian", "min": 1, "max": 1, "chance": 0.012 },
+      { "itemId": "cloak_ward", "min": 1, "max": 1, "chance": 0.014 },
+      { "itemId": "tome_abyss_fang", "min": 1, "max": 1, "chance": 0.005 }
+    ],
+    "drops_bloodstone_executor": [
+      { "itemId": "cur", "min": 470, "max": 730, "chance": 1 },
+      { "itemId": "conc_potion", "min": 1, "max": 2, "chance": 0.32 },
+      { "itemId": "poly_scroll", "min": 1, "max": 1, "chance": 0.085 },
+      { "itemId": "whisper_return_scroll", "min": 1, "max": 1, "chance": 0.045 },
+      { "itemId": "random_leap_scroll", "min": 1, "max": 1, "chance": 0.05 },
+      { "itemId": "weapon_scroll", "min": 1, "max": 1, "chance": 0.04 },
+      { "itemId": "armor_scroll", "min": 1, "max": 1, "chance": 0.04 },
+      { "itemId": "blessed_scroll", "min": 1, "max": 1, "chance": 0.02 },
+      { "itemId": "hellfire_ember", "min": 1, "max": 1, "chance": 0.12 },
+      { "itemId": "star_iron", "min": 1, "max": 1, "chance": 0.08 },
+      { "itemId": "ancient_dragon_relic", "min": 1, "max": 1, "chance": 0.06 },
+      { "itemId": "arcane_parchment_scrap", "min": 1, "max": 1, "chance": 0.09 },
+      { "itemId": "bound_abyss_crystal", "min": 1, "max": 1, "chance": 0.115 },
+      { "itemId": "sword_oath", "min": 1, "max": 1, "chance": 0.012 },
+      { "itemId": "ar_armor_hero", "min": 1, "max": 1, "chance": 0.012 },
+      { "itemId": "ar_sub_hero", "min": 1, "max": 1, "chance": 0.012 },
+      { "itemId": "tome_ironwall_roar", "min": 1, "max": 1, "chance": 0.005 },
+      { "itemId": "tome_abyss_fang", "min": 1, "max": 1, "chance": 0.005 }
+    ],
+    "drops_ossuary_warden_morga": [
+      { "itemId": "cur", "min": 14000, "max": 22000, "chance": 1 },
+      { "itemId": "blessed_scroll", "min": 1, "max": 2, "chance": 0.72 },
+      { "itemId": "weapon_scroll", "min": 2, "max": 3, "chance": 0.85 },
+      { "itemId": "armor_scroll", "min": 2, "max": 3, "chance": 0.85 },
+      { "itemId": "sword_hellfire", "min": 1, "max": 1, "chance": 0.2 },
+      { "itemId": "sword_judgment", "min": 1, "max": 1, "chance": 0.14 },
+      { "itemId": "bow_abyss", "min": 1, "max": 1, "chance": 0.14 },
+      { "itemId": "staff_ember", "min": 1, "max": 1, "chance": 0.14 },
+      { "itemId": "dual_thunder", "min": 1, "max": 1, "chance": 0.14 },
+      { "itemId": "armor_goldplate", "min": 1, "max": 1, "chance": 0.17 },
+      { "itemId": "helm_tomblord", "min": 1, "max": 1, "chance": 0.17 },
+      { "itemId": "whisper_return_scroll", "min": 1, "max": 2, "chance": 0.45 },
+      { "itemId": "random_leap_scroll", "min": 1, "max": 2, "chance": 0.45 },
+      { "itemId": "holy_water", "min": 2, "max": 4, "chance": 0.7 },
+      { "itemId": "ancient_bone_shard", "min": 3, "max": 5, "chance": 0.7 },
+      { "itemId": "hellfire_ember", "min": 2, "max": 4, "chance": 0.65 },
+      { "itemId": "star_iron", "min": 2, "max": 3, "chance": 0.55 },
+      { "itemId": "arcane_parchment_scrap", "min": 2, "max": 4, "chance": 0.6 },
+      { "itemId": "bound_abyss_crystal", "min": 2, "max": 4, "chance": 0.75 },
+      { "itemId": "tome_ironwall_roar", "min": 1, "max": 1, "chance": 0.075 },
+      { "itemId": "tome_spirit_pierce_arrow", "min": 1, "max": 1, "chance": 0.075 },
+      { "itemId": "tome_holy_light_judgment", "min": 1, "max": 1, "chance": 0.075 },
+      { "itemId": "tome_abyss_fang", "min": 1, "max": 1, "chance": 0.075 }
+    ],
+    "drops_void_necromancer": [
+      { "itemId": "cur", "min": 540, "max": 840, "chance": 1 },
+      { "itemId": "conc_potion", "min": 1, "max": 2, "chance": 0.34 },
+      { "itemId": "poly_scroll", "min": 1, "max": 1, "chance": 0.095 },
+      { "itemId": "whisper_return_scroll", "min": 1, "max": 1, "chance": 0.05 },
+      { "itemId": "random_leap_scroll", "min": 1, "max": 1, "chance": 0.05 },
+      { "itemId": "weapon_scroll", "min": 1, "max": 1, "chance": 0.044 },
+      { "itemId": "armor_scroll", "min": 1, "max": 1, "chance": 0.044 },
+      { "itemId": "blessed_scroll", "min": 1, "max": 1, "chance": 0.022 },
+      { "itemId": "holy_water", "min": 1, "max": 2, "chance": 0.18 },
+      { "itemId": "ancient_bone_shard", "min": 1, "max": 2, "chance": 0.16 },
+      { "itemId": "hellfire_ember", "min": 1, "max": 1, "chance": 0.13 },
+      { "itemId": "star_iron", "min": 1, "max": 1, "chance": 0.085 },
+      { "itemId": "arcane_parchment_scrap", "min": 1, "max": 2, "chance": 0.1 },
+      { "itemId": "bound_abyss_crystal", "min": 1, "max": 2, "chance": 0.135 },
+      { "itemId": "wp_wiz_3", "min": 1, "max": 1, "chance": 0.014 },
+      { "itemId": "ar_sub_hero", "min": 1, "max": 1, "chance": 0.012 },
+      { "itemId": "tome_holy_light_judgment", "min": 1, "max": 1, "chance": 0.006 },
+      { "itemId": "tome_spirit_pierce_arrow", "min": 1, "max": 1, "chance": 0.005 }
+    ],
+    "drops_abyss_iron_guard": [
+      { "itemId": "cur", "min": 620, "max": 960, "chance": 1 },
+      { "itemId": "conc_potion", "min": 1, "max": 2, "chance": 0.36 },
+      { "itemId": "poly_scroll", "min": 1, "max": 1, "chance": 0.1 },
+      { "itemId": "whisper_return_scroll", "min": 1, "max": 1, "chance": 0.05 },
+      { "itemId": "random_leap_scroll", "min": 1, "max": 1, "chance": 0.05 },
+      { "itemId": "weapon_scroll", "min": 1, "max": 1, "chance": 0.048 },
+      { "itemId": "armor_scroll", "min": 1, "max": 1, "chance": 0.048 },
+      { "itemId": "blessed_scroll", "min": 1, "max": 1, "chance": 0.025 },
+      { "itemId": "hellfire_ember", "min": 1, "max": 2, "chance": 0.14 },
+      { "itemId": "star_iron", "min": 1, "max": 2, "chance": 0.095 },
+      { "itemId": "ancient_dragon_relic", "min": 1, "max": 1, "chance": 0.075 },
+      { "itemId": "arcane_parchment_scrap", "min": 1, "max": 2, "chance": 0.1 },
+      { "itemId": "bound_abyss_crystal", "min": 1, "max": 2, "chance": 0.16 },
+      { "itemId": "sword_oath", "min": 1, "max": 1, "chance": 0.013 },
+      { "itemId": "wp_elf_3", "min": 1, "max": 1, "chance": 0.013 },
+      { "itemId": "wp_wiz_3", "min": 1, "max": 1, "chance": 0.013 },
+      { "itemId": "dual_obsidian", "min": 1, "max": 1, "chance": 0.013 },
+      { "itemId": "ar_armor_hero", "min": 1, "max": 1, "chance": 0.014 },
+      { "itemId": "ar_sub_hero", "min": 1, "max": 1, "chance": 0.014 },
+      { "itemId": "tome_ironwall_roar", "min": 1, "max": 1, "chance": 0.006 },
+      { "itemId": "tome_holy_light_judgment", "min": 1, "max": 1, "chance": 0.006 }
+    ],
+    "drops_abyss_lord_valkar": [
+      { "itemId": "cur", "min": 22000, "max": 34000, "chance": 1 },
+      { "itemId": "blessed_scroll", "min": 1, "max": 2, "chance": 0.8 },
+      { "itemId": "weapon_scroll", "min": 2, "max": 4, "chance": 0.9 },
+      { "itemId": "armor_scroll", "min": 2, "max": 4, "chance": 0.9 },
+      { "itemId": "sword_judgment", "min": 1, "max": 1, "chance": 0.2 },
+      { "itemId": "sword_hellfire", "min": 1, "max": 1, "chance": 0.22 },
+      { "itemId": "bow_abyss", "min": 1, "max": 1, "chance": 0.2 },
+      { "itemId": "staff_ember", "min": 1, "max": 1, "chance": 0.2 },
+      { "itemId": "dual_thunder", "min": 1, "max": 1, "chance": 0.2 },
+      { "itemId": "armor_goldplate", "min": 1, "max": 1, "chance": 0.22 },
+      { "itemId": "helm_tomblord", "min": 1, "max": 1, "chance": 0.22 },
+      { "itemId": "whisper_return_scroll", "min": 1, "max": 2, "chance": 0.5 },
+      { "itemId": "random_leap_scroll", "min": 1, "max": 2, "chance": 0.5 },
+      { "itemId": "holy_water", "min": 3, "max": 5, "chance": 0.75 },
+      { "itemId": "hellfire_ember", "min": 3, "max": 6, "chance": 0.8 },
+      { "itemId": "star_iron", "min": 2, "max": 4, "chance": 0.7 },
+      { "itemId": "ancient_dragon_relic", "min": 2, "max": 4, "chance": 0.65 },
+      { "itemId": "arcane_parchment_scrap", "min": 3, "max": 5, "chance": 0.7 },
+      { "itemId": "bound_abyss_crystal", "min": 3, "max": 6, "chance": 0.9 },
+      { "itemId": "tome_ironwall_roar", "min": 1, "max": 1, "chance": 0.09 },
+      { "itemId": "tome_spirit_pierce_arrow", "min": 1, "max": 1, "chance": 0.09 },
+      { "itemId": "tome_holy_light_judgment", "min": 1, "max": 1, "chance": 0.09 },
+      { "itemId": "tome_abyss_fang", "min": 1, "max": 1, "chance": 0.09 }
     ]
   }
 }
