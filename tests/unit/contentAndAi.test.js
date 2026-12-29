@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+﻿import { describe, it, expect, vi } from 'vitest';
 import {
   validateItemsDoc,
   validateMonstersDoc
@@ -138,9 +138,9 @@ describe('loader.js & mapGen.js — 실제 데이터 5종 적재 및 무코드(0
   it('현재 저장소의 data/*.json 5종 로드 시 에러 0건으로 맵 9종·몬스터 19종·드롭 19종·직업 4종·전체 아이템이 적재되어야 한다', () => {
     const content = loadAllContent(DEFAULT_CONTENT_DOCS, { logger: null });
     expect(content.errors).toEqual([]);
-    expect(content.registry.count('maps')).toBe(9);
-    expect(content.registry.count('monsters')).toBe(19);
-    expect(content.registry.count('drops')).toBe(19);
+    expect(content.registry.count('maps')).toBe(10);
+    expect(content.registry.count('monsters')).toBe(22);
+    expect(content.registry.count('drops')).toBe(22);
     expect(content.registry.count('classes')).toBe(4);
     expect(content.registry.count('items')).toBe(DEFAULT_CONTENT_DOCS.items.items.length);
     expect(Object.keys(content.MAPS)).toEqual([
@@ -152,7 +152,8 @@ describe('loader.js & mapGen.js — 실제 데이터 5종 적재 및 무코드(0
       'dawn_meadow',
       'forgotten_crypt_b1',
       'forgotten_crypt_b2',
-      'abyss_altar_b3'
+      'abyss_altar_b3',
+      'sanctuary_citadel'
     ]);
   });
 
@@ -1878,3 +1879,5 @@ describe('[P5-2] 보스 고유 패턴 JSON 주입 검증 및 결정론적 자동
     expect(player.hp).toBeLessThan(startHp);
   });
 });
+
+

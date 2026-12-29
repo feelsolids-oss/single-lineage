@@ -8,15 +8,19 @@ import { StorageService } from './storage.js';
 import {
   MAX_LEVEL,
   ALIGNMENT_DEFAULT,
+  CHAOS_BOUNTY_REPEAT_WINDOW_MS,
   calcExpNeeded,
   clampAlignment,
   getAlignmentTier,
+  getAlignmentGrade5,
+  getAlignmentLabel,
   isSafeZone,
   canEngagePvp,
   calcPvpDamage,
-  calcPvpAlignmentDelta,
+  computeChaosBountySettlement,
   calcMonsterAlignmentRecovery,
   calcPvpDeathPenalty,
+  evaluateAlignmentAtonement,
   calcPartyExpSettlement,
   isBoundItem
 } from '../core/rules.js';
@@ -40,6 +44,7 @@ const ls = {
   wh: [],
   aligns: new Map(),
   actors: new Map(),
+  pvpKills: new Map(),
   expBatches: new Map()
 };
 const nowIso = () => new Date().toISOString();
@@ -88,13 +93,19 @@ function putAlign(cidRaw, patch = {}) {
 function getActor(o = {}) {
   const s = SessionManager?.getSession?.() || StorageService?.getSession?.() || null;
   const i = o?.actor || {};
-  const id = String(i.id || i.characterId || s?.characterId || (s?.nickname ? `local_${s.roomCode || 'main'}_${s.nickname}` : 'local_solo_hero'));
+  const id = String(
+    o?.actorId ||
+      i.id ||
+      i.characterId ||
+      s?.characterId ||
+      (s?.nickname ? `local_${s.roomCode || 'main'}_${s.nickname}` : 'local_solo_hero')
+  );
   const ex = ls.actors.get(id);
   if (ex && o?.overwriteActor !== true) return ex;
   const lv = Math.max(1, Math.min(MAX_LEVEL, Math.floor(Number(i.level ?? ex?.level ?? 1) || 1)));
   const rec = {
     id,
-    room_code: String(i.roomCode || s?.roomCode || ex?.room_code || 'main').trim() || 'main',
+    room_code: String(i.roomCode || i.room_code || s?.roomCode || ex?.room_code || 'main').trim() || 'main',
     name: String(i.name || i.nickname || s?.nickname || ex?.name || '모험가').trim() || '모험가',
     class_id: String(i.classId || i.class_id || ex?.class_id || 'knight'),
     level: lv,
@@ -500,7 +511,7 @@ const withdrawGuildWarehouse = (pOrC = {}, iOrO = {}, mO = {}) => {
   });
 };
 
-// ---- 5. 성향치(0~1000) 및 PvP RPC 3종 (localStorage + rules.js 오프라인 폴백) ----
+// ---- 5. 성향치(0~1000) 5단계·무인플레이션 현상금·성소 속죄 및 PvP RPC 클라이언트 ----
 const getAlignment = (tOrO = null, mO = {}) => {
   const isO = tOrO && typeof tOrO === 'object';
   const tid = isO ? tOrO.targetCharacterId ?? tOrO.characterId ?? null : tOrO || null;
@@ -509,7 +520,15 @@ const getAlignment = (tOrO = null, mO = {}) => {
     const cid = String(tid || getActor(o).id);
     const r = getAlign(cid);
     const sc = clampAlignment(r.alignment_score);
-    return ok({ character_id: cid, alignment_score: sc, tier: getAlignmentTier(sc), pk_count: r.pk_count, lawful_kills: r.lawful_kills });
+    return ok({
+      character_id: cid,
+      alignment_score: sc,
+      tier: getAlignmentTier(sc),
+      grade: getAlignmentGrade5(sc),
+      grade_label: getAlignmentLabel(sc),
+      pk_count: r.pk_count,
+      lawful_kills: r.lawful_kills
+    });
   });
 };
 
@@ -521,7 +540,17 @@ const recoverAlignment = (p = {}, o = {}) => {
     const a = getActor(o);
     const r = calcMonsterAlignmentRecovery({ currentScore: getAlign(a.id).alignment_score, monsterLevel: mlv, isBoss: boss });
     const nxt = putAlign(a.id, { alignment_score: r.nextScore });
-    return ok({ character_id: a.id, monster_id: mid, alignment_before: r.previousScore, gain: r.gain, recovered: r.gain, alignment_score: nxt.alignment_score, tier: r.nextTier });
+    return ok({
+      character_id: a.id,
+      monster_id: mid,
+      alignment_before: r.previousScore,
+      gain: r.gain,
+      recovered: r.gain,
+      alignment_score: nxt.alignment_score,
+      tier: r.nextTier,
+      grade: getAlignmentGrade5(nxt.alignment_score),
+      grade_label: getAlignmentLabel(nxt.alignment_score)
+    });
   });
 };
 
@@ -549,43 +578,88 @@ const attackPlayer = (pOrId = {}, mO = {}) => {
     });
     if (!gate.allowed) return fail(gate.reason, { killed: false, reason: gate.reason });
 
-    const damage = calcPvpDamage({ atk: atk.atk + atk.enhance_sum * 2, def: tgt.def });
-    const beforeHp = tgt.hp;
-    const killed = beforeHp - damage <= 0;
     const aRec = getAlign(atk.id);
     const tRec = getAlign(tgt.id);
-    let aBefore = clampAlignment(aRec.alignment_score);
+    const aBefore = clampAlignment(aRec.alignment_score);
+    const vScore = clampAlignment(tRec.alignment_score);
+    const damage = calcPvpDamage({
+      atk: atk.atk + atk.enhance_sum * 2,
+      def: tgt.def,
+      attackerAlignment: aBefore
+    });
+    const beforeHp = tgt.hp;
+    const killed = beforeHp - damage <= 0;
     let aAfter = aBefore;
     let aDelta = 0;
     let expLost = 0;
     let loot = null;
+    let bountyCollected = 0;
+    let bountyPayout = 0;
+    let bountyTaxBurned = 0;
+    let repeatKillBlocked = false;
+    let isJustExecution = false;
+    let sanctuaryShackleSec = 0;
 
     if (killed) {
-      const chg = calcPvpAlignmentDelta({ killerScore: aBefore, victimScore: tRec.alignment_score });
-      aAfter = chg.nextScore;
-      aDelta = chg.delta;
-      putAlign(atk.id, { alignment_score: aAfter, pk_count: aRec.pk_count + (chg.isPk ? 1 : 0), lawful_kills: aRec.lawful_kills + (chg.isLawfulKill ? 1 : 0), last_pvp_at: nowIso() });
-      const pen = calcPvpDeathPenalty({ level: tgt.level, currentExp: tgt.exp, levelFloorExp: 0, alignmentScore: tRec.alignment_score });
+      const nowMs = Number.isFinite(Number(o.nowMs)) ? Number(o.nowMs) : Date.now();
+      const pairKey = `${atk.id}:${tgt.id}`;
+      const lastKillAt = ls.pvpKills.get(pairKey);
+      repeatKillBlocked =
+        lastKillAt !== undefined && nowMs - lastKillAt < CHAOS_BOUNTY_REPEAT_WINDOW_MS;
+
+      const settlement = computeChaosBountySettlement({
+        killerAlignment: aBefore,
+        victimAlignment: vScore,
+        victimLevel: tgt.level,
+        victimCur: tgt.cur,
+        repeatKillWithinWindow: repeatKillBlocked
+      });
+      aAfter = settlement.killerNextAlignment;
+      aDelta = settlement.alignmentDelta;
+      isJustExecution = settlement.isJustExecution;
+      sanctuaryShackleSec = settlement.sanctuaryShackleSec;
+      bountyCollected = settlement.collectedCronia;
+      bountyPayout = settlement.killerPayout;
+      bountyTaxBurned = settlement.taxBurned;
+
+      ls.pvpKills.set(pairKey, nowMs);
+      putAlign(atk.id, {
+        alignment_score: aAfter,
+        pk_count: aRec.pk_count + (!isJustExecution ? 1 : 0),
+        lawful_kills: aRec.lawful_kills + (isJustExecution && !repeatKillBlocked ? 1 : 0),
+        last_pvp_at: nowIso()
+      });
+
+      const pen = calcPvpDeathPenalty({
+        level: tgt.level,
+        currentExp: tgt.exp,
+        levelFloorExp: 0,
+        alignmentScore: vScore
+      });
       expLost = pen.expLost;
       tgt.exp = pen.nextExp;
-      const cand = pen.canDropItem ? tgt.items.filter((i) => !i.equipped && !i.bound && i.qty > 0) : [];
-      if (cand.length > 0) {
-        const row = cand[0];
-        tgt.items.splice(tgt.items.indexOf(row), 1);
-        atk.items.push({ ...row });
-        loot = { dropped: true, kind: 'item', item_id: row.item_id, enhance: Number(row.enhance || 0), qty: row.qty };
-      } else if (pen.canDropItem && tgt.cur > 0 && pen.fallbackCurDropRate > 0) {
-        const st = Math.max(1, Math.min(tgt.cur, Math.floor(tgt.cur * pen.fallbackCurDropRate)));
-        tgt.cur -= st;
-        atk.cur += st;
-        loot = { dropped: true, kind: 'currency', cur_amount: st };
-      } else loot = { dropped: false, kind: 'none' };
+      tgt.cur = settlement.victimNextCur;
+      atk.cur += bountyPayout;
+      loot =
+        bountyCollected > 0
+          ? {
+              dropped: true,
+              kind: 'bounty',
+              cur_amount: bountyPayout,
+              collected_cur: bountyCollected,
+              tax_burned: bountyTaxBurned
+            }
+          : { dropped: false, kind: 'none' };
       tgt.hp = tgt.max_hp;
       tgt.zone_id = 'whisper_isle';
-    } else tgt.hp = beforeHp - damage;
+    } else {
+      tgt.hp = beforeHp - damage;
+    }
 
     return ok({
       killed,
+      is_just_execution: isJustExecution,
+      repeat_kill_blocked: repeatKillBlocked,
       attacker_id: atk.id,
       target_id: tgt.id,
       zone: tz,
@@ -598,14 +672,95 @@ const attackPlayer = (pOrId = {}, mO = {}) => {
       attacker_alignment: aAfter,
       attacker_alignment_delta: aDelta,
       attacker_tier: getAlignmentTier(aAfter),
-      target_alignment: clampAlignment(tRec.alignment_score),
-      target_tier: getAlignmentTier(tRec.alignment_score),
+      attacker_grade: getAlignmentGrade5(aAfter),
+      target_alignment: vScore,
+      target_tier: getAlignmentTier(vScore),
+      target_grade: getAlignmentGrade5(vScore),
+      bounty_collected: bountyCollected,
+      bounty_payout: bountyPayout,
+      bounty_tax_burned: bountyTaxBurned,
+      attacker_cur_after: atk.cur,
+      target_cur_after: tgt.cur,
+      sanctuary_shackle_sec: sanctuaryShackleSec,
       loot
     });
   });
 };
 
-export { getAlignment, recoverAlignment, attackPlayer };
+const atoneAlignment = async (stepsOrOpts = 1, mO = {}) => {
+  const isObj = stepsOrOpts !== null && typeof stepsOrOpts === 'object';
+  const steps = Math.max(1, Math.min(12, Math.floor(Number(isObj ? stepsOrOpts.steps : stepsOrOpts) || 1)));
+  const o = isObj ? stepsOrOpts : mO || {};
+  const tok = getTok(o);
+  if (tok && o.offline !== true && typeof StorageService?.atoneAlignment === 'function') {
+    return StorageService.atoneAlignment(steps);
+  }
+  if (o.offline !== true) {
+    return {
+      ok: false,
+      code: 'NO_SESSION',
+      error: '서버 세션이 없어 속죄 기원을 진행할 수 없습니다.'
+    };
+  }
+  const a = getActor(o);
+  const r = getAlign(a.id);
+  const ev = evaluateAlignmentAtonement({
+    alignmentScore: r.alignment_score,
+    steps,
+    currentCur: a.cur,
+    mapId: a.zone_id || 'whisper_isle'
+  });
+  if (!ev.canAtone) return fail(ev.code, { reason: ev.reason });
+  a.cur = ev.remainingCur;
+  const nxt = putAlign(a.id, { alignment_score: ev.nextScore });
+  return ok({
+    character_id: a.id,
+    requested_steps: ev.requestedSteps,
+    effective_steps: ev.effectiveSteps,
+    previous_score: ev.prevScore,
+    alignment_score: nxt.alignment_score,
+    recovered_points: ev.recoveredPoints,
+    burned_cur: ev.croniaCost,
+    cur: a.cur,
+    tier: getAlignmentTier(nxt.alignment_score),
+    grade: getAlignmentGrade5(nxt.alignment_score),
+    grade_label: getAlignmentLabel(nxt.alignment_score),
+    clears_chaos: ev.clearsChaos
+  });
+};
+
+const submitSanctuaryScore = async (p = {}, mO = {}) => {
+  const cycleId = String(p?.cycleId ?? p?.cycle_id ?? '').trim();
+  const scoreDelta = Math.floor(Number(p?.scoreDelta ?? p?.score_delta ?? 0) || 0);
+  const batchKey = String(p?.batchKey ?? p?.batch_key ?? '').trim();
+  const tok = getTok(mO);
+  if (tok && typeof StorageService?.submitSanctuaryScore === 'function') {
+    return StorageService.submitSanctuaryScore(cycleId, scoreDelta, batchKey);
+  }
+  return {
+    ok: false,
+    code: 'NO_SESSION',
+    error: '서버 세션이 없어 성소 각인 점수를 정산할 수 없습니다.'
+  };
+};
+
+const imprintSanctuary = async (cycleOrObj = '', mO = {}) => {
+  const cycleId =
+    typeof cycleOrObj === 'string'
+      ? cycleOrObj.trim()
+      : String(cycleOrObj?.cycleId ?? cycleOrObj?.cycle_id ?? '').trim();
+  const tok = getTok(typeof cycleOrObj === 'object' ? cycleOrObj : mO);
+  if (tok && typeof StorageService?.imprintSanctuary === 'function') {
+    return StorageService.imprintSanctuary(cycleId);
+  }
+  return {
+    ok: false,
+    code: 'NO_SESSION',
+    error: '서버 세션이 없어 성소 각인을 확정할 수 없습니다.'
+  };
+};
+
+export { getAlignment, recoverAlignment, attackPlayer, atoneAlignment, submitSanctuaryScore, imprintSanctuary };
 
 function resetLocalSocialFallback() {
   ls.seq = 1;
@@ -616,6 +771,7 @@ function resetLocalSocialFallback() {
   ls.wh = [];
   ls.aligns.clear();
   ls.actors.clear();
+  ls.pvpKills.clear();
   inFlight.clear();
   diskAligns({});
 }
@@ -659,6 +815,9 @@ export const SocialService = Object.freeze({
   getAlignment,
   recoverAlignment,
   attackPlayer,
+  atoneAlignment,
+  submitSanctuaryScore,
+  imprintSanctuary,
   registerLocalCharacter,
   resetLocalSocialFallback
 });

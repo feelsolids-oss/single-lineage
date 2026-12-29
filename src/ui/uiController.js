@@ -52,6 +52,7 @@ let lastPowerSaveRenderAt = 0; // OLED 절전 오버레이 갱신 스로틀
 import { createTalentPanelController, syncTalentHudBadge } from './talentPanel.js';
 import { createSkillBookPanelController } from './skillBookPanel.js';
 import { createCraftingPanelController, resolveCraftModalSplit } from './craftingPanel.js';
+import { createCompanionPanelController, resolveCompanionModalSplit } from './companionPanel.js';
 import { buildEnhanceAttemptViewModel } from './enhanceView.js';
 import { evaluateCraftRecipe } from '../core/crafting.js';
 import {
@@ -68,6 +69,14 @@ import {
   isMaxLevel,
   clampAlignment,
   getAlignmentTier,
+  getAlignmentGrade5,
+  getAlignmentLabel,
+  getAlignmentEffectSummary,
+  evaluateAlignmentAtonement,
+  ATONEMENT_NEUTRAL_CAP_SCORE,
+  ATONEMENT_POINTS_PER_STEP,
+  ATONEMENT_CRONIA_PER_POINT,
+  calcShopSurchargedUnitPrice,
   SALVAGE_STAR_IRON_YIELD,
   canSalvageDuplicateLegendary,
   salvageDuplicateLegendary,
@@ -170,6 +179,7 @@ export function initUI() {
   let forgeTargetUid = null;
   let forgeModeTab = 'enhance'; // 'enhance' | 'craft'
   let tomeLearnInFlight = false;
+  let companionUnlockInFlight = false;
   let lastAvatarSpriteKey = '';
   let legendaryBadgeTimer = null;
   let wasLegendaryOnCooldown = false;
@@ -177,6 +187,7 @@ export function initUI() {
   let lastTalentModalSignature = '';
   let lastSkillBookModalSignature = '';
   let lastCraftModalSignature = '';
+  let lastCompanionModalSignature = '';
   let lastQuickslotsSignature = '';
 
   const talentPanel = createTalentPanelController({
@@ -220,6 +231,35 @@ export function initUI() {
     drawIconToCanvas: (cvs, iconKey) => drawUiIconToCanvas(cvs, iconKey),
     onAfterMutate: () => {
       lastCraftModalSignature = craftingPanel.getLiveSignature();
+      updateHud();
+    }
+  });
+
+  const companionPanel = createCompanionPanelController({
+    getState: () => GameEngine.getState(),
+    getLayoutState: () => currentLayoutState,
+    getCompanionState: () => GameEngine.getCompanionState?.(),
+    unlockCompanionContract: (contractItemId) =>
+      GameEngine.unlockCompanionContract?.(contractItemId),
+    setActiveCompanion: (companionId) => GameEngine.setActiveCompanion?.(companionId),
+    summonActiveCompanion: (opts) => GameEngine.summonActiveCompanion?.(opts),
+    onChangeAutoSummon: (enabled) => {
+      const liveSt = GameEngine.getState();
+      if (!liveSt?.player) return;
+      const merged = sanitizeAutoSettings({
+        ...(liveSt.player.autoSettings || {}),
+        autoSummonCompanion: Boolean(enabled)
+      });
+      liveSt.player.autoSettings = {
+        ...(liveSt.player.autoSettings || {}),
+        ...merged
+      };
+      saveStoredAutoSettings(liveSt.player.autoSettings);
+      GameEngine.saveCurrentCharacter?.(true);
+    },
+    drawIconToCanvas: (cvs, iconKey) => drawUiIconToCanvas(cvs, iconKey),
+    onAfterMutate: () => {
+      lastCompanionModalSignature = companionPanel.getLiveSignature();
       updateHud();
     }
   });
@@ -292,6 +332,9 @@ export function initUI() {
     hudGaleBadge: document.getElementById('hudGaleBadge'),
     hudShieldBadge: document.getElementById('hudShieldBadge'),
     hudPartySynergyBadge: document.getElementById('hudPartySynergyBadge'),
+    hudShackleBadge: document.getElementById('hudShackleBadge'),
+    hudCompanionBadge: document.getElementById('hudCompanionBadge'),
+    hudAtonementBtn: document.getElementById('hudAtonementBtn'),
     hudBasicReplaceBadge: document.getElementById('hudBasicReplaceBadge'),
     hudLegendaryBadge: document.getElementById('hudLegendaryBadge'),
     deathPenaltyToast: document.getElementById('deathPenaltyToast'),
@@ -304,6 +347,7 @@ export function initUI() {
     btnHudTalent: document.getElementById('btnHudTalent'),
     hudBadgeTalent: document.getElementById('hudBadgeTalent'),
     btnHudSkills: document.getElementById('btnHudSkills'),
+    btnHudCompanion: document.getElementById('btnHudCompanion'),
     btnHudSettingsToggle: document.getElementById('btnHudSettingsToggle'),
     hudSettingsPopover: document.getElementById('hud-settings-popover'),
     btnFovToggle: document.getElementById('btnFovToggle'),
@@ -658,6 +702,7 @@ export function initUI() {
       equipment: 'ui_equipment',
       talent: 'ui_talent',
       skills: 'ui_skill',
+      companion: 'ui_companion',
       shop: 'ui_shop',
       worldmap: 'ui_worldmap',
       polymorph: 'ui_polymorph',
@@ -715,6 +760,27 @@ export function initUI() {
 
     if (els.btnCloseModal) {
       mountPixelIconInElement(els.btnCloseModal, 'ui_close', 14);
+    }
+
+    if (els.hudCompanionBadge) {
+      els.hudCompanionBadge.onclick = () => openModal('companion');
+    }
+    if (els.hudAtonementBtn) {
+      els.hudAtonementBtn.onclick = () => openModal('atonement');
+    }
+    if (els.hudAlignment) {
+      els.hudAlignment.onclick = () => {
+        const st = GameEngine.getState();
+        const p = st?.player;
+        if (!p) return;
+        const alignVal = clampAlignment(p.alignment ?? st.social?.alignmentScore ?? 500);
+        const onSanctuary = p.mapId === 'whisper_isle' || p.mapId === 'village';
+        if (onSanctuary && alignVal < ATONEMENT_NEUTRAL_CAP_SCORE) {
+          openModal('atonement');
+        } else {
+          openModal('equipment');
+        }
+      };
     }
   }
 
@@ -803,6 +869,22 @@ export function initUI() {
       }
       els.btnHudTalent = tBtn;
       els.hudBadgeTalent = bdg;
+    }
+    if (coreRow && !coreRow.querySelector('[data-modal="companion"]')) {
+      const cBtn = document.createElement('button');
+      cBtn.type = 'button';
+      cBtn.id = 'btnHudCompanion';
+      cBtn.className = 'menu-icon-btn companion-menu-btn';
+      cBtn.dataset.modal = 'companion';
+      cBtn.title = '사역마·원소 정령 동행 (Y)';
+      cBtn.innerHTML = `<span class="m-ico">🐾</span><span class="m-lbl">동행</span>`;
+      const shopBtn = coreRow.querySelector('[data-modal="shop"]');
+      if (shopBtn) {
+        coreRow.insertBefore(cBtn, shopBtn);
+      } else {
+        coreRow.appendChild(cBtn);
+      }
+      els.btnHudCompanion = cBtn;
     }
 
     const menuGrid = document.querySelector('.top-menu-grid');
@@ -916,10 +998,14 @@ export function initUI() {
       activeModalType === 'forge' &&
       forgeModeTab === 'craft' &&
       resolveCraftModalSplit(nextState, { minSplitWidthPx: LAYOUT_THRESHOLDS.splitModalMinWidthPx });
+    const companionSplitActive =
+      activeModalType === 'companion' &&
+      resolveCompanionModalSplit(nextState, { minSplitWidthPx: LAYOUT_THRESHOLDS.splitModalMinWidthPx });
     if (els.classicModalBox) {
       els.classicModalBox.classList.toggle('is-shop-split', shopSplitActive);
       els.classicModalBox.classList.toggle('is-skill-split', skillSplitActive);
       els.classicModalBox.classList.toggle('is-craft-split', craftSplitActive);
+      els.classicModalBox.classList.toggle('is-companion-split', companionSplitActive);
     }
     if (els.modalBodyContent) {
       const splitNode = els.modalBodyContent.querySelector(`.${MODAL_SPLIT_CLASSES.container}`);
@@ -931,7 +1017,9 @@ export function initUI() {
               ? skillSplitActive
               : activeModalType === 'forge' && forgeModeTab === 'craft'
                 ? craftSplitActive
-                : nextState.isSplitModal;
+                : activeModalType === 'companion'
+                  ? companionSplitActive
+                  : nextState.isSplitModal;
         splitNode.classList.toggle(MODAL_SPLIT_CLASSES.splitState, useSplit);
         splitNode.classList.toggle(MODAL_SPLIT_CLASSES.stackedState, !useSplit);
       }
@@ -1573,6 +1661,12 @@ export function initUI() {
         renderActiveModal();
       }
     }
+    if (activeModalType === 'companion' && !companionPanel.isBusy()) {
+      const liveCompSig = companionPanel.getLiveSignature();
+      if (liveCompSig && liveCompSig !== lastCompanionModalSignature) {
+        renderActiveModal();
+      }
+    }
 
     const p = st.player;
     const d = st.derivedStats;
@@ -1596,24 +1690,52 @@ export function initUI() {
     els.hudNickname.textContent = p.nickname;
     els.hudClassName.textContent = p.className;
 
-    // 성향치 (로우풀 700~1000 / 뉴트럴 300~699 / 카오틱 0~299)
+    // 성향치 5단계 (고결한 질서 850~1000 / 질서 700~849 / 중립 300~699 / 혼돈 150~299 / 심연의 혼돈 0~149)
     const align = clampAlignment(p.alignment ?? st.social?.alignmentScore ?? 500);
     const alignTier = getAlignmentTier(align);
-    if (alignTier === 'lawful') {
-      els.hudAlignment.className = 'alignment-tag lawful';
-      els.hudAlignment.textContent = `로우풀 ${align.toLocaleString()}`;
-    } else if (alignTier === 'chaotic') {
-      els.hudAlignment.className = 'alignment-tag chaotic';
-      els.hudAlignment.textContent = `카오틱 ${align.toLocaleString()}`;
-    } else {
-      els.hudAlignment.className = 'alignment-tag neutral';
-      els.hudAlignment.textContent = `뉴트럴 ${align.toLocaleString()}`;
-    }
+    const alignInfo = getAlignmentEffectSummary(align, safeHeroLv);
+    els.hudAlignment.className = `alignment-tag ${alignTier} grade-${alignInfo.grade}`;
+    els.hudAlignment.textContent = `${alignInfo.label} ${align.toLocaleString()}`;
     const pkCnt = Math.max(0, Math.floor(Number(st.social?.pkCount || 0)));
     const lawCnt = Math.max(0, Math.floor(Number(st.social?.lawfulKills || 0)));
-    els.hudAlignment.title = `성향치 ${align} (0~299 카오틱 / 300~699 뉴트럴 / 700~1000 로우풀) · PK ${pkCnt} / 심판 ${lawCnt}`;
+    els.hudAlignment.title =
+      `[${alignInfo.label} · ${align}점] 사망 페널티 ${alignInfo.deathExpLossPct}% · 물약 +${alignInfo.potionHealBonusPct}% · 대인 +${alignInfo.pvpDamageBonusPct}% · 상점 할증 +${alignInfo.shopSurchargePct}% · PK ${pkCnt} / 정당집행 ${lawCnt}`;
     els.hudAcStat.textContent = `방어 ${d.def}`;
     updateSocialNotificationBadges(st.social || null);
+
+    if (els.hudShackleBadge) {
+      const shackleRem = Math.max(0, Number(a?.sanctuaryShackleTimer || 0));
+      if (shackleRem > 0) {
+        els.hudShackleBadge.classList.remove('hidden');
+        els.hudShackleBadge.textContent = `⛓ 성소 속박 ${Math.ceil(shackleRem)}s`;
+      } else {
+        els.hudShackleBadge.classList.add('hidden');
+      }
+    }
+    if (els.hudCompanionBadge) {
+      const compSt = st.companion || GameEngine.getCompanionState?.() || null;
+      if (compSt?.isSummoned && compSt.activeCompanion) {
+        els.hudCompanionBadge.classList.remove('hidden');
+        els.hudCompanionBadge.classList.add('is-summoned');
+        els.hudCompanionBadge.classList.remove('is-standby');
+        els.hudCompanionBadge.textContent = `🐾 ${compSt.activeCompanion.shortName || compSt.activeCompanion.name} ${Math.ceil(compSt.summonRemainingSec)}s`;
+      } else if (compSt?.activeCompanion) {
+        els.hudCompanionBadge.classList.remove('hidden');
+        els.hudCompanionBadge.classList.remove('is-summoned');
+        els.hudCompanionBadge.classList.add('is-standby');
+        els.hudCompanionBadge.textContent = `🐾 ${compSt.activeCompanion.shortName || compSt.activeCompanion.name} 대기`;
+      } else {
+        els.hudCompanionBadge.classList.add('hidden');
+      }
+    }
+    if (els.hudAtonementBtn) {
+      const onSanctuary = p.mapId === 'whisper_isle' || p.mapId === 'village';
+      if (onSanctuary && alignInfo.canAtoneInSanctuary) {
+        els.hudAtonementBtn.classList.remove('hidden');
+      } else {
+        els.hudAtonementBtn.classList.add('hidden');
+      }
+    }
 
     // HP / MP 바 및 하단 구슬
     const hpCur = Math.ceil(p.hp);
@@ -2106,9 +2228,11 @@ export function initUI() {
     talentPanel.close();
     skillBookPanel.close();
     craftingPanel.close();
+    companionPanel.close();
     lastTalentModalSignature = '';
     lastSkillBookModalSignature = '';
     lastCraftModalSignature = '';
+    lastCompanionModalSignature = '';
     if (socialModalPollTimer) {
       clearInterval(socialModalPollTimer);
       socialModalPollTimer = null;
@@ -2124,15 +2248,29 @@ export function initUI() {
       els.classicModalBox.classList.remove('is-shop-split');
       els.classicModalBox.classList.remove('is-skill-split');
       els.classicModalBox.classList.remove('is-craft-split');
+      els.classicModalBox.classList.remove('is-companion-split');
     }
     shopBuyInFlight = false;
     shopFeedback = null;
+    atonementInFlight = false;
+    atonementFeedback = null;
     els.modalBackdrop.classList.add('hidden');
     GameEngine.setUiModalState?.(false, null);
     GameEngine.resetMovementInputs?.({ clearTargets: true });
   }
 
-  const SPLIT_CAPABLE_MODALS = new Set(['inventory', 'shop', 'autosetting', 'skills']);
+  let atonementSteps = 1;
+  let atonementInFlight = false;
+  let atonementFeedback = null;
+
+  const SPLIT_CAPABLE_MODALS = new Set([
+    'inventory',
+    'shop',
+    'autosetting',
+    'skills',
+    'companion',
+    'atonement'
+  ]);
 
   function renderForgeModeTabs(st) {
     if (!els.modalTabsSlot) return;
@@ -2243,6 +2381,14 @@ export function initUI() {
         els.modalTitleText.textContent = '💀 클래식 변신 목록';
         renderPolymorphModal(st);
         break;
+      case 'companion': {
+        const compSt = GameEngine.getCompanionState?.();
+        const unlockedCnt = compSt?.unlockedCompanions?.length || 0;
+        els.modalTitleText.textContent = `🐾 사역마 · 원소 정령 동행 (${unlockedCnt}/4 계약)`;
+        companionPanel.render(els.modalBodyContent);
+        lastCompanionModalSignature = companionPanel.getLiveSignature();
+        break;
+      }
       case 'shop':
         els.modalTitleText.textContent = '⚖ 도라의 잡화 상점';
         renderShopModal(st);
@@ -2278,6 +2424,10 @@ export function initUI() {
       case 'guild':
         els.modalTitleText.textContent = '🚩 결의단 및 공용 창고';
         renderGuildModal(st);
+        break;
+      case 'atonement':
+        els.modalTitleText.textContent = '🕯 속삭임 섬 성소 · 속죄 기원';
+        renderAtonementModal(st);
         break;
     }
   }
@@ -2347,19 +2497,32 @@ export function initUI() {
 
       const info = document.createElement('div');
       const isTomeCard = tpl.kind === 'skill_tome';
+      const isContractCard = tpl.kind === 'companion_contract';
+      const isCompanionFuelCard = tpl.kind === 'companion_fuel';
       const isMatCard = tpl.slot === 'material' || tpl.kind === 'material';
       const isLearnedTomeCard =
         isTomeCard &&
         tpl.skillId &&
         Array.isArray(p.unlockedSkills) &&
         p.unlockedSkills.includes(tpl.skillId);
+      const isUnlockedContractCard =
+        isContractCard &&
+        tpl.companionId &&
+        Array.isArray(p.unlockedCompanions) &&
+        p.unlockedCompanions.includes(tpl.companionId);
       const subBadgeHtml = isTomeCard
         ? `<div class="item-meta-line" style="color:${isLearnedTomeCard ? '#93c5fd' : '#fde047'}; font-weight:800;">${
             isLearnedTomeCard ? '습득 완료 (거래 가능)' : `비전 각인 · Lv.${tpl.requiredLevel || 32}`
           }</div>`
-        : isMatCard
-          ? `<div class="item-meta-line" style="color:#a7f3d0;">제작 재료</div>`
-          : '';
+        : isContractCard
+          ? `<div class="item-meta-line" style="color:${isUnlockedContractCard ? '#93c5fd' : '#fde047'}; font-weight:800;">${
+              isUnlockedContractCard ? '계약 완료 (거래 가능)' : '동행 계약석 · 클릭하여 영구 해금'
+            }</div>`
+          : isCompanionFuelCard
+            ? `<div class="item-meta-line" style="color:#86efac; font-weight:800;">소환 유지석 · ${tpl.duration || 600}초 지속</div>`
+            : isMatCard
+              ? `<div class="item-meta-line" style="color:#a7f3d0;">제작 재료</div>`
+              : '';
       info.innerHTML = `
         <div class="item-title">${tpl.name}</div>
         <div class="item-meta-line">수량: <strong>${count}개</strong></div>
@@ -2409,6 +2572,53 @@ export function initUI() {
               renderInventoryModal(GameEngine.getState());
             }
           }
+        } else if (tpl.kind === 'companion_contract') {
+          if (companionUnlockInFlight) return;
+          setEnchantPendingMode(null);
+          companionUnlockInFlight = true;
+          try {
+            const res = await GameEngine.unlockCompanionContract(tpl.id);
+            if (res?.ok) {
+              lastEnchantFeedback = {
+                vaporized: false,
+                text: `🐾 동행 계약 완료! [${res.companionName}] 영구 해금! ([동행] 창 [Y] 또는 [영혼 결속석]으로 즉시 소환 가능)`
+              };
+            } else {
+              lastEnchantFeedback = {
+                vaporized: false,
+                text: `⚠ ${res?.error || '동행 계약석을 해금할 수 없습니다.'}`
+              };
+            }
+          } finally {
+            companionUnlockInFlight = false;
+            updateHud();
+            if (activeModalType === 'inventory') {
+              renderInventoryModal(GameEngine.getState());
+            }
+          }
+        } else if (tpl.kind === 'companion_fuel') {
+          setEnchantPendingMode(null);
+          const compSt = GameEngine.getCompanionState?.();
+          if (!compSt?.activeCompanionId) {
+            if ((compSt?.unlockedCompanions?.length || 0) > 0) {
+              openModal('companion');
+              return;
+            }
+            lastEnchantFeedback = {
+              vaporized: false,
+              text: '⚠ 먼저 [동행 계약석]으로 사역마·원소 정령을 해금하고 대표 동행을 장착해주세요.'
+            };
+          } else {
+            const sumRes = GameEngine.summonActiveCompanion?.({ isAuto: false });
+            lastEnchantFeedback = {
+              vaporized: false,
+              text: sumRes?.ok
+                ? `🐾 [${sumRes.companionName}] 소환 완료! (${sumRes.durationSec}초 유지)`
+                : `⚠ ${sumRes?.error || '동행체를 소환할 수 없습니다.'}`
+            };
+          }
+          updateHud();
+          renderInventoryModal(GameEngine.getState());
         } else if (tpl.slot === 'material' || tpl.kind === 'material') {
           setEnchantPendingMode(null);
           lastEnchantFeedback = {
@@ -2848,6 +3058,27 @@ export function initUI() {
       ? 'MAX (100%)'
       : `${curExpModal.toLocaleString()} / ${expNeededModal.toLocaleString()} (${expPctModal.toFixed(1)}%)`;
 
+    const alignScore = clampAlignment(p.alignment ?? st.social?.alignmentScore ?? 500);
+    const alignSummary = getAlignmentEffectSummary(alignScore, safeModalLv);
+    const onSanctuary = p.mapId === 'whisper_isle' || p.mapId === 'village';
+    const shackleRemSec = Math.max(0, Math.ceil(Number(st.actorState?.sanctuaryShackleTimer || 0)));
+    const deathPenaltyDesc = alignSummary.newbieProtected
+      ? `0% (Lv.1~10 초보자 보호 · Lv.11+ 기준 ${alignSummary.baseGradeDeathExpLossPct}%)`
+      : atMaxModalLv
+        ? '0% (만렙 보호)'
+        : `${alignSummary.deathExpLossPct}%${alignSummary.sanctuaryShackleSec > 0 ? ` · 성소 속박 ${alignSummary.sanctuaryShackleSec}초` : ''}`;
+    const potionBonusDesc =
+      alignSummary.potionHealBonusPct > 0
+        ? `+${alignSummary.potionHealBonusPct}% 회복 효율 증가`
+        : '기본 (100%)';
+    const pvpBonusDesc =
+      alignSummary.pvpDamageBonusPct > 0
+        ? `대인 +${alignSummary.pvpDamageBonusPct}% (PvE 1.00x)`
+        : '기본 (대인·PvE 1.00x)';
+    const shopSurchargeDesc = alignSummary.isShopSurcharged
+      ? `+${alignSummary.shopSurchargePct}% (${alignSummary.shopSurchargeMult.toFixed(2)}x 혼돈 할증)`
+      : '할증 없음 (1.00x)';
+
     body.innerHTML = `
       <div class="equip-layout">
         <div>
@@ -2858,6 +3089,24 @@ export function initUI() {
             <button class="btn-classic" id="btnGoForgeFromEq" style="flex:1;">대장간 모루 강화</button>
             <button class="btn-classic" id="btnGoCraftFromEq" style="flex:1;">⚒ 철루 제작 공방</button>
             <button class="btn-classic" id="btnGoTalentFromEq" style="flex:1;">✦ 직업 특성 트리 (${st.talents?.allocatedPoints ?? 0}/${st.talents?.earnedPoints ?? 0}pt)</button>
+          </div>
+          <div class="status-alignment-box ${alignSummary.group === 'chaos' ? 'is-chaos' : ''}" data-status-alignment-grade="${escapeHtml(alignSummary.grade)}">
+            <div class="status-alignment-head">
+              <span>⚖ 성향 등급 및 실효 보정</span>
+              <span class="alignment-tag ${alignSummary.legacyTier} grade-${escapeHtml(alignSummary.grade)}">${escapeHtml(alignSummary.label)} (${alignSummary.score}점)</span>
+            </div>
+            <div class="stat-line"><span>사망 경험치 차감</span><strong>${escapeHtml(deathPenaltyDesc)}</strong></div>
+            <div class="stat-line"><span>물약 회복 효율</span><strong>${escapeHtml(potionBonusDesc)}</strong></div>
+            <div class="stat-line"><span>대인(PvP) 공격력</span><strong>${escapeHtml(pvpBonusDesc)}</strong></div>
+            <div class="stat-line"><span>도라 상점 할증률</span><strong style="color:${alignSummary.isShopSurcharged ? '#f2c94c' : '#e6dec8'};">${escapeHtml(shopSurchargeDesc)}</strong></div>
+            ${shackleRemSec > 0 ? `<div class="stat-line"><span>현재 성소 속박</span><strong style="color:#f2c94c;">포탈 재진입 제한 ${shackleRemSec}초 남음</strong></div>` : ''}
+            ${
+              onSanctuary && alignSummary.canAtoneInSanctuary
+                ? `<div style="margin-top:8px;"><button type="button" class="btn-classic gold" id="btnOpenAtonementFromEq" style="width:100%;">🕯 [속죄 기원] 성소 크로니아 헌납 · 중립 정화 열기</button></div>`
+                : alignSummary.canAtoneInSanctuary
+                  ? `<div style="margin-top:6px; font-size:11px; color:#cfa863;">💡 [속삭임 섬] 성소에서 크로니아를 헌납해 중립(300점) 경계까지 [속죄 기원]이 가능합니다.</div>`
+                  : ''
+            }
           </div>
         </div>
         <div>
@@ -2899,6 +3148,147 @@ export function initUI() {
     if (btnGoCraft) btnGoCraft.onclick = () => openModal('forge', 'craft');
     const btnGoTalent = body.querySelector('#btnGoTalentFromEq');
     if (btnGoTalent) btnGoTalent.onclick = () => openModal('talent');
+    const btnOpenAtone = body.querySelector('#btnOpenAtonementFromEq');
+    if (btnOpenAtone) btnOpenAtone.onclick = () => openModal('atonement');
+  }
+
+  function renderAtonementModal(st) {
+    const p = st.player;
+    const body = els.modalBodyContent;
+    if (!p || !body) return;
+
+    const curVal = Math.max(0, Math.floor(Number(p.cur ?? p.gold ?? 0)));
+    const alignScore = clampAlignment(p.alignment ?? st.social?.alignmentScore ?? 500);
+    const alignSummary = getAlignmentEffectSummary(alignScore, p.level || 1);
+    const maxSteps = Math.max(
+      1,
+      Math.ceil(Math.max(0, ATONEMENT_NEUTRAL_CAP_SCORE - alignScore) / ATONEMENT_POINTS_PER_STEP)
+    );
+    if (atonementSteps < 1) atonementSteps = 1;
+    if (atonementSteps > maxSteps) atonementSteps = maxSteps;
+
+    const ev = evaluateAlignmentAtonement({
+      alignmentScore: alignScore,
+      steps: atonementSteps,
+      currentCur: curVal,
+      mapId: p.mapId
+    });
+
+    const splitCls = currentLayoutState?.isSplitModal
+      ? MODAL_SPLIT_CLASSES.splitState
+      : MODAL_SPLIT_CLASSES.stackedState;
+
+    const feedbackLine = atonementFeedback
+      ? `<div class="shop-feedback-line is-${atonementFeedback.tone === 'err' ? 'err' : 'ok'}">${escapeHtml(atonementFeedback.text)}</div>`
+      : !ev.canAtone
+        ? `<div class="shop-feedback-line is-err">${escapeHtml(ev.reason || '속죄 기원을 진행할 수 없습니다.')}</div>`
+        : `<div class="shop-feedback-line is-info">헌납한 크로니아는 영구 소각되며 최대 중립(${ATONEMENT_NEUTRAL_CAP_SCORE}점) 경계까지만 정화됩니다.</div>`;
+
+    body.innerHTML = `
+      <div class="${MODAL_SPLIT_CLASSES.container} ${splitCls}" data-modal-split="true" data-atonement-modal="true">
+        <div class="${MODAL_SPLIT_CLASSES.leftPane}">
+          <div class="atonement-card">
+            <div class="status-alignment-head">
+              <span>🕯 속삭임 섬 성소 제단</span>
+              <span class="alignment-tag ${alignSummary.legacyTier} grade-${escapeHtml(alignSummary.grade)}">${escapeHtml(alignSummary.label)} (${alignScore}점)</span>
+            </div>
+            <div class="stat-line"><span>현재 위치</span><strong>${escapeHtml(GameData.MAPS[p.mapId]?.name || p.mapId)}</strong></div>
+            <div class="stat-line"><span>정화 상한 경계</span><strong>중립 (${ATONEMENT_NEUTRAL_CAP_SCORE}점 · 질서 매수 불가)</strong></div>
+            <div class="stat-line"><span>현재 도라 상점 할증</span><strong>+${alignSummary.shopSurchargePct}% (${alignSummary.shopSurchargeMult.toFixed(2)}x)</strong></div>
+            <div class="stat-line"><span>현재 사망 경험치 차감</span><strong>${alignSummary.deathExpLossPct}%${alignSummary.sanctuaryShackleSec > 0 ? ` · 성소 속박 ${alignSummary.sanctuaryShackleSec}초` : ''}</strong></div>
+            <div class="stat-line"><span>단위 헌납 비용</span><strong>1점당 ${ATONEMENT_CRONIA_PER_POINT} 크로니아 (1단계 +${ATONEMENT_POINTS_PER_STEP}점)</strong></div>
+          </div>
+        </div>
+        <div class="${MODAL_SPLIT_CLASSES.rightPane}">
+          <div class="atonement-card">
+            <div class="shop-gold-strip">
+              <span>보유 크로니아</span>
+              <strong>${curVal.toLocaleString()} 크로니아</strong>
+            </div>
+            <div class="atonement-step-row" role="group" aria-label="속죄 기원 단계 조절">
+              <button type="button" class="btn-classic atonement-step-btn" id="btnAtoneStepDec" ${atonementInFlight || !alignSummary.canAtoneInSanctuary || atonementSteps <= 1 ? 'disabled' : ''}>-1단계</button>
+              <button type="button" class="btn-classic atonement-step-btn" id="btnAtoneStepOne" ${atonementInFlight || !alignSummary.canAtoneInSanctuary ? 'disabled' : ''}>1단계 (+${ATONEMENT_POINTS_PER_STEP})</button>
+              <button type="button" class="btn-classic atonement-step-btn" id="btnAtoneStepInc" ${atonementInFlight || !alignSummary.canAtoneInSanctuary || atonementSteps >= maxSteps ? 'disabled' : ''}>+1단계</button>
+              <button type="button" class="btn-classic gold atonement-step-btn" id="btnAtoneStepMax" ${atonementInFlight || !alignSummary.canAtoneInSanctuary ? 'disabled' : ''}>중립 최대</button>
+            </div>
+            <div class="atonement-cost-box">
+              <div class="atonement-cost-line">
+                <span>선택 기원 단계</span>
+                <strong>${ev.effectiveSteps}단계 (성향 +${ev.recoveredPoints}점)</strong>
+              </div>
+              <div class="atonement-cost-line">
+                <span>예상 성향 변화</span>
+                <strong>${ev.prevScore}점 → ${ev.nextScore}점 [${escapeHtml(getAlignmentLabel(ev.nextScore))}]</strong>
+              </div>
+              <div class="atonement-cost-line">
+                <span>소모(헌납 소각) 크로니아</span>
+                <strong style="color:#f2c94c;">${ev.croniaCost.toLocaleString()} 크로니아</strong>
+              </div>
+              <div class="atonement-cost-line">
+                <span>기원 후 잔여 크로니아</span>
+                <strong style="color:${ev.canAtone ? '#e6dec8' : '#c9302c'};">${ev.remainingCur.toLocaleString()} 크로니아</strong>
+              </div>
+            </div>
+            ${feedbackLine}
+            <button type="button" class="btn-classic gold shop-confirm-btn" id="btnExecuteAtonement" ${ev.canAtone && !atonementInFlight ? '' : 'disabled'}>
+              ${
+                atonementInFlight
+                  ? '성소 속죄 기원 진행 중...'
+                  : ev.canAtone
+                    ? `🕯 속죄 기원 실행 (-${ev.croniaCost.toLocaleString()} 크로니아)`
+                    : '속죄 기원 불가'
+              }
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const setSteps = (next) => {
+      if (atonementInFlight) return;
+      atonementSteps = Math.max(1, Math.min(maxSteps, next));
+      atonementFeedback = null;
+      renderAtonementModal(GameEngine.getState());
+    };
+    const btnDec = body.querySelector('#btnAtoneStepDec');
+    if (btnDec) btnDec.onclick = () => setSteps(atonementSteps - 1);
+    const btnOne = body.querySelector('#btnAtoneStepOne');
+    if (btnOne) btnOne.onclick = () => setSteps(1);
+    const btnInc = body.querySelector('#btnAtoneStepInc');
+    if (btnInc) btnInc.onclick = () => setSteps(atonementSteps + 1);
+    const btnMax = body.querySelector('#btnAtoneStepMax');
+    if (btnMax) btnMax.onclick = () => setSteps(maxSteps);
+
+    const btnExec = body.querySelector('#btnExecuteAtonement');
+    if (btnExec) {
+      btnExec.onclick = async () => {
+        if (atonementInFlight || !ev.canAtone) return;
+        atonementInFlight = true;
+        atonementFeedback = null;
+        renderAtonementModal(GameEngine.getState());
+        try {
+          const res = await GameEngine.atoneAlignment?.(ev.effectiveSteps);
+          if (res?.ok) {
+            atonementFeedback = {
+              tone: 'ok',
+              text: `성향 +${res.recoveredPoints}점 정화 완료! (${res.previousScore} → ${res.alignmentScore} [${res.gradeLabel}], -${Number(res.burnedCur || 0).toLocaleString()} 크로니아)`
+            };
+            atonementSteps = 1;
+          } else {
+            atonementFeedback = {
+              tone: 'err',
+              text: res?.error || '속죄 기원 처리에 실패했습니다.'
+            };
+          }
+        } finally {
+          atonementInFlight = false;
+          updateHud();
+          if (activeModalType === 'atonement') {
+            renderAtonementModal(GameEngine.getState());
+          }
+        }
+      };
+    }
   }
 
   // --------------------------------------------------------------------------
@@ -3268,19 +3658,34 @@ export function initUI() {
         ? `${summary.qty.toLocaleString()}개 구매 (${summary.totalCost.toLocaleString()} 크로니아)`
         : '구매 불가';
 
+    const holderBadgeHtml = bounds.isDiscounted
+      ? `<div class="shop-sanctuary-discount-banner" data-sanctuary-discount-badge="true"><span>[성소 수호 감면 -${bounds.discountPct}%]</span><strong>${bounds.discountMult.toFixed(2)}x</strong></div>`
+      : '';
+    const surchargeBadgeHtml = bounds.isSurcharged
+      ? `<div class="shop-chaos-surcharge-banner" data-chaos-surcharge-badge="true"><span>⚠ [혼돈 할증 적용 중] ${escapeHtml(bounds.alignmentLabel)}</span><strong>+${bounds.surchargePct}% (${bounds.surchargeMult.toFixed(2)}x)</strong></div>`
+      : '';
+    const unitPriceLabelHtml = bounds.isSurcharged
+      ? `단가 ${bounds.unitPrice.toLocaleString()} 크로니아 <span class="shop-surcharge-inline">(기본 ${bounds.baseUnitPrice.toLocaleString()} · +${bounds.surchargePct}%)</span>`
+      : `단가 ${bounds.unitPrice.toLocaleString()} 크로니아`;
+    const surchargeBreakdownHtml = summary.isSurcharged && summary.surchargeAmount > 0
+      ? `<div class="shop-cost-row"><span>혼돈 할증 소각</span><strong style="color:#f2c94c;">+${summary.surchargeAmount.toLocaleString()}</strong></div>`
+      : '';
+
     detailSlot.innerHTML = `
-      <div class="shop-detail-panel" data-shop-stackable="${bounds.isStackable ? 'true' : 'false'}">
+      <div class="shop-detail-panel" data-shop-stackable="${bounds.isStackable ? 'true' : 'false'}" data-shop-surcharged="${bounds.isSurcharged ? 'true' : 'false'}">
         <div class="shop-gold-strip">
           <span>보유 크로니아</span>
           <strong>${curVal.toLocaleString()} 크로니아</strong>
         </div>
+        ${surchargeBadgeHtml}
+        ${holderBadgeHtml}
 
         <div class="shop-selected-card">
           <canvas class="shop-selected-icon" id="shopSelectedIconCanvas" width="32" height="32"></canvas>
           <div class="shop-selected-meta">
             <div class="shop-selected-title">${escapeHtml(tpl.name)}</div>
             <div class="shop-selected-sub">${escapeHtml(metaLine)}</div>
-            <div class="shop-selected-price">단가 ${bounds.unitPrice.toLocaleString()} 크로니아</div>
+            <div class="shop-selected-price">${unitPriceLabelHtml}</div>
           </div>
           <span class="shop-cap-pill">${isEquip ? '1개 고정' : `MAX ${bounds.maxAffordableQty.toLocaleString()}`}</span>
         </div>
@@ -3295,6 +3700,7 @@ export function initUI() {
               <span>총 구매 가격</span>
               <strong class="shop-cost-total">${summary.totalCost.toLocaleString()}</strong>
             </div>
+            ${surchargeBreakdownHtml}
             <div class="shop-cost-row">
               <span>구매 후 잔여</span>
               <strong class="shop-cost-remain ${summary.canBuy ? '' : 'is-warn'}">${summary.remainingGold.toLocaleString()}</strong>
@@ -3533,12 +3939,14 @@ export function initUI() {
         cvs.height = 32;
         drawUiIconToCanvas(cvs, tpl.iconType || tpl.sprite || id);
 
+        const effConsPrice = calcShopSurchargedUnitPrice(tpl.price, p.alignment, { isSanctuaryHolder: Boolean(p.isSanctuaryHolder) });
+        const consSurcharged = effConsPrice > tpl.price;
         const txt = document.createElement('div');
         txt.className = 'shop-item-text';
         txt.innerHTML = `
           <div class="item-title">${escapeHtml(tpl.name)} <span style="font-size:11px; color:#93c5fd;">(보유: ${(p.consumables[id] || 0).toLocaleString()})</span></div>
           <div class="item-meta-line">${escapeHtml(tpl.desc)}</div>
-          <div class="item-meta-line" style="color:#ffd86b; font-weight:700;">단가: ${tpl.price.toLocaleString()} 크로니아</div>
+          <div class="item-meta-line" style="color:#ffd86b; font-weight:700;">단가: ${effConsPrice.toLocaleString()} 크로니아${consSurcharged ? ` <span class="shop-surcharge-inline">[혼돈 할증 적용 중]</span>` : ''}</div>
         `;
         left.appendChild(cvs);
         left.appendChild(txt);
@@ -3587,12 +3995,14 @@ export function initUI() {
         cvs.height = 32;
         drawUiIconToCanvas(cvs, tpl.iconType || tpl.sprite || tplId);
 
+        const effEqPrice = calcShopSurchargedUnitPrice(tpl.price, p.alignment, { isSanctuaryHolder: Boolean(p.isSanctuaryHolder) });
+        const eqSurcharged = effEqPrice > tpl.price;
         const txt = document.createElement('div');
         txt.className = 'shop-item-text';
         txt.innerHTML = `
           <div class="item-title">[${tpl.rarity === 'rare' ? '희귀' : '일반'}] ${escapeHtml(tpl.name)} ${usable ? '<span style="color:#4ade80; font-size:10.5px;">(착용가능)</span>' : '<span style="color:#9ca3af; font-size:10.5px;">(타직업)</span>'}</div>
           <div class="item-meta-line">공격 +${tpl.atk || 0} / 방어 +${tpl.def || 0} | ${escapeHtml(tpl.desc)}</div>
-          <div class="item-meta-line" style="color:#ffd86b; font-weight:700;">가격: ${tpl.price.toLocaleString()} 크로니아 · 1개 고정</div>
+          <div class="item-meta-line" style="color:#ffd86b; font-weight:700;">가격: ${effEqPrice.toLocaleString()} 크로니아 · 1개 고정${eqSurcharged ? ` <span class="shop-surcharge-inline">[혼돈 할증 적용 중]</span>` : ''}</div>
         `;
         left.appendChild(cvs);
         left.appendChild(txt);
@@ -4379,7 +4789,7 @@ export function initUI() {
     const curVal = Math.max(0, Math.floor(Number(p.cur ?? p.gold ?? 0)));
     const alignVal = clampAlignment(p.alignment ?? soc.alignmentScore ?? 500);
     const tier = getAlignmentTier(alignVal);
-    const alignLbl = `${tier === 'lawful' ? '로우풀' : tier === 'chaotic' ? '카오틱' : '뉴트럴'} ${alignVal}`;
+    const alignLbl = `${getAlignmentLabel(alignVal)} ${alignVal}`;
     const pInv = Array.isArray(soc.partyInvites) ? soc.partyInvites.length : 0;
     const mCnt = Math.max(Number(soc.unclaimedMailCount || 0), Number(soc.unreadMailCount || 0));
     const hasTr = soc.trade && (soc.trade.status === 'requested' || soc.trade.status === 'active');
@@ -4830,8 +5240,31 @@ export function initUI() {
         );
     }
 
+    const warSt = st.sanctuaryWar || null;
+    if (warSt && guild) {
+      const clk = warSt.clock;
+      const remSec = clk.isStandby ? clk.nextActiveRemainingSec : clk.remainingPhaseSec;
+      const fmtT = (s) => `${Math.floor(s / 3600)}시간 ${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}분 ${String(s % 60).padStart(2, '0')}초`;
+      const rank = (warSt.topGuilds || []).slice(0, 5).map((g, i) => `<div>${i + 1}위 ${escapeHtml(g.guild_name || '')} · ${Number(g.score || 0).toLocaleString()}점${g.is_holder ? ' ⚜' : ''}</div>`).join('') || '<div class="social-muted">이번 회차 각인 점수 기록이 없습니다.</div>';
+      const eli = warSt.imprintEligibility;
+      const holderLine = warSt.holderGuildName ? `성소 수호 결의단: <strong>${escapeHtml(warSt.holderGuildName)}</strong>` : '성소 수호 결의단: 없음';
+      html += boxHtml(
+        '⚜ 성소 각인전',
+        pillHtml(clk.isWarActive ? 'ok' : 'warn', clk.label),
+        `<div class="sanctuary-war-grid" data-sanctuary-war="true"><div class="social-card"><div class="social-sub">${holderLine}</div><div class="social-sub">${clk.isStandby ? '다음 각인전까지' : '남은 시간'}: <strong>${fmtT(remSec)}</strong></div><div class="social-sub">우리 결의단 ${Number(warSt.projectedGuildScore || 0).toLocaleString()}점 / 최소 ${warSt.minImprintScore}점</div><div class="social-sub">혜택: 상점 5% 감면 · 수호 오라(HP +3%, 보스 피해 -4%) · 공용 창고 보급</div></div><div class="social-card"><div class="social-sub" style="margin-bottom:4px">현재 회차 순위</div>${rank}</div></div>` +
+          btnHtml('gold', `id="btnSanctuaryImprint" ${eli?.canImprint ? '' : 'disabled'}`, eli?.canImprint ? '⚜ 성소 각인 확정' : `성소 각인 불가${eli?.reason ? ' · ' + escapeHtml(eli.reason) : ''}`)
+      );
+    }
+
     body.innerHTML = buildSocialHubTopHtml('guild', st) + html;
     bindSocialHubCommonEvents(body, st);
+    bindGuardedClick(body, '#btnSanctuaryImprint', async () => {
+      const r = await GameEngine.imprintSanctuary?.();
+      socialFeedback = r?.ok
+        ? { tone: 'ok', text: '⚜ 성소 각인이 확정되었습니다!' }
+        : { tone: 'err', text: r?.error || '성소 각인에 실패했습니다.' };
+      await GameEngine.refreshSocialState?.({ silent: true });
+    });
     bindVal(body, '#inputGuildName', (v) => { guildCreateDraft.name = v; });
     bindVal(body, '#inputGuildNotice', (v) => { guildCreateDraft.notice = v; });
     bindGuardedClick(body, '#btnGuildCreate', async () => {
@@ -5138,6 +5571,18 @@ export function initUI() {
           if (!e.ctrlKey && !e.metaKey && !e.altKey) {
             e.stopPropagation();
           }
+        } else if (activeModalType === 'companion') {
+          const lower = String(e.key || '').toLowerCase();
+          if (e.key === 'Escape' || (lower === 'y' && !e.ctrlKey && !e.metaKey && !e.altKey)) {
+            e.preventDefault();
+            e.stopPropagation();
+            e.stopImmediatePropagation();
+            closeModal();
+            return;
+          }
+          if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+            e.stopPropagation();
+          }
         }
       },
       true
@@ -5238,7 +5683,8 @@ export function initUI() {
     }
 
     const isAutoOn = Boolean(st?.actorState?.autoHunt);
-    const inSafeMap = Boolean(GameData.MAPS[p?.mapId]?.isSafeZone);
+    const curMapObj = GameData.MAPS[p?.mapId];
+    const inSafeMap = Boolean(curMapObj?.safe === true || curMapObj?.isSafeZone);
     const emergencyRecord = ps.emergencyReturn || st?.actorState?.lastEmergencyReturn || null;
     const isSafeStandby = Boolean(!isAutoOn && inSafeMap && (emergencyRecord || st?.actorState?.autoSafeStandby));
     if (els.psAlert) {
@@ -5443,6 +5889,7 @@ export function initUI() {
       if (
         activeModalType === 'inventory' ||
         activeModalType === 'equipment' ||
+        (activeModalType === 'companion' && !companionPanel.isBusy()) ||
         (activeModalType === 'forge' && forgeModeTab === 'craft' && !craftingPanel.isBusy())
       ) {
         renderActiveModal();

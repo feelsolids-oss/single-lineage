@@ -6,6 +6,10 @@
 
 import { NET_CONFIG, DEFAULT_MAP_ID, normalizeMapChannelId } from './netConfig.js';
 import { RealtimeClient } from './realtime.js';
+import {
+  encodeAlignmentPresenceCode,
+  decodeAlignmentPresenceGrade
+} from '../core/alignment.js';
 
 export function createPresenceManager(rtClient = RealtimeClient) {
   const changeListeners = new Set();
@@ -19,10 +23,18 @@ export function createPresenceManager(rtClient = RealtimeClient) {
   let selfMapJoinedAt = 0;
   let selfProfile = null;
   let pruneTimer = null;
+  let trailingTrackTimer = null;
   let unsubscribers = [];
   let pageHideHandler = null;
   let lastPresenceTrackAt = 0;
   const PRESENCE_TRACK_MIN_INTERVAL_MS = 5000;
+
+  function clearTrailingTrackTimer() {
+    if (trailingTrackTimer) {
+      clearTimeout(trailingTrackTimer);
+      trailingTrackTimer = null;
+    }
+  }
 
   function notifyChange() {
     const list = getOnlineList();
@@ -39,6 +51,14 @@ export function createPresenceManager(rtClient = RealtimeClient) {
     const normMap = normalizeMapChannelId(
       raw?.map ?? raw?.mapId ?? currentMapId ?? DEFAULT_MAP_ID
     );
+    const rawAlign = raw?.align ?? raw?.alignmentGrade ?? raw?.alignment;
+    const alignCode =
+      rawAlign !== undefined && rawAlign !== null
+        ? encodeAlignmentPresenceCode(decodeAlignmentPresenceGrade(rawAlign))
+        : 'NE';
+    const rawComp = typeof raw?.companionId === 'string' ? raw.companionId.trim() : '';
+    const companionId = rawComp && /^[a-z0-9_]+$/.test(rawComp) ? rawComp : null;
+    const isSanctuaryHolder = Boolean(raw?.isSanctuaryHolder ?? raw?.sanctuaryHolder);
     return {
       character_id: cid,
       name: String(raw?.name ?? ''),
@@ -50,6 +70,9 @@ export function createPresenceManager(rtClient = RealtimeClient) {
       dir: raw?.dir ?? 1,
       anim: String(raw?.anim ?? 'idle'),
       polyId: raw?.polyId ?? null,
+      align: alignCode,
+      companionId,
+      isSanctuaryHolder,
       visibilityState: raw?.visibilityState === 'hidden' ? 'hidden' : 'visible',
       powerSave: Boolean(raw?.powerSave),
       joinedAt: Number.isFinite(Number(raw?.joinedAt))
@@ -118,6 +141,9 @@ export function createPresenceManager(rtClient = RealtimeClient) {
           cur.level !== merged.level ||
           cur.map !== merged.map ||
           cur.polyId !== merged.polyId ||
+          cur.align !== merged.align ||
+          cur.companionId !== merged.companionId ||
+          cur.isSanctuaryHolder !== merged.isSanctuaryHolder ||
           cur.visibilityState !== merged.visibilityState ||
           cur.powerSave !== merged.powerSave
         ) {
@@ -168,6 +194,24 @@ export function createPresenceManager(rtClient = RealtimeClient) {
       dir: patch.dir ?? existing?.dir ?? 1,
       anim: String(patch.anim ?? existing?.anim ?? 'idle'),
       polyId: patch.polyId !== undefined ? patch.polyId : (existing?.polyId ?? null),
+      align:
+        patch.align !== undefined || patch.alignment !== undefined
+          ? encodeAlignmentPresenceCode(
+              decodeAlignmentPresenceGrade(patch.align ?? patch.alignment)
+            )
+          : (existing?.align ?? 'NE'),
+      companionId:
+        patch.companionId !== undefined
+          ? typeof patch.companionId === 'string' && /^[a-z0-9_]+$/.test(patch.companionId.trim())
+            ? patch.companionId.trim()
+            : null
+          : (existing?.companionId ?? null),
+      isSanctuaryHolder:
+        patch.isSanctuaryHolder !== undefined
+          ? Boolean(patch.isSanctuaryHolder)
+          : patch.sanctuaryHolder !== undefined
+            ? Boolean(patch.sanctuaryHolder)
+            : Boolean(existing?.isSanctuaryHolder),
       visibilityState:
         patch.visibilityState !== undefined
           ? patch.visibilityState === 'hidden'
@@ -189,6 +233,9 @@ export function createPresenceManager(rtClient = RealtimeClient) {
       existing.map !== next.map ||
       existing.level !== next.level ||
       existing.polyId !== next.polyId ||
+      existing.align !== next.align ||
+      existing.companionId !== next.companionId ||
+      existing.isSanctuaryHolder !== next.isSanctuaryHolder ||
       existing.visibilityState !== next.visibilityState ||
       existing.powerSave !== next.powerSave
     ) {
@@ -406,10 +453,24 @@ export function createPresenceManager(rtClient = RealtimeClient) {
 
     const forceTrack = Boolean(opts?.force === true || mapChanged);
     if (!forceTrack && lastPresenceTrackAt > 0 && now - lastPresenceTrackAt < PRESENCE_TRACK_MIN_INTERVAL_MS) {
+      if (!trailingTrackTimer) {
+        const waitMs = Math.max(50, PRESENCE_TRACK_MIN_INTERVAL_MS - (now - lastPresenceTrackAt));
+        trailingTrackTimer = setTimeout(() => {
+          trailingTrackTimer = null;
+          if (!attached || !selfProfile) return;
+          lastPresenceTrackAt = Date.now();
+          selfProfile.ts = lastPresenceTrackAt;
+          Promise.resolve(rtClient.trackPresence({ ...selfProfile })).catch(() => {});
+        }, waitMs);
+        if (trailingTrackTimer && typeof trailingTrackTimer.unref === 'function') {
+          trailingTrackTimer.unref();
+        }
+      }
       notifyChange();
       return true;
     }
 
+    clearTrailingTrackTimer();
     lastPresenceTrackAt = now;
     const ok = await rtClient.trackPresence({ ...selfProfile });
     notifyChange();
@@ -471,6 +532,7 @@ export function createPresenceManager(rtClient = RealtimeClient) {
       clearInterval(pruneTimer);
       pruneTimer = null;
     }
+    clearTrailingTrackTimer();
 
     if (pageHideHandler && typeof window !== 'undefined') {
       window.removeEventListener('pagehide', pageHideHandler);

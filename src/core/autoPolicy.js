@@ -12,6 +12,14 @@ import {
   isSkillUnlocked,
   resolveManaBoltBasicReplacement
 } from './combatContract.js';
+import { isChaosAlignment } from './alignment.js';
+import { isSafeZoneMap, resolvePreferredScrollId } from './movementScrolls.js';
+import {
+  SOUL_BOND_STONE_ID,
+  evaluateAutoCompanionSummon
+} from './companions.js';
+
+export { evaluateAutoCompanionSummon };
 
 // ---------------------------------------------------------------------------
 // 1. 마나 순환 계약
@@ -194,6 +202,46 @@ export function classifyMonsterTargetRelation(
   return 'unclaimed';
 }
 
+/**
+ * [Phase C5] 오토 사냥 비선공 가드:
+ * - 플레이어 엔티티(특히 질서/고결한 질서/중립 비적대 모험가 포함 모든 플레이어)를 오토가 먼저 선공하지 않도록 원천 차단
+ * - 방치 사냥 중 의도치 않은 혼돈 전환(PK)을 방지한다.
+ */
+export function isPlayerLikeEntity(entity) {
+  if (!entity || typeof entity !== 'object') return false;
+  if (entity.isPlayer === true || entity.isRemotePlayer === true) return true;
+  if (entity.kind === 'player' || entity.entityType === 'player') return true;
+  if (
+    (typeof entity.character_id === 'string' && entity.character_id.length > 0) ||
+    (typeof entity.classId === 'string' && !entity.tpl && !entity.monsterId)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function evaluateAutoPvpFirstStrikeGuard(target) {
+  if (!target || typeof target !== 'object') {
+    return { allowed: false, reason: 'INVALID_TARGET' };
+  }
+  if (isPlayerLikeEntity(target)) {
+    const rawAlign = target.alignment ?? target.alignmentScore ?? target.align ?? 500;
+    const isChaos = isChaosAlignment(rawAlign);
+    return {
+      allowed: false,
+      isPlayer: true,
+      isNonHostilePlayer: !isChaos,
+      reason: isChaos ? 'AUTO_PVP_FIRST_STRIKE_BLOCKED' : 'NON_HOSTILE_PLAYER_PROTECTED'
+    };
+  }
+  return {
+    allowed: true,
+    isPlayer: false,
+    isNonHostilePlayer: false,
+    reason: null
+  };
+}
+
 export function selectAutoTarget({
   player,
   monsters = [],
@@ -208,6 +256,8 @@ export function selectAutoTarget({
   const scored = [];
   for (const mob of monsters) {
     if (!mob || !(Number(mob.hp) > 0)) continue;
+    // 비선공 가드: 플레이어 엔티티가 혼입되더라도 오토 사냥 타겟에서 즉시 배제
+    if (!evaluateAutoPvpFirstStrikeGuard(mob).allowed) continue;
     const dist = Math.hypot(mob.x - player.x, mob.y - player.y);
     let score = dist;
     if (mob.tpl?.isBoss && player.level < 4 && dist > 4.5) score += 25;
@@ -409,6 +459,116 @@ export function evaluateAutoHolyWater({
     return { shouldConsume: false, reason: 'OUT_OF_STOCK', waitingForStock: true };
   }
   return { shouldConsume: true, reason: 'UNDEAD_ENGAGED', waitingForStock: false };
+}
+
+/**
+ * [Phase C5] 오토 사냥 중 대인(PvP) 피습 대응 순수 의사결정 (movementScrolls.js 연동)
+ * - pvpDefensePolicy:
+ *   - "emergency_return" (기본값): 속삭임 귀환 서(또는 귀환 주문서) 보유 시 즉시 안전지대 귀환,
+ *                                  미보유 시 무작위 도약 서 이탈 또는 정당방위 반격으로 폴백
+ *   - "self_defense": 공격자에게 정당방위 반격
+ *   - "ignore": 반격하지 않고 무시(혼돈 전환 원천 차단)
+ */
+export const VALID_PVP_DEFENSE_POLICIES = Object.freeze([
+  'emergency_return',
+  'self_defense',
+  'ignore'
+]);
+
+export function evaluateAutoPvpDefenseResponse({
+  autoHunt = false,
+  hp = 0,
+  killed = false,
+  inSafeZone = false,
+  mapId = '',
+  attackerId = '',
+  selfId = '',
+  settings = {},
+  consumables = {},
+  cooldowns = {}
+} = {}) {
+  const cleanAttacker = String(attackerId || '').trim();
+  const cleanSelf = String(selfId || '').trim();
+  const rawPolicy =
+    typeof settings?.pvpDefensePolicy === 'string' ? settings.pvpDefensePolicy.trim() : '';
+  const policy = VALID_PVP_DEFENSE_POLICIES.includes(rawPolicy)
+    ? rawPolicy
+    : 'emergency_return';
+
+  if (!autoHunt) {
+    return { action: 'none', policy, scrollItemId: null, targetAttackerId: null, reason: 'AUTO_OFF' };
+  }
+  if (killed || !(Number(hp) > 0)) {
+    return { action: 'none', policy, scrollItemId: null, targetAttackerId: null, reason: 'PLAYER_DEAD' };
+  }
+  if (inSafeZone || (mapId && isSafeZoneMap(mapId))) {
+    return { action: 'none', policy, scrollItemId: null, targetAttackerId: null, reason: 'SAFE_ZONE' };
+  }
+  if (!cleanAttacker || (cleanSelf && cleanAttacker === cleanSelf)) {
+    return { action: 'none', policy, scrollItemId: null, targetAttackerId: null, reason: 'INVALID_ATTACKER' };
+  }
+
+  if (policy === 'ignore') {
+    return {
+      action: 'ignore',
+      policy,
+      scrollItemId: null,
+      targetAttackerId: null,
+      reason: 'POLICY_IGNORE'
+    };
+  }
+
+  if (policy === 'self_defense') {
+    return {
+      action: 'counter_attack',
+      policy,
+      scrollItemId: null,
+      targetAttackerId: cleanAttacker,
+      reason: 'POLICY_SELF_DEFENSE'
+    };
+  }
+
+  // 기본값: emergency_return -> movementScrolls.js 의 속삭임 귀환 서 우선 탐색
+  const preferredReturnId = resolvePreferredScrollId({ consumables, kind: 'return' });
+  const returnScrollId =
+    preferredReturnId && (Number(consumables?.[preferredReturnId]) || 0) > 0
+      ? preferredReturnId
+      : null;
+  if (returnScrollId) {
+    return {
+      action: 'emergency_return',
+      policy,
+      scrollItemId: returnScrollId,
+      targetAttackerId: cleanAttacker,
+      reason: 'RETURN_SCROLL_AVAILABLE'
+    };
+  }
+
+  // 귀환 서 미보유 시: 무작위 도약 서(쿨다운 완료 시) 이탈 -> 도약 서도 없으면 정당방위 반격 폴백
+  const leapCd = Math.max(0, Number(cooldowns?.leap ?? cooldowns?.leapScrollCd ?? 0) || 0);
+  const preferredLeapId =
+    leapCd <= 0 ? resolvePreferredScrollId({ consumables, kind: 'leap' }) : null;
+  const leapScrollId =
+    preferredLeapId && (Number(consumables?.[preferredLeapId]) || 0) > 0
+      ? preferredLeapId
+      : null;
+  if (leapScrollId) {
+    return {
+      action: 'evade_leap',
+      policy,
+      scrollItemId: leapScrollId,
+      targetAttackerId: cleanAttacker,
+      reason: 'FALLBACK_LEAP_EVADE'
+    };
+  }
+
+  return {
+    action: 'counter_attack',
+    policy,
+    scrollItemId: null,
+    targetAttackerId: cleanAttacker,
+    reason: 'FALLBACK_COUNTER_NO_SCROLL'
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -763,6 +923,27 @@ export function decideAutoActions(snap = {}) {
     });
   }
 
+  // [Phase C6] 비안전지대 전용 동행체 자동 재소환 (속삭임 섬 안전지대 소모 0건)
+  const companionSummonCheck = evaluateAutoCompanionSummon({
+    autoSummonCompanion: settings.autoSummonCompanion !== false,
+    inSafeZone,
+    hp,
+    activeCompanionId: snap.activeCompanionId ?? null,
+    unlockedCompanions: snap.unlockedCompanions ?? [],
+    summonRemainSec:
+      snap.companionSummonRemainingSec ?? buffs.companionRemainSec ?? 0,
+    soulBondStoneStock: stock[SOUL_BOND_STONE_ID] || 0
+  });
+  if (companionSummonCheck.shouldSummon) {
+    consumables.push({
+      id: SOUL_BOND_STONE_ID,
+      priority: 3,
+      category: 'companion_summon',
+      companionId: companionSummonCheck.companionId,
+      reason: companionSummonCheck.reason
+    });
+  }
+
   if (!skill && (hasTarget || engagedCount >= 1)) {
     const shieldSk = canCastReady('mana_shield', 'survival');
     if (
@@ -921,7 +1102,7 @@ export function resolveAutoAlerts({
     const customText =
       typeof emergencyReturn === 'object' && typeof emergencyReturn?.summaryText === 'string'
         ? emergencyReturn.summaryText
-        : '🛡 긴급 귀환 발동 (속삭임 섬 안전 대기)';
+        : '🛡 [긴급 귀환 완료 — 속삭임 섬 대기 중]';
     alerts.push({ code: 'EMERGENCY_RETURN', text: customText });
   }
   const hpRatio = Math.max(0, (Number(hp) || 0) / Math.max(1, Number(maxHp) || 1));

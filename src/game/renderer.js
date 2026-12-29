@@ -5,13 +5,26 @@
 
 import { GameData } from '../data/gameData.js';
 import { SpriteBank } from '../render/spriteBank.js';
-import { RemotePlayers } from './remotePlayers.js';
+import {
+  RemotePlayers,
+  resolveAlignmentNameplatePalette,
+  drawChaosBountyPixelEmblem,
+  drawSanctuaryHolderPixelEmblem
+} from './remotePlayers.js';
 import { AOI_RADIUS_TILES, isWithinAoiRadius } from '../net/netConfig.js';
 import {
   WIZARD_BASIC_SPLASH_HALF_TILES,
-  DEFAULT_DAY_WORLD_CLOCK
+  DEFAULT_DAY_WORLD_CLOCK,
+  resolvePresenceCompanionId,
+  resolveSanctuaryWarClock,
+  normalizeSanctuaryAltar,
+  isWithinSanctuaryAltar
 } from '../core/rules.js';
 import { PowerSaveManager } from '../core/powerSave.js';
+import {
+  drawProceduralCompanion,
+  drawCompanionAssistEffect
+} from '../ui/companionSprites.js';
 import {
   resolveMotionRenderDescriptor,
   drawMotionCueOverlay
@@ -790,10 +803,143 @@ export function createRendererDomain(ctx = {}) {
     }
   }
 
+  function renderSanctuaryAltar() {
+    if (state.powerSaveActive || PowerSaveManager.isPowerSaveActive()) return;
+    const gCtx = state.ctx;
+    const player = state.player;
+    if (!gCtx || !player) return;
+    const map = GameData.MAPS[player.mapId];
+    if (!map?.altar) return;
+
+    const altar = normalizeSanctuaryAltar(map.altar);
+    const { sx, sy } = worldToScreen(altar.x, altar.y);
+    const W = state.canvas?.width || 1920;
+    const H = state.canvas?.height || 1080;
+    if (sx < -320 || sx > W + 320 || sy < -320 || sy > H + 320) return;
+
+    const warClock = resolveSanctuaryWarClock(state.lastWallTickAt || Date.now());
+    const isActive = warClock.isWarActive;
+    const isCooldown = warClock.isCooldown;
+    const playerOnAltar = isWithinSanctuaryAltar(player.x, player.y, altar);
+    const pulse = 0.5 + 0.5 * Math.sin((state.worldTime || 0) * (isActive ? 5.2 : 2.2));
+
+    const rTiles = Math.max(1.0, Number(altar.radius) || 3.5);
+    const rx = Math.round(rTiles * (TILE_W * 0.5) * Math.SQRT2);
+    const ry = Math.round(rTiles * (TILE_H * 0.5) * Math.SQRT2);
+    const innerRx = Math.round(rx * 0.58);
+    const innerRy = Math.round(ry * 0.58);
+    const snapX = Math.round(sx);
+    const snapY = Math.round(sy);
+
+    const outerRingKey = isActive
+      ? playerOnAltar
+        ? 'holy_ivory'
+        : 'gold_legend'
+      : isCooldown
+        ? 'arcane_azure'
+        : 'arcane_violet';
+    const midRingKey = isActive ? 'arcane_azure' : isCooldown ? 'gold_antique' : 'cloth_indigo';
+    const fillKey = isActive ? 'gold_legend' : isCooldown ? 'arcane_azure' : 'cloth_indigo';
+
+    gCtx.save();
+
+    // 1) 3.5타일 제단 반경 가이드 바닥 채움 & 이중 룬 테두리 (100% VALTRA_PALETTE_32 색상)
+    if (typeof gCtx.ellipse === 'function') {
+      gCtx.fillStyle = paletteKeyToRgba(fillKey, isActive ? 0.14 + pulse * 0.08 : 0.09);
+      gCtx.beginPath();
+      gCtx.ellipse(snapX, snapY, rx, ry, 0, 0, Math.PI * 2);
+      gCtx.fill();
+
+      gCtx.strokeStyle = VALTRA_PALETTE_BY_KEY.abyss_void;
+      gCtx.lineWidth = 4;
+      gCtx.beginPath();
+      gCtx.ellipse(snapX, snapY, rx, ry, 0, 0, Math.PI * 2);
+      gCtx.stroke();
+
+      gCtx.strokeStyle = VALTRA_PALETTE_BY_KEY[outerRingKey];
+      gCtx.lineWidth = isActive ? 2.5 : 2;
+      if (typeof gCtx.setLineDash === 'function' && !isActive) {
+        gCtx.setLineDash([8, 5]);
+      }
+      gCtx.beginPath();
+      gCtx.ellipse(snapX, snapY, rx, ry, 0, 0, Math.PI * 2);
+      gCtx.stroke();
+      if (typeof gCtx.setLineDash === 'function') {
+        gCtx.setLineDash([]);
+      }
+
+      gCtx.strokeStyle = VALTRA_PALETTE_BY_KEY[midRingKey];
+      gCtx.lineWidth = 2;
+      gCtx.beginPath();
+      gCtx.ellipse(snapX, snapY, innerRx, innerRy, 0, 0, Math.PI * 2);
+      gCtx.stroke();
+    }
+
+    // 2) 8방위 비전·성광 픽셀 룬 마커 및 중심 성물 문양 (정수 픽셀 스냅)
+    if (typeof gCtx.fillRect === 'function') {
+      const runeOuterCol = isActive
+        ? VALTRA_PALETTE_BY_KEY.gold_legend
+        : VALTRA_PALETTE_BY_KEY.gold_antique;
+      const runeCoreCol = isActive
+        ? VALTRA_PALETTE_BY_KEY.holy_ivory
+        : isCooldown
+          ? VALTRA_PALETTE_BY_KEY.arcane_azure
+          : VALTRA_PALETTE_BY_KEY.arcane_violet;
+
+      for (let i = 0; i < 8; i += 1) {
+        const ang = (i * Math.PI) / 4 + (isActive ? (state.worldTime || 0) * 0.45 : 0);
+        const px = Math.round(snapX + Math.cos(ang) * rx);
+        const py = Math.round(snapY + Math.sin(ang) * ry);
+        gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.abyss_void;
+        gCtx.fillRect(px - 4, py - 4, 8, 8);
+        gCtx.fillStyle = runeOuterCol;
+        gCtx.fillRect(px - 3, py - 3, 6, 6);
+        gCtx.fillStyle = runeCoreCol;
+        gCtx.fillRect(px - 1, py - 1, 2, 2);
+      }
+
+      // 제단 중심 16비트 성광 십자·마름모 인장
+      gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.abyss_void;
+      gCtx.fillRect(snapX - 11, snapY - 7, 22, 14);
+      gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.stone_slate;
+      gCtx.fillRect(snapX - 9, snapY - 5, 18, 10);
+      gCtx.fillStyle = runeOuterCol;
+      gCtx.fillRect(snapX - 7, snapY - 1, 14, 2);
+      gCtx.fillRect(snapX - 2, snapY - 4, 4, 8);
+      gCtx.fillStyle = runeCoreCol;
+      gCtx.fillRect(snapX - 2, snapY - 2, 4, 4);
+
+      if (isActive || playerOnAltar) {
+        const lift = Math.round(pulse * 6);
+        gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.holy_ivory;
+        gCtx.fillRect(snapX - 1, snapY - 14 - lift, 2, 6);
+        gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.gold_legend;
+        gCtx.fillRect(snapX - 3, snapY - 12 - lift, 6, 2);
+      }
+    }
+
+    gCtx.restore();
+
+    const phaseSub = isActive
+      ? playerOnAltar
+        ? '✦ 각인전 진행 중 · 제단 점유 활성'
+        : '⚔ 각인전 진행 중 (반경 3.5타일)'
+      : isCooldown
+        ? '⚜ 각인 정산 시간 (1위 결의단 각인 가능)'
+        : '🕯 각인전 대기 (반경 3.5타일)';
+    const tagCol = isActive
+      ? VALTRA_PALETTE_BY_KEY.gold_legend
+      : isCooldown
+        ? VALTRA_PALETTE_BY_KEY.arcane_azure
+        : VALTRA_PALETTE_BY_KEY.bone_parchment;
+    drawNameTag(snapX, snapY - innerRy - 8, `⚜ ${altar.name}`, tagCol, phaseSub, true);
+  }
+
   function renderGroundIndicators() {
     const gCtx = state.ctx;
     const actorState = state.actorState;
 
+    renderSanctuaryAltar();
     renderBossTelegraphs();
 
     (state.groundEffects || []).forEach((ef) => {
@@ -904,6 +1050,10 @@ export function createRendererDomain(ctx = {}) {
           gCtx.fill();
           gCtx.stroke();
         }
+      } else if (ef.type === 'companion_assist_fx') {
+        drawCompanionAssistEffect(gCtx, ef, worldToScreen, {
+          powerSave: Boolean(state.powerSaveActive || PowerSaveManager.isPowerSaveActive())
+        });
       } else if (ef.type === 'cross_slash') {
         gCtx.strokeStyle = `rgba(248, 113, 113, ${1 - t})`;
         gCtx.lineWidth = 3;
@@ -1602,6 +1752,18 @@ export function createRendererDomain(ctx = {}) {
       drawMotionCueOverlay(gCtx, motionDesc, drawX, drawY, meta);
     }
 
+    // 2-c) 소환 활성 동행체(사역마·원소 정령) 32색 절차적 추종/부유 드로잉 (절전 시 생략)
+    const activeCompanionId = resolvePresenceCompanionId(player, GameData.COMPANIONS_BY_ID);
+    if (activeCompanionId) {
+      drawProceduralCompanion(gCtx, activeCompanionId, drawX, drawY, {
+        facing: visual.facing,
+        worldTime: Number(state.worldTime) || 0,
+        attackAnimTimer: Number(actorState.companionAttackAnimTimer) || 0,
+        scale: 2,
+        powerSave: Boolean(state.powerSaveActive || PowerSaveManager.isPowerSaveActive())
+      });
+    }
+
     // 3) 고강화 무기/변신 오라 및 피격 히트 플래시 연출
     if (visual.isPolymorphed && typeof gCtx.createRadialGradient === 'function') {
       const auraY = drawY - Math.round(meta.hudOffsetY * 0.52);
@@ -1709,11 +1871,22 @@ export function createRendererDomain(ctx = {}) {
             : VALTRA_PALETTE_BY_KEY.venom_emerald;
       gCtx.fillRect(barX, barY, Math.round(barW * hpRatio), barH);
 
-      const alignVal = player.alignment ?? 500;
-      const nameCol = alignVal >= 600 ? '#93c5fd' : alignVal < 400 ? '#f87171' : '#f8fafc';
+      if (state.powerSaveActive || PowerSaveManager.isPowerSaveActive()) return;
+      const alignStyle = {
+        ...resolveAlignmentNameplatePalette(player.alignment ?? 500),
+        isSanctuaryHolder: Boolean(player.isSanctuaryHolder)
+      };
       const titlePrefix = wpEnchant >= 7 ? `[+${wpEnchant}] ` : '';
       const nameGap = Math.max(6, Math.round(readMetrics.nameFontPx * 0.45));
-      drawNameTag(snapX, barY - nameGap, `${titlePrefix}${player.nickname || '모험가'}`, nameCol, null);
+      drawNameTag(
+        snapX,
+        barY - nameGap,
+        `${titlePrefix}${player.nickname || '모험가'}`,
+        alignStyle.textColor,
+        null,
+        false,
+        alignStyle
+      );
     };
 
     if (Array.isArray(renderOpts.hudQueue)) {
@@ -1729,9 +1902,9 @@ export function createRendererDomain(ctx = {}) {
     return drawnByAtlas;
   }
 
-  function drawNameTag(sx, sy, text, color, subText = null, compact = false) {
+  function drawNameTag(sx, sy, text, color, subText = null, compact = false, alignStyle = null) {
     const gCtx = state.ctx;
-    if (!gCtx) return;
+    if (!gCtx || state.powerSaveActive || PowerSaveManager.isPowerSaveActive()) return;
     const readMetrics = computeReadabilityMetrics(state.camera?.zoom || 1);
     const fontPx = compact ? readMetrics.compactNameFontPx : readMetrics.nameFontPx;
     const snapX = Math.round(Number(sx) || 0);
@@ -1747,27 +1920,53 @@ export function createRendererDomain(ctx = {}) {
         ? Number(gCtx.measureText(labelStr)?.width) || labelStr.length * fontPx * 0.62
         : labelStr.length * fontPx * 0.62;
     const padX = compact ? 5 : 6;
-    const pillW = Math.max(20, Math.round(estWidth + padX * 2));
+    const bountySpace = alignStyle?.hasBountyMark ? 11 : 0;
+    const holderSpace = alignStyle?.isSanctuaryHolder ? 12 : 0;
+    const emblemSpace = bountySpace + holderSpace;
+    const pillW = Math.max(20, Math.round(estWidth + padX * 2 + emblemSpace));
     const pillH = Math.round(fontPx + (compact ? 4 : 5));
     const pillX = Math.round(snapX - pillW * 0.5);
     const pillY = Math.round(snapY - fontPx + 1);
 
-    // 반투명 어두운 필(Pill) 배경으로 어떤 바닥 타일 위에서도 고대비 가독성 확보
+    // 반투명 어두운 필(Pill) 배경 및 32색 팔레트 전용 성소 수호 휘장 / 성향 현상금 픽셀 인장
     if (typeof gCtx.fillRect === 'function') {
-      gCtx.fillStyle = SCREEN_READABILITY_SPEC.namePillBg;
+      gCtx.fillStyle = alignStyle ? alignStyle.pillBgColor : SCREEN_READABILITY_SPEC.namePillBg;
       gCtx.fillRect(pillX, pillY, pillW, pillH);
+      let curEmblemX = pillX + 3;
+      if (alignStyle?.isSanctuaryHolder) {
+        gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.gold_legend;
+        gCtx.fillRect(pillX, pillY, pillW, 1);
+        drawSanctuaryHolderPixelEmblem(
+          gCtx,
+          curEmblemX,
+          pillY + Math.max(1, Math.floor((pillH - 9) * 0.5))
+        );
+        curEmblemX += 11;
+      }
+      if (alignStyle?.hasBountyMark) {
+        gCtx.fillStyle = alignStyle.subColor;
+        gCtx.fillRect(pillX, pillY + pillH - 1, pillW, 1);
+        drawChaosBountyPixelEmblem(
+          gCtx,
+          curEmblemX,
+          pillY + Math.max(1, Math.floor((pillH - 8) * 0.5)),
+          alignStyle
+        );
+      }
     }
 
+    const textCenterX = Math.round(snapX + emblemSpace * 0.5);
+    const strokeCol = alignStyle ? alignStyle.strokeColor : 'rgba(0, 0, 0, 0.92)';
     if (typeof gCtx.strokeText === 'function') {
       gCtx.lineWidth = 3;
-      gCtx.strokeStyle = 'rgba(0, 0, 0, 0.92)';
-      gCtx.strokeText(labelStr, snapX, snapY);
+      gCtx.strokeStyle = strokeCol;
+      gCtx.strokeText(labelStr, textCenterX, snapY);
     } else {
-      gCtx.fillStyle = 'rgba(0, 0, 0, 0.92)';
-      gCtx.fillText(labelStr, snapX + 1, snapY + 1);
+      gCtx.fillStyle = strokeCol;
+      gCtx.fillText(labelStr, textCenterX + 1, snapY + 1);
     }
     gCtx.fillStyle = color;
-    gCtx.fillText(labelStr, snapX, snapY);
+    gCtx.fillText(labelStr, textCenterX, snapY);
 
     if (subText) {
       const subFontPx = readMetrics.subLabelFontPx;
@@ -1969,10 +2168,22 @@ export function createRendererDomain(ctx = {}) {
       }
     }
 
-    // 4) 포탈 비콘 시야원
+    // 4) 포탈 비콘 및 결의의 성소 각인의 제단 시야원
     (map.portals || []).forEach((pt) => {
       pushSource(pt.x, pt.y, 22, 116 * zoom, 'holy_ivory', 'arcane_azure', 0.82);
     });
+    if (map.altar) {
+      const warClock = resolveSanctuaryWarClock(state.lastWallTickAt || Date.now());
+      pushSource(
+        map.altar.x,
+        map.altar.y,
+        24,
+        172 * zoom,
+        warClock.isWarActive ? 'holy_ivory' : 'arcane_azure',
+        warClock.isWarActive ? 'gold_legend' : 'arcane_violet',
+        0.92
+      );
+    }
 
     // 5) whisper_isle(안전지대) 성소 광장 중심 및 NPC 등불 시야원
     if (map.isSafeZone) {
@@ -2253,6 +2464,17 @@ export function createRendererDomain(ctx = {}) {
       minimapCtx.arc(pt.x * scaleX, pt.y * scaleY, 4, 0, Math.PI * 2);
       minimapCtx.fill();
     });
+
+    if (map.altar) {
+      const ax = Math.round(map.altar.x * scaleX);
+      const ay = Math.round(map.altar.y * scaleY);
+      minimapCtx.fillStyle = VALTRA_PALETTE_BY_KEY.abyss_void;
+      minimapCtx.fillRect(ax - 4, ay - 4, 8, 8);
+      minimapCtx.fillStyle = VALTRA_PALETTE_BY_KEY.gold_legend;
+      minimapCtx.fillRect(ax - 3, ay - 3, 6, 6);
+      minimapCtx.fillStyle = VALTRA_PALETTE_BY_KEY.holy_ivory;
+      minimapCtx.fillRect(ax - 1, ay - 1, 2, 2);
+    }
 
     map.npcs.forEach((npc) => {
       minimapCtx.fillStyle = '#38bdf8';

@@ -126,7 +126,7 @@
             <span id="hudClassName" class="profile-class-tag">철갑기사</span>
           </div>
           <div class="profile-sub-line">
-            <span id="hudAlignment" class="alignment-tag neutral">뉴트럴 500</span>
+            <span id="hudAlignment" class="alignment-tag neutral" title="성향 등급 및 실효 보정 확인">중립 500</span>
             <span id="hudAcStat" class="ac-tag">방어 4</span>
           </div>
         </div>
@@ -159,6 +159,9 @@
         <span id="hudGaleBadge" class="buff-pill gale hidden">질풍</span>
         <span id="hudShieldBadge" class="buff-pill shield hidden">보호막</span>
         <span id="hudPartySynergyBadge" class="buff-pill party-synergy hidden" title="이종 직업 파티 시너지">파티 +0%</span>
+        <span id="hudShackleBadge" class="buff-pill shackle hidden" title="혼돈 사망 후송 성소 속박 (포탈 재진입 제한)">성소 속박</span>
+        <button type="button" id="hudCompanionBadge" class="buff-pill companion hidden" title="활성 동행 상태 및 소환 관리 열기 (Y)">🐾 동행</button>
+        <button type="button" id="hudAtonementBtn" class="buff-pill atonement hidden" title="속삭임 섬 성소에서 속죄 기원 열기">🕯 속죄 기원</button>
         <button type="button" id="hudBasicReplaceBadge" class="buff-pill basic-replace hidden" title="마력 탄환 평타 대체 상태 (클릭해 스킬창 열기)">평타</button>
       </div>
     </div>
@@ -198,6 +201,9 @@
           <button type="button" class="menu-icon-btn skill-menu-btn" id="btnHudSkills" data-modal="skills" title="전용 스킬창 · 마법서 (K)">
             <span class="m-ico">📖</span><span class="m-lbl">스킬</span>
           </button>
+          <button type="button" class="menu-icon-btn companion-menu-btn" id="btnHudCompanion" data-modal="companion" title="사역마·원소 정령 동행 (Y)">
+            <span class="m-ico">🐾</span><span class="m-lbl">동행</span>
+          </button>
           <button type="button" class="menu-icon-btn" data-modal="shop" title="잡화 상점 (B)">
             <span class="m-ico">⚖</span><span class="m-lbl">상점</span>
           </button>
@@ -217,6 +223,9 @@
           </button>
           <button type="button" class="popover-menu-item" data-modal="polymorph" title="변신 (P)">
             <span class="p-ico">💀</span><span>변신</span>
+          </button>
+          <button type="button" class="popover-menu-item" data-modal="companion" title="사역마·원소 정령 동행 (Y)">
+            <span class="p-ico">🐾</span><span>동행 (사역마·정령)</span>
           </button>
           <button type="button" class="popover-menu-item" data-modal="ranking" title="결의단 랭킹 (R)">
             <span class="p-ico">🏆</span><span>랭킹</span>

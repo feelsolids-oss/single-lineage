@@ -20,7 +20,46 @@ function isNonEmptyString(value) {
 export function createContentRegistry({ logger = console.warn } = {}) {
   const emit = typeof logger === 'function' ? logger : null;
   const buckets = new Map(CONTENT_DOMAINS.map((domain) => [domain, new Map()]));
+  const companionsBucket = new Map();
   const duplicateErrors = [];
+
+  function registerCompanion(comp) {
+    const id = comp?.id;
+    if (!isNonEmptyString(id)) {
+      if (emit) {
+        emit('[ContentRegistry] Missing or empty id in companions metadata.');
+      }
+      return false;
+    }
+    if (companionsBucket.has(id)) {
+      const message = `Duplicate id "${id}" in domain "companions"`;
+      duplicateErrors.push({ domain: 'items', id, message });
+      if (emit) {
+        emit(`[ContentRegistry] ${message}`);
+      }
+      return false;
+    }
+    companionsBucket.set(id, comp);
+    return true;
+  }
+
+  function registerCompanions(entries) {
+    let registeredCount = 0;
+    if (Array.isArray(entries)) {
+      for (const entry of entries) {
+        if (registerCompanion(entry)) registeredCount += 1;
+      }
+    }
+    return registeredCount;
+  }
+
+  function getCompanion(id) {
+    return companionsBucket.has(id) ? companionsBucket.get(id) : null;
+  }
+
+  function getAllCompanions() {
+    return Array.from(companionsBucket.values());
+  }
 
   function register(domain, id, value) {
     if (!buckets.has(domain)) {
@@ -109,6 +148,7 @@ export function createContentRegistry({ logger = console.warn } = {}) {
     for (const bucket of buckets.values()) {
       bucket.clear();
     }
+    companionsBucket.clear();
     duplicateErrors.length = 0;
   }
 
@@ -355,6 +395,70 @@ export function createContentRegistry({ logger = console.warn } = {}) {
       }
     }
 
+    // 6. 동행 계약석(companion_contract) <-> 동행체(companions) 양방향 교차 참조
+    if (itemsLoaded && companionsBucket.size > 0) {
+      for (const [compId, comp] of companionsBucket.entries()) {
+        const contractId = String(comp?.contractItemId ?? '');
+        const contractItem = get('items', contractId);
+        if (!contractItem) {
+          pushRefError(
+            'items',
+            compId,
+            'contractItemId',
+            'items',
+            contractId,
+            `Companion "${compId}" references missing contractItemId "${contractId}".`
+          );
+          continue;
+        }
+        if (contractItem.kind !== 'companion_contract') {
+          pushRefError(
+            'items',
+            compId,
+            'contractItemId',
+            'items',
+            contractId,
+            `Contract item "${contractId}" referenced by companion "${compId}" must have kind="companion_contract".`
+          );
+        }
+        if (contractItem.companionId !== compId) {
+          pushRefError(
+            'items',
+            compId,
+            'contractItemId',
+            'items',
+            contractId,
+            `Contract item "${contractId}" companionId ("${contractItem.companionId}") does not match companion "${compId}".`
+          );
+        }
+      }
+
+      for (const [itemId, item] of buckets.get('items').entries()) {
+        if (item?.kind !== 'companion_contract') continue;
+        const targetCompId = String(item?.companionId ?? '');
+        const targetComp = getCompanion(targetCompId);
+        if (!targetComp) {
+          pushRefError(
+            'items',
+            itemId,
+            'companionId',
+            'items',
+            targetCompId,
+            `Companion contract "${itemId}" references missing companionId "${targetCompId}".`
+          );
+        } else if (targetComp.contractItemId !== itemId) {
+          pushRefError(
+            'items',
+            itemId,
+            'companionId',
+            'items',
+            targetCompId,
+            `Companion contract "${itemId}" points to companion "${targetCompId}" whose contractItemId is "${targetComp.contractItemId}".`
+          );
+        }
+      }
+    }
+
     return {
       ok: errors.length === 0,
       errors
@@ -364,6 +468,10 @@ export function createContentRegistry({ logger = console.warn } = {}) {
   return {
     register,
     registerAll,
+    registerCompanion,
+    registerCompanions,
+    getCompanion,
+    getAllCompanions,
     get,
     has,
     getAll,

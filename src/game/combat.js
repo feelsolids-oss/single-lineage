@@ -74,6 +74,13 @@ import {
   calcEnchantFee,
   clampAlignment,
   getAlignmentTier,
+  getAlignmentGrade5,
+  getAlignmentLabel,
+  encodeAlignmentPresenceCode,
+  getAlignmentEffectSummary,
+  calcAlignmentDeathPenalty,
+  evaluateAlignmentAtonement,
+  ATONEMENT_NEUTRAL_CAP_SCORE,
   canEngagePvp,
   calcMonsterAlignmentRecovery,
   normalizeAutoSettings,
@@ -117,7 +124,37 @@ import {
   isSkillUnlocked,
   evaluateWhisperReturnScroll,
   evaluateRandomLeapScroll,
-  resolvePreferredScrollId
+  resolvePreferredScrollId,
+  SOUL_BOND_STONE_ID,
+  COMPANION_UNLOCK_CODES,
+  COMPANION_SELECT_CODES,
+  COMPANION_SUMMON_CODES,
+  sanitizeUnlockedCompanions,
+  normalizeActiveCompanionId,
+  getPlayerSummonRemainingSec,
+  isCompanionSummonActive,
+  resolveActiveSummonedCompanion,
+  evaluateCompanionContractUnlock,
+  evaluateSelectActiveCompanion,
+  evaluateSoulBondSummon,
+  computeCompanionAuraModifiers,
+  applyCompanionTelegraphReduction,
+  evaluateCompanionAssistStrike,
+  evaluateAutoCompanionSummon,
+  SANCTUARY_CITADEL_MAP_ID,
+  SANCTUARY_MIN_IMPRINT_SCORE,
+  SANCTUARY_SCORE_BATCH_CAP,
+  SANCTUARY_SCORE_BATCH_WINDOW_MS,
+  SANCTUARY_VICTORY_SUPPLY_PACKAGE,
+  resolveSanctuaryWarClock,
+  normalizeSanctuaryAltar,
+  isWithinSanctuaryAltar,
+  isSanctuaryHolderActive,
+  computeSanctuaryHolderAura,
+  applySanctuaryHolderMaxHp,
+  applySanctuaryHolderBossDamageReduction,
+  evaluateSanctuaryImprintEligibility,
+  createSanctuaryScoreBatcher
 } from '../core/rules.js';
 
 const NEWBIE_PROTECT_LEVEL = 10;
@@ -250,7 +287,12 @@ export function createCombatDomain(ctx = {}) {
     return state.combatActionEpoch;
   }
   if (!state.autoBuffWaitLogged) {
-    state.autoBuffWaitLogged = { haste_potion: false, poly_scroll: false };
+    state.autoBuffWaitLogged = {
+      haste_potion: false,
+      poly_scroll: false,
+      holy_water: false,
+      soul_bond_stone: false
+    };
   }
   if (!state.legendaryCooldownState) {
     state.legendaryCooldownState = {
@@ -593,7 +635,29 @@ export function createCombatDomain(ctx = {}) {
     const abyssCritDamageBonus = abyssActive ? Math.max(0, Number(abyssSk.critDamageBonus) || 0.25) : 0;
     const abyssDoubleBonus = abyssActive ? Math.max(0, Number(abyssSk.doubleHitBonus) || 0.16) : 0;
 
-    const totalHitBonus = (talentModifiers.hitBonus || 0) + galeHitBonus;
+    // [Phase C6] 동행체 소환 활성 중에만 오라 보정 적용 (미소환·만료 시 0)
+    const companionAura = computeCompanionAuraModifiers(player, GameData.COMPANIONS_BY_ID);
+    if (companionAura.active) {
+      def += companionAura.defBonus;
+      crit += companionAura.critBonus;
+      if (companionAura.atkSpeedBonus > 0) {
+        atkSpeedMult *= 1 + companionAura.atkSpeedBonus;
+      }
+      if (companionAura.moveSpeedBonus > 0) {
+        moveSpeedMult *= 1 + companionAura.moveSpeedBonus;
+      }
+    }
+
+    // [Phase C7] 성소 수호 결의단 오라(성소 수호의 축복): 최대 HP +3%, 보스/예고 장판 피해 -4%
+    const sanctuaryAura = computeSanctuaryHolderAura(Boolean(player.isSanctuaryHolder));
+    if (sanctuaryAura.active) {
+      maxHp = applySanctuaryHolderMaxHp(maxHp, true);
+    }
+    const isRangedClass = cls.attackType === 'ranged' || cls.id === 'elf' || cls.id === 'wizard';
+    const companionHitBonus =
+      companionAura.active && isRangedClass ? companionAura.rangedHitBonus : 0;
+
+    const totalHitBonus = (talentModifiers.hitBonus || 0) + galeHitBonus + companionHitBonus;
     const hitRate =
       totalHitBonus > 0
         ? Math.min(0.99, cls.hitRate + totalHitBonus)
@@ -612,6 +676,7 @@ export function createCombatDomain(ctx = {}) {
       ? GameData.EQUIP_TEMPLATES[equippedWeaponInst.templateId || equippedWeaponInst.itemId] ||
         equippedWeaponInst
       : null;
+    const compAtkSpeedBonus = companionAura.active ? companionAura.atkSpeedBonus : 0;
     const speedProfile = resolveAttackSpeedProfile({
       classId: cls.id,
       classBaseInterval: cls.attackInterval,
@@ -622,7 +687,8 @@ export function createCombatDomain(ctx = {}) {
       polymorphId: activePoly?.id || null,
       polymorphMult: activePoly?.atkSpeedMult || null,
       talentAtkSpeedBonus: talentModifiers.atkSpeedBonus,
-      skillAtkSpeedBonus: (1 + galeAtkSpeedBonus) * (1 + partyAtkSpeedBonus) - 1
+      skillAtkSpeedBonus:
+        (1 + galeAtkSpeedBonus) * (1 + partyAtkSpeedBonus) * (1 + compAtkSpeedBonus) - 1
     });
 
     state.derivedStats = {
@@ -647,7 +713,9 @@ export function createCombatDomain(ctx = {}) {
       weaponEnchant,
       activePoly,
       talentModifiers,
-      partySynergy: partySyn
+      partySynergy: partySyn,
+      companionAura,
+      sanctuaryAura
     };
 
     return state.derivedStats;
@@ -730,7 +798,7 @@ export function createCombatDomain(ctx = {}) {
       const isHeal =
         sk.id === 'mass_heal' || sk.id === 'single_heal' || Number(sk.healBase) > 0;
       if (!isHeal) continue;
-      if (!isSkillUnlocked(sk, player.level)) continue;
+      if (!isSkillUnlocked(sk, player.level, { unlockedSkills: player.unlockedSkills })) continue;
       if (!isSkillAutoEnabled(sk.id, 'survival', settings)) continue;
       if (getSkillCooldownRemaining(cls, sk.id) > 0) continue;
       if (mpCur >= (Number(sk.mpCost) || 0)) {
@@ -981,6 +1049,42 @@ export function createCombatDomain(ctx = {}) {
         );
       }
     }
+
+    // [Phase C6] 비안전지대에서 활성 동행이 지정되어 있고 소환 시간이 만료되었으며 영혼 결속석을 보유 중일 때만 자동 재소환
+    // (속삭임 섬 안전지대에서는 절대 자동 소모되지 않음)
+    const isMapSafeZone = isSafeZoneMap(curMap);
+    const stoneStock = Math.max(
+      0,
+      Math.floor(Number(player.consumables?.[SOUL_BOND_STONE_ID] || 0))
+    );
+    const autoSummonOn = player.autoSettings.autoSummonCompanion !== false;
+    if (stoneStock >= 1 || !autoSummonOn) {
+      state.autoBuffWaitLogged.soul_bond_stone = false;
+    }
+    const compAutoCheck = evaluateAutoCompanionSummon({
+      autoSummonCompanion: autoSummonOn,
+      inSafeZone: isMapSafeZone,
+      hp: player.hp,
+      activeCompanionId: player.activeCompanionId,
+      unlockedCompanions: player.unlockedCompanions,
+      summonRemainSec: getPlayerSummonRemainingSec(player),
+      soulBondStoneStock: stoneStock,
+      companionsById: GameData.COMPANIONS_BY_ID
+    });
+    if (compAutoCheck.shouldSummon) {
+      state.autoBuffWaitLogged.soul_bond_stone = false;
+      summonActiveCompanion({ isAuto: true });
+    } else if (
+      compAutoCheck.waitingForStock &&
+      (autoHunt || inCombat) &&
+      !state.autoBuffWaitLogged.soul_bond_stone
+    ) {
+      state.autoBuffWaitLogged.soul_bond_stone = true;
+      actions.log?.(
+        '[자동 동행] 영혼 결속석이 소진되어 재보충 시까지 단독 교전을 지속합니다. (AUTO 유지)',
+        'info'
+      );
+    }
   }
 
   // 시전·공격 거부 피드백: 상태·네트워크 변경 없이 로그 1줄만 출력하며, 동일 사유는 0.6초(월드 시간) 내 중복 억제
@@ -1115,7 +1219,8 @@ export function createCombatDomain(ctx = {}) {
         galeBowRemainSec: player.buffs?.galeBowRemainSec || 0,
         manaShieldRemainSec: player.buffs?.manaShieldRemainSec || 0,
         ironwallRoarRemainSec: player.buffs?.ironwallRoarRemainSec || 0,
-        abyssFangRemainSec: player.buffs?.abyssFangRemainSec || 0
+        abyssFangRemainSec: player.buffs?.abyssFangRemainSec || 0,
+        companionRemainSec: getPlayerSummonRemainingSec(player)
       },
       stock: player.consumables || {},
       primary: cls.primarySkill || null,
@@ -1127,7 +1232,10 @@ export function createCombatDomain(ctx = {}) {
       targetTags: targetMob?.tpl?.tags || targetMob?.tags || null,
       hasTarget: Boolean(targetMob),
       enforceUnlockLevel: true,
-      unlockedSkills: player.unlockedSkills || []
+      unlockedSkills: player.unlockedSkills || [],
+      activeCompanionId: player.activeCompanionId || null,
+      unlockedCompanions: player.unlockedCompanions || [],
+      companionSummonRemainingSec: getPlayerSummonRemainingSec(player)
     });
 
     // 소모품(물약·버프)은 updateAutoPotionAndReturn / updateAutoBuffs 경로가 단독 처리 (중복 소모 금지)
@@ -1283,8 +1391,27 @@ export function createCombatDomain(ctx = {}) {
       skillVsTags: opts.skillVsTags || null,
       holyWaterActive: isHolyWaterBuffActive()
     });
-    const finalDmg = dmgRes.damage;
+    const ownerHitDmg = dmgRes.damage;
     const isWeaknessHit = dmgRes.isWeaknessHit;
+
+    // [Phase C6] 동행체 보조 타격: 별도 네트워크 패킷 0건 원칙 — 주인 유효 타격 및 mob_hit_batch 누적 피해량에 즉시 합산
+    const assistRes = !opts.isSplash
+      ? evaluateCompanionAssistStrike({
+          player: state.player,
+          companionsById: GameData.COMPANIONS_BY_ID,
+          ownerAtk: derivedStats.atk,
+          ownerLevel: state.player?.level || 1,
+          targetDef: mob.def ?? mob.tpl.def ?? 0,
+          assistCooldownSec: Number(state.actorState?.companionAssistCd || 0)
+        })
+      : { triggered: false, damage: 0 };
+    const assistDmg = assistRes.triggered ? assistRes.damage : 0;
+    if (assistRes.triggered && state.actorState) {
+      state.actorState.companionAssistCd = assistRes.nextCooldownSec;
+      state.actorState.companionAttackAnimTimer = 0.28;
+    }
+
+    const finalDmg = ownerHitDmg + assistDmg;
     const sharedMode = resolveCurrentSharedCombatMode();
     const selfId = String(state.activeCharacterId || state.player?.id || '').trim();
     const predictedKill = mob.hp <= finalDmg;
@@ -1298,6 +1425,11 @@ export function createCombatDomain(ctx = {}) {
         meleeHit: (Number(derivedStats.attackRange) || 0) <= 2.5 && !opts.isSplash
       });
     }
+    recordSanctuaryWarContributionEvent({
+      monsterDamage: mob.tpl?.isBoss ? 0 : finalDmg,
+      bossDamage: mob.tpl?.isBoss ? finalDmg : 0,
+      aggroPoints: opts.stunDuration && opts.stunDuration > 0 ? finalDmg * 0.85 + 85 : 0
+    });
 
     if (sharedMode.isFollower) {
       // 비호스트: 로컬에서 즉시 타격 피드백과 예측 체력 감소를 보여주되 사망 판정과 보상은 호스트 권위에 위임
@@ -1346,7 +1478,7 @@ export function createCombatDomain(ctx = {}) {
       );
     }
 
-    const baseLabel = isDouble ? `이중타격! ${finalDmg}` : isCrit ? `${finalDmg}!` : `${finalDmg}`;
+    const baseLabel = isDouble ? `이중타격! ${ownerHitDmg}` : isCrit ? `${ownerHitDmg}!` : `${ownerHitDmg}`;
     const label = isWeaknessHit ? `✦${baseLabel}` : baseLabel;
     const floaterStyle = isWeaknessHit
       ? 'weakness'
@@ -1359,6 +1491,37 @@ export function createCombatDomain(ctx = {}) {
       isCrit: Boolean(isCrit || isDouble),
       isWeaknessHit
     });
+
+    if (assistDmg > 0 && !isCombatQuotaDormant()) {
+      const elemColors =
+        assistRes.element === 'fire'
+          ? { primary: VALTRA_PALETTE_BY_KEY.flame_amber, core: VALTRA_PALETTE_BY_KEY.blood_scarlet }
+          : assistRes.element === 'wind'
+            ? { primary: VALTRA_PALETTE_BY_KEY.venom_emerald, core: VALTRA_PALETTE_BY_KEY.holy_ivory }
+            : assistRes.element === 'dark'
+              ? { primary: VALTRA_PALETTE_BY_KEY.arcane_violet, core: VALTRA_PALETTE_BY_KEY.arcane_azure }
+              : { primary: VALTRA_PALETTE_BY_KEY.steel_gleam, core: VALTRA_PALETTE_BY_KEY.stone_ash };
+      const px = Number(state.player?.x ?? mob.x);
+      const py = Number(state.player?.y ?? mob.y);
+      state.groundEffects?.push({
+        type: 'companion_assist_fx',
+        fromX: px - 0.55,
+        fromY: py - 0.45,
+        x: mob.x,
+        y: mob.y,
+        element: assistRes.element,
+        attackStyle: assistRes.attackStyle,
+        primaryColor: elemColors.primary,
+        coreColor: elemColors.core,
+        life: 0.24,
+        maxLife: 0.24
+      });
+      actions.spawnBurstParticles?.(mob.x, mob.y, elemColors.primary, 5);
+      actions.addFloatingText?.(mob.x + 0.16, mob.y - 0.24, `+${assistDmg}`, 'weakness', null, {
+        source: 'self',
+        isCompanionAssist: true
+      });
+    }
 
     let appliedStunSec = 0;
     if (opts.stunDuration && mob.hp > 0) {
@@ -2691,6 +2854,11 @@ export function createCombatDomain(ctx = {}) {
         isBoss: true,
         isTelegraph: false
       });
+      dmg = applySanctuaryHolderBossDamageReduction(
+        dmg,
+        Boolean(derivedStats.sanctuaryAura?.active),
+        { isBoss: true, isTelegraph: false }
+      );
     }
     // [G3-1] 기사 파티 시너지: 받는 피해 -8%
     dmg = applyPartySynergyDamageTaken(dmg, derivedStats.partySynergy);
@@ -2751,6 +2919,13 @@ export function createCombatDomain(ctx = {}) {
           aggro: counterRes?.countered ? (Number(counterRes.counterDamage) || 0) * 0.85 + 85 : 0
         });
       }
+      recordSanctuaryWarContributionEvent({
+        damageTaken: dmg,
+        aggroPoints: counterRes?.countered
+          ? (Number(counterRes.counterDamage) || 0) * 0.85 + 85
+          : dmg * 0.4,
+        counterHits: counterRes?.countered ? 1 : 0
+      });
     }
     actions.addFloatingText?.(player.x, player.y, `-${dmg}`, 'player_hit');
 
@@ -2899,6 +3074,12 @@ export function createCombatDomain(ctx = {}) {
       isBoss: Boolean(boss?.tpl?.isBoss ?? true),
       isTelegraph: true
     });
+    dmg = applyCompanionTelegraphReduction(dmg, derivedStats.companionAura);
+    dmg = applySanctuaryHolderBossDamageReduction(
+      dmg,
+      Boolean(derivedStats.sanctuaryAura?.active),
+      { isBoss: Boolean(boss?.tpl?.isBoss ?? true), isTelegraph: true }
+    );
     dmg = applyPartySynergyDamageTaken(dmg, derivedStats.partySynergy);
     if ((player.buffs?.manaShieldRemainSec || 0) > 0) {
       const shieldSk = GameData.SKILLS?.mana_shield || null;
@@ -2926,6 +3107,12 @@ export function createCombatDomain(ctx = {}) {
       if (patternSelfId && boss && dmg > 0) {
         recordMonsterEngagement(boss, patternSelfId, { taken: dmg });
       }
+      if (dmg > 0) {
+        recordSanctuaryWarContributionEvent({
+          damageTaken: dmg,
+          aggroPoints: dmg * 0.5
+        });
+      }
     }
     actions.addFloatingText?.(player.x, player.y, `-${dmg}!`, 'player_hit', 0);
     actions.triggerShake?.(7.5, 0.22);
@@ -2946,19 +3133,14 @@ export function createCombatDomain(ctx = {}) {
 
     const curLv = Math.max(1, Math.min(MAX_LEVEL, Math.floor(Number(player.level) || 1)));
     const prevExp = Math.max(0, Math.floor(Number(player.exp) || 0));
-    const newbieProtected = curLv <= NEWBIE_PROTECT_LEVEL;
-
-    let lostExp = 0;
-    if (!newbieProtected && prevExp > 0) {
-      const rawPenalty = Math.max(
-        1,
-        Math.floor(calcExpNeeded(curLv) * DEATH_EXP_PENALTY_RATE)
-      );
-      lostExp = Math.min(prevExp, rawPenalty);
-      player.exp = Math.max(0, prevExp - lostExp);
-    } else {
-      player.exp = newbieProtected ? prevExp : 0;
-    }
+    const deathPen = calcAlignmentDeathPenalty({
+      level: curLv,
+      currentExp: prevExp,
+      alignmentScore: player.alignment ?? 500
+    });
+    const newbieProtected = deathPen.newbieProtected;
+    const lostExp = deathPen.lostExp;
+    player.exp = deathPen.remainExp;
 
     const needed = calcExpNeeded(curLv);
     player.expPct = isMaxLevel(curLv)
@@ -2989,14 +3171,26 @@ export function createCombatDomain(ctx = {}) {
     SoundEngine.playTeleport();
     actions.flushPriorityNetState?.('death', { anim: 'idle' });
     actions.enterMap?.('whisper_isle', undefined, undefined, true);
+    if (deathPen.sanctuaryShackleSec > 0) {
+      actorState.sanctuaryShackleTimer = Math.max(
+        Number(actorState.sanctuaryShackleTimer || 0),
+        deathPen.sanctuaryShackleSec
+      );
+    }
+
+    const shackleSuffix =
+      deathPen.sanctuaryShackleSec > 0
+        ? ` · 성소 속박 ${deathPen.sanctuaryShackleSec}초 적용`
+        : '';
+    const pctLabel = `${(deathPen.penaltyRate * 100).toFixed(1)}%`;
 
     let deathMsg = '';
     if (newbieProtected) {
-      deathMsg = `🛡 전투 중 쓰러져 [속삭임 섬] 성소로 후송되었습니다. (초보자 보호 Lv.1~${NEWBIE_PROTECT_LEVEL} 적용: 경험치 손실 없음)`;
+      deathMsg = `🛡 전투 중 쓰러져 [속삭임 섬] 성소로 후송되었습니다. (초보자 보호 Lv.1~${NEWBIE_PROTECT_LEVEL} 적용: 경험치 손실 없음${shackleSuffix})`;
     } else if (lostExp > 0) {
-      deathMsg = `💀 전투 중 쓰러져 [속삭임 섬] 성소로 후송되었습니다. (사망 페널티: 경험치 -${lostExp.toLocaleString()} EXP 차감, 레벨 유지)`;
+      deathMsg = `💀 전투 중 쓰러져 [속삭임 섬] 성소로 후송되었습니다. (${deathPen.gradeLabel} 사망 페널티 ${pctLabel}: 경험치 -${lostExp.toLocaleString()} EXP 차감, 레벨 유지${shackleSuffix})`;
     } else {
-      deathMsg = '💀 전투 중 쓰러져 [속삭임 섬] 성소로 후송되었습니다. (현재 레벨 시작 경험치 0 하한 보호로 레벨 다운 방지)';
+      deathMsg = `💀 전투 중 쓰러져 [속삭임 섬] 성소로 후송되었습니다. (현재 레벨 시작 경험치 0 하한 보호로 레벨 다운 방지${shackleSuffix})`;
     }
 
     actions.log?.(deathMsg, 'warn');
@@ -3008,6 +3202,9 @@ export function createCombatDomain(ctx = {}) {
             newbieProtected,
             lostExp,
             remainExp: player.exp,
+            alignmentGrade: deathPen.grade,
+            alignmentLabel: deathPen.gradeLabel,
+            sanctuaryShackleSec: deathPen.sanctuaryShackleSec,
             message: deathMsg
           }
         })
@@ -3030,6 +3227,13 @@ export function createCombatDomain(ctx = {}) {
     const dropY = Number.isFinite(Number(y)) ? Number(y) : player.y;
 
     player.stats.kills = (player.stats.kills || 0) + 1;
+    recordSanctuaryWarContributionEvent({
+      monsterKills: mobTpl.isBoss ? 0 : 1,
+      bossKills: mobTpl.isBoss ? 1 : 0
+    });
+    if (mobTpl.isBoss && player.mapId === SANCTUARY_CITADEL_MAP_ID) {
+      Promise.resolve(flushSanctuaryScoreBatchNow('BOSS_KILL')).catch(() => {});
+    }
 
     const prevAlign = clampAlignment(player.alignment ?? 500);
     if (prevAlign < 1000) {
@@ -3041,6 +3245,21 @@ export function createCombatDomain(ctx = {}) {
       player.alignment = localRec.nextScore;
       state.socialState.alignmentScore = localRec.nextScore;
       state.socialState.alignmentTier = localRec.nextTier;
+      state.socialState.alignmentGrade = localRec.nextGrade;
+      state.socialState.alignmentLabel = getAlignmentLabel(localRec.nextScore);
+      if (
+        localRec.previousGrade !== localRec.nextGrade &&
+        state.activeCharacterId &&
+        (!actions.isLiveRealtimeQuotaGateActive?.() || actions.hasOtherPeersOnMap?.(player.mapId))
+      ) {
+        const prof = actions.buildPresenceProfile?.();
+        if (prof) {
+          state.net?.PresenceManager?.updateState?.({
+            ...prof,
+            align: encodeAlignmentPresenceCode(player.alignment)
+          });
+        }
+      }
 
       SocialService.recoverAlignment({
         monsterId: mobTpl.id || 'monster',
@@ -3049,9 +3268,27 @@ export function createCombatDomain(ctx = {}) {
       })
         .then((recRes) => {
           if (recRes?.ok && state.player) {
+            const prevG = getAlignmentGrade5(state.player.alignment);
             state.player.alignment = clampAlignment(recRes.alignment_score);
+            const nextG = getAlignmentGrade5(state.player.alignment);
             state.socialState.alignmentScore = state.player.alignment;
             state.socialState.alignmentTier = getAlignmentTier(state.player.alignment);
+            state.socialState.alignmentGrade = nextG;
+            state.socialState.alignmentLabel = getAlignmentLabel(state.player.alignment);
+            if (
+              prevG !== nextG &&
+              state.activeCharacterId &&
+              (!actions.isLiveRealtimeQuotaGateActive?.() ||
+                actions.hasOtherPeersOnMap?.(state.player.mapId))
+            ) {
+              const prof = actions.buildPresenceProfile?.();
+              if (prof) {
+                state.net?.PresenceManager?.updateState?.({
+                  ...prof,
+                  align: encodeAlignmentPresenceCode(state.player.alignment)
+                });
+              }
+            }
             state.callbacks?.onHudUpdate?.();
             emitSocialStateEvent();
           }
@@ -3703,6 +3940,18 @@ export function createCombatDomain(ctx = {}) {
       return false;
     }
 
+    if (tpl.kind === 'companion_contract') {
+      if (!isAuto) {
+        void unlockCompanionContract(itemId);
+      }
+      return false;
+    }
+
+    if (itemId === SOUL_BOND_STONE_ID || tpl.kind === 'companion_fuel') {
+      const sumRes = summonActiveCompanion({ isAuto });
+      return Boolean(sumRes?.ok);
+    }
+
     if (itemId === WHISPER_RETURN_SCROLL_ID) {
       const curMap = GameData.MAPS[player.mapId];
       const evalRes = evaluateWhisperReturnScroll({
@@ -3853,7 +4102,11 @@ export function createCombatDomain(ctx = {}) {
       if (actorState.potionCd > 0) return false;
       player.consumables[itemId] -= 1;
       actorState.potionCd = 0.55;
-      const heal = calcPotionHealAmount(tpl.healHp, derivedStats?.talentModifiers);
+      const heal = calcPotionHealAmount(
+        tpl.healHp,
+        derivedStats?.talentModifiers,
+        player.alignment
+      );
       player.hp = Math.min(derivedStats.maxHp, player.hp + heal);
       SoundEngine.playPotionDrink();
       actions.spawnBurstParticles?.(player.x, player.y, '#f87171', 8);
@@ -4278,7 +4531,9 @@ export function createCombatDomain(ctx = {}) {
       ...state.socialState,
       mutationInFlight: state.socialMutationLockCount > 0,
       alignmentScore: score,
-      alignmentTier: getAlignmentTier(score)
+      alignmentTier: getAlignmentTier(score),
+      alignmentGrade: getAlignmentGrade5(score),
+      alignmentLabel: getAlignmentLabel(score)
     };
   }
 
@@ -4351,8 +4606,26 @@ export function createCombatDomain(ctx = {}) {
     player.powerScore = Math.max(120, Math.floor(Number(c.power_score ?? player.powerScore ?? 120)));
     player.alignment = clampAlignment(rpcRes.alignment ?? player.alignment ?? 500);
     player.guild = rpcRes.guild || null;
+    if (rpcRes.guild && typeof rpcRes.guild.is_sanctuary_holder === 'boolean') {
+      player.isSanctuaryHolder = rpcRes.guild.is_sanctuary_holder;
+    } else if (!rpcRes.guild) {
+      player.isSanctuaryHolder = false;
+    }
     if (c.unlocked_skills !== undefined) {
       player.unlockedSkills = sanitizeUnlockedSkills(c.unlocked_skills);
+    }
+    if (c.unlocked_companions !== undefined) {
+      player.unlockedCompanions = sanitizeUnlockedCompanions(
+        c.unlocked_companions,
+        GameData.COMPANIONS_BY_ID
+      );
+    }
+    if (c.active_companion_id !== undefined) {
+      player.activeCompanionId = normalizeActiveCompanionId(
+        c.active_companion_id,
+        player.unlockedCompanions,
+        GameData.COMPANIONS_BY_ID
+      );
     }
 
     const nextEquip = { weapon: null, helm: null, armor: null, sub: null };
@@ -4426,14 +4699,37 @@ export function createCombatDomain(ctx = {}) {
 
     state.socialState.alignmentScore = player.alignment;
     state.socialState.alignmentTier = getAlignmentTier(player.alignment);
+    state.socialState.alignmentGrade = getAlignmentGrade5(player.alignment);
+    state.socialState.alignmentLabel = getAlignmentLabel(player.alignment);
     if (rpcRes.alignment_detail) {
       state.socialState.pkCount = Math.max(0, Number(rpcRes.alignment_detail.pk_count || 0));
       state.socialState.lawfulKills = Math.max(0, Number(rpcRes.alignment_detail.lawful_kills || 0));
     }
+    if (state.actorState) {
+      const shackleUntilMs = Number(c.client_prefs?.sanctuaryShackleUntilMs || 0);
+      if (player.alignment >= ATONEMENT_NEUTRAL_CAP_SCORE) {
+        state.actorState.sanctuaryShackleTimer = 0;
+      } else if (shackleUntilMs > Date.now()) {
+        const remainSec = (shackleUntilMs - Date.now()) / 1000;
+        state.actorState.sanctuaryShackleTimer = Math.max(
+          Number(state.actorState.sanctuaryShackleTimer || 0),
+          remainSec
+        );
+      }
+    }
 
     state.autoSaveTimer = 0;
-    if (state.activeCharacterId) {
-      state.net?.PresenceManager?.updateState(actions.buildPresenceProfile?.());
+    if (
+      state.activeCharacterId &&
+      (!actions.isLiveRealtimeQuotaGateActive?.() || actions.hasOtherPeersOnMap?.(player.mapId))
+    ) {
+      const prof = actions.buildPresenceProfile?.();
+      if (prof) {
+        state.net?.PresenceManager?.updateState({
+          ...prof,
+          align: encodeAlignmentPresenceCode(player.alignment)
+        });
+      }
     }
     state.callbacks?.onInventoryChanged?.();
     state.callbacks?.onHudUpdate?.();
@@ -4445,7 +4741,9 @@ export function createCombatDomain(ctx = {}) {
     cur = null,
     items = null,
     warehouse = null,
-    unlockedSkills = null
+    unlockedSkills = null,
+    unlockedCompanions = null,
+    activeCompanionId = undefined
   } = {}) {
     const player = state.player;
     if (!player) return;
@@ -4457,6 +4755,19 @@ export function createCombatDomain(ctx = {}) {
 
     if (unlockedSkills !== null && unlockedSkills !== undefined) {
       player.unlockedSkills = sanitizeUnlockedSkills(unlockedSkills);
+    }
+    if (unlockedCompanions !== null && unlockedCompanions !== undefined) {
+      player.unlockedCompanions = sanitizeUnlockedCompanions(
+        unlockedCompanions,
+        GameData.COMPANIONS_BY_ID
+      );
+    }
+    if (activeCompanionId !== undefined) {
+      player.activeCompanionId = normalizeActiveCompanionId(
+        activeCompanionId,
+        player.unlockedCompanions,
+        GameData.COMPANIONS_BY_ID
+      );
     }
 
     if (Array.isArray(items)) {
@@ -4789,19 +5100,428 @@ export function createCombatDomain(ctx = {}) {
     }
   }
 
+  async function atoneAlignment(steps = 1) {
+    const player = state.player;
+    if (!player) return { ok: false, code: 'NO_PLAYER', error: '활성 캐릭터가 없습니다.' };
+
+    const preEval = evaluateAlignmentAtonement({
+      alignmentScore: player.alignment,
+      steps,
+      currentCur: player.cur ?? player.gold ?? 0,
+      mapId: player.mapId
+    });
+
+    if (!preEval.canAtone) {
+      actions.log?.(`⚠ [속죄 기원 불가] ${preEval.reason}`, 'warn');
+      return {
+        ok: false,
+        code: preEval.code,
+        error: preEval.reason,
+        evaluation: preEval
+      };
+    }
+
+    state.socialMutationLockCount += 1;
+    emitSocialStateEvent();
+    try {
+      const flushRes = await flushDirtyProgressBeforeAuthorityRpc();
+      if (!flushRes.ok) {
+        actions.log?.(`⚠ [속죄 기원 중단] ${flushRes.error}`, 'warn');
+        return flushRes;
+      }
+
+      const rpcRes = await StorageService.atoneAlignment(preEval.effectiveSteps);
+      if (!rpcRes || rpcRes.ok !== true) {
+        const failMsg =
+          rpcRes?.code === 'NOT_IN_SANCTUARY'
+            ? '속삭임 섬 성소에서만 속죄 기원을 올릴 수 있습니다.'
+            : rpcRes?.code === 'ALREADY_NEUTRAL_OR_ABOVE'
+              ? '중립 이상의 성향에서는 크로니아로 질서 성향을 매수할 수 없습니다.'
+              : rpcRes?.code === 'INSUFFICIENT_CUR'
+                ? '속죄 기원에 필요한 크로니아가 부족합니다.'
+                : rpcRes?.error || '서버에서 속죄 기원 요청이 거부되었습니다.';
+        actions.log?.(`⚠ [속죄 기원 실패] ${failMsg}`, 'warn');
+        return {
+          ok: false,
+          code: rpcRes?.code || 'ATONE_FAILED',
+          error: failMsg
+        };
+      }
+
+      await reloadAuthoritativeCharacter({ preserveLocalPosition: true });
+      player.cur = Math.max(0, Math.floor(Number(rpcRes.cur ?? player.cur ?? preEval.remainingCur)));
+      player.gold = player.cur;
+      player.alignment = clampAlignment(rpcRes.alignment_score ?? preEval.nextScore);
+      state.socialState.alignmentScore = player.alignment;
+      state.socialState.alignmentTier = getAlignmentTier(player.alignment);
+      state.socialState.alignmentGrade = getAlignmentGrade5(player.alignment);
+      state.socialState.alignmentLabel = getAlignmentLabel(player.alignment);
+
+      if (player.alignment >= ATONEMENT_NEUTRAL_CAP_SCORE && state.actorState) {
+        state.actorState.sanctuaryShackleTimer = 0;
+      }
+
+      if (
+        state.activeCharacterId &&
+        (!actions.isLiveRealtimeQuotaGateActive?.() || actions.hasOtherPeersOnMap?.(player.mapId))
+      ) {
+        const prof = actions.buildPresenceProfile?.();
+        if (prof) {
+          state.net?.PresenceManager?.updateState?.({
+            ...prof,
+            align: encodeAlignmentPresenceCode(player.alignment)
+          });
+        }
+      }
+
+      const nextLabel = getAlignmentLabel(player.alignment);
+      SoundEngine.playLevelUp?.();
+      actions.spawnBurstParticles?.(player.x, player.y, VALTRA_PALETTE_BY_KEY.holy_ivory, 20);
+      actions.addFloatingText?.(
+        player.x,
+        player.y - 0.25,
+        `✦ 속죄 기원 +${rpcRes.recovered_points}`,
+        'heal'
+      );
+      actions.log?.(
+        `🕯 [속죄 기원] ${Number(rpcRes.burned_cur || preEval.croniaCost).toLocaleString()} 크로니아를 성소에 헌납하여 성향이 ${rpcRes.previous_score} → ${player.alignment} [${nextLabel}]로 정화되었습니다!`,
+        'enchant-ok'
+      );
+      return {
+        ok: true,
+        previousScore: rpcRes.previous_score,
+        alignmentScore: player.alignment,
+        recoveredPoints: rpcRes.recovered_points,
+        burnedCur: rpcRes.burned_cur,
+        cur: player.cur,
+        grade: getAlignmentGrade5(player.alignment),
+        gradeLabel: nextLabel,
+        clearsChaos: Boolean(rpcRes.clears_chaos)
+      };
+    } finally {
+      state.socialMutationLockCount = Math.max(0, state.socialMutationLockCount - 1);
+      emitSocialStateEvent();
+      state.callbacks?.onHudUpdate?.();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // [Phase C6] 동행 계약석 영구 해금(서버 권위 RPC) · 대표 동행 장착 · 영혼 결속석 소환
+  // ---------------------------------------------------------------------------
+  function syncPresenceCompanionNow() {
+    const player = state.player;
+    if (!player || !state.activeCharacterId) return;
+    if (actions.isLiveRealtimeQuotaGateActive?.() && !actions.hasOtherPeersOnMap?.(player.mapId)) {
+      return;
+    }
+    const prof = actions.buildPresenceTrackMeta?.() || actions.buildPresenceProfile?.();
+    if (prof) {
+      state.net?.PresenceManager?.updateState?.(prof);
+    }
+  }
+
+  function getCompanionState() {
+    const player = state.player;
+    if (!player) return null;
+    const unlockedCompanions = sanitizeUnlockedCompanions(
+      player.unlockedCompanions,
+      GameData.COMPANIONS_BY_ID
+    );
+    const activeCompanionId = normalizeActiveCompanionId(
+      player.activeCompanionId,
+      unlockedCompanions,
+      GameData.COMPANIONS_BY_ID
+    );
+    const summonRemainingSec = getPlayerSummonRemainingSec(player);
+    const activeCompanion = activeCompanionId
+      ? GameData.COMPANIONS_BY_ID?.[activeCompanionId] || null
+      : null;
+    const isSummoned = Boolean(activeCompanion && summonRemainingSec > 0);
+    const soulBondStoneCount = Math.max(
+      0,
+      Math.floor(Number(player.consumables?.[SOUL_BOND_STONE_ID] || 0))
+    );
+    const aura = computeCompanionAuraModifiers(player, GameData.COMPANIONS_BY_ID);
+    const companions = (GameData.COMPANIONS || []).map((comp) => {
+      const unlocked = unlockedCompanions.includes(comp.id);
+      const contractCount = Math.max(
+        0,
+        Math.floor(Number(player.consumables?.[comp.contractItemId] || 0))
+      );
+      return {
+        ...comp,
+        unlocked,
+        isActive: activeCompanionId === comp.id,
+        isSummoned: isSummoned && activeCompanionId === comp.id,
+        contractCount
+      };
+    });
+
+    return {
+      unlockedCompanions,
+      activeCompanionId,
+      activeCompanion,
+      summonRemainingSec,
+      isSummoned,
+      soulBondStoneCount,
+      autoSummonCompanion: player.autoSettings?.autoSummonCompanion !== false,
+      aura,
+      companions
+    };
+  }
+
+  async function unlockCompanionContract(contractItemId) {
+    const player = state.player;
+    if (!player) return { ok: false, code: 'NO_PLAYER', error: '활성 캐릭터가 없습니다.' };
+
+    const cleanContractId = String(contractItemId || '').trim();
+    const preEval = evaluateCompanionContractUnlock({
+      contractItemId: cleanContractId,
+      player,
+      itemsById: GameData.ITEMS,
+      companionsById: GameData.COMPANIONS_BY_ID
+    });
+
+    if (!preEval.allowed) {
+      const errText =
+        preEval.code === COMPANION_UNLOCK_CODES.ALREADY_UNLOCKED
+          ? `이미 계약이 체결된 동행체([${preEval.companionName}])입니다. 계약석이 소모되지 않았습니다.`
+          : preEval.code === COMPANION_UNLOCK_CODES.CONTRACT_NOT_OWNED
+            ? '가방에 해당 동행 계약석을 보유하고 있지 않습니다.'
+            : '유효하지 않은 동행 계약석입니다.';
+      actions.log?.(`⚠ [동행 계약 불가] ${errText}`, 'warn');
+      return {
+        ok: false,
+        code: preEval.code,
+        error: errText,
+        evaluation: preEval
+      };
+    }
+
+    state.socialMutationLockCount += 1;
+    emitSocialStateEvent();
+    try {
+      const flushRes = await flushDirtyProgressBeforeAuthorityRpc();
+      if (!flushRes.ok) {
+        actions.log?.(`⚠ [동행 계약 중단] ${flushRes.error}`, 'warn');
+        return flushRes;
+      }
+
+      const rpcRes = await StorageService.unlockCompanion(cleanContractId);
+      if (!rpcRes || rpcRes.ok !== true) {
+        if (
+          rpcRes?.code === COMPANION_UNLOCK_CODES.ALREADY_UNLOCKED &&
+          Array.isArray(rpcRes.unlocked_companions)
+        ) {
+          player.unlockedCompanions = sanitizeUnlockedCompanions(
+            rpcRes.unlocked_companions,
+            GameData.COMPANIONS_BY_ID
+          );
+          state.callbacks?.onHudUpdate?.();
+        }
+        const failMsg = rpcRes?.error || '동행 계약석 해금 처리에 실패했습니다.';
+        actions.log?.(`⚠ [동행 계약 실패] ${failMsg}`, 'warn');
+        return {
+          ok: false,
+          code: rpcRes?.code || 'UNLOCK_COMPANION_FAILED',
+          error: failMsg
+        };
+      }
+
+      const nextActiveId =
+        rpcRes.active_companion_id !== undefined
+          ? rpcRes.active_companion_id
+          : player.activeCompanionId || preEval.companionId;
+
+      if (Array.isArray(rpcRes.items)) {
+        applyAuthoritativeInventorySnapshot({
+          cur: rpcRes.cur ?? player.cur,
+          items: rpcRes.items,
+          warehouse: rpcRes.warehouse,
+          unlockedCompanions: rpcRes.unlocked_companions,
+          activeCompanionId: nextActiveId
+        });
+      } else {
+        player.unlockedCompanions = sanitizeUnlockedCompanions(
+          rpcRes.unlocked_companions,
+          GameData.COMPANIONS_BY_ID
+        );
+        player.activeCompanionId = normalizeActiveCompanionId(
+          nextActiveId,
+          player.unlockedCompanions,
+          GameData.COMPANIONS_BY_ID
+        );
+        await reloadAuthoritativeCharacter({ preserveLocalPosition: true });
+      }
+
+      const compName = preEval.companionName || rpcRes.companion_id || preEval.companionId;
+      SoundEngine.playLevelUp?.();
+      if (!isCombatQuotaDormant()) {
+        actions.triggerScreenFlash?.(VALTRA_PALETTE_BY_KEY.gold_legend, 0.2);
+        actions.spawnBurstParticles?.(player.x, player.y, VALTRA_PALETTE_BY_KEY.gold_legend, 22);
+        actions.addFloatingText?.(player.x, player.y - 0.28, `✦ 동행 계약: ${compName}!`, 'crit');
+      }
+      actions.log?.(
+        `🐾 [동행 계약 완료] [${compName}] 계약이 영구 해금되었습니다! ([동행] 창에서 영혼 결속석으로 소환 가능)`,
+        'enchant-ok'
+      );
+      return {
+        ok: true,
+        contractItemId: cleanContractId,
+        companionId: preEval.companionId,
+        companionName: compName,
+        unlockedCompanions: [...player.unlockedCompanions],
+        activeCompanionId: player.activeCompanionId
+      };
+    } finally {
+      state.socialMutationLockCount = Math.max(0, state.socialMutationLockCount - 1);
+      emitSocialStateEvent();
+      state.callbacks?.onInventoryChanged?.();
+      state.callbacks?.onHudUpdate?.();
+    }
+  }
+
+  function setActiveCompanion(companionId = null) {
+    const player = state.player;
+    if (!player) return { ok: false, code: 'NO_PLAYER', error: '활성 캐릭터가 없습니다.' };
+
+    const verdict = evaluateSelectActiveCompanion({
+      companionId,
+      unlockedCompanions: player.unlockedCompanions,
+      companionsById: GameData.COMPANIONS_BY_ID
+    });
+    if (!verdict.allowed) {
+      const errText =
+        verdict.code === COMPANION_SELECT_CODES.NOT_UNLOCKED
+          ? '아직 계약이 해금되지 않은 동행체입니다.'
+          : '유효하지 않은 동행체입니다.';
+      actions.log?.(`⚠ [동행 장착 불가] ${errText}`, 'warn');
+      return { ok: false, code: verdict.code, error: errText };
+    }
+
+    const prevSummonedId = resolveActiveSummonedCompanion(player, GameData.COMPANIONS_BY_ID)?.id || null;
+    player.activeCompanionId = verdict.activeCompanionId;
+    if (!verdict.activeCompanionId) {
+      player.companionSummonRemainingSec = 0;
+      if (player.buffs) player.buffs.companionRemainSec = 0;
+    }
+    if (state.actorState) {
+      state.actorState.companionAssistCd = 0;
+    }
+    recalcStats();
+
+    const nextSummonedId = resolveActiveSummonedCompanion(player, GameData.COMPANIONS_BY_ID)?.id || null;
+    if (prevSummonedId !== nextSummonedId) {
+      syncPresenceCompanionNow();
+    }
+
+    if (verdict.unequipped) {
+      actions.log?.('🐾 대표 동행 장착을 해제했습니다.', 'info');
+    } else {
+      const comp = GameData.COMPANIONS_BY_ID?.[verdict.activeCompanionId];
+      const rem = Math.ceil(getPlayerSummonRemainingSec(player));
+      actions.log?.(
+        rem > 0
+          ? `🐾 대표 동행을 [${comp?.name || verdict.activeCompanionId}](으)로 전환했습니다. (남은 소환 ${rem}초)`
+          : `🐾 대표 동행을 [${comp?.name || verdict.activeCompanionId}](으)로 지정했습니다. [영혼 결속석] 사용 시 소환됩니다.`,
+        'enchant-ok'
+      );
+    }
+
+    state.saveGate?.markDirty?.('COMPANION_SELECT');
+    actions.saveCurrentCharacter?.(true);
+    state.callbacks?.onHudUpdate?.();
+    return {
+      ok: true,
+      activeCompanionId: player.activeCompanionId,
+      isSummoned: isCompanionSummonActive(player, GameData.COMPANIONS_BY_ID)
+    };
+  }
+
+  function summonActiveCompanion({ isAuto = false } = {}) {
+    const player = state.player;
+    if (!player) return { ok: false, code: 'NO_PLAYER', error: '활성 캐릭터가 없습니다.' };
+
+    const evalRes = evaluateSoulBondSummon({
+      player,
+      companionsById: GameData.COMPANIONS_BY_ID,
+      itemsById: GameData.ITEMS,
+      allowRefresh: !isAuto
+    });
+
+    if (!evalRes.canSummon) {
+      if (!isAuto && evalRes.reason) {
+        actions.log?.(`⚠ [동행 소환] ${evalRes.reason}`, 'warn');
+      }
+      return {
+        ok: false,
+        code: evalRes.code,
+        error: evalRes.reason || '동행체를 소환할 수 없습니다.'
+      };
+    }
+
+    const wasSummoned = isCompanionSummonActive(player, GameData.COMPANIONS_BY_ID);
+    player.consumables[SOUL_BOND_STONE_ID] = evalRes.stoneStockAfter;
+    player.companionSummonRemainingSec = evalRes.nextRemainSec;
+    if (!player.buffs) player.buffs = {};
+    player.buffs.companionRemainSec = evalRes.nextRemainSec;
+    if (state.actorState) {
+      state.actorState.companionAssistCd = 0;
+    }
+    recalcStats();
+
+    if (!wasSummoned) {
+      syncPresenceCompanionNow();
+    }
+
+    SoundEngine.playTeleport?.();
+    if (!isAuto && !isCombatQuotaDormant()) {
+      actions.spawnBurstParticles?.(player.x, player.y, VALTRA_PALETTE_BY_KEY.venom_emerald, 16);
+      actions.addFloatingText?.(player.x, player.y - 0.2, `🐾 ${evalRes.companionName}`, 'heal');
+    }
+    actions.log?.(
+      isAuto
+        ? `🐾 [자동 동행] [영혼 결속석] 1개를 소모하여 [${evalRes.companionName}] 소환을 자동 유지합니다! (${evalRes.durationSec}초)`
+        : `🐾 [동행 소환] [영혼 결속석] 1개를 사용하여 [${evalRes.companionName}]을(를) ${evalRes.durationSec}초 동안 소환했습니다!`,
+      'enchant-ok'
+    );
+
+    state.saveGate?.markDirty?.('COMPANION_SUMMON');
+    if (!isAuto) {
+      actions.saveCurrentCharacter?.(true);
+    }
+    state.callbacks?.onInventoryChanged?.();
+    state.callbacks?.onHudUpdate?.();
+    return {
+      ok: true,
+      companionId: evalRes.companionId,
+      companionName: evalRes.companionName,
+      durationSec: evalRes.durationSec,
+      remainSec: player.companionSummonRemainingSec,
+      remainingStoneCount: evalRes.stoneStockAfter
+    };
+  }
+
   // [P12-3] 소셜 5종을 api_social_snapshot 1회 요청으로 조회. 미배포·실패 시 기존 5회 개별 호출로 자동 폴백
   async function fetchSocialBundle() {
     if (!state.socialSnapshotUnsupported && typeof SocialService.getSocialSnapshot === 'function') {
       try {
         const snap = await SocialService.getSocialSnapshot({ mailLimit: 30 });
         if (snap?.ok === true) {
+          const guildWithWar =
+            snap.guild && typeof snap.guild === 'object'
+              ? {
+                  ...snap.guild,
+                  sanctuary_war: snap.sanctuary_war || snap.guild.sanctuary_war || null
+                }
+              : snap.guild;
           const wrap = (value) => ({ status: 'fulfilled', value });
           return [
             wrap(snap.alignment),
             wrap(snap.party),
             wrap(snap.trade),
             wrap(snap.mail),
-            wrap(snap.guild)
+            wrap(guildWithWar)
           ];
         }
         if (snap && (snap.code === 'PGRST202' || snap.code === 'HTTP_404')) {
@@ -4831,6 +5551,8 @@ export function createCombatDomain(ctx = {}) {
         state.player.alignment = sc;
         state.socialState.alignmentScore = sc;
         state.socialState.alignmentTier = getAlignmentTier(sc);
+        state.socialState.alignmentGrade = getAlignmentGrade5(sc);
+        state.socialState.alignmentLabel = getAlignmentLabel(sc);
         state.socialState.pkCount = Math.max(0, Number(alignRes.value.pk_count || 0));
         state.socialState.lawfulKills = Math.max(0, Number(alignRes.value.lawful_kills || 0));
       }
@@ -4895,6 +5617,10 @@ export function createCombatDomain(ctx = {}) {
         state.socialState.publicGuilds = Array.isArray(guildRes.value.public_guilds)
           ? guildRes.value.public_guilds
           : [];
+        if (guildRes.value.sanctuary_war && typeof guildRes.value.sanctuary_war === 'object') {
+          state.socialState.sanctuaryWar = guildRes.value.sanctuary_war;
+        }
+        syncSanctuaryHolderFlagFromSocial();
       }
 
       state.socialState.loaded = true;
@@ -5141,6 +5867,307 @@ export function createCombatDomain(ctx = {}) {
     return partyExpBatcher.flush(reason);
   }
 
+  // ---------------------------------------------------------------------------
+  // [Phase C7] 결의단 성소 각인전 20초 배치 점수 정산기 · 수호 결의단 오라 동기화 · 성소 각인 확정
+  // ---------------------------------------------------------------------------
+  function syncSanctuaryHolderFlagFromSocial(nowMs = Date.now()) {
+    const player = state.player;
+    if (!player) return false;
+    const guild = state.socialState?.guild || player.guild || null;
+    const warSnap = state.socialState?.sanctuaryWar || null;
+    const nextHolder = isSanctuaryHolderActive({
+      guildId: guild?.id || null,
+      holderGuildId: warSnap?.holder_guild_id || null,
+      holderUntil: guild?.sanctuary_holder_until ?? warSnap?.holder_until ?? null,
+      nowMs,
+      isSanctuaryHolder:
+        typeof guild?.is_sanctuary_holder === 'boolean' ? guild.is_sanctuary_holder : undefined
+    });
+    const prevHolder = Boolean(player.isSanctuaryHolder);
+    player.isSanctuaryHolder = nextHolder;
+    if (prevHolder !== nextHolder) {
+      recalcStats();
+      syncPresenceCompanionNow();
+    }
+    return nextHolder;
+  }
+
+  async function flushSanctuaryScorePayload(payload) {
+    if (!state.player || !payload || !(payload.scoreDelta > 0)) return null;
+    const activeToken = SessionManager.getToken() || StorageService.getSession()?.token || '';
+    if (!activeToken) return null;
+
+    // 서버가 현재 맵(sanctuary_citadel) 위치를 검증하므로 변경분이 있으면 선반영
+    await flushDirtyProgressBeforeAuthorityRpc().catch(() => null);
+    const res = await StorageService.submitSanctuaryScore(
+      payload.cycleId,
+      payload.scoreDelta,
+      payload.batchKey
+    );
+
+    if (res?.ok) {
+      if (!state.socialState.sanctuaryWar) {
+        state.socialState.sanctuaryWar = {};
+      }
+      state.socialState.sanctuaryWar = {
+        ...state.socialState.sanctuaryWar,
+        cycle_id: res.cycle_id || payload.cycleId,
+        top_guilds: Array.isArray(res.top_guilds)
+          ? res.top_guilds
+          : state.socialState.sanctuaryWar.top_guilds || []
+      };
+      if (state.socialState.guild && String(state.socialState.guild.id) === String(res.guild_id)) {
+        state.socialState.guild = {
+          ...state.socialState.guild,
+          sanctuary_cycle_id: res.cycle_id || payload.cycleId,
+          sanctuary_score: Number(res.guild_score ?? state.socialState.guild.sanctuary_score ?? 0)
+        };
+      }
+      if (!res.duplicate_batch && Number(res.applied_delta) > 0) {
+        actions.log?.(
+          `⚜ [성소 각인 점수] +${Number(res.applied_delta).toLocaleString()}점 정산 완료! (결의단 누적 ${Number(res.guild_score || 0).toLocaleString()}점)`,
+          'enchant-ok'
+        );
+      }
+      state.callbacks?.onHudUpdate?.();
+      emitSocialStateEvent();
+    } else if (res?.error) {
+      actions.log?.(`⚠ [성소 각인 점수 정산 실패] ${res.error}`, 'warn');
+    }
+    return res;
+  }
+
+  const sanctuaryScoreBatcher = createSanctuaryScoreBatcher({
+    windowMs: SANCTUARY_SCORE_BATCH_WINDOW_MS,
+    batchCap: SANCTUARY_SCORE_BATCH_CAP,
+    keyPrefix: () => `swb_${resolveSelfCharacterId() || 'hero'}_${partyBatchEpoch}`,
+    flushFn: flushSanctuaryScorePayload
+  });
+
+  function recordSanctuaryWarContributionEvent(eventPatch = {}, nowMs = Date.now()) {
+    const player = state.player;
+    const guildId = state.socialState?.guild?.id || player?.guild?.id || null;
+    if (!player || !guildId || player.mapId !== SANCTUARY_CITADEL_MAP_ID) return null;
+    const clock = resolveSanctuaryWarClock(nowMs);
+    if (!clock.isWarActive) return null;
+    return sanctuaryScoreBatcher.record(
+      {
+        ...eventPatch,
+        cycleId: clock.cycleId,
+        phaseId: clock.phaseId,
+        mapId: player.mapId,
+        guildId,
+        classId: player.classId
+      },
+      nowMs
+    );
+  }
+
+  function updateSanctuaryWarTick(dt, nowMs = Date.now()) {
+    const player = state.player;
+    if (!player) return;
+    syncSanctuaryHolderFlagFromSocial(nowMs);
+
+    const guildId = state.socialState?.guild?.id || player.guild?.id || null;
+    if (guildId && player.hp > 0 && player.mapId === SANCTUARY_CITADEL_MAP_ID) {
+      const clock = resolveSanctuaryWarClock(nowMs);
+      if (clock.isWarActive) {
+        const curMap = GameData.MAPS[SANCTUARY_CITADEL_MAP_ID];
+        const altar = normalizeSanctuaryAltar(curMap?.altar);
+        if (isWithinSanctuaryAltar(player.x, player.y, altar)) {
+          sanctuaryScoreBatcher.record(
+            {
+              cycleId: clock.cycleId,
+              phaseId: clock.phaseId,
+              mapId: player.mapId,
+              guildId,
+              classId: player.classId,
+              altarHoldSec: Math.max(0, Number(dt) || 0)
+            },
+            nowMs
+          );
+        }
+      }
+    }
+    sanctuaryScoreBatcher.tick(nowMs);
+  }
+
+  function flushSanctuaryScoreBatchNow(reason = 'EXTERNAL', nowMs = Date.now()) {
+    return sanctuaryScoreBatcher.flush(reason, nowMs);
+  }
+
+  function getSanctuaryWarState(nowMs = Date.now()) {
+    const player = state.player;
+    const clock = resolveSanctuaryWarClock(nowMs);
+    const snap = state.socialState?.sanctuaryWar || null;
+    const guild = state.socialState?.guild || player?.guild || null;
+    const myRole = state.socialState?.guildMyRole || guild?.role || null;
+    const curMap = GameData.MAPS[SANCTUARY_CITADEL_MAP_ID];
+    const altar = normalizeSanctuaryAltar(curMap?.altar);
+
+    const rawTopGuilds =
+      snap && snap.cycle_id === clock.cycleId && Array.isArray(snap.top_guilds)
+        ? snap.top_guilds
+        : [];
+    const topGuildId = rawTopGuilds.length > 0 ? String(rawTopGuilds[0].guild_id || '') : null;
+
+    const serverGuildScore =
+      guild && String(guild.sanctuary_cycle_id || '') === clock.cycleId
+        ? Math.max(0, Math.floor(Number(guild.sanctuary_score) || 0))
+        : rawTopGuilds.find((g) => String(g.guild_id) === String(guild?.id || ''))
+          ? Math.max(
+              0,
+              Math.floor(
+                Number(rawTopGuilds.find((g) => String(g.guild_id) === String(guild?.id || '')).score) || 0
+              )
+            )
+          : 0;
+    const pendingBatchScore = sanctuaryScoreBatcher.peekScore();
+
+    const holderActive = isSanctuaryHolderActive({
+      guildId: guild?.id || null,
+      holderGuildId: snap?.holder_guild_id || null,
+      holderUntil: guild?.sanctuary_holder_until ?? snap?.holder_until ?? null,
+      nowMs,
+      isSanctuaryHolder:
+        player && typeof player.isSanctuaryHolder === 'boolean'
+          ? player.isSanctuaryHolder
+          : undefined
+    });
+
+    const holderUntilRaw = snap?.holder_until || (holderActive ? guild?.sanctuary_holder_until : null);
+    const holderUntilMs = holderUntilRaw ? Date.parse(String(holderUntilRaw)) : NaN;
+    const holderValid = Number.isFinite(holderUntilMs) ? holderUntilMs > nowMs : Boolean(snap?.holder_guild_id);
+
+    const imprintEligibility = evaluateSanctuaryImprintEligibility({
+      clock,
+      mapId: player?.mapId || '',
+      x: player?.x,
+      y: player?.y,
+      altar,
+      guildId: guild?.id || null,
+      myGuildRole: myRole,
+      guildCycleId: clock.cycleId,
+      currentCycleId: clock.cycleId,
+      guildScore: serverGuildScore + pendingBatchScore,
+      topGuildId:
+        topGuildId && topGuildId !== String(guild?.id || '') && (rawTopGuilds[0]?.score || 0) > serverGuildScore + pendingBatchScore
+          ? topGuildId
+          : guild?.id || topGuildId,
+      rewardCycleId: guild?.sanctuary_reward_cycle || null,
+      minScore: SANCTUARY_MIN_IMPRINT_SCORE
+    });
+
+    return {
+      clock,
+      altar,
+      holderGuildId: holderValid ? snap?.holder_guild_id || (holderActive ? guild?.id : null) : null,
+      holderGuildName: holderValid
+        ? snap?.holder_guild_name || (holderActive ? guild?.name : null)
+        : null,
+      holderUntil: holderValid ? holderUntilRaw : null,
+      isMyGuildHolder: holderActive,
+      myGuildId: guild?.id || null,
+      myGuildName: guild?.name || null,
+      myGuildRole: myRole,
+      myGuildScore: serverGuildScore,
+      pendingBatchScore,
+      projectedGuildScore: serverGuildScore + pendingBatchScore,
+      minImprintScore: SANCTUARY_MIN_IMPRINT_SCORE,
+      batchScoreCap: SANCTUARY_SCORE_BATCH_CAP,
+      topGuilds: rawTopGuilds,
+      victorySupplyPackage: SANCTUARY_VICTORY_SUPPLY_PACKAGE,
+      imprintEligibility
+    };
+  }
+
+  async function imprintSanctuary() {
+    const player = state.player;
+    if (!player) return { ok: false, code: 'NO_PLAYER', error: '활성 캐릭터가 없습니다.' };
+
+    const warState = getSanctuaryWarState(Date.now());
+    if (!warState.imprintEligibility.canImprint) {
+      const reason = warState.imprintEligibility.reason || '성소 각인 조건을 만족하지 않습니다.';
+      actions.log?.(`⚠ [성소 각인 불가] ${reason}`, 'warn');
+      return {
+        ok: false,
+        code: warState.imprintEligibility.code,
+        error: reason,
+        eligibility: warState.imprintEligibility
+      };
+    }
+
+    state.socialMutationLockCount += 1;
+    emitSocialStateEvent();
+    try {
+      const flushRes = await flushDirtyProgressBeforeAuthorityRpc();
+      if (!flushRes.ok) {
+        actions.log?.(`⚠ [성소 각인 중단] ${flushRes.error}`, 'warn');
+        return flushRes;
+      }
+
+      if (sanctuaryScoreBatcher.hasPending()) {
+        await sanctuaryScoreBatcher.flush('BEFORE_IMPRINT', Date.now());
+      }
+
+      const rpcRes = await StorageService.imprintSanctuary(warState.clock.cycleId);
+      if (!rpcRes || rpcRes.ok !== true) {
+        const failMsg = rpcRes?.error || '서버에서 성소 각인 요청이 거부되었습니다.';
+        actions.log?.(`⚠ [성소 각인 실패] ${failMsg}`, 'warn');
+        return {
+          ok: false,
+          code: rpcRes?.code || 'IMPRINT_SANCTUARY_FAILED',
+          error: failMsg
+        };
+      }
+
+      player.isSanctuaryHolder = true;
+      recalcStats();
+      syncPresenceCompanionNow();
+      await refreshSocialState({ silent: true });
+
+      state.net?.RealtimeClient?.sendState?.({
+        type: 'social_sync',
+        domain: 'guild',
+        fromId: state.activeCharacterId,
+        reloadChar: false,
+        ts: Date.now()
+      });
+
+      SoundEngine.playLevelUp?.();
+      if (!isCombatQuotaDormant()) {
+        actions.triggerScreenFlash?.(VALTRA_PALETTE_BY_KEY.gold_legend, 0.26);
+        actions.spawnBurstParticles?.(player.x, player.y, VALTRA_PALETTE_BY_KEY.gold_legend, 28);
+        actions.addFloatingText?.(
+          player.x,
+          player.y - 0.32,
+          `⚜ 성소 수호 등극: ${rpcRes.guild_name}!`,
+          'crit'
+        );
+      }
+      actions.log?.(
+        `⚜ [성소 각인 확정] [${rpcRes.guild_name}] 결의단이 성소 수호 결의단에 등극했습니다! (상점 -5% 감면 · 수호 오라 · 공용 창고 비귀속 보급품 입고)`,
+        'legend'
+      );
+
+      return {
+        ok: true,
+        guildId: rpcRes.guild_id,
+        guildName: rpcRes.guild_name,
+        cycleId: rpcRes.cycle_id,
+        guildScore: rpcRes.guild_score,
+        holderUntil: rpcRes.holder_until,
+        rewardGranted: rpcRes.reward_granted,
+        rewardItems: rpcRes.reward_items,
+        noticeMessage: rpcRes.notice_message
+      };
+    } finally {
+      state.socialMutationLockCount = Math.max(0, state.socialMutationLockCount - 1);
+      emitSocialStateEvent();
+      state.callbacks?.onHudUpdate?.();
+    }
+  }
+
   function getOnlinePeers() {
     const player = state.player;
     const myId = String(
@@ -5302,39 +6329,49 @@ export function createCombatDomain(ctx = {}) {
       damage: res.damage,
       killed: Boolean(res.killed),
       expLost: Number(res.target_exp_lost || 0),
+      bountyCollected: Number(res.bounty_collected || 0),
+      bountyPayout: Number(res.bounty_payout || 0),
+      bountyTaxBurned: Number(res.bounty_tax_burned || 0),
+      sanctuaryShackleSec: Number(res.sanctuary_shackle_sec || 0),
+      isJustExecution: Boolean(res.is_just_execution),
       loot: res.loot || null,
       ts: Date.now()
+    });
+
+    recordSanctuaryWarContributionEvent({
+      pvpDamage: res.damage,
+      pvpKills: res.killed ? 1 : 0
     });
 
     if (res.killed) {
       await reloadAuthoritativeCharacter({ preserveLocalPosition: true });
       await refreshSocialState({ silent: true });
-      const tierKor =
-        res.attacker_tier === 'lawful' ? '로우풀' : res.attacker_tier === 'chaotic' ? '카오틱' : '뉴트럴';
+      const gradeLabel = getAlignmentLabel(res.attacker_alignment);
       const dNum = Number(res.attacker_alignment_delta || 0);
+      const execPrefix = res.is_sanctuary_war_pvp
+        ? '[성소 각인전 공식 교전]'
+        : res.is_just_execution
+          ? '[정당 집행]'
+          : '[PvP 처치]';
+      const immunityNote = res.is_sanctuary_war_pvp ? ' · 성향 페널티/현상금/성소 속박 면책' : '';
       actions.log?.(
-        `⚔ [PvP 처치] ${targetName} 제압! (${res.damage} 피해 · 성향 ${res.attacker_alignment_before} → ${res.attacker_alignment} [${tierKor}, ${dNum >= 0 ? `+${dNum}` : dNum}])`,
+        `⚔ ${execPrefix} ${targetName} 제압! (${res.damage} 피해 · 성향 ${res.attacker_alignment_before} → ${res.attacker_alignment} [${gradeLabel}, ${dNum >= 0 ? `+${dNum}` : dNum}]${immunityNote})`,
         dNum >= 0 ? 'enchant-ok' : 'warn'
       );
-      if (res.loot?.dropped) {
-        if (res.loot.kind === 'item') {
-          const tpl = GameData.EQUIP_TEMPLATES[res.loot.item_id] || GameData.CONSUMABLES[res.loot.item_id];
-          const enh = Number(res.loot.enhance || 0) > 0 ? `+${res.loot.enhance} ` : '';
-          const qty = Number(res.loot.qty || 1) > 1 ? ` x${res.loot.qty}` : '';
-          actions.log?.(
-            `★ [카오틱 전리품] ${targetName}에게서 [${enh}${tpl?.name || res.loot.item_id}${qty}] 노획!`,
-            'legend'
-          );
-        } else if (res.loot.kind === 'currency') {
-          actions.log?.(
-            `💰 [카오틱 전리품] ${targetName}에게서 ${Number(res.loot.cur_amount || 0).toLocaleString()} 크로니아 노획!`,
-            'drop'
-          );
-        }
+      if (Number(res.bounty_payout || 0) > 0) {
+        actions.log?.(
+          `💰 [혼돈 현상금] ${targetName} 처치 보상 +${Number(res.bounty_payout).toLocaleString()} 크로니아 수령! (징수 ${Number(res.bounty_collected || 0).toLocaleString()} 중 세금 ${Number(res.bounty_tax_burned || 0).toLocaleString()} 소각)`,
+          'gold'
+        );
+      } else if (res.is_just_execution && res.repeat_kill_blocked) {
+        actions.log?.(
+          `🛡 [정당 집행 안내] 최근 10분 이내 동일 대상 반복 처치로 현상금 및 성향 보상이 지급되지 않습니다.`,
+          'info'
+        );
       }
       return {
         ...res,
-        message: `${targetName} 처치! (${res.damage} 피해, 성향 ${res.attacker_alignment_before} → ${res.attacker_alignment})`
+        message: `${targetName} 처치! (${res.damage} 피해, 성향 ${res.attacker_alignment_before} → ${res.attacker_alignment} [${gradeLabel}])`
       };
     }
 
@@ -5424,6 +6461,16 @@ export function createCombatDomain(ctx = {}) {
     reloadAuthoritativeCharacter,
     craftItem,
     learnSkillTome,
+    atoneAlignment,
+    getCompanionState,
+    unlockCompanionContract,
+    setActiveCompanion,
+    summonActiveCompanion,
+    updateSanctuaryWarTick,
+    flushSanctuaryScoreBatchNow,
+    getSanctuaryWarState,
+    imprintSanctuary,
+    getAlignmentEffectSummary,
     refreshSocialState,
     runSocialAssetMutation,
     distributePartyKillExp,

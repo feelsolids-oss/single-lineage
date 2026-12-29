@@ -288,7 +288,7 @@ function buildAllManifestSheets() {
     });
   }
 
-  // 3) 몬스터 16종 + 필드/미궁 보스 3종 (data/monsters.json 19종 전수 매핑)
+  // 3) 몬스터 18종 + 필드/미궁/성소 보스 4종 (data/monsters.json 22종 전수 매핑)
   const monsterSpecs = [
     { monsterId: 'meadow_hound', archetypeId: 'beast_hound', label: '들판 들개', spriteBankId: 'wolf_kin', isBoss: false },
     { monsterId: 'reed_boar', archetypeId: 'beast_boar', label: '갈대밭 멧돼지', spriteBankId: 'bear_kin', isBoss: false },
@@ -308,7 +308,10 @@ function buildAllManifestSheets() {
     { monsterId: 'ossuary_warden_morga', archetypeId: 'boss_tomb_lord', label: '납골당 수문장 모르가', spriteBankId: 'ember_tomb_lord', isBoss: true },
     { monsterId: 'void_necromancer', archetypeId: 'undead_necromancer', label: '공허의 강령 사제', spriteBankId: 'ash_necromancer', isBoss: false },
     { monsterId: 'abyss_iron_guard', archetypeId: 'construct_golem', label: '심연 철갑 수호병', spriteBankId: 'stone_golem', isBoss: false },
-    { monsterId: 'abyss_lord_valkar', archetypeId: 'boss_tomb_lord', label: '심연의 패왕 발카르', spriteBankId: 'ember_tomb_lord', isBoss: true }
+    { monsterId: 'abyss_lord_valkar', archetypeId: 'boss_tomb_lord', label: '심연의 패왕 발카르', spriteBankId: 'ember_tomb_lord', isBoss: true },
+    { monsterId: 'sanctuary_sentinel', archetypeId: 'construct_golem', label: '성소 철갑 파수병', spriteBankId: 'stone_golem', isBoss: false },
+    { monsterId: 'sanctuary_arc_priest', archetypeId: 'undead_necromancer', label: '성소 비전 사제', spriteBankId: 'ash_necromancer', isBoss: false },
+    { monsterId: 'sanctuary_relic_warden', archetypeId: 'boss_tomb_lord', label: '성물 수호자 아르콘', spriteBankId: 'ember_tomb_lord', isBoss: true }
   ];
   for (const m of monsterSpecs) {
     const atlasKey = m.isBoss ? `boss_${m.monsterId}` : `mob_${m.monsterId}`;

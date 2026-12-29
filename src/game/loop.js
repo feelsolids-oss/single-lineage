@@ -27,7 +27,10 @@ import {
   resolvePollMode
 } from '../core/pollPolicy.js';
 import { buildSaveSignature, createSaveGate } from '../core/saveGate.js';
-import { calcMpRegenPerSec } from '../core/autoPolicy.js';
+import {
+  calcMpRegenPerSec,
+  evaluateAutoPvpDefenseResponse
+} from '../core/autoPolicy.js';
 import { applyStoredAutoSettings } from '../core/autoSettingsStore.js';
 import { applyStoredSkillBookToPlayer } from '../core/skillBook.js';
 import {
@@ -36,12 +39,21 @@ import {
   calcExpNeeded,
   clampAlignment,
   getAlignmentTier,
+  getAlignmentGrade5,
+  getAlignmentLabel,
+  encodeAlignmentPresenceCode,
+  getSanctuaryShackleSeconds,
   normalizeAutoSettings,
   sanitizePlayerTalents,
   stepMotionTimers,
   DEFAULT_DAY_WORLD_CLOCK,
   createFixedWorldClock,
-  resolveWorldClock
+  resolveWorldClock,
+  sanitizeUnlockedCompanions,
+  normalizeActiveCompanionId,
+  getPlayerSummonRemainingSec,
+  resolvePresenceCompanionId,
+  tickCompanionSummonTimer
 } from '../core/rules.js';
 
 export const MAX_FRAME_DT = 0.05;
@@ -149,8 +161,22 @@ export function createLoopDomain(ctx = {}) {
   function buildPresenceTrackMeta(baseProfile = null) {
     const base = baseProfile || actions.buildPresenceProfile?.() || {};
     const activity = readSelfActivityFlags();
+    const alignCode = base.align
+      ? String(base.align)
+      : encodeAlignmentPresenceCode(state.player?.alignment ?? 500);
+    const companionId =
+      base.companionId !== undefined
+        ? base.companionId || null
+        : resolvePresenceCompanionId(state.player, GameData.COMPANIONS_BY_ID);
+    const isSanctuaryHolder =
+      base.isSanctuaryHolder !== undefined
+        ? Boolean(base.isSanctuaryHolder)
+        : Boolean(state.player?.isSanctuaryHolder);
     return {
       ...base,
+      align: alignCode,
+      companionId,
+      isSanctuaryHolder,
       visibilityState: activity.visibilityState,
       powerSave: activity.powerSave,
       ...(state.mapEnteredAt ? { joinedAt: state.mapEnteredAt } : {})
@@ -280,6 +306,9 @@ export function createLoopDomain(ctx = {}) {
   }
 
   function beforeOpenFieldMapLeave(prevMapId) {
+    if (prevMapId === 'sanctuary_citadel') {
+      Promise.resolve(actions.flushSanctuaryScoreBatchNow?.('MAP_LEAVE')).catch(() => {});
+    }
     const prevMap = GameData.MAPS[prevMapId];
     if (!prevMap || !isRealtimeSharedMapActive(prevMap)) return;
     actions.flushPendingMobHits?.(Date.now(), { force: true });
@@ -452,7 +481,19 @@ export function createLoopDomain(ctx = {}) {
       actorState.leapScrollCd = Math.max(0, actorState.leapScrollCd - dt);
     }
     if (actorState.portalCd > 0) actorState.portalCd -= dt;
+    if ((actorState.sanctuaryShackleTimer || 0) > 0) {
+      actorState.sanctuaryShackleTimer = Math.max(0, actorState.sanctuaryShackleTimer - dt);
+      if (actorState.sanctuaryShackleTimer === 0) {
+        actions.log?.('[성소 속박] 속삭임 섬 포탈 재진입 제한이 해제되었습니다.', 'info');
+      }
+    }
     if (actorState.hitFlashTimer > 0) actorState.hitFlashTimer -= dt;
+    if ((actorState.companionAssistCd || 0) > 0) {
+      actorState.companionAssistCd = Math.max(0, actorState.companionAssistCd - dt);
+    }
+    if ((actorState.companionAttackAnimTimer || 0) > 0) {
+      actorState.companionAttackAnimTimer = Math.max(0, actorState.companionAttackAnimTimer - dt);
+    }
 
     let buffExpired = false;
     if (player.buffs.hasteRemainSec > 0) {
@@ -516,16 +557,45 @@ export function createLoopDomain(ctx = {}) {
       }
     }
 
+    const prevCompanionRem = getPlayerSummonRemainingSec(player);
+    if (prevCompanionRem > 0) {
+      const compTick = tickCompanionSummonTimer({
+        remainSec: prevCompanionRem,
+        dt,
+        activeCompanionId: player.activeCompanionId,
+        unlockedCompanions: player.unlockedCompanions,
+        companionsById: GameData.COMPANIONS_BY_ID
+      });
+      player.companionSummonRemainingSec = compTick.remainSec;
+      if (player.buffs) player.buffs.companionRemainSec = compTick.remainSec;
+      if (compTick.expired) {
+        const expComp = GameData.COMPANIONS_BY_ID?.[player.activeCompanionId];
+        actions.log?.(
+          `🐾 [동행 소환 종료] [${expComp?.name || '동행체'}]의 영혼 결속 시간이 만료되었습니다.`,
+          'info'
+        );
+        buffExpired = true;
+        if (
+          state.activeCharacterId &&
+          (!isLiveRealtimeQuotaGateActive() || hasOtherPeersOnMap(player.mapId))
+        ) {
+          getPresence()?.updateState?.(buildPresenceTrackMeta());
+        }
+      }
+    }
+
     if (buffExpired) actions.recalcStats?.();
 
     const map = GameData.MAPS[player.mapId];
     const hpRegen = map.isSafeZone ? state.derivedStats.maxHp * 0.10 : state.derivedStats.maxHp * 0.008;
-    const mpRegen = calcMpRegenPerSec({
-      classId: player.classId,
-      maxMp: state.derivedStats.maxMp,
-      inSafeZone: Boolean(map.isSafeZone),
-      inCombat: Boolean(actions.isPlayerInActualCombat?.() || state.actorState?.autoHunt)
-    });
+    const companionMpRegen = Number(state.derivedStats.companionAura?.mpRegenBonus || 0);
+    const mpRegen =
+      calcMpRegenPerSec({
+        classId: player.classId,
+        maxMp: state.derivedStats.maxMp,
+        inSafeZone: Boolean(map.isSafeZone),
+        inCombat: Boolean(actions.isPlayerInActualCombat?.() || state.actorState?.autoHunt)
+      }) + companionMpRegen;
 
     player.hp = Math.min(state.derivedStats.maxHp, player.hp + hpRegen * dt);
     player.mp = Math.min(state.derivedStats.maxMp, player.mp + mpRegen * dt);
@@ -642,14 +712,20 @@ export function createLoopDomain(ctx = {}) {
     const normReason = String(reason || 'priority').trim().toLowerCase();
     const cooldownMs = PRIORITY_COOLDOWN_MS_BY_REASON[normReason] || 0;
     const quotaGateActive = isLiveRealtimeQuotaGateActive();
-    if (quotaGateActive && cooldownMs > 0) {
-      // 솔로 맵 또는 절전·백그라운드 상태에서는 고빈도 전투/드롭 우선송신 생략
-      if (!hasOtherPeersOnMap(state.player.mapId) || isRealtimeQuotaDormant()) {
+    if (quotaGateActive) {
+      // 솔로 무전송 게이트: 동일 맵에 타 유저가 0명이면 도약(leap)을 포함한 모든 move 브로드캐스트 0건 유지
+      if (!hasOtherPeersOnMap(state.player.mapId)) {
         return false;
       }
-      const prevAt = lastPriorityTxByReason.get(normReason);
-      if (prevAt !== undefined && nowMs - prevAt < cooldownMs) {
-        return false;
+      // 솔로 맵 외 고빈도 전투/드롭 우선송신은 절전·백그라운드 상태에서 생략 및 사유별 쿨다운 적용
+      if (cooldownMs > 0) {
+        if (isRealtimeQuotaDormant()) {
+          return false;
+        }
+        const prevAt = lastPriorityTxByReason.get(normReason);
+        if (prevAt !== undefined && nowMs - prevAt < cooldownMs) {
+          return false;
+        }
       }
     }
 
@@ -686,6 +762,7 @@ export function createLoopDomain(ctx = {}) {
       if (player) {
         updateTimersAndBuffs(dt);
         actions.refreshPartySynergy?.({ nowMs: wallNow });
+        actions.updateSanctuaryWarTick?.(dt, wallNow);
         actions.updateAutoPotionAndReturn?.();
         actions.updatePlayerControlAndAI?.(dt);
         actions.updateAutoBuffs?.();
@@ -938,6 +1015,7 @@ export function createLoopDomain(ctx = {}) {
     state.pageExitBound = true;
     const flush = () => {
       actions.flushPartyExpBatchNow?.('PAGE_EXIT');
+      actions.flushSanctuaryScoreBatchNow?.('PAGE_EXIT');
     };
     window.addEventListener('pagehide', flush);
     if (typeof document !== 'undefined') {
@@ -953,6 +1031,7 @@ export function createLoopDomain(ctx = {}) {
     stopPollers();
     try {
       await actions.flushPartyExpBatchNow?.('DISCONNECT');
+      await actions.flushSanctuaryScoreBatchNow?.('DISCONNECT');
     } catch (_) {}
     if (state.presenceHeartbeatTimer) {
       clearInterval(state.presenceHeartbeatTimer);
@@ -1157,19 +1236,36 @@ export function createLoopDomain(ctx = {}) {
           if (pktMap !== state.player.mapId) return;
           const dead = Boolean(pkt.killed);
           const who = String(pkt.attackerName || '상대 모험가');
+          const attackerId = String(pkt.attackerId || pkt.fromId || '').trim();
           const dmg = Math.max(1, Math.floor(Number(pkt.damage || 1)));
           actions.reloadAuthoritativeCharacter({ preserveLocalPosition: !dead })
             .then(() => {
               if (dead) {
-                const msg = `💀 [PvP 피격 후송] ${who}의 공격(${dmg} 피해)으로 [속삭임 섬]에 후송되었습니다.`;
+                const shackleSec = Math.max(
+                  Number(pkt.sanctuaryShackleSec || 0),
+                  getSanctuaryShackleSeconds(state.player?.alignment ?? 500)
+                );
+                if (shackleSec > 0 && state.actorState) {
+                  state.actorState.sanctuaryShackleTimer = Math.max(
+                    Number(state.actorState.sanctuaryShackleTimer || 0),
+                    shackleSec
+                  );
+                }
+                const bountyTaken = Math.max(0, Math.floor(Number(pkt.bountyCollected || 0)));
+                const bountyNote =
+                  bountyTaken > 0 ? ` · 혼돈 현상금 -${bountyTaken.toLocaleString()} 크로니아 징수` : '';
+                const shackleNote = shackleSec > 0 ? ` · 성소 속박 ${shackleSec}초` : '';
+                const msg = `💀 [PvP 피격 후송] ${who}의 공격(${dmg} 피해)으로 [속삭임 섬]에 후송되었습니다.${bountyNote}${shackleNote}`;
                 actions.log?.(msg, 'warn');
                 if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
                   window.dispatchEvent(new CustomEvent('valtra-player-death', {
                     detail: {
                       level: state.player?.level || 1,
-                      newbieProtected: false,
+                      newbieProtected: (state.player?.level || 1) <= 10,
                       lostExp: Number(pkt.expLost || 0),
                       remainExp: state.player?.exp || 0,
+                      sanctuaryShackleSec: shackleSec,
+                      bountyCollected: bountyTaken,
                       message: msg
                     }
                   }));
@@ -1178,6 +1274,11 @@ export function createLoopDomain(ctx = {}) {
                 state.actorState.hitFlashTimer = 0.12;
                 actions.addFloatingText?.(state.player.x, state.player.y, `-${dmg}`, 'player_hit');
                 actions.log?.(`⚔ [PvP 피격] ${who}에게 ${dmg} 피해!`, 'warn');
+                handleAutoPvpDefenseReaction({
+                  attackerId,
+                  attackerName: who,
+                  killed: false
+                });
               }
               return actions.refreshSocialState({ silent: true });
             })
@@ -1297,6 +1398,18 @@ export function createLoopDomain(ctx = {}) {
       : Array.isArray(player.unlocked_skills)
         ? player.unlocked_skills.filter((s) => typeof s === 'string' && s.trim().length > 0)
         : [];
+    player.unlockedCompanions = sanitizeUnlockedCompanions(
+      player.unlockedCompanions ?? player.unlocked_companions,
+      GameData.COMPANIONS_BY_ID
+    );
+    player.activeCompanionId = normalizeActiveCompanionId(
+      player.activeCompanionId ?? player.active_companion_id,
+      player.unlockedCompanions,
+      GameData.COMPANIONS_BY_ID
+    );
+    player.companionSummonRemainingSec = player.activeCompanionId
+      ? Math.max(0, Number(getPlayerSummonRemainingSec(player)) || 0)
+      : 0;
     applyStoredAutoSettings(player); // [P12-2] 로컬 저장 오토 정책(버전 키) 복원, 손상 시 기본값 폴백
     applyStoredSkillBookToPlayer(player, { cls: GameData.CLASSES[player.classId] }); // [P-Skill-2] 캐릭터·클래스별 스킬 퀵슬롯/오토 설정 로컬 복원
     player.talents = sanitizePlayerTalents(player, GameData.TALENT_TREES);
@@ -1314,7 +1427,8 @@ export function createLoopDomain(ctx = {}) {
         galeBowRemainSec: 0,
         manaShieldRemainSec: 0,
         ironwallRoarRemainSec: 0,
-        abyssFangRemainSec: 0
+        abyssFangRemainSec: 0,
+        companionRemainSec: player.companionSummonRemainingSec || 0
       };
     } else {
       player.buffs.hasteRemainSec = Math.max(0, Number(player.buffs.hasteRemainSec) || 0);
@@ -1343,14 +1457,19 @@ export function createLoopDomain(ctx = {}) {
         0,
         Number(player.buffs.abyssFangRemainSec) || 0
       );
+      player.buffs.companionRemainSec = player.companionSummonRemainingSec || 0;
     }
     if (state.actorState) {
       state.actorState.skillCooldowns = {};
+      state.actorState.companionAssistCd = 0;
+      state.actorState.companionAttackAnimTimer = 0;
     }
     if (!player.stats) player.stats = { kills: 0, bossKills: 0, maxEnchantReached: 0 };
     if (state.autoBuffWaitLogged) {
       state.autoBuffWaitLogged.haste_potion = false;
       state.autoBuffWaitLogged.poly_scroll = false;
+      state.autoBuffWaitLogged.holy_water = false;
+      state.autoBuffWaitLogged.soul_bond_stone = false;
     }
 
     state.groundDropsByMap?.clear?.();
@@ -1377,7 +1496,9 @@ export function createLoopDomain(ctx = {}) {
         loaded: false,
         mutationInFlight: false,
         alignmentScore: clampAlignment(player.alignment ?? 500),
-        alignmentTier: getAlignmentTier(player.alignment ?? 500)
+        alignmentTier: getAlignmentTier(player.alignment ?? 500),
+        alignmentGrade: getAlignmentGrade5(player.alignment ?? 500),
+        alignmentLabel: getAlignmentLabel(player.alignment ?? 500)
       };
     }
     actions.refreshLegendaryCooldown?.().catch(() => {});
@@ -1492,12 +1613,77 @@ export function createLoopDomain(ctx = {}) {
       legendaryCooldown: actions.getLiveLegendaryCooldown ? actions.getLiveLegendaryCooldown() : null,
       social: actions.getSocialState ? actions.getSocialState() : null,
       partySynergy: actions.getPartySynergyState ? actions.getPartySynergyState() : null,
-      talents: actions.getTalentState ? actions.getTalentState() : null
+      talents: actions.getTalentState ? actions.getTalentState() : null,
+      companion: actions.getCompanionState ? actions.getCompanionState() : null,
+      sanctuaryWar: actions.getSanctuaryWarState ? actions.getSanctuaryWarState() : null
     };
+  }
+
+  let lastAutoPvpCounterAt = 0;
+
+  function handleAutoPvpDefenseReaction({
+    attackerId = '',
+    attackerName = '상대 모험가',
+    killed = false,
+    nowMs = Date.now()
+  } = {}) {
+    const player = state.player;
+    const actorState = state.actorState;
+    if (!player || !actorState) return { action: 'none', reason: 'NO_PLAYER' };
+    const map = GameData.MAPS[player.mapId];
+    const selfId = String(state.activeCharacterId || player.id || '').trim();
+    const verdict = evaluateAutoPvpDefenseResponse({
+      autoHunt: Boolean(actorState.autoHunt),
+      hp: player.hp,
+      killed,
+      inSafeZone: Boolean(map?.isSafeZone || map?.safe),
+      mapId: player.mapId,
+      attackerId,
+      selfId,
+      settings: player.autoSettings || {},
+      consumables: player.consumables || {},
+      cooldowns: { leapScrollCd: actorState.leapScrollCd || 0 }
+    });
+
+    if (verdict.action === 'emergency_return' && verdict.scrollItemId) {
+      const used = actions.useConsumableItem?.(verdict.scrollItemId, true, {
+        emergencyReason: 'PVP_UNDER_ATTACK'
+      });
+      if (used) {
+        actions.log?.(
+          `📜 [오토 피습 귀환] ${attackerName}의 선제 공격을 감지하여 [${GameData.CONSUMABLES[verdict.scrollItemId]?.name || '속삭임 귀환 서'}]로 즉시 속삭임 섬에 귀환했습니다!`,
+          'warn'
+        );
+      }
+    } else if (verdict.action === 'evade_leap' && verdict.scrollItemId) {
+      const used = actions.useConsumableItem?.(verdict.scrollItemId, true);
+      if (used) {
+        actions.log?.(
+          `⚡ [오토 피습 이탈] 귀환 서가 없어 [무작위 도약 서]로 교전 지점을 긴급 이탈했습니다!`,
+          'warn'
+        );
+      }
+    } else if (verdict.action === 'counter_attack' && verdict.targetAttackerId) {
+      if (nowMs - lastAutoPvpCounterAt >= 1200) {
+        lastAutoPvpCounterAt = nowMs;
+        actions.log?.(
+          `⚔ [오토 정당방위] ${attackerName}의 공격에 정당방위 반격을 개시합니다!`,
+          'warn'
+        );
+        Promise.resolve(
+          actions.attackPlayerTarget?.(verdict.targetAttackerId, {
+            zone: player.mapId,
+            name: attackerName
+          })
+        ).catch(() => {});
+      }
+    }
+    return verdict;
   }
 
   return {
     computeClampedDt,
+    handleAutoPvpDefenseReaction,
     updateTimersAndBuffs,
     stepTick,
     gameLoop,
@@ -1516,6 +1702,7 @@ export function createLoopDomain(ctx = {}) {
     broadcastOpenFieldSnapshotIfDue,
     getOpenFieldHostState,
     syncAdaptiveDensity,
+    buildPresenceTrackMeta,
     isLiveRealtimeQuotaGateActive,
     hasOtherPeersOnMap,
     getSameMapRemotePeers,

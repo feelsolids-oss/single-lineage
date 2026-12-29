@@ -29,6 +29,9 @@ export function buildAutoPolicyPanelHtml(cfg = {}) {
       ${checkRow('chkAutoSurvivalSkill', '생존·회복 스킬 자동 사용', s.autoSurvivalSkill)}
       ${checkRow('chkAutoUseHolyWater', '언데드 교전 시 정화의 성수 자동 사용', s.autoUseHolyWater)}
 
+      <div class="ap-title">🐾 사역마·원소 정령 동행 자동 정책</div>
+      ${checkRow('chkAutoSummonCompanion', '사냥터 동행 자동 재소환 (만료 시 영혼 결속석 1개 자동 소모 · 안전지대 미소모)', s.autoSummonCompanion)}
+
       <div class="ap-title">🛡 위기 탈출 자동 정책</div>
       ${checkRow('chkAutoReturnEnabled', '위기 자동 귀환 (속삭임 귀환 서 · 물약 소진 또는 HP 15% 이하)', s.autoReturnEnabled)}
       <div class="ap-row ap-slider">
@@ -36,6 +39,16 @@ export function buildAutoPolicyPanelHtml(cfg = {}) {
         <input type="range" id="rngAutoReturnHpPct" min="${rRet.min}" max="${rRet.max}" step="${rRet.step}" value="${s.autoReturnHpPct}" />
       </div>
       ${checkRow('chkAutoLeapOnDanger', '위기 무작위 도약 (무작위 도약 서 자동 사용)', s.autoLeapOnDanger)}
+
+      <div class="ap-title">⚔ 대인(PvP) 피습 대응 정책 (오토 비선공 고정)</div>
+      <div class="ap-row">
+        <span class="ap-label">오토 중 타 모험가에게 피습 시 대응</span>
+        <select id="selAutoPvpDefensePolicy" class="social-select" aria-label="오토 피습 대응 모드">
+          <option value="emergency_return" ${s.pvpDefensePolicy === 'emergency_return' ? 'selected' : ''}>긴급 귀환 (속삭임 귀환 서 즉시 귀환 · 미보유 시 이탈/반격)</option>
+          <option value="self_defense" ${s.pvpDefensePolicy === 'self_defense' ? 'selected' : ''}>정당방위 반격 (공격자 즉시 응징)</option>
+          <option value="ignore" ${s.pvpDefensePolicy === 'ignore' ? 'selected' : ''}>무시 (반격하지 않고 사냥 유지)</option>
+        </select>
+      </div>
     </div>`;
 }
 
@@ -58,6 +71,10 @@ export function bindAutoPolicyPanel(root, onChange) {
   if (holy) {
     holy.onchange = (e) => onChange({ autoUseHolyWater: Boolean(e.target.checked) });
   }
+  const compAuto = root?.querySelector('#chkAutoSummonCompanion');
+  if (compAuto) {
+    compAuto.onchange = (e) => onChange({ autoSummonCompanion: Boolean(e.target.checked) });
+  }
 
   const retOn = root?.querySelector('#chkAutoReturnEnabled');
   if (retOn) {
@@ -75,5 +92,12 @@ export function bindAutoPolicyPanel(root, onChange) {
   const leapOn = root?.querySelector('#chkAutoLeapOnDanger');
   if (leapOn) {
     leapOn.onchange = (e) => onChange({ autoLeapOnDanger: Boolean(e.target.checked) });
+  }
+  const pvpDef = root?.querySelector('#selAutoPvpDefensePolicy');
+  if (pvpDef) {
+    pvpDef.onchange = (e) => {
+      const v = sanitizeAutoSettings({ pvpDefensePolicy: String(e.target.value || '') }).pvpDefensePolicy;
+      onChange({ pvpDefensePolicy: v });
+    };
   }
 }

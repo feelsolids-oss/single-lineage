@@ -15,7 +15,12 @@ import {
 } from './viewportCamera.js';
 import { SpriteBank } from '../render/spriteBank.js';
 import { VALTRA_PALETTE_BY_KEY } from '../ui/palette.js';
+import {
+  decodeAlignmentPresenceGrade,
+  getAlignmentSpec
+} from '../core/alignment.js';
 import { SpriteAtlas } from '../ui/spriteAtlas.js';
+import { drawProceduralCompanion } from '../ui/companionSprites.js';
 import { resolveCharacterSpriteState } from '../ui/classSprites.js';
 import {
   toActionRenderKey,
@@ -31,11 +36,76 @@ import {
 } from '../gfx/atlasDrawPipeline.js';
 
 export const CLASS_NAME_COLORS = Object.freeze({
-  knight: '#fbbf24', // 철갑기사 - 호박금
-  elf: '#4ade80',    // 숲의 엘프 - 에메랄드
-  wizard: '#c084fc', // 흑마법사 - 비전 퍼플
-  dark: '#f87171'    // 그림자 암살자 - 진홍
+  knight: VALTRA_PALETTE_BY_KEY.gold_legend,
+  elf: VALTRA_PALETTE_BY_KEY.venom_emerald,
+  wizard: VALTRA_PALETTE_BY_KEY.arcane_violet,
+  dark: VALTRA_PALETTE_BY_KEY.blood_scarlet
 });
+
+export function resolveAlignmentNameplatePalette(scoreOrCode) {
+  const grade = decodeAlignmentPresenceGrade(scoreOrCode);
+  const spec = getAlignmentSpec(grade);
+  const textColor =
+    VALTRA_PALETTE_BY_KEY[spec.nameplatePaletteKey] || VALTRA_PALETTE_BY_KEY.holy_ivory;
+  const subColor =
+    VALTRA_PALETTE_BY_KEY[spec.nameplateSubPaletteKey] || VALTRA_PALETTE_BY_KEY.bone_parchment;
+  const bountyCoreColor =
+    grade === 'deep_chaos'
+      ? VALTRA_PALETTE_BY_KEY.gold_legend
+      : VALTRA_PALETTE_BY_KEY.gold_antique;
+  const bountyOuterColor =
+    grade === 'deep_chaos'
+      ? VALTRA_PALETTE_BY_KEY.blood_crimson
+      : VALTRA_PALETTE_BY_KEY.blood_scarlet;
+  return {
+    grade,
+    label: spec.label,
+    textColor,
+    subColor,
+    pillBgColor: VALTRA_PALETTE_BY_KEY.abyss_void,
+    strokeColor: VALTRA_PALETTE_BY_KEY.abyss_void,
+    hasBountyMark: Boolean(spec.hasBountyMark),
+    bountyOuterColor,
+    bountyCoreColor
+  };
+}
+
+export function drawChaosBountyPixelEmblem(ctx, leftX, topY, style) {
+  if (!ctx || typeof ctx.fillRect !== 'function' || !style?.hasBountyMark) return;
+  const x = Math.round(leftX);
+  const y = Math.round(topY);
+  // 8x8 픽셀 현상금 인장 (오직 VALTRA_PALETTE_32 내 색상만 사용)
+  ctx.fillStyle = VALTRA_PALETTE_BY_KEY.abyss_void;
+  ctx.fillRect(x, y, 8, 8);
+  ctx.fillStyle = style.bountyOuterColor;
+  ctx.fillRect(x + 1, y + 1, 6, 6);
+  ctx.fillStyle = style.bountyCoreColor;
+  ctx.fillRect(x + 3, y + 1, 2, 6);
+  ctx.fillRect(x + 1, y + 3, 6, 2);
+  ctx.fillStyle = VALTRA_PALETTE_BY_KEY.blood_scarlet;
+  ctx.fillRect(x + 3, y + 3, 2, 2);
+}
+
+export function drawSanctuaryHolderPixelEmblem(ctx, leftX, topY) {
+  if (!ctx || typeof ctx.fillRect !== 'function') return;
+  const x = Math.round(leftX);
+  const y = Math.round(topY);
+  // 9x9 황금빛 성소 수호 결의단 픽셀 휘장 (오직 VALTRA_PALETTE_32 내 색상만 사용)
+  ctx.fillStyle = VALTRA_PALETTE_BY_KEY.abyss_void;
+  ctx.fillRect(x, y, 9, 9);
+  ctx.fillStyle = VALTRA_PALETTE_BY_KEY.gold_antique;
+  ctx.fillRect(x + 1, y + 2, 7, 6);
+  ctx.fillStyle = VALTRA_PALETTE_BY_KEY.gold_legend;
+  ctx.fillRect(x + 1, y + 1, 1, 3);
+  ctx.fillRect(x + 4, y + 1, 1, 3);
+  ctx.fillRect(x + 7, y + 1, 1, 3);
+  ctx.fillRect(x + 2, y + 3, 5, 4);
+  ctx.fillStyle = VALTRA_PALETTE_BY_KEY.holy_ivory;
+  ctx.fillRect(x + 4, y + 2, 1, 4);
+  ctx.fillRect(x + 3, y + 4, 3, 1);
+  ctx.fillStyle = VALTRA_PALETTE_BY_KEY.arcane_azure;
+  ctx.fillRect(x + 4, y + 4, 1, 1);
+}
 
 function normalizeMapId(mapId) {
   if (mapId === 'village') return 'whisper_isle';
@@ -71,7 +141,10 @@ export function createRemotePlayersTracker(interpOptions = {}) {
       name: peer.name,
       classId: peer.classId,
       polyId: peer.polyId,
-      level: peer.level
+      level: peer.level,
+      align: peer.align || 'NE',
+      companionId: peer.companionId ?? null,
+      isSanctuaryHolder: Boolean(peer.isSanctuaryHolder)
     };
     if (peer.hp !== undefined) snap.hp = peer.hp;
     if (peer.maxHp !== undefined) snap.maxHp = peer.maxHp;
@@ -236,6 +309,9 @@ export function createRemotePlayersTracker(interpOptions = {}) {
           classId: String(entry.classId || entry.class_id || 'knight'),
           polyId: entry.polyId ?? null,
           level: Number(entry.level || 1),
+          align: entry.align || 'NE',
+          companionId: entry.companionId ?? null,
+          isSanctuaryHolder: Boolean(entry.isSanctuaryHolder ?? entry.sanctuaryHolder),
           map: entryMap,
           x: hasCoords ? Number(entry.x) : NaN,
           y: hasCoords ? Number(entry.y) : NaN,
@@ -257,10 +333,19 @@ export function createRemotePlayersTracker(interpOptions = {}) {
         }
       } else {
         const prevMap = peer.map;
+        const prevCompanionId = peer.companionId ?? null;
+        const prevHolder = Boolean(peer.isSanctuaryHolder);
         peer.name = String(entry.name || peer.name || '영웅');
         peer.classId = String(entry.classId || entry.class_id || peer.classId || 'knight');
         peer.polyId = entry.polyId !== undefined ? entry.polyId : peer.polyId;
         peer.level = Number(entry.level || peer.level || 1);
+        if (entry.align) peer.align = String(entry.align);
+        if (entry.companionId !== undefined) {
+          peer.companionId = entry.companionId || null;
+        }
+        if (entry.isSanctuaryHolder !== undefined || entry.sanctuaryHolder !== undefined) {
+          peer.isSanctuaryHolder = Boolean(entry.isSanctuaryHolder ?? entry.sanctuaryHolder);
+        }
         peer.map = entryMap || peer.map;
         if (entry.dir !== undefined) peer.dir = entry.dir;
         if (entry.anim) {
@@ -281,8 +366,11 @@ export function createRemotePlayersTracker(interpOptions = {}) {
 
         if (hasCoords) {
           const mapSwitched = peer.map !== prevMap;
+          const companionChanged = (peer.companionId ?? null) !== prevCompanionId;
+          const holderChanged = Boolean(peer.isSanctuaryHolder) !== prevHolder;
           syncPeerAoiState(peer, aoiOrigin, aoiRadiusTiles, now, {
-            pushIfAlreadyIn: mapSwitched || !interp.sample(id, now)
+            pushIfAlreadyIn:
+              mapSwitched || companionChanged || holderChanged || !interp.sample(id, now)
           });
         }
       }
@@ -317,6 +405,9 @@ export function createRemotePlayersTracker(interpOptions = {}) {
         classId: String(pkt.classId || pkt.class_id || 'knight'),
         polyId: pkt.polyId ?? null,
         level: Number(pkt.level || 1),
+        align: pkt.align || 'NE',
+        companionId: pkt.companionId ?? null,
+        isSanctuaryHolder: Boolean(pkt.isSanctuaryHolder ?? pkt.sanctuaryHolder),
         map: mapId,
         x: hasCoords ? Number(pkt.x) : NaN,
         y: hasCoords ? Number(pkt.y) : NaN,
@@ -338,6 +429,11 @@ export function createRemotePlayersTracker(interpOptions = {}) {
       if (pkt.classId || pkt.class_id) peer.classId = String(pkt.classId || pkt.class_id);
       if (pkt.polyId !== undefined) peer.polyId = pkt.polyId;
       if (pkt.level) peer.level = Number(pkt.level);
+      if (pkt.align) peer.align = String(pkt.align);
+      if (pkt.companionId !== undefined) peer.companionId = pkt.companionId || null;
+      if (pkt.isSanctuaryHolder !== undefined || pkt.sanctuaryHolder !== undefined) {
+        peer.isSanctuaryHolder = Boolean(pkt.isSanctuaryHolder ?? pkt.sanctuaryHolder);
+      }
       if (pkt.hp !== undefined) peer.hp = Number(pkt.hp);
       if (pkt.maxHp !== undefined) peer.maxHp = Number(pkt.maxHp);
       peer.map = mapId;
@@ -365,7 +461,10 @@ export function createRemotePlayersTracker(interpOptions = {}) {
         name: peer.name,
         classId: peer.classId,
         polyId: peer.polyId,
-        level: peer.level
+        level: peer.level,
+        align: peer.align || 'NE',
+        companionId: peer.companionId ?? null,
+        isSanctuaryHolder: Boolean(peer.isSanctuaryHolder)
       };
       if (peer.hp !== undefined) packetSnap.hp = peer.hp;
       if (peer.maxHp !== undefined) packetSnap.maxHp = peer.maxHp;
@@ -567,6 +666,17 @@ export function createRemotePlayersTracker(interpOptions = {}) {
       drawMotionCueOverlay(ctx, motionDesc, drawX, drawY, meta);
     }
 
+    const remoteCompanionId =
+      sample.companionId !== undefined ? sample.companionId : (peer.companionId ?? null);
+    if (remoteCompanionId && peer.inAoi !== false) {
+      drawProceduralCompanion(ctx, remoteCompanionId, drawX, drawY, {
+        facing: visual.facing,
+        worldTime: peer.animTimer || 0,
+        scale: 2,
+        powerSave: false
+      });
+    }
+
     // 머리 위 체력바(선택적) 및 직업별 색상 이름표 (화면 기준 최소 가독성 픽셀 하한선 + 필 배경)
     const renderRemoteHud = (stackShiftY = 0) => {
       const readMetrics = computeReadabilityMetrics(zoom);
@@ -589,7 +699,9 @@ export function createRemotePlayersTracker(interpOptions = {}) {
 
       const levelVal = Number(sample.level || peer.level || 1);
       const displayName = `Lv.${levelVal} ${sample.name || peer.name || '영웅'}`;
-      const nameColor = CLASS_NAME_COLORS[visual.classId] || '#e2e8f0';
+      const alignStyle = resolveAlignmentNameplatePalette(sample.align ?? peer.align ?? 'NE');
+      const isHolder = Boolean(sample.isSanctuaryHolder ?? peer.isSanctuaryHolder);
+      const nameColor = alignStyle.textColor;
       const fontPx = readMetrics.nameFontPx;
 
       ctx.save();
@@ -599,21 +711,46 @@ export function createRemotePlayersTracker(interpOptions = {}) {
         typeof ctx.measureText === 'function'
           ? Number(ctx.measureText(displayName)?.width) || displayName.length * fontPx * 0.62
           : displayName.length * fontPx * 0.62;
-      const pillW = Math.max(24, Math.round(measuredW + 10));
+      const bountySpace = alignStyle.hasBountyMark ? 11 : 0;
+      const holderSpace = isHolder ? 12 : 0;
+      const emblemSpace = bountySpace + holderSpace;
+      const pillW = Math.max(24, Math.round(measuredW + 10 + emblemSpace));
       const pillH = Math.round(fontPx + 5);
       const pillX = Math.round(snapX - pillW * 0.5);
       const pillY = Math.round(tagY - fontPx + 1);
       if (typeof ctx.fillRect === 'function') {
-        ctx.fillStyle = SCREEN_READABILITY_SPEC.namePillBg;
+        ctx.fillStyle = alignStyle.pillBgColor;
         ctx.fillRect(pillX, pillY, pillW, pillH);
+        let curEmblemX = pillX + 3;
+        if (isHolder) {
+          ctx.fillStyle = VALTRA_PALETTE_BY_KEY.gold_legend;
+          ctx.fillRect(pillX, pillY, pillW, 1);
+          drawSanctuaryHolderPixelEmblem(
+            ctx,
+            curEmblemX,
+            pillY + Math.max(1, Math.floor((pillH - 9) * 0.5))
+          );
+          curEmblemX += 11;
+        }
+        if (alignStyle.hasBountyMark) {
+          ctx.fillStyle = alignStyle.subColor;
+          ctx.fillRect(pillX, pillY + pillH - 1, pillW, 1);
+          drawChaosBountyPixelEmblem(
+            ctx,
+            curEmblemX,
+            pillY + Math.max(1, Math.floor((pillH - 8) * 0.5)),
+            alignStyle
+          );
+        }
       }
+      const textCenterX = Math.round(snapX + emblemSpace * 0.5);
       ctx.lineWidth = 3;
-      ctx.strokeStyle = 'rgba(0, 0, 0, 0.92)';
+      ctx.strokeStyle = alignStyle.strokeColor;
       if (typeof ctx.strokeText === 'function') {
-        ctx.strokeText(displayName, snapX, tagY);
+        ctx.strokeText(displayName, textCenterX, tagY);
       }
       ctx.fillStyle = nameColor;
-      ctx.fillText(displayName, snapX, tagY);
+      ctx.fillText(displayName, textCenterX, tagY);
       ctx.restore();
     };
 
@@ -775,6 +912,9 @@ export function createRemotePlayersTracker(interpOptions = {}) {
       name: peer.name,
       classId: peer.classId,
       level: peer.level,
+      align: peer.align || 'NE',
+      companionId: peer.companionId ?? null,
+      isSanctuaryHolder: Boolean(peer.isSanctuaryHolder),
       map: peer.map,
       x: peer.x,
       y: peer.y,
@@ -814,6 +954,7 @@ export function createRemotePlayersTracker(interpOptions = {}) {
         name: peer.name,
         classId: peer.classId,
         level: peer.level,
+        align: peer.align || 'NE',
         map: peer.map,
         x: peer.x,
         y: peer.y,

@@ -211,7 +211,10 @@ export const MONSTER_ID_ARCHETYPE_MAP = Object.freeze({
   flame_imp: 'fiend_imp',
   ash_necromancer: 'undead_necromancer',
   ember_tomb_lord: 'boss_tomb_lord',
-  hell_skeleton_lord: 'boss_tomb_lord'
+  hell_skeleton_lord: 'boss_tomb_lord',
+  sanctuary_sentinel: 'construct_golem',
+  sanctuary_arc_priest: 'undead_necromancer',
+  sanctuary_relic_warden: 'boss_tomb_lord'
 });
 
 const COMPACT_MONSTER_KEYFRAMES = {

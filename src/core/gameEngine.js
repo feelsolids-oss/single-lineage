@@ -154,7 +154,15 @@ function assembleGameEngine() {
     setWorldClockOverride: { value: loop.setWorldClockOverride },
     setWorldClockProvider: { value: loop.setWorldClockProvider },
     craftItem: { value: combat.craftItem },
-    learnSkillTome: { value: combat.learnSkillTome }
+    learnSkillTome: { value: combat.learnSkillTome },
+    atoneAlignment: { value: combat.atoneAlignment },
+    getCompanionState: { value: combat.getCompanionState },
+    unlockCompanionContract: { value: combat.unlockCompanionContract },
+    setActiveCompanion: { value: combat.setActiveCompanion },
+    summonActiveCompanion: { value: combat.summonActiveCompanion },
+    getSanctuaryWarState: { value: combat.getSanctuaryWarState },
+    flushSanctuaryScoreBatchNow: { value: combat.flushSanctuaryScoreBatchNow },
+    imprintSanctuary: { value: combat.imprintSanctuary }
   });
 }
 

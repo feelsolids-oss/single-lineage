@@ -357,11 +357,22 @@ export function computeTalentModifiers(player, catalog = null) {
   };
 }
 
-export function calcPotionHealAmount(baseHeal, talentModifiers = null) {
+import {
+  ALIGNMENT_DEFAULT,
+  getAlignmentPotionHealBonusRate
+} from './alignment.js';
+
+export function calcPotionHealAmount(
+  baseHeal,
+  talentModifiers = null,
+  alignmentScore = ALIGNMENT_DEFAULT
+) {
   const base = Math.max(0, Number(baseHeal) || 0);
-  const bonus = Math.max(0, Number(talentModifiers?.potionHealBonus) || 0);
-  if (bonus <= 0) return Math.round(base);
-  return Math.max(1, Math.round(base * (1 + bonus)));
+  if (base <= 0) return 0;
+  const talentBonus = Math.max(0, Number(talentModifiers?.potionHealBonus) || 0);
+  const alignBonus = Math.max(0, getAlignmentPotionHealBonusRate(alignmentScore));
+  if (talentBonus <= 0 && alignBonus <= 0) return Math.round(base);
+  return Math.max(1, Math.round(base * (1 + talentBonus) * (1 + alignBonus)));
 }
 
 export function applyTalentDamageReduction(

@@ -7,6 +7,14 @@
    - 모달 활성 중 인게임 전투/물약/스킬 단축키 전파 차단 가드
    ========================================================================== */
 
+import {
+  ALIGNMENT_DEFAULT,
+  clampAlignment,
+  getAlignmentSpec,
+  resolveShopPriceModifier,
+  calcShopEffectiveUnitPrice
+} from './alignment.js';
+
 export const SHOP_MAX_BULK_QTY = 999;
 export const SHOP_CONSUMABLE_MAX_STACK = 9999;
 export const SHOP_CONSUMABLE_SLOTS = 50; // bag_slot 0..49
@@ -141,6 +149,8 @@ export function computeShopInventoryCapacity({
 export function computeShopPurchaseBounds({
   item,
   player,
+  alignmentScore = undefined,
+  isSanctuaryHolder = undefined,
   maxBulkQty = SHOP_MAX_BULK_QTY,
   maxStack = SHOP_CONSUMABLE_MAX_STACK,
   consumableSlotCap = SHOP_CONSUMABLE_SLOTS,
@@ -148,7 +158,21 @@ export function computeShopPurchaseBounds({
   totalRowCap = SHOP_TOTAL_ITEM_ROWS_MAX
 } = {}) {
   const stackable = isShopItemStackable(item);
-  const unitPrice = Math.max(0, toNonNegInt(item?.price, 0));
+  const baseUnitPrice = Math.max(0, toNonNegInt(item?.price, 0));
+  const resolvedAlignScore = clampAlignment(
+    alignmentScore !== undefined ? alignmentScore : (player?.alignment ?? ALIGNMENT_DEFAULT)
+  );
+  const holderActive =
+    isSanctuaryHolder !== undefined
+      ? Boolean(isSanctuaryHolder)
+      : Boolean(player?.isSanctuaryHolder);
+  const alignSpec = getAlignmentSpec(resolvedAlignScore);
+  const priceMod = resolveShopPriceModifier(resolvedAlignScore, {
+    isSanctuaryHolder: holderActive
+  });
+  const unitPrice = calcShopEffectiveUnitPrice(baseUnitPrice, resolvedAlignScore, {
+    isSanctuaryHolder: holderActive
+  });
   const currentGold = toNonNegInt(player?.cur ?? player?.gold ?? 0, 0);
   const hardCap = stackable
     ? Math.max(1, toNonNegInt(maxBulkQty, SHOP_MAX_BULK_QTY))
@@ -185,7 +209,22 @@ export function computeShopPurchaseBounds({
 
   return {
     isStackable: stackable,
+    baseUnitPrice,
     unitPrice,
+    alignmentScore: resolvedAlignScore,
+    alignmentGrade: alignSpec.id,
+    alignmentLabel: alignSpec.label,
+    isSanctuaryHolder: holderActive,
+    priceBps: priceMod.priceBps,
+    priceMult: priceMod.priceMult,
+    surchargeBps: priceMod.surchargeBps,
+    surchargeMult: priceMod.surchargeMult,
+    surchargePct: priceMod.surchargePct,
+    isSurcharged: priceMod.isSurcharged,
+    discountBps: priceMod.discountBps,
+    discountMult: priceMod.discountMult,
+    discountPct: priceMod.discountPct,
+    isDiscounted: priceMod.isDiscounted,
     currentGold,
     hardCap,
     maxByGold,
@@ -366,13 +405,30 @@ export function reduceShopKeypadState(state, action, bounds) {
 export function computeShopPurchaseSummary(keypadState, bounds) {
   const maxQty = Math.max(0, toNonNegInt(bounds?.maxAffordableQty, 0));
   const unitPrice = Math.max(0, toNonNegInt(bounds?.unitPrice, 0));
+  const baseUnitPrice = Math.max(0, toNonNegInt(bounds?.baseUnitPrice ?? unitPrice, 0));
   const currentGold = Math.max(0, toNonNegInt(bounds?.currentGold, 0));
+  const isSurcharged = Boolean(bounds?.isSurcharged);
+  const surchargePct = Math.max(0, toNonNegInt(bounds?.surchargePct, 0));
+  const surchargeMult = Number(bounds?.surchargeMult || 1);
+  const isDiscounted = Boolean(bounds?.isDiscounted);
+  const discountPct = Math.max(0, toNonNegInt(bounds?.discountPct, 0));
+  const discountMult = Number(bounds?.discountMult || 1);
 
   if (maxQty <= 0 || !bounds?.canBuy) {
     return {
       qty: 0,
+      baseUnitPrice,
       unitPrice,
+      baseTotalCost: 0,
+      surchargeAmount: 0,
+      discountAmount: 0,
       totalCost: 0,
+      isSurcharged,
+      surchargePct,
+      surchargeMult,
+      isDiscounted,
+      discountPct,
+      discountMult,
       currentGold,
       remainingGold: currentGold,
       canBuy: false,
@@ -383,14 +439,27 @@ export function computeShopPurchaseSummary(keypadState, bounds) {
 
   const rawQty = toNonNegInt(keypadState?.qty, 1);
   const qty = Math.max(1, Math.min(maxQty, rawQty || 1));
+  const baseTotalCost = qty * baseUnitPrice;
   const totalCost = qty * unitPrice;
+  const surchargeAmount = Math.max(0, totalCost - baseTotalCost);
+  const discountAmount = Math.max(0, baseTotalCost - totalCost);
   const remainingGold = Math.max(0, currentGold - totalCost);
   const canBuy = qty >= 1 && totalCost <= currentGold;
 
   return {
     qty,
+    baseUnitPrice,
     unitPrice,
+    baseTotalCost,
+    surchargeAmount,
+    discountAmount,
     totalCost,
+    isSurcharged,
+    surchargePct,
+    surchargeMult,
+    isDiscounted,
+    discountPct,
+    discountMult,
     currentGold,
     remainingGold,
     canBuy,

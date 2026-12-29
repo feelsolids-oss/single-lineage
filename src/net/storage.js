@@ -21,6 +21,9 @@ import {
   normalizeAutoSettings,
   sanitizePlayerTalents,
   sanitizeUnlockedSkills,
+  sanitizeUnlockedCompanions,
+  normalizeActiveCompanionId,
+  getPlayerSummonRemainingSec,
   isBoundItem
 } from '../core/rules.js';
 
@@ -307,6 +310,17 @@ export const StorageService = (() => {
     const clampedLevel = clampInt(d.level || 1, 1, MAX_CHARACTER_LEVEL);
     const clampedExp = isMaxLevel(clampedLevel) ? 0 : Math.max(0, Math.floor(Number(d.exp || 0)));
 
+    const gd = getGameDataRef();
+    const cleanUnlockedCompanions = sanitizeUnlockedCompanions(
+      d.unlockedCompanions ?? d.unlocked_companions,
+      gd?.COMPANIONS_BY_ID
+    );
+    const cleanActiveCompanionId = normalizeActiveCompanionId(
+      d.activeCompanionId ?? d.active_companion_id ?? null,
+      cleanUnlockedCompanions,
+      gd?.COMPANIONS_BY_ID
+    );
+
     return {
       level: clampedLevel,
       exp: clampedExp,
@@ -317,6 +331,7 @@ export const StorageService = (() => {
       last_map: String(d.mapId || d.last_map || 'whisper_isle').slice(0, 32),
       last_x: clampInt(d.x ?? d.last_x ?? 13, 0, 200),
       last_y: clampInt(d.y ?? d.last_y ?? 15, 0, 200),
+      active_companion_id: cleanActiveCompanionId,
       client_prefs: {
         x: typeof d.x === 'number' ? Number(d.x.toFixed(3)) : 13,
         y: typeof d.y === 'number' ? Number(d.y.toFixed(3)) : 15,
@@ -328,10 +343,13 @@ export const StorageService = (() => {
         polymorph: d.polymorph || { activeId: null, remainSec: 0 },
         buffs: {
           hasteRemainSec: Math.max(0, Number(d.buffs?.hasteRemainSec) || 0),
-          holyWaterRemainSec: Math.max(0, Number(d.buffs?.holyWaterRemainSec) || 0)
+          holyWaterRemainSec: Math.max(0, Number(d.buffs?.holyWaterRemainSec) || 0),
+          companionRemainSec: cleanActiveCompanionId
+            ? Math.max(0, Math.round(getPlayerSummonRemainingSec(d)))
+            : 0
         },
         stats: d.stats || { kills: 0, bossKills: 0, maxEnchantReached: 0 },
-        talents: sanitizePlayerTalents(d, getGameDataRef()?.TALENT_TREES)
+        talents: sanitizePlayerTalents(d, gd?.TALENT_TREES)
       },
       items: serializeCharacterItems(d)
     };
@@ -417,6 +435,19 @@ export const StorageService = (() => {
     const defaultHp = baseStats.maxHp + 40;
     const defaultMp = baseStats.maxMp + 20;
 
+    const unlockedCompanions = sanitizeUnlockedCompanions(
+      c.unlocked_companions,
+      gd?.COMPANIONS_BY_ID
+    );
+    const activeCompanionId = normalizeActiveCompanionId(
+      c.active_companion_id,
+      unlockedCompanions,
+      gd?.COMPANIONS_BY_ID
+    );
+    const companionSummonRemainingSec = activeCompanionId
+      ? Math.max(0, Number(prefs.buffs?.companionRemainSec) || 0)
+      : 0;
+
     return {
       id: c.id,
       nickname: c.name,
@@ -452,6 +483,7 @@ export const StorageService = (() => {
       buffs: {
         hasteRemainSec: Math.max(0, Number(prefs.buffs?.hasteRemainSec) || 0),
         holyWaterRemainSec: Math.max(0, Number(prefs.buffs?.holyWaterRemainSec) || 0),
+        companionRemainSec: companionSummonRemainingSec,
         counterStanceRemainSec: 0,
         shadowEvasionRemainSec: 0,
         galeBowRemainSec: 0,
@@ -460,6 +492,9 @@ export const StorageService = (() => {
         abyssFangRemainSec: 0
       },
       unlockedSkills: sanitizeUnlockedSkills(c.unlocked_skills),
+      unlockedCompanions,
+      activeCompanionId,
+      companionSummonRemainingSec,
       stats: prefs.stats || {
         kills: 0,
         bossKills: 0,
@@ -469,7 +504,8 @@ export const StorageService = (() => {
         { classId, level, talents: prefs.talents },
         gd?.TALENT_TREES
       ),
-      guild: rpcPayload?.guild || null
+      guild: rpcPayload?.guild || null,
+      isSanctuaryHolder: Boolean(rpcPayload?.guild?.is_sanctuary_holder)
     };
   }
 
@@ -1239,7 +1275,13 @@ export const StorageService = (() => {
         source: 'remote',
         item_id: res.item_id || cleanItemId,
         qty: Number(res.qty || cleanQty),
+        base_unit_price: Number(res.base_unit_price ?? res.unit_price ?? 0),
         unit_price: Number(res.unit_price || 0),
+        surcharge_bps: Number(res.surcharge_bps ?? 10000),
+        surcharge_pct: Number(res.surcharge_pct ?? 0),
+        surcharge_burned: Number(res.surcharge_burned ?? 0),
+        alignment_score: res.alignment_score !== undefined ? Number(res.alignment_score) : undefined,
+        alignment_grade: res.alignment_grade || undefined,
         total_cost: Number(res.total_cost || 0),
         before_cur: Number(res.before_cur ?? 0),
         cur: Number(res.cur ?? 0),
@@ -1420,6 +1462,339 @@ export const StorageService = (() => {
     }
   }
 
+  // ---- 공개 API 8: 속삭임 섬 성소 속죄 기원(api_atone_alignment) 서버 권위 RPC (무증상 로컬 폴백 금지) ----
+  async function atoneAlignment(steps = 1) {
+    const cleanSteps = Math.floor(Number(steps));
+    if (!Number.isInteger(cleanSteps) || cleanSteps < 1 || cleanSteps > 12) {
+      return {
+        ok: false,
+        source: 'validation',
+        code: 'INVALID_STEPS',
+        error: '속죄 기원 단계는 1~12 사이의 정수여야 합니다.'
+      };
+    }
+
+    const activeToken = currentSession?.token || readSessionStorage()?.token || null;
+    if (!activeToken) {
+      const msg = showSaveAlertBanner(
+        'NO_SESSION',
+        '서버 세션이 없어 속죄 기원을 진행할 수 없습니다. 다시 로그인해주세요.'
+      );
+      return {
+        ok: false,
+        source: 'offline',
+        code: 'NO_SESSION',
+        error: msg
+      };
+    }
+
+    try {
+      const res = await callRpc('api_atone_alignment', {
+        p_session_token: activeToken,
+        p_steps: cleanSteps
+      });
+
+      if (res?.ok === false && res?.code === 'INVALID_SESSION') {
+        clearSession();
+        showSaveAlertBanner('INVALID_SESSION', '');
+      }
+
+      if (!res || res.ok !== true) {
+        return {
+          ok: false,
+          source: 'remote',
+          code: res?.code || 'ATONE_FAILED',
+          error: res?.error || '속죄 기원 처리에 실패했습니다.',
+          cur: res?.cur,
+          required_cur: res?.required_cur,
+          alignment_score: res?.alignment_score,
+          grade: res?.grade
+        };
+      }
+
+      hideSaveAlertBanner();
+      return {
+        ok: true,
+        source: 'remote',
+        character_id: res.character_id || null,
+        requested_steps: Number(res.requested_steps || cleanSteps),
+        effective_steps: Number(res.effective_steps || cleanSteps),
+        previous_score: Number(res.previous_score ?? 0),
+        alignment_score: Number(res.alignment_score ?? 300),
+        recovered_points: Number(res.recovered_points ?? 0),
+        burned_cur: Number(res.burned_cur ?? 0),
+        before_cur: Number(res.before_cur ?? 0),
+        cur: Number(res.cur ?? 0),
+        tier: res.tier || 'neutral',
+        grade: res.grade || 'neutral',
+        grade_label: res.grade_label || '중립',
+        clears_chaos: Boolean(res.clears_chaos)
+      };
+    } catch (err) {
+      const msg = showSaveAlertBanner(
+        'NETWORK_ERROR',
+        '서버와 통신할 수 없어 속죄 기원을 완료하지 못했습니다. 연결 상태를 확인해주세요.'
+      );
+      return {
+        ok: false,
+        source: 'remote',
+        code: err?.code || 'NETWORK_ERROR',
+        error: msg
+      };
+    }
+  }
+
+  // ---- 공개 API 9: 동행 계약석 4종 영구 해금(api_unlock_companion) 서버 권위 RPC (무증상 로컬 폴백 금지) ----
+  async function unlockCompanion(contractItemId) {
+    const cleanContractId = String(contractItemId || '').trim();
+    if (!cleanContractId || !/^[a-z0-9_]+$/.test(cleanContractId)) {
+      return {
+        ok: false,
+        source: 'validation',
+        code: 'INVALID_CONTRACT',
+        error: '유효하지 않은 동행 계약석입니다.'
+      };
+    }
+
+    const activeToken = currentSession?.token || readSessionStorage()?.token || null;
+    if (!activeToken) {
+      const msg = showSaveAlertBanner(
+        'NO_SESSION',
+        '서버 세션이 없어 동행 계약석을 해금할 수 없습니다. 다시 로그인해주세요.'
+      );
+      return {
+        ok: false,
+        source: 'offline',
+        code: 'NO_SESSION',
+        error: msg
+      };
+    }
+
+    try {
+      const res = await callRpc('api_unlock_companion', {
+        p_session_token: activeToken,
+        p_contract_item_id: cleanContractId
+      });
+
+      if (res?.ok === false && res?.code === 'INVALID_SESSION') {
+        clearSession();
+        showSaveAlertBanner('INVALID_SESSION', '');
+      }
+
+      const gd = getGameDataRef();
+      if (!res || res.ok !== true) {
+        return {
+          ok: false,
+          source: 'remote',
+          code: res?.code || 'UNLOCK_COMPANION_FAILED',
+          error: res?.error || '동행 계약석 해금 처리에 실패했습니다.',
+          contract_item_id: res?.contract_item_id || cleanContractId,
+          companion_id: res?.companion_id || null,
+          unlocked_companions: Array.isArray(res?.unlocked_companions)
+            ? sanitizeUnlockedCompanions(res.unlocked_companions, gd?.COMPANIONS_BY_ID)
+            : null,
+          active_companion_id: res?.active_companion_id ?? null
+        };
+      }
+
+      hideSaveAlertBanner();
+      const unlockedList = sanitizeUnlockedCompanions(res.unlocked_companions, gd?.COMPANIONS_BY_ID);
+      return {
+        ok: true,
+        source: 'remote',
+        contract_item_id: res.contract_item_id || cleanContractId,
+        companion_id: res.companion_id,
+        unlocked_companions: unlockedList,
+        active_companion_id: normalizeActiveCompanionId(
+          res.active_companion_id,
+          unlockedList,
+          gd?.COMPANIONS_BY_ID
+        ),
+        cur: res.cur !== undefined ? Number(res.cur) : null,
+        items: Array.isArray(res.items) ? res.items : null,
+        warehouse: Array.isArray(res.warehouse) ? res.warehouse : null
+      };
+    } catch (err) {
+      const msg = showSaveAlertBanner(
+        'NETWORK_ERROR',
+        '서버와 통신할 수 없어 동행 계약석 해금을 완료하지 못했습니다. 연결 상태를 확인해주세요.'
+      );
+      return {
+        ok: false,
+        source: 'remote',
+        code: err?.code || 'NETWORK_ERROR',
+        error: msg
+      };
+    }
+  }
+
+  // ---- 공개 API 10: 성소 각인전 20초 배치 점수 제출(api_submit_sanctuary_score) 및 성소 각인 확정(api_imprint_sanctuary) (무증상 로컬 폴백 금지) ----
+  async function submitSanctuaryScore(cycleId, scoreDelta, batchKey) {
+    const cleanCycleId = String(cycleId || '').trim();
+    const cleanBatchKey = String(batchKey || '').trim();
+    const cleanDelta = Math.floor(Number(scoreDelta) || 0);
+    if (!/^sw_-?\d+$/.test(cleanCycleId)) {
+      return {
+        ok: false,
+        source: 'validation',
+        code: 'INVALID_CYCLE_ID',
+        error: '유효하지 않은 성소 각인전 회차입니다.'
+      };
+    }
+    if (cleanDelta <= 0) {
+      return {
+        ok: false,
+        source: 'validation',
+        code: 'INVALID_SCORE_DELTA',
+        error: '제출할 각인 점수가 없습니다.'
+      };
+    }
+    if (cleanBatchKey.length < 3 || cleanBatchKey.length > 128) {
+      return {
+        ok: false,
+        source: 'validation',
+        code: 'INVALID_BATCH_KEY',
+        error: '유효하지 않은 각인 배치 식별자입니다.'
+      };
+    }
+
+    const activeToken = currentSession?.token || readSessionStorage()?.token || null;
+    if (!activeToken) {
+      return {
+        ok: false,
+        source: 'offline',
+        code: 'NO_SESSION',
+        error: '서버 세션이 없어 성소 각인 점수를 정산할 수 없습니다.'
+      };
+    }
+
+    try {
+      const res = await callRpc('api_submit_sanctuary_score', {
+        p_session_token: activeToken,
+        p_cycle_id: cleanCycleId,
+        p_score_delta: cleanDelta,
+        p_batch_key: cleanBatchKey
+      });
+
+      if (res?.ok === false && res?.code === 'INVALID_SESSION') {
+        clearSession();
+        showSaveAlertBanner('INVALID_SESSION', '');
+      }
+
+      if (!res || res.ok !== true) {
+        return {
+          ok: false,
+          source: 'remote',
+          code: res?.code || 'SANCTUARY_SCORE_FAILED',
+          error: res?.error || '성소 각인 점수 정산에 실패했습니다.',
+          server_cycle_id: res?.server_cycle_id || null,
+          phase_id: res?.phase_id || null
+        };
+      }
+
+      hideSaveAlertBanner();
+      return {
+        ok: true,
+        source: 'remote',
+        duplicate_batch: Boolean(res.duplicate_batch),
+        cycle_id: res.cycle_id || cleanCycleId,
+        batch_key: res.batch_key || cleanBatchKey,
+        guild_id: res.guild_id || null,
+        guild_name: res.guild_name || '',
+        applied_delta: Number(res.applied_delta ?? 0),
+        capped: Boolean(res.capped),
+        guild_score: Number(res.guild_score ?? 0),
+        top_guilds: Array.isArray(res.top_guilds) ? res.top_guilds : []
+      };
+    } catch (err) {
+      const msg = showSaveAlertBanner(
+        'NETWORK_ERROR',
+        '서버와 통신할 수 없어 성소 각인 점수가 정산되지 않았습니다. 네트워크 상태를 확인해주세요.'
+      );
+      return {
+        ok: false,
+        source: 'remote',
+        code: err?.code || 'NETWORK_ERROR',
+        error: msg
+      };
+    }
+  }
+
+  async function imprintSanctuary(cycleId) {
+    const cleanCycleId = String(cycleId || '').trim();
+    if (!/^sw_-?\d+$/.test(cleanCycleId)) {
+      return {
+        ok: false,
+        source: 'validation',
+        code: 'INVALID_CYCLE_ID',
+        error: '유효하지 않은 성소 각인전 회차입니다.'
+      };
+    }
+
+    const activeToken = currentSession?.token || readSessionStorage()?.token || null;
+    if (!activeToken) {
+      const msg = showSaveAlertBanner(
+        'NO_SESSION',
+        '서버 세션이 없어 성소 각인을 확정할 수 없습니다. 다시 로그인해주세요.'
+      );
+      return {
+        ok: false,
+        source: 'offline',
+        code: 'NO_SESSION',
+        error: msg
+      };
+    }
+
+    try {
+      const res = await callRpc('api_imprint_sanctuary', {
+        p_session_token: activeToken,
+        p_cycle_id: cleanCycleId
+      });
+
+      if (res?.ok === false && res?.code === 'INVALID_SESSION') {
+        clearSession();
+        showSaveAlertBanner('INVALID_SESSION', '');
+      }
+
+      if (!res || res.ok !== true) {
+        return {
+          ok: false,
+          source: 'remote',
+          code: res?.code || 'IMPRINT_SANCTUARY_FAILED',
+          error: res?.error || '성소 각인 확정에 실패했습니다.',
+          guild_score: res?.guild_score,
+          required_score: res?.required_score,
+          distance: res?.distance
+        };
+      }
+
+      hideSaveAlertBanner();
+      return {
+        ok: true,
+        source: 'remote',
+        guild_id: res.guild_id || null,
+        guild_name: res.guild_name || '',
+        cycle_id: res.cycle_id || cleanCycleId,
+        guild_score: Number(res.guild_score ?? 0),
+        holder_until: res.holder_until || null,
+        reward_granted: Boolean(res.reward_granted),
+        reward_items: Array.isArray(res.reward_items) ? res.reward_items : [],
+        notice_message: res.notice_message || ''
+      };
+    } catch (err) {
+      const msg = showSaveAlertBanner(
+        'NETWORK_ERROR',
+        '서버와 통신할 수 없어 성소 각인 확정을 완료하지 못했습니다. 연결 상태를 확인해주세요.'
+      );
+      return {
+        ok: false,
+        source: 'remote',
+        code: err?.code || 'NETWORK_ERROR',
+        error: msg
+      };
+    }
+  }
+
   return {
     MAX_CHARACTER_LEVEL,
     MAX_PLAYERS_PER_ROOM,
@@ -1445,7 +1820,11 @@ export const StorageService = (() => {
     claimLegendaryDrop,
     buyShopItem,
     craftItem,
-    learnSkillTome
+    learnSkillTome,
+    atoneAlignment,
+    unlockCompanion,
+    submitSanctuaryScore,
+    imprintSanctuary
   };
 })();
 
@@ -1454,3 +1833,7 @@ export const claimLegendaryDrop = StorageService.claimLegendaryDrop;
 export const buyShopItem = StorageService.buyShopItem;
 export const craftItem = StorageService.craftItem;
 export const learnSkillTome = StorageService.learnSkillTome;
+export const atoneAlignment = StorageService.atoneAlignment;
+export const unlockCompanion = StorageService.unlockCompanion;
+export const submitSanctuaryScore = StorageService.submitSanctuaryScore;
+export const imprintSanctuary = StorageService.imprintSanctuary;

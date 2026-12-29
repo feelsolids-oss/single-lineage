@@ -17,6 +17,60 @@ import {
   calcEffectiveStatGrowthUnits,
   calcClassBaseStatsAtLevel
 } from './levelCurve.js';
+import {
+  ALIGNMENT_MIN,
+  ALIGNMENT_MAX,
+  ALIGNMENT_DEFAULT,
+  ALIGNMENT_CHAOTIC_MAX,
+  ALIGNMENT_NEUTRAL_MIN,
+  ALIGNMENT_NEUTRAL_MAX,
+  ALIGNMENT_LAWFUL_MIN,
+  ALIGNMENT_DEEP_CHAOS_MAX,
+  ALIGNMENT_CHAOS_MIN,
+  ALIGNMENT_CHAOS_MAX,
+  ALIGNMENT_ORDER_MIN,
+  ALIGNMENT_ORDER_MAX,
+  ALIGNMENT_DEEP_ORDER_MIN,
+  ALIGNMENT_NEWBIE_PROTECTION_MAX_LEVEL,
+  CHAOS_BOUNTY_REPEAT_WINDOW_SEC,
+  CHAOS_BOUNTY_REPEAT_WINDOW_MS,
+  CHAOS_BOUNTY_TAX_BURN_BPS,
+  CHAOS_BOUNTY_PAYOUT_BPS,
+  ATONEMENT_SANCTUARY_MAP_ID,
+  ATONEMENT_NEUTRAL_CAP_SCORE,
+  ATONEMENT_POINTS_PER_STEP,
+  ATONEMENT_CRONIA_PER_POINT,
+  ATONEMENT_MAX_STEPS,
+  ALIGNMENT_GRADES_5,
+  ALIGNMENT_GRADE_SPECS,
+  clampAlignment,
+  getAlignmentTier,
+  getAlignmentGrade5,
+  getAlignmentSpec,
+  getAlignmentLabel,
+  encodeAlignmentPresenceCode,
+  decodeAlignmentPresenceGrade,
+  isChaosAlignment,
+  isOrderAlignment,
+  getAlignmentDeathExpLossRate,
+  getAlignmentDeathExpLossBps,
+  getAlignmentPotionHealBonusRate,
+  getAlignmentPvpDamageMultiplier,
+  getAlignmentPvpDamageBps,
+  getAlignmentPveDamageMultiplier,
+  getAlignmentShopSurchargeMultiplier,
+  getAlignmentShopSurchargeBps,
+  getAlignmentShopSurchargePct,
+  calcShopSurchargedUnitPrice,
+  calcShopSurchargedTotalCost,
+  getSanctuaryShackleSeconds,
+  calcAlignmentDeathPenalty,
+  getAlignmentEffectSummary,
+  calcPvpAlignmentDelta,
+  computeChaosBountySettlement,
+  calcMonsterAlignmentRecovery,
+  evaluateAlignmentAtonement
+} from './alignment.js';
 
 export {
   DEFAULT_LEVEL_GROWTH_SPEC,
@@ -29,6 +83,60 @@ export {
   calcExpNeeded,
   calcEffectiveStatGrowthUnits,
   calcClassBaseStatsAtLevel
+};
+export {
+  ALIGNMENT_MIN,
+  ALIGNMENT_MAX,
+  ALIGNMENT_DEFAULT,
+  ALIGNMENT_CHAOTIC_MAX,
+  ALIGNMENT_NEUTRAL_MIN,
+  ALIGNMENT_NEUTRAL_MAX,
+  ALIGNMENT_LAWFUL_MIN,
+  ALIGNMENT_DEEP_CHAOS_MAX,
+  ALIGNMENT_CHAOS_MIN,
+  ALIGNMENT_CHAOS_MAX,
+  ALIGNMENT_ORDER_MIN,
+  ALIGNMENT_ORDER_MAX,
+  ALIGNMENT_DEEP_ORDER_MIN,
+  ALIGNMENT_NEWBIE_PROTECTION_MAX_LEVEL,
+  CHAOS_BOUNTY_REPEAT_WINDOW_SEC,
+  CHAOS_BOUNTY_REPEAT_WINDOW_MS,
+  CHAOS_BOUNTY_TAX_BURN_BPS,
+  CHAOS_BOUNTY_PAYOUT_BPS,
+  ATONEMENT_SANCTUARY_MAP_ID,
+  ATONEMENT_NEUTRAL_CAP_SCORE,
+  ATONEMENT_POINTS_PER_STEP,
+  ATONEMENT_CRONIA_PER_POINT,
+  ATONEMENT_MAX_STEPS,
+  ALIGNMENT_GRADES_5,
+  ALIGNMENT_GRADE_SPECS,
+  clampAlignment,
+  getAlignmentTier,
+  getAlignmentGrade5,
+  getAlignmentSpec,
+  getAlignmentLabel,
+  encodeAlignmentPresenceCode,
+  decodeAlignmentPresenceGrade,
+  isChaosAlignment,
+  isOrderAlignment,
+  getAlignmentDeathExpLossRate,
+  getAlignmentDeathExpLossBps,
+  getAlignmentPotionHealBonusRate,
+  getAlignmentPvpDamageMultiplier,
+  getAlignmentPvpDamageBps,
+  getAlignmentPveDamageMultiplier,
+  getAlignmentShopSurchargeMultiplier,
+  getAlignmentShopSurchargeBps,
+  getAlignmentShopSurchargePct,
+  calcShopSurchargedUnitPrice,
+  calcShopSurchargedTotalCost,
+  getSanctuaryShackleSeconds,
+  calcAlignmentDeathPenalty,
+  getAlignmentEffectSummary,
+  calcPvpAlignmentDelta,
+  computeChaosBountySettlement,
+  calcMonsterAlignmentRecovery,
+  evaluateAlignmentAtonement
 };
 export {
   PARTY_SYNERGY_CLASS_IDS,
@@ -117,7 +225,8 @@ export function normalizeAutoSettings(raw) {
     'autoReturnEnabled',
     'autoReturnRequireNoPotion',
     'autoLeapOnDanger',
-    'autoUseHolyWater'
+    'autoUseHolyWater',
+    'autoSummonCompanion'
   ]) {
     if (typeof src[key] === 'boolean') normalized[key] = src[key];
   }
@@ -140,6 +249,12 @@ export function normalizeAutoSettings(raw) {
     if (Object.keys(cleanSkillAuto).length > 0) {
       normalized.skillAuto = cleanSkillAuto;
     }
+  }
+  if (
+    typeof src.pvpDefensePolicy === 'string' &&
+    ['emergency_return', 'self_defense', 'ignore'].includes(src.pvpDefensePolicy.trim())
+  ) {
+    normalized.pvpDefensePolicy = src.pvpDefensePolicy.trim();
   }
   return normalized;
 }
@@ -178,12 +293,6 @@ export const WIZARD_BASIC_PRIMARY_MULT = 1.0; // 주 타겟 100%
 export const WIZARD_BASIC_SPLASH_MULT = 0.45; // 주변 스플래시 45% (반올림 후 최소 1)
 export const WIZARD_BASIC_MAX_TARGETS = 4; // 주 타겟 1체 + 가장 가까운 주변 적 최대 3체
 export const WIZARD_BASIC_INTERVAL_TEMPO_MULT = 1.13; // 기존 대비 +13% 주기 (약 0.885x 공속 템포)
-
-export const ALIGNMENT_MIN = 0;
-export const ALIGNMENT_MAX = 1000;
-export const ALIGNMENT_DEFAULT = 500;
-export const ALIGNMENT_CHAOTIC_MAX = 299;
-export const ALIGNMENT_LAWFUL_MIN = 700;
 
 export const PVP_BEGINNER_MAX_LEVEL = 5;
 export const PVP_DAMAGE_FACTOR = 0.7;
@@ -1337,26 +1446,6 @@ export function rollCurrencyDrop(min, max, rng = Math.random) {
   return Math.floor(lo + rng() * (hi - lo + 1));
 }
 
-export function clampAlignment(score) {
-  if (score === null || score === undefined || score === '') {
-    return ALIGNMENT_DEFAULT;
-  }
-  const num = Number(score);
-  if (Number.isNaN(num)) {
-    return ALIGNMENT_DEFAULT;
-  }
-  if (num === -Infinity) return ALIGNMENT_MIN;
-  if (num === Infinity) return ALIGNMENT_MAX;
-  return Math.max(ALIGNMENT_MIN, Math.min(ALIGNMENT_MAX, Math.round(num)));
-}
-
-export function getAlignmentTier(score) {
-  const clamped = clampAlignment(score);
-  if (clamped <= ALIGNMENT_CHAOTIC_MAX) return 'chaotic';
-  if (clamped >= ALIGNMENT_LAWFUL_MIN) return 'lawful';
-  return 'neutral';
-}
-
 export function isSafeZone(zone) {
   if (zone && typeof zone === 'object') {
     if (
@@ -1445,7 +1534,8 @@ export function calcPvpDamage({
   def,
   targetDef,
   isCrit = false,
-  pvpFactor = PVP_DAMAGE_FACTOR
+  pvpFactor = PVP_DAMAGE_FACTOR,
+  attackerAlignment = ALIGNMENT_DEFAULT
 } = {}) {
   const effectiveDef = def !== undefined ? def : (targetDef ?? 0);
   const mitigation = calcArmorMitigation(effectiveDef, DEFENSE_CONSTANT);
@@ -1453,60 +1543,12 @@ export function calcPvpDamage({
     Number.isFinite(Number(pvpFactor)) && Number(pvpFactor) > 0
       ? Number(pvpFactor)
       : PVP_DAMAGE_FACTOR;
-  let raw = Math.max(0, Number(atk) || 0) * mitigation * factor;
+  const pvpAlignMult = getAlignmentPvpDamageMultiplier(attackerAlignment);
+  let raw = Math.max(0, Number(atk) || 0) * mitigation * factor * pvpAlignMult;
   if (isCrit) {
     raw *= 1.60;
   }
   return Math.max(1, Math.floor(raw + 0.5));
-}
-
-export function calcPvpAlignmentDelta({
-  killerScore = ALIGNMENT_DEFAULT,
-  victimScore = ALIGNMENT_DEFAULT
-} = {}) {
-  const previousScore = clampAlignment(killerScore);
-  const vicScore = clampAlignment(victimScore);
-  const victimTier = getAlignmentTier(vicScore);
-
-  let rawDelta = 0;
-  if (victimTier === 'chaotic') {
-    rawDelta = 50;
-  } else if (victimTier === 'lawful') {
-    rawDelta = -300;
-  } else {
-    rawDelta = -250;
-  }
-
-  const nextScore = clampAlignment(previousScore + rawDelta);
-  return {
-    rawDelta,
-    delta: nextScore - previousScore,
-    previousScore,
-    nextScore,
-    previousTier: getAlignmentTier(previousScore),
-    nextTier: getAlignmentTier(nextScore),
-    victimTier,
-    isPk: victimTier !== 'chaotic',
-    isLawfulKill: victimTier === 'chaotic'
-  };
-}
-
-export function calcMonsterAlignmentRecovery({
-  currentScore = ALIGNMENT_DEFAULT,
-  monsterLevel = 1,
-  isBoss = false
-} = {}) {
-  const previousScore = clampAlignment(currentScore);
-  const mobLv = Math.max(1, Math.min(100, Math.floor(Number(monsterLevel) || 1)));
-  const rawGain = isBoss ? 30 : Math.min(15, Math.max(5, Math.floor(mobLv / 2)));
-  const nextScore = clampAlignment(previousScore + rawGain);
-  return {
-    rawGain,
-    gain: nextScore - previousScore,
-    previousScore,
-    nextScore,
-    nextTier: getAlignmentTier(nextScore)
-  };
 }
 
 export function calcPvpDeathPenalty({
@@ -1515,46 +1557,12 @@ export function calcPvpDeathPenalty({
   levelFloorExp = 0,
   alignmentScore = ALIGNMENT_DEFAULT
 } = {}) {
-  const lv = Math.max(1, Math.min(MAX_LEVEL, Math.floor(Number(level) || 1)));
-  const curExp = Math.max(0, Math.floor(Number(currentExp) || 0));
-  const floorExp = Math.max(0, Math.floor(Number(levelFloorExp) || 0));
-  const score = clampAlignment(alignmentScore);
-  const tier = getAlignmentTier(score);
-  const expNeeded = calcExpNeeded(lv);
-
-  let expLossRate = 0;
-  let canDropItem = false;
-  let maxItemDropSlots = 0;
-  let fallbackCurDropRate = 0;
-
-  if (tier === 'neutral') {
-    expLossRate = 0.04;
-  } else if (tier === 'chaotic') {
-    expLossRate = 0.10;
-    canDropItem = true;
-    maxItemDropSlots = 1;
-    fallbackCurDropRate = 0.10;
-  }
-
-  let expLost = 0;
-  let nextExp = curExp;
-  if (expLossRate > 0 && lv > PVP_BEGINNER_MAX_LEVEL && curExp > floorExp) {
-    const rawLoss = Math.max(1, Math.floor(expNeeded * expLossRate));
-    nextExp = Math.max(floorExp, curExp - rawLoss);
-    expLost = curExp - nextExp;
-  }
-
-  return {
-    tier,
-    alignmentScore: score,
-    expLossRate,
-    expLost,
-    nextExp,
-    levelFloorExp: floorExp,
-    canDropItem,
-    maxItemDropSlots,
-    fallbackCurDropRate
-  };
+  return calcAlignmentDeathPenalty({
+    level,
+    currentExp,
+    levelFloorExp,
+    alignmentScore
+  });
 }
 
 // ==========================================================================
@@ -1817,3 +1825,83 @@ export {
   evaluateCraftRecipe,
   evaluateSkillTomeLearn
 } from './crafting.js';
+
+export {
+  SOUL_BOND_STONE_ID,
+  DEFAULT_COMPANION_SUMMON_SEC,
+  COMPANION_IDS,
+  COMPANION_CONTRACT_TO_ID,
+  COMPANION_ID_TO_CONTRACT,
+  COMPANION_ARCHETYPE_LABELS,
+  COMPANION_ELEMENT_LABELS,
+  COMPANION_UNLOCK_CODES,
+  COMPANION_SELECT_CODES,
+  COMPANION_SUMMON_CODES,
+  DEFAULT_COMPANION_SPECS,
+  ZERO_COMPANION_AURA,
+  isValidCompanionId,
+  sanitizeUnlockedCompanions,
+  isCompanionUnlocked,
+  normalizeActiveCompanionId,
+  getPlayerSummonRemainingSec,
+  resolveActiveSummonedCompanion,
+  isCompanionSummonActive,
+  resolvePresenceCompanionId,
+  resolveCompanionForContract,
+  evaluateCompanionContractUnlock,
+  evaluateSelectActiveCompanion,
+  evaluateSoulBondSummon,
+  tickCompanionSummonTimer,
+  computeCompanionAuraModifiers,
+  applyCompanionTelegraphReduction,
+  computeCompanionAssistDamage,
+  evaluateCompanionAssistStrike,
+  evaluateAutoCompanionSummon
+} from './companions.js';
+
+export {
+  resolveShopPriceModifier,
+  calcShopEffectiveUnitPrice
+} from './alignment.js';
+
+export {
+  SANCTUARY_CITADEL_MAP_ID,
+  SANCTUARY_ALTAR_DEFAULT,
+  SANCTUARY_WAR_CYCLE_SEC,
+  SANCTUARY_WAR_CYCLE_MS,
+  SANCTUARY_WAR_ACTIVE_SEC,
+  SANCTUARY_WAR_ACTIVE_MS,
+  SANCTUARY_WAR_COOLDOWN_SEC,
+  SANCTUARY_WAR_COOLDOWN_MS,
+  SANCTUARY_WAR_STANDBY_SEC,
+  SANCTUARY_WAR_STANDBY_MS,
+  SANCTUARY_WAR_PHASES,
+  SANCTUARY_WAR_PHASE_LABELS,
+  SANCTUARY_SCORE_BATCH_WINDOW_MS,
+  SANCTUARY_SCORE_BATCH_CAP,
+  SANCTUARY_MIN_IMPRINT_SCORE,
+  SANCTUARY_TANK_CLASS_IDS,
+  SANCTUARY_TANK_DEFENSE_MULT,
+  SANCTUARY_TANK_FLOOR_RATIO,
+  SANCTUARY_HOLDER_SHOP_DISCOUNT_BPS,
+  SANCTUARY_HOLDER_SHOP_DISCOUNT_PCT,
+  SANCTUARY_HOLDER_MAX_HP_BONUS_RATE,
+  SANCTUARY_HOLDER_BOSS_DAMAGE_REDUCTION,
+  SANCTUARY_VICTORY_SUPPLY_PACKAGE,
+  ZERO_SANCTUARY_HOLDER_AURA,
+  isValidSanctuaryCycleId,
+  parseSanctuaryCycleIndex,
+  resolveSanctuaryWarClock,
+  normalizeSanctuaryAltar,
+  calcDistanceToSanctuaryAltar,
+  isWithinSanctuaryAltar,
+  clampSanctuaryBatchScore,
+  computeSanctuaryContribution,
+  isSanctuaryOfficialWarPvp,
+  isSanctuaryHolderActive,
+  computeSanctuaryHolderAura,
+  applySanctuaryHolderMaxHp,
+  applySanctuaryHolderBossDamageReduction,
+  evaluateSanctuaryImprintEligibility,
+  createSanctuaryScoreBatcher
+} from './sanctuaryWar.js';

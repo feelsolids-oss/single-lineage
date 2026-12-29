@@ -112,6 +112,16 @@
           "toMap": "waveend_isle",
           "toX": 6.5,
           "toY": 27.5
+        },
+        {
+          "id": "portal_to_sanctuary_citadel",
+          "name": "결의의 성소 성문",
+          "subLabel": "[Lv.48~ 결의단 성소 각인전]",
+          "x": 13.0,
+          "y": 4.8,
+          "toMap": "sanctuary_citadel",
+          "toX": 19.0,
+          "toY": 32.5
         }
       ]
     },
@@ -733,6 +743,89 @@
           "toMap": "forgotten_crypt_b2",
           "toX": 33.0,
           "toY": 7.4
+        }
+      ]
+    },
+    {
+      "id": "sanctuary_citadel",
+      "name": "결의의 성소",
+      "type": "field",
+      "tileset": "valley_ruins",
+      "width": 38,
+      "height": 38,
+      "safe": false,
+      "warZone": true,
+      "monsterSyncMode": "shared",
+      "spawnX": 19.0,
+      "spawnY": 32.5,
+      "hasBoss": true,
+      "bossSpawnX": 19.0,
+      "bossSpawnY": 19.0,
+      "bossMonsterId": "sanctuary_relic_warden",
+      "killsForBoss": 18,
+      "altar": {
+        "id": "altar_of_imprint",
+        "name": "각인의 제단",
+        "x": 19.0,
+        "y": 19.0,
+        "radius": 3.5
+      },
+      "recommendedLevel": [48, 60],
+      "zoneTag": "결의단 성소 각인전 전장 (Lv.48~60 · 각인의 제단)",
+      "sortOrder": 11,
+      "propCount": 26,
+      "seed": 20261229,
+      "bgm": "sanctuary_citadel",
+      "ambient": "citadel_wind",
+      "props": [
+        { "type": "ruin_pillar", "x": 13.8, "y": 13.8, "radius": 0.6 },
+        { "type": "ruin_pillar", "x": 24.2, "y": 13.8, "radius": 0.6 },
+        { "type": "ruin_pillar", "x": 13.8, "y": 24.2, "radius": 0.6 },
+        { "type": "ruin_pillar", "x": 24.2, "y": 24.2, "radius": 0.6 },
+        { "type": "torch", "x": 15.8, "y": 15.8, "radius": 0.35 },
+        { "type": "torch", "x": 22.2, "y": 15.8, "radius": 0.35 },
+        { "type": "torch", "x": 15.8, "y": 22.2, "radius": 0.35 },
+        { "type": "torch", "x": 22.2, "y": 22.2, "radius": 0.35 },
+        { "type": "torch", "x": 16.5, "y": 33.6, "radius": 0.35 },
+        { "type": "torch", "x": 21.5, "y": 33.6, "radius": 0.35 }
+      ],
+      "npcs": [],
+      "spawns": [
+        {
+          "monsterId": "sanctuary_sentinel",
+          "count": 5,
+          "respawnSec": 8.0,
+          "area": { "cx": 11.5, "cy": 25.5, "spread": 4.4 }
+        },
+        {
+          "monsterId": "sanctuary_sentinel",
+          "count": 5,
+          "respawnSec": 8.0,
+          "area": { "cx": 26.5, "cy": 25.5, "spread": 4.4 }
+        },
+        {
+          "monsterId": "sanctuary_arc_priest",
+          "count": 4,
+          "respawnSec": 8.5,
+          "area": { "cx": 11.5, "cy": 12.5, "spread": 4.4 }
+        },
+        {
+          "monsterId": "sanctuary_arc_priest",
+          "count": 4,
+          "respawnSec": 8.5,
+          "area": { "cx": 26.5, "cy": 12.5, "spread": 4.4 }
+        }
+      ],
+      "portals": [
+        {
+          "id": "portal_sanctuary_to_whisper",
+          "name": "속삭임 섬 귀환 성문",
+          "subLabel": "[안전지대 귀환]",
+          "x": 19.0,
+          "y": 34.4,
+          "toMap": "whisper_isle",
+          "toX": 13.0,
+          "toY": 6.4
         }
       ]
     }

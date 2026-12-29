@@ -220,6 +220,9 @@ export function createInputDomain(ctx = {}) {
         } else if (k === 'k' && !e.ctrlKey && !e.metaKey && !e.altKey) {
           e.preventDefault();
           state.callbacks?.onOpenModal?.('skills');
+        } else if (k === 'y' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault();
+          state.callbacks?.onOpenModal?.('companion');
         }
       });
 

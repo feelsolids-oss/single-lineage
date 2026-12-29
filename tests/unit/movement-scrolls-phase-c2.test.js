@@ -300,6 +300,27 @@ describe('[Phase C2] 소모성 이동 주문서(속삭임 귀환 서 · 무작�
       expect(isLeapTileWalkable({ map: customMap, x: dest.x, y: dest.y })).toBe(true);
     }
 
+    // 지하 미궁 3개 층(forgotten_crypt_b1, forgotten_crypt_b2, abyss_altar_b3) 실맵 도약 유효성 검증
+    for (const dungeonMapId of ['forgotten_crypt_b1', 'forgotten_crypt_b2', 'abyss_altar_b3']) {
+      const dMap = GameData.MAPS[dungeonMapId];
+      expect(dMap).toBeDefined();
+      const dDest = findRandomLeapDestination({
+        map: dMap,
+        fromX: dMap.spawnX,
+        fromY: dMap.spawnY,
+        rng: createSeededRng(4242)
+      });
+      expect(dDest.ok).toBe(true);
+      expect(dDest.distance).toBeGreaterThanOrEqual(RANDOM_LEAP_MIN_SAFE_DIST_TILES);
+      expect(isLeapTileWalkable({ map: dMap, x: dDest.x, y: dDest.y })).toBe(true);
+      for (const portal of dMap.portals || []) {
+        const minPortalClearance = Math.max(1.0, Number(portal.radius) || 1.2) + 1.0;
+        expect(Math.hypot(dDest.x - portal.x, dDest.y - portal.y)).toBeGreaterThanOrEqual(
+          minPortalClearance - 1e-6
+        );
+      }
+    }
+
     // 최소 안전 거리(5타일) 확보가 불가능한 협소 맵에서는 유효 보행 타일로 폴백해야 함
     const crampedMap = {
       id: 'cramped_cave',
@@ -358,6 +379,8 @@ describe('[Phase C2] 소모성 이동 주문서(속삭임 귀환 서 · 무작�
     const leapTpl = GameData.CONSUMABLES[RANDOM_LEAP_SCROLL_ID];
     expect(whisperTpl.name).toBe('속삭임 귀환 서');
     expect(leapTpl.name).toBe('무작위 도약 서');
+    expect(whisperTpl.bound).toBe(false);
+    expect(leapTpl.bound).toBe(false);
 
     const shopBuyer = { cur: 200000, consumables: {}, equipment: {}, bagEquips: [] };
     const bounds = computeShopPurchaseBounds({
@@ -376,6 +399,36 @@ describe('[Phase C2] 소모성 이동 주문서(속삭임 귀환 서 · 무작�
 
     expect(getUiIcon(whisperTpl.sprite).isFallback).toBe(false);
     expect(getUiIcon(leapTpl.sprite).isFallback).toBe(false);
+
+    // 지상 및 지하 미궁 전 비안전지대 사냥터 일반 몬스터 보급 드롭 동적 검증 (맵 ID 하드코딩 없음)
+    const huntingMaps = Object.values(GameData.MAPS).filter((m) => m && !m.safe && !m.isSafeZone);
+    expect(huntingMaps.length).toBeGreaterThanOrEqual(8);
+    for (const hMap of huntingMaps) {
+      const normalMobIds = new Set();
+      for (const zone of hMap.spawns || hMap.spawnZones || []) {
+        const candIds = Array.isArray(zone.monsters)
+          ? zone.monsters
+          : zone.monsterId
+            ? [zone.monsterId]
+            : [];
+        for (const mId of candIds) {
+          if (GameData.MONSTERS[mId] && !GameData.MONSTERS[mId].isBoss) normalMobIds.add(mId);
+        }
+      }
+      let hasReturnDrop = false;
+      let hasLeapDrop = false;
+      for (const mId of normalMobIds) {
+        const entries = GameData.MONSTERS[mId]?.drops || [];
+        if (entries.some((e) => (e.itemId || e.id) === WHISPER_RETURN_SCROLL_ID && e.chance > 0)) {
+          hasReturnDrop = true;
+        }
+        if (entries.some((e) => (e.itemId || e.id) === RANDOM_LEAP_SCROLL_ID && e.chance > 0)) {
+          hasLeapDrop = true;
+        }
+      }
+      expect(hasReturnDrop).toBe(true);
+      expect(hasLeapDrop).toBe(true);
+    }
 
     // 순수 함수 안전지대 가드
     const safeEval = evaluateWhisperReturnScroll({
@@ -401,12 +454,19 @@ describe('[Phase C2] 소모성 이동 주문서(속삭임 귀환 서 · 무작�
     expect(hero.consumables[WHISPER_RETURN_SCROLL_ID]).toBe(4);
     expect(h.logs.some((l) => l.m.includes('이미 안전지대'))).toBe(true);
 
-    // 비안전지대 사냥터에서 사용 시 1개 차감 후 속삭임 섬 성소 스폰 좌표로 즉시 귀환
-    h.actions.enterMap('ash_forest', ashForest.spawnX, ashForest.spawnY, true);
-    const usedInField = h.actions.useConsumableItem(WHISPER_RETURN_SCROLL_ID, false);
-    expect(usedInField).toBe(true);
-    expect(hero.consumables[WHISPER_RETURN_SCROLL_ID]).toBe(3);
-    expect(hero.mapId).toBe('whisper_isle');
+    // 비안전지대 사냥터 및 지하 미궁 심층(abyss_altar_b3 등)에서 사용 시 1개 차감 후 속삭임 섬 성소 스폰 좌표로 즉시 귀환
+    hero.consumables[WHISPER_RETURN_SCROLL_ID] = 5;
+    for (const fieldMapId of ['ash_forest', 'forgotten_crypt_b1', 'forgotten_crypt_b2', 'abyss_altar_b3']) {
+      const fMap = GameData.MAPS[fieldMapId];
+      expect(fMap).toBeDefined();
+      const stockBefore = hero.consumables[WHISPER_RETURN_SCROLL_ID];
+      h.actions.enterMap(fieldMapId, fMap.spawnX + 2, fMap.spawnY + 2, true);
+      const usedInField = h.actions.useConsumableItem(WHISPER_RETURN_SCROLL_ID, false);
+      expect(usedInField).toBe(true);
+      expect(hero.consumables[WHISPER_RETURN_SCROLL_ID]).toBe(stockBefore - 1);
+      expect(hero.mapId).toBe('whisper_isle');
+      expect(Math.hypot(hero.x - whisperIsle.spawnX, hero.y - whisperIsle.spawnY)).toBeLessThanOrEqual(2.5);
+    }
   });
 
   it('3) autoSettingsStore v1 하위 호환 병합·autoPolicy 위기 자동 귀환 우선순위(물약 유무·치명적 저체력 <= 15%·안전지대 미발동) 및 패널 UI 바인딩', () => {
@@ -659,11 +719,11 @@ describe('[Phase C2] 소모성 이동 주문서(속삭임 귀환 서 · 무작�
     ).toBe(true);
     expect(wiz.consumables[RANDOM_LEAP_SCROLL_ID]).toBe(1);
 
-    // C. OLED 절전 사냥 중 속삭임 귀환 서 긴급 발동 -> 마을 안전 대기 전환(허공 공격·재출격 0건) 및 절전 경고 표시
+    // C. 지하 심층(abyss_altar_b3) OLED 절전 사냥 중 속삭임 귀환 서 긴급 발동 -> 마을 안전 대기 전환(허공 공격·재출격 0건) 및 절전 요약 텍스트 표시
     PowerSaveManager.enterPowerSave(1_700_000_100_000);
     const hOled = createPhaseC2Harness();
     const knight = GameData.createNewCharacter('절전귀환기사', 'knight');
-    knight.level = 18;
+    knight.level = 52;
     knight.consumables = {
       ...knight.consumables,
       red_potion: 0,
@@ -673,7 +733,7 @@ describe('[Phase C2] 소모성 이동 주문서(속삭임 귀환 서 · 무작�
     knight.autoSettings = sanitizeAutoSettings({ autoReturnEnabled: true, autoReturnHpPct: 25 });
     hOled.loop.startSession('1234', knight.nickname, '1111', knight);
     hOled.actions.recalcStats();
-    hOled.actions.enterMap('ash_forest', 20, 20, true);
+    hOled.actions.enterMap('abyss_altar_b3', 20, 20, true);
     hOled.actions.toggleAutoHunt();
     expect(hOled.state.actorState.autoHunt).toBe(true);
 
@@ -699,6 +759,7 @@ describe('[Phase C2] 소모성 이동 주문서(속삭임 귀환 서 · 무작�
 
     const psSnap = PowerSaveManager.getSnapshot(1_700_000_105_000);
     expect(psSnap.emergencyReturn).not.toBeNull();
+    expect(psSnap.emergencyReturn.fromMapId).toBe('abyss_altar_b3');
     expect(psSnap.emergencyReturn.toMapId).toBe('whisper_isle');
     const oledAlerts = resolveAutoAlerts({
       hp: knight.hp,
@@ -713,7 +774,7 @@ describe('[Phase C2] 소모성 이동 주문서(속삭임 귀환 서 · 무작�
       inSafeZone: true
     });
     expect(oledAlerts[0].code).toBe('EMERGENCY_RETURN');
-    expect(oledAlerts[0].text).toContain('긴급 귀환 발동');
+    expect(oledAlerts[0].text).toContain('[긴급 귀환 완료 — 속삭임 섬 대기 중]');
 
     // D. 오픈필드 호스트가 속삭임 귀환 서 사용 시 6채널 유지 + 남은 동료 epoch + 1 호스트 승계 & 보스 HP 보존
     const hub = createFakeRealtimeHub();
@@ -791,5 +852,109 @@ describe('[Phase C2] 소모성 이동 주문서(속삭임 귀환 서 · 무작�
 
     await hostGame.loop.disconnectMultiplayer();
     await peerGame.loop.disconnectMultiplayer();
+  });
+
+  it('5) 솔로 무전송 게이트 회귀 검증: 동일 맵 타 유저 0명 시 무작위 도약 서 move/fx 브로드캐스트 0건, 타 유저 1명 이상 시 즉시 snap 송신', async () => {
+    const broadcastLog = [];
+    const hub = createFakeRealtimeHub();
+    const wrapWithBroadcastTap = (label) => {
+      const base = hub.createFakeSupabaseClient(label);
+      const origChannel = base.channel.bind(base);
+      base.channel = (topic, opts) => {
+        const ch = origChannel(topic, opts);
+        const origSend = ch.send.bind(ch);
+        ch.send = async (msg) => {
+          if (msg?.type === 'broadcast') {
+            broadcastLog.push({ label, topic, event: msg.event, payload: msg.payload });
+          }
+          return origSend(msg);
+        };
+        return ch;
+      };
+      return base;
+    };
+
+    let supaSolo = null;
+    const rtSolo = createRealtimeClient({
+      createClientFn: () => {
+        supaSolo = wrapWithBroadcastTap('solo');
+        return supaSolo;
+      }
+    });
+    const prSolo = createPresenceManager(rtSolo);
+    const soloGame = createPhaseC2Harness({ RealtimeClient: rtSolo, PresenceManager: prSolo });
+    const soloChar = Object.assign(GameData.createNewCharacter('솔로도약자', 'elf'), {
+      id: 'char_solo_leap',
+      level: 44
+    });
+    soloChar.consumables[RANDOM_LEAP_SCROLL_ID] = 4;
+
+    soloGame.loop.startSession('1234', soloChar.nickname, '1111', soloChar);
+    await new Promise((r) => setTimeout(r, 30));
+    soloGame.actions.enterMap('forgotten_crypt_b2', 20, 20, true);
+    await new Promise((r) => setTimeout(r, 45));
+
+    expect(supaSolo.liveChannels.size).toBe(6);
+    expect(rtSolo.getHandoffState()).toBe('ACTIVE');
+
+    // 솔로 상태에서 브로드캐스트 로그 비운 뒤 무작위 도약 서 사용 -> 로컬 좌표 이동 성공 + 브로드캐스트 0건
+    broadcastLog.length = 0;
+    const beforeSoloX = soloChar.x;
+    const beforeSoloY = soloChar.y;
+    const soloLeapOk = soloGame.actions.useConsumableItem(RANDOM_LEAP_SCROLL_ID, false, {
+      rng: createSeededRng(8080)
+    });
+    expect(soloLeapOk).toBe(true);
+    expect(Math.hypot(soloChar.x - beforeSoloX, soloChar.y - beforeSoloY)).toBeGreaterThanOrEqual(
+      RANDOM_LEAP_MIN_SAFE_DIST_TILES
+    );
+    expect(broadcastLog.filter((b) => b.label === 'solo')).toHaveLength(0);
+
+    // 동료 1명이 동일 맵(forgotten_crypt_b2)에 진입하고 1.5초 쿨다운이 경과한 뒤 도약 시 snap:true 브로드캐스트 송신
+    let supaWatcher = null;
+    const rtWatcher = createRealtimeClient({
+      createClientFn: () => {
+        supaWatcher = wrapWithBroadcastTap('watcher');
+        return supaWatcher;
+      }
+    });
+    const prWatcher = createPresenceManager(rtWatcher);
+    const watcherGame = createPhaseC2Harness({ RealtimeClient: rtWatcher, PresenceManager: prWatcher });
+    const watcherChar = Object.assign(GameData.createNewCharacter('관측마법사', 'wizard'), {
+      id: 'char_watcher_leap',
+      level: 44
+    });
+    watcherGame.loop.startSession('1234', watcherChar.nickname, '1111', watcherChar);
+    await new Promise((r) => setTimeout(r, 30));
+    watcherGame.actions.enterMap('forgotten_crypt_b2', 22, 22, true);
+    await new Promise((r) => setTimeout(r, 45));
+
+    expect(supaSolo.liveChannels.size).toBe(6);
+    expect(supaWatcher.liveChannels.size).toBe(6);
+
+    for (let i = 0; i < 34; i += 1) {
+      soloGame.loop.stepTick(0.05, 1_700_000_200_000 + i * 50, 1_700_000_200_000 + i * 50);
+    }
+    expect(soloGame.state.actorState.leapScrollCd).toBe(0);
+
+    broadcastLog.length = 0;
+    const multiLeapOk = soloGame.actions.useConsumableItem(RANDOM_LEAP_SCROLL_ID, false, {
+      rng: createSeededRng(9090)
+    });
+    expect(multiLeapOk).toBe(true);
+    const soloSentInMulti = broadcastLog.filter((b) => b.label === 'solo');
+    expect(
+      soloSentInMulti.some(
+        (b) =>
+          b.topic.endsWith(':move') &&
+          b.payload?.snap === true &&
+          b.payload?.reason === 'leap' &&
+          b.payload?.anim === 'idle'
+      )
+    ).toBe(true);
+    expect(soloSentInMulti.some((b) => b.topic.endsWith(':fx'))).toBe(true);
+
+    await soloGame.loop.disconnectMultiplayer();
+    await watcherGame.loop.disconnectMultiplayer();
   });
 });

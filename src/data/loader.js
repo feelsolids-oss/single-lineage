@@ -92,6 +92,9 @@ export function loadAllContent(
   if (rTalents.valid.length > 0) {
     registry.registerAll('talents', rTalents.valid);
   }
+  if (Array.isArray(rItems.companions) && rItems.companions.length > 0) {
+    registry.registerCompanions(rItems.companions);
+  }
 
   const crossRef = registry.validateCrossReferences();
   if (!crossRef.ok && emit) {
@@ -117,6 +120,8 @@ export function loadAllContent(
   const EQUIP_TEMPLATES = {};
   const SKILL_TOMES = {};
   const SKILL_TOMES_BY_SKILL_ID = {};
+  const COMPANION_CONTRACTS = {};
+  const COMPANION_CONTRACTS_BY_COMPANION_ID = {};
 
   for (const item of registry.getAll('items')) {
     const rarity = item.rarity || GRADE_TO_RARITY[item.grade] || 'common';
@@ -144,6 +149,12 @@ export function loadAllContent(
         SKILL_TOMES[item.id] = normalized;
         if (normalized.skillId) {
           SKILL_TOMES_BY_SKILL_ID[normalized.skillId] = normalized;
+        }
+      }
+      if (normalized.kind === 'companion_contract') {
+        COMPANION_CONTRACTS[item.id] = normalized;
+        if (normalized.companionId) {
+          COMPANION_CONTRACTS_BY_COMPANION_ID[normalized.companionId] = normalized;
         }
       }
     } else {
@@ -324,6 +335,13 @@ export function loadAllContent(
     : [];
   const CRAFT_RECIPES_BY_ID = Object.fromEntries(CRAFT_RECIPES.map((r) => [r.id, r]));
 
+  const COMPANIONS = Array.isArray(rItems.companions)
+    ? [...rItems.companions].sort(
+        (a, b) => (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0) || String(a.id).localeCompare(String(b.id))
+      )
+    : [];
+  const COMPANIONS_BY_ID = Object.fromEntries(COMPANIONS.map((c) => [c.id, c]));
+
   const ENHANCE_RULES = normalizeEnhanceRules(sourceDocs.items?.enhanceRules);
   const LEVEL_GROWTH_RULES = normalizeLevelGrowthRules(sourceDocs.classes?.levelGrowthRules);
 
@@ -337,6 +355,10 @@ export function loadAllContent(
     CONSUMABLES,
     SKILL_TOMES,
     SKILL_TOMES_BY_SKILL_ID,
+    COMPANION_CONTRACTS,
+    COMPANION_CONTRACTS_BY_COMPANION_ID,
+    COMPANIONS,
+    COMPANIONS_BY_ID,
     CRAFT_RECIPES,
     CRAFT_RECIPES_BY_ID,
     EQUIP_TEMPLATES,

@@ -228,8 +228,8 @@ export function createPowerSaveManager(deps = {}) {
       atMs: Number(nowMs) || nowFn(),
       summaryText:
         hpPct !== null
-          ? `🛡 긴급 귀환 발동 (HP ${hpPct}% · ${toMapName} 안전 대기)`
-          : `🛡 긴급 귀환 발동 (${itemName} · ${toMapName} 안전 대기)`
+          ? `🛡 [긴급 귀환 완료 — ${toMapName} 대기 중] (HP ${hpPct}%)`
+          : `🛡 [긴급 귀환 완료 — ${toMapName} 대기 중]`
     };
     notify();
     return { ...lastEmergencyReturn };

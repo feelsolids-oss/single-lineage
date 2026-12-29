@@ -61,6 +61,7 @@ export function createEntitiesDomain(ctx = {}) {
       potionCd: 0,
       leapScrollCd: 0,
       portalCd: 0,
+      sanctuaryShackleTimer: 0,
       moveTarget: null,
       targetMonster: null,
       interactTarget: null,
@@ -172,11 +173,33 @@ export function createEntitiesDomain(ctx = {}) {
     };
   }
 
+  let lastShackleWarnAt = 0;
+
   function enterMap(mapId, spawnX, spawnY, silent = false) {
     const player = state.player;
-    if (!player) return;
+    if (!player) return false;
     const prevMapId = player.mapId ? normalizeMapId(player.mapId) : '';
     const normId = normalizeMapId(mapId);
+    const shackleRem = Number(state.actorState?.sanctuaryShackleTimer || 0);
+    if (
+      !silent &&
+      prevMapId === 'whisper_isle' &&
+      normId !== 'whisper_isle' &&
+      shackleRem > 0
+    ) {
+      state.actorState.moveTarget = null;
+      state.actorState.interactTarget = null;
+      state.actorState.portalCd = Math.max(Number(state.actorState.portalCd || 0), 0.75);
+      const nowWarn = Date.now();
+      if (nowWarn - lastShackleWarnAt >= 1800) {
+        lastShackleWarnAt = nowWarn;
+        actions.log?.(
+          `⛓ [성소 속박] 혼돈 사망 후송 제재로 ${Math.ceil(shackleRem)}초 동안 속삭임 섬 포탈 재진입이 제한됩니다.`,
+          'warn'
+        );
+      }
+      return false;
+    }
     const map = GameData.MAPS[normId] || GameData.MAPS.whisper_isle;
     if (prevMapId && prevMapId !== map.id) {
       actions.beforeOpenFieldMapLeave?.(prevMapId);
@@ -1393,7 +1416,7 @@ export function createEntitiesDomain(ctx = {}) {
     const actorState = state.actorState;
 
     if (map.isSafeZone || map.safe || map.id === 'whisper_isle') {
-      if (actorState.autoSafeStandby) {
+      if (actorState.autoSafeStandby || Number(actorState.sanctuaryShackleTimer || 0) > 0) {
         actorState.targetMonster = null;
         actorState.moveTarget = null;
         actorState.interactTarget = null;

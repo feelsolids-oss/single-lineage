@@ -293,6 +293,16 @@ export function buildMapFromDefinition(mapDef = {}) {
   const hasBoss = Boolean(!safe && resolvedBossId && resolvedKillsForBoss > 0);
 
   const monsterSyncMode = resolveMapMonsterSyncMode({ ...mapDef, safe });
+  const rawAltar = mapDef.altar && typeof mapDef.altar === 'object' ? mapDef.altar : null;
+  const altar = rawAltar
+    ? {
+        id: String(rawAltar.id || 'altar_of_imprint'),
+        name: String(rawAltar.name || '각인의 제단'),
+        x: Number.isFinite(Number(rawAltar.x)) ? Number(rawAltar.x) : width * 0.5,
+        y: Number.isFinite(Number(rawAltar.y)) ? Number(rawAltar.y) : height * 0.5,
+        radius: Math.max(1.0, Number(rawAltar.radius ?? 3.5) || 3.5)
+      }
+    : null;
 
   return {
     id: mapDef.id,
@@ -301,6 +311,8 @@ export function buildMapFromDefinition(mapDef = {}) {
     tileset,
     safe,
     isSafeZone: safe,
+    warZone: Boolean(mapDef.warZone),
+    altar,
     monsterSyncMode,
     width,
     height,

@@ -1,4 +1,4 @@
-/* ==========================================================================
+﻿/* ==========================================================================
    craftingPanel.js - [Phase C4] 속삭임 섬 대장장이 '철루' 제작 공방 3모드 적응형 UI
    - landscape(저높이 <=500px 포함) · square: 2단 가로 분할(좌측 카테고리·레시피 / 우측 재료·수량·제작)
    - portrait: 상단 컴팩트 스크롤 목록 + 하단 한 손 엄지 조작 패널
@@ -15,6 +15,7 @@ import {
   evaluateCraftRecipe
 } from '../core/crafting.js';
 import { MONSTER_TAG_LABELS } from '../core/rules.js';
+import { resolveItemSources, formatItemSourceLines } from '../core/itemSources.js';
 import { createSplitModalContainer } from './layoutMode.js';
 
 function escapeHtml(str) {
@@ -150,6 +151,7 @@ export function createCraftingPanelController({
   let selectedQty = 1;
   let craftInFlight = false;
   let feedback = null;
+  let expandedMaterialId = null;
 
   function setFeedback(tone, text) {
     feedback = text ? { tone, text } : null;
@@ -364,13 +366,33 @@ export function createCraftingPanelController({
           const countBadge = m.sufficient
             ? `${m.ownedQty.toLocaleString()} / ${m.requiredQty.toLocaleString()}`
             : `${m.ownedQty.toLocaleString()} / ${m.requiredQty.toLocaleString()} (-${m.deficitQty.toLocaleString()})`;
+          const isOpen = expandedMaterialId === m.itemId;
+          let sourceHtml = '';
+          if (isOpen) {
+            const srcLines = formatItemSourceLines(
+              resolveItemSources(m.itemId, {
+                monsters: GameData.MONSTERS,
+                dropTables: GameData.DROP_TABLES,
+                maps: GameData.MAPS,
+                items: itemsById,
+                shopCatalog: GameData.SHOP_CATALOG,
+                craftRecipes: GameData.CRAFT_RECIPES
+              })
+            );
+            sourceHtml = `<div class="craft-mat-source">${srcLines
+              .map((l) => `<div>${escapeHtml(l)}</div>`)
+              .join('')}</div>`;
+          }
           return `
-            <div class="craft-mat-row ${okCls}">
+            <div class="craft-mat-block">
+            <div class="craft-mat-row ${okCls} is-clickable" data-craft-mat="${escapeHtml(m.itemId)}" role="button" tabindex="0" aria-expanded="${isOpen ? 'true' : 'false'}">
               <div class="craft-mat-left">
                 <canvas class="craft-mat-icon" width="22" height="22" data-craft-icon="${escapeHtml(m.sprite)}"></canvas>
-                <span class="craft-mat-name">${escapeHtml(m.itemName)}</span>
+                <span class="craft-mat-name">${escapeHtml(m.itemName)} <small>${isOpen ? '▲ 획득처' : '▼ 획득처'}</small></span>
               </div>
               <strong class="craft-mat-qty">${escapeHtml(countBadge)}</strong>
+            </div>
+            ${sourceHtml}
             </div>
           `;
         })
@@ -466,6 +488,22 @@ export function createCraftingPanelController({
       drawIconToCanvas?.(cvs, cvs.dataset.craftIcon);
     });
 
+    // 재료 클릭: 획득처(드랍 몬스터·출현 맵·상점·제작) 펼침/접기
+    containerEl.querySelectorAll('[data-craft-mat]').forEach((row) => {
+      const toggle = () => {
+        const id = row.dataset.craftMat;
+        expandedMaterialId = expandedMaterialId === id ? null : id;
+        render(containerEl);
+      };
+      row.addEventListener('click', toggle);
+      row.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          toggle();
+        }
+      });
+    });
+
     // 카테고리 전환
     containerEl.querySelectorAll('[data-craft-cat]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -487,6 +525,7 @@ export function createCraftingPanelController({
         const nextId = btn.dataset.craftRecipeId;
         if (nextId && nextId !== selectedRecipeId) {
           selectedRecipeId = nextId;
+          expandedMaterialId = null;
           selectedQty = 1;
           clearFeedback();
           render(containerEl);
@@ -573,6 +612,7 @@ export function createCraftingPanelController({
   }
 
   function close() {
+    expandedMaterialId = null;
     clearFeedback();
     selectedQty = 1;
   }
@@ -598,3 +638,4 @@ export function createCraftingPanelController({
     }
   };
 }
+

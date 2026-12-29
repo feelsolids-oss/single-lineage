@@ -76,6 +76,7 @@ export function validateContentDir(dataDir = DEFAULT_DATA_DIR) {
       strict: true,
       requireEnhanceRules: spec.domain === 'items',
       requireCraftRecipes: spec.domain === 'items',
+      requireCompanions: spec.domain === 'items',
       requireLevelGrowthRules: spec.domain === 'classes'
     });
 
@@ -106,6 +107,7 @@ export function validateContentDir(dataDir = DEFAULT_DATA_DIR) {
     validatedByDomain[spec.domain] = res.valid;
     if (spec.domain === 'items') {
       validatedByDomain.craftRecipes = Array.isArray(res.craftRecipes) ? res.craftRecipes : [];
+      validatedByDomain.companions = Array.isArray(res.companions) ? res.companions : [];
     }
   }
 
@@ -115,6 +117,9 @@ export function validateContentDir(dataDir = DEFAULT_DATA_DIR) {
     if (validatedByDomain[spec.domain] !== undefined) {
       registry.registerAll(spec.domain, validatedByDomain[spec.domain]);
     }
+  }
+  if (Array.isArray(validatedByDomain.companions) && validatedByDomain.companions.length > 0) {
+    registry.registerCompanions(validatedByDomain.companions);
   }
 
   for (const dup of registry.getDuplicateErrors()) {
@@ -233,6 +238,7 @@ export function validateContentDir(dataDir = DEFAULT_DATA_DIR) {
     craftRecipes: Array.isArray(validatedByDomain.craftRecipes)
       ? validatedByDomain.craftRecipes.length
       : 0,
+    companions: registry.getAllCompanions().length,
     classes: registry.count('classes'),
     drops: registry.count('drops'),
     monsters: registry.count('monsters'),
@@ -260,7 +266,7 @@ function runCli() {
   const res = validateContentDir(targetDir);
   if (res.ok) {
     console.log(
-      `PASSED: Validated content JSON (items=${res.counts.items}, classes=${res.counts.classes}, drops=${res.counts.drops}, monsters=${res.counts.monsters}, maps=${res.counts.maps}, talents=${res.counts.talents}, atlasSheets=${res.counts.atlasSheets}, errors=0)`
+      `PASSED: Validated content JSON (items=${res.counts.items}, companions=${res.counts.companions}, classes=${res.counts.classes}, drops=${res.counts.drops}, monsters=${res.counts.monsters}, maps=${res.counts.maps}, talents=${res.counts.talents}, atlasSheets=${res.counts.atlasSheets}, errors=0)`
     );
     process.exit(0);
   }

@@ -315,6 +315,18 @@
         "min": 1,
         "max": 1,
         "chance": 0.09
+      },
+      {
+        "itemId": "soul_bond_stone",
+        "min": 1,
+        "max": 1,
+        "chance": 0.05
+      },
+      {
+        "itemId": "contract_wind_spirit",
+        "min": 1,
+        "max": 1,
+        "chance": 0.004
       }
     ],
     "drops_stone_golem": [
@@ -425,6 +437,18 @@
         "min": 1,
         "max": 1,
         "chance": 0.0035
+      },
+      {
+        "itemId": "soul_bond_stone",
+        "min": 1,
+        "max": 1,
+        "chance": 0.06
+      },
+      {
+        "itemId": "contract_ash_wolf",
+        "min": 1,
+        "max": 1,
+        "chance": 0.0045
       }
     ],
     "drops_flame_imp": [
@@ -499,6 +523,18 @@
         "min": 1,
         "max": 1,
         "chance": 0.0045
+      },
+      {
+        "itemId": "soul_bond_stone",
+        "min": 1,
+        "max": 1,
+        "chance": 0.065
+      },
+      {
+        "itemId": "contract_ember_spirit",
+        "min": 1,
+        "max": 1,
+        "chance": 0.005
       }
     ],
     "drops_ash_necromancer": [
@@ -597,6 +633,18 @@
         "min": 1,
         "max": 1,
         "chance": 0.0035
+      },
+      {
+        "itemId": "soul_bond_stone",
+        "min": 1,
+        "max": 1,
+        "chance": 0.07
+      },
+      {
+        "itemId": "contract_bone_sentinel",
+        "min": 1,
+        "max": 1,
+        "chance": 0.005
       }
     ],
     "drops_ember_tomb_lord": [
@@ -731,6 +779,24 @@
         "min": 1,
         "max": 1,
         "chance": 0.06
+      },
+      {
+        "itemId": "soul_bond_stone",
+        "min": 1,
+        "max": 2,
+        "chance": 0.45
+      },
+      {
+        "itemId": "contract_ash_wolf",
+        "min": 1,
+        "max": 1,
+        "chance": 0.035
+      },
+      {
+        "itemId": "contract_ember_spirit",
+        "min": 1,
+        "max": 1,
+        "chance": 0.03
       }
     ],
     "drops_meadow_hound": [
@@ -885,7 +951,9 @@
       { "itemId": "bound_abyss_crystal", "min": 1, "max": 1, "chance": 0.06 },
       { "itemId": "sword_oath", "min": 1, "max": 1, "chance": 0.01 },
       { "itemId": "ar_armor_hero", "min": 1, "max": 1, "chance": 0.01 },
-      { "itemId": "tome_ironwall_roar", "min": 1, "max": 1, "chance": 0.004 }
+      { "itemId": "tome_ironwall_roar", "min": 1, "max": 1, "chance": 0.004 },
+      { "itemId": "soul_bond_stone", "min": 1, "max": 1, "chance": 0.06 },
+      { "itemId": "contract_ash_wolf", "min": 1, "max": 1, "chance": 0.0045 }
     ],
     "drops_decayed_arbalist": [
       { "itemId": "cur", "min": 360, "max": 560, "chance": 1 },
@@ -903,7 +971,9 @@
       { "itemId": "bound_abyss_crystal", "min": 1, "max": 1, "chance": 0.075 },
       { "itemId": "wp_elf_3", "min": 1, "max": 1, "chance": 0.012 },
       { "itemId": "ar_sub_hero", "min": 1, "max": 1, "chance": 0.01 },
-      { "itemId": "tome_spirit_pierce_arrow", "min": 1, "max": 1, "chance": 0.0045 }
+      { "itemId": "tome_spirit_pierce_arrow", "min": 1, "max": 1, "chance": 0.0045 },
+      { "itemId": "soul_bond_stone", "min": 1, "max": 1, "chance": 0.065 },
+      { "itemId": "contract_wind_spirit", "min": 1, "max": 1, "chance": 0.005 }
     ],
     "drops_abyss_grave_robber": [
       { "itemId": "cur", "min": 410, "max": 630, "chance": 1 },
@@ -921,7 +991,9 @@
       { "itemId": "bound_abyss_crystal", "min": 1, "max": 1, "chance": 0.095 },
       { "itemId": "dual_obsidian", "min": 1, "max": 1, "chance": 0.012 },
       { "itemId": "cloak_ward", "min": 1, "max": 1, "chance": 0.014 },
-      { "itemId": "tome_abyss_fang", "min": 1, "max": 1, "chance": 0.005 }
+      { "itemId": "tome_abyss_fang", "min": 1, "max": 1, "chance": 0.005 },
+      { "itemId": "soul_bond_stone", "min": 1, "max": 1, "chance": 0.07 },
+      { "itemId": "contract_ash_wolf", "min": 1, "max": 1, "chance": 0.0055 }
     ],
     "drops_bloodstone_executor": [
       { "itemId": "cur", "min": 470, "max": 730, "chance": 1 },
@@ -941,7 +1013,9 @@
       { "itemId": "ar_armor_hero", "min": 1, "max": 1, "chance": 0.012 },
       { "itemId": "ar_sub_hero", "min": 1, "max": 1, "chance": 0.012 },
       { "itemId": "tome_ironwall_roar", "min": 1, "max": 1, "chance": 0.005 },
-      { "itemId": "tome_abyss_fang", "min": 1, "max": 1, "chance": 0.005 }
+      { "itemId": "tome_abyss_fang", "min": 1, "max": 1, "chance": 0.005 },
+      { "itemId": "soul_bond_stone", "min": 1, "max": 1, "chance": 0.075 },
+      { "itemId": "contract_bone_sentinel", "min": 1, "max": 1, "chance": 0.006 }
     ],
     "drops_ossuary_warden_morga": [
       { "itemId": "cur", "min": 14000, "max": 22000, "chance": 1 },
@@ -966,7 +1040,10 @@
       { "itemId": "tome_ironwall_roar", "min": 1, "max": 1, "chance": 0.075 },
       { "itemId": "tome_spirit_pierce_arrow", "min": 1, "max": 1, "chance": 0.075 },
       { "itemId": "tome_holy_light_judgment", "min": 1, "max": 1, "chance": 0.075 },
-      { "itemId": "tome_abyss_fang", "min": 1, "max": 1, "chance": 0.075 }
+      { "itemId": "tome_abyss_fang", "min": 1, "max": 1, "chance": 0.075 },
+      { "itemId": "soul_bond_stone", "min": 1, "max": 3, "chance": 0.55 },
+      { "itemId": "contract_bone_sentinel", "min": 1, "max": 1, "chance": 0.045 },
+      { "itemId": "contract_wind_spirit", "min": 1, "max": 1, "chance": 0.04 }
     ],
     "drops_void_necromancer": [
       { "itemId": "cur", "min": 540, "max": 840, "chance": 1 },
@@ -986,7 +1063,9 @@
       { "itemId": "wp_wiz_3", "min": 1, "max": 1, "chance": 0.014 },
       { "itemId": "ar_sub_hero", "min": 1, "max": 1, "chance": 0.012 },
       { "itemId": "tome_holy_light_judgment", "min": 1, "max": 1, "chance": 0.006 },
-      { "itemId": "tome_spirit_pierce_arrow", "min": 1, "max": 1, "chance": 0.005 }
+      { "itemId": "tome_spirit_pierce_arrow", "min": 1, "max": 1, "chance": 0.005 },
+      { "itemId": "soul_bond_stone", "min": 1, "max": 2, "chance": 0.08 },
+      { "itemId": "contract_wind_spirit", "min": 1, "max": 1, "chance": 0.0065 }
     ],
     "drops_abyss_iron_guard": [
       { "itemId": "cur", "min": 620, "max": 960, "chance": 1 },
@@ -1009,7 +1088,9 @@
       { "itemId": "ar_armor_hero", "min": 1, "max": 1, "chance": 0.014 },
       { "itemId": "ar_sub_hero", "min": 1, "max": 1, "chance": 0.014 },
       { "itemId": "tome_ironwall_roar", "min": 1, "max": 1, "chance": 0.006 },
-      { "itemId": "tome_holy_light_judgment", "min": 1, "max": 1, "chance": 0.006 }
+      { "itemId": "tome_holy_light_judgment", "min": 1, "max": 1, "chance": 0.006 },
+      { "itemId": "soul_bond_stone", "min": 1, "max": 2, "chance": 0.085 },
+      { "itemId": "contract_ember_spirit", "min": 1, "max": 1, "chance": 0.007 }
     ],
     "drops_abyss_lord_valkar": [
       { "itemId": "cur", "min": 22000, "max": 34000, "chance": 1 },
@@ -1034,7 +1115,79 @@
       { "itemId": "tome_ironwall_roar", "min": 1, "max": 1, "chance": 0.09 },
       { "itemId": "tome_spirit_pierce_arrow", "min": 1, "max": 1, "chance": 0.09 },
       { "itemId": "tome_holy_light_judgment", "min": 1, "max": 1, "chance": 0.09 },
-      { "itemId": "tome_abyss_fang", "min": 1, "max": 1, "chance": 0.09 }
+      { "itemId": "tome_abyss_fang", "min": 1, "max": 1, "chance": 0.09 },
+      { "itemId": "soul_bond_stone", "min": 2, "max": 3, "chance": 0.65 },
+      { "itemId": "contract_bone_sentinel", "min": 1, "max": 1, "chance": 0.05 },
+      { "itemId": "contract_ember_spirit", "min": 1, "max": 1, "chance": 0.055 },
+      { "itemId": "contract_ash_wolf", "min": 1, "max": 1, "chance": 0.04 },
+      { "itemId": "contract_wind_spirit", "min": 1, "max": 1, "chance": 0.04 }
+    ],
+    "drops_sanctuary_sentinel": [
+      { "itemId": "cur", "min": 520, "max": 820, "chance": 1 },
+      { "itemId": "conc_potion", "min": 1, "max": 2, "chance": 0.34 },
+      { "itemId": "poly_scroll", "min": 1, "max": 1, "chance": 0.09 },
+      { "itemId": "whisper_return_scroll", "min": 1, "max": 1, "chance": 0.05 },
+      { "itemId": "random_leap_scroll", "min": 1, "max": 1, "chance": 0.05 },
+      { "itemId": "weapon_scroll", "min": 1, "max": 1, "chance": 0.045 },
+      { "itemId": "armor_scroll", "min": 1, "max": 1, "chance": 0.045 },
+      { "itemId": "blessed_scroll", "min": 1, "max": 1, "chance": 0.022 },
+      { "itemId": "holy_water", "min": 1, "max": 2, "chance": 0.16 },
+      { "itemId": "star_iron", "min": 1, "max": 2, "chance": 0.1 },
+      { "itemId": "arcane_parchment_scrap", "min": 1, "max": 2, "chance": 0.09 },
+      { "itemId": "bound_abyss_crystal", "min": 1, "max": 2, "chance": 0.14 },
+      { "itemId": "sword_oath", "min": 1, "max": 1, "chance": 0.012 },
+      { "itemId": "armor_warden", "min": 1, "max": 1, "chance": 0.013 },
+      { "itemId": "helm_warden", "min": 1, "max": 1, "chance": 0.013 },
+      { "itemId": "soul_bond_stone", "min": 1, "max": 2, "chance": 0.085 },
+      { "itemId": "contract_bone_sentinel", "min": 1, "max": 1, "chance": 0.006 }
+    ],
+    "drops_sanctuary_arc_priest": [
+      { "itemId": "cur", "min": 560, "max": 880, "chance": 1 },
+      { "itemId": "conc_potion", "min": 1, "max": 2, "chance": 0.35 },
+      { "itemId": "poly_scroll", "min": 1, "max": 1, "chance": 0.095 },
+      { "itemId": "whisper_return_scroll", "min": 1, "max": 1, "chance": 0.055 },
+      { "itemId": "random_leap_scroll", "min": 1, "max": 1, "chance": 0.055 },
+      { "itemId": "weapon_scroll", "min": 1, "max": 1, "chance": 0.046 },
+      { "itemId": "armor_scroll", "min": 1, "max": 1, "chance": 0.046 },
+      { "itemId": "blessed_scroll", "min": 1, "max": 1, "chance": 0.024 },
+      { "itemId": "holy_water", "min": 1, "max": 2, "chance": 0.2 },
+      { "itemId": "arcane_parchment_scrap", "min": 1, "max": 2, "chance": 0.14 },
+      { "itemId": "star_iron", "min": 1, "max": 1, "chance": 0.09 },
+      { "itemId": "bound_abyss_crystal", "min": 1, "max": 2, "chance": 0.15 },
+      { "itemId": "wp_wiz_3", "min": 1, "max": 1, "chance": 0.013 },
+      { "itemId": "cloak_ward", "min": 1, "max": 1, "chance": 0.013 },
+      { "itemId": "tome_holy_light_judgment", "min": 1, "max": 1, "chance": 0.0065 },
+      { "itemId": "soul_bond_stone", "min": 1, "max": 2, "chance": 0.09 },
+      { "itemId": "contract_wind_spirit", "min": 1, "max": 1, "chance": 0.0065 }
+    ],
+    "drops_sanctuary_relic_warden": [
+      { "itemId": "cur", "min": 19000, "max": 30000, "chance": 1 },
+      { "itemId": "blessed_scroll", "min": 1, "max": 2, "chance": 0.78 },
+      { "itemId": "weapon_scroll", "min": 2, "max": 4, "chance": 0.88 },
+      { "itemId": "armor_scroll", "min": 2, "max": 4, "chance": 0.88 },
+      { "itemId": "sword_judgment", "min": 1, "max": 1, "chance": 0.19 },
+      { "itemId": "sword_hellfire", "min": 1, "max": 1, "chance": 0.2 },
+      { "itemId": "bow_abyss", "min": 1, "max": 1, "chance": 0.19 },
+      { "itemId": "staff_ember", "min": 1, "max": 1, "chance": 0.19 },
+      { "itemId": "dual_thunder", "min": 1, "max": 1, "chance": 0.19 },
+      { "itemId": "armor_goldplate", "min": 1, "max": 1, "chance": 0.21 },
+      { "itemId": "helm_tomblord", "min": 1, "max": 1, "chance": 0.21 },
+      { "itemId": "whisper_return_scroll", "min": 1, "max": 2, "chance": 0.5 },
+      { "itemId": "random_leap_scroll", "min": 1, "max": 2, "chance": 0.5 },
+      { "itemId": "holy_water", "min": 3, "max": 5, "chance": 0.75 },
+      { "itemId": "star_iron", "min": 2, "max": 4, "chance": 0.68 },
+      { "itemId": "ancient_dragon_relic", "min": 2, "max": 3, "chance": 0.62 },
+      { "itemId": "arcane_parchment_scrap", "min": 3, "max": 5, "chance": 0.68 },
+      { "itemId": "bound_abyss_crystal", "min": 3, "max": 5, "chance": 0.85 },
+      { "itemId": "tome_ironwall_roar", "min": 1, "max": 1, "chance": 0.085 },
+      { "itemId": "tome_spirit_pierce_arrow", "min": 1, "max": 1, "chance": 0.085 },
+      { "itemId": "tome_holy_light_judgment", "min": 1, "max": 1, "chance": 0.085 },
+      { "itemId": "tome_abyss_fang", "min": 1, "max": 1, "chance": 0.085 },
+      { "itemId": "soul_bond_stone", "min": 2, "max": 3, "chance": 0.65 },
+      { "itemId": "contract_bone_sentinel", "min": 1, "max": 1, "chance": 0.05 },
+      { "itemId": "contract_ember_spirit", "min": 1, "max": 1, "chance": 0.05 },
+      { "itemId": "contract_ash_wolf", "min": 1, "max": 1, "chance": 0.04 },
+      { "itemId": "contract_wind_spirit", "min": 1, "max": 1, "chance": 0.04 }
     ]
   }
 }

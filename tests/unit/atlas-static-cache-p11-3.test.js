@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+﻿import { describe, it, expect } from 'vitest';
 import {
   ATLAS_MANIFEST,
   HERO_ATLAS_COMBO_KEYS,
@@ -15,7 +15,7 @@ describe('[P11-3] 아틀라스 정적 검증 및 20인 캐시 회귀', () => {
     expect(audit.ok).toBe(true);
     const res = validateContentDir();
     expect(res.errors).toEqual([]);
-    expect(res.counts.atlasSheets).toBe(37);
+    expect(res.counts.atlasSheets).toBe(40);
   });
 
   it('2) 합성 위반(12조합 누락·0 이하 프레임·음수 좌표·경로 규칙·시트 크기 불일치)을 모두 탐지한다', () => {
@@ -103,3 +103,4 @@ describe('[P11-3] 아틀라스 정적 검증 및 20인 캐시 회귀', () => {
     expect(tracker.size()).toBe(0);
   });
 });
+

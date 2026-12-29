@@ -151,6 +151,8 @@ describe('[Realtime Quota Saver] 솔로 무전송·고빈도 쿨다운·절전 �
       tpl: { id: 'orc_warrior', name: '오크 전사', def: 5, exp: 10, drops: [] }
     };
     combat.performNormalAttack(dummyMob);
+    state.player.consumables.random_leap_scroll = 2;
+    expect(combat.useConsumableItem('random_leap_scroll', false)).toBe(true);
 
     expect(broker.sentMessages).toHaveLength(0);
     await loop.disconnectMultiplayer();

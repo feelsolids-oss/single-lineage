@@ -542,6 +542,103 @@
           "damageMultiplier": 1.8
         }
       ]
+    },
+    {
+      "id": "sanctuary_sentinel",
+      "name": "성소 철갑 파수병",
+      "tags": [
+        "construct"
+      ],
+      "level": 52,
+      "isBoss": false,
+      "ai": "melee",
+      "attackType": "melee",
+      "hp": 4320,
+      "atk": 196,
+      "def": 174,
+      "exp": 2280,
+      "lawGain": 84,
+      "speed": 1.9,
+      "attackRange": 1.7,
+      "attackInterval": 1.45,
+      "aggroRange": 5.8,
+      "leashRange": 12.5,
+      "dropTable": "drops_sanctuary_sentinel",
+      "sprite": "stone_golem",
+      "size": "large"
+    },
+    {
+      "id": "sanctuary_arc_priest",
+      "name": "성소 비전 사제",
+      "tags": [
+        "humanoid"
+      ],
+      "level": 55,
+      "isBoss": false,
+      "ai": "ranged",
+      "attackType": "magic",
+      "hp": 4460,
+      "atk": 214,
+      "def": 171,
+      "exp": 2390,
+      "lawGain": 90,
+      "speed": 1.95,
+      "attackRange": 5.2,
+      "attackInterval": 1.5,
+      "aggroRange": 6.4,
+      "leashRange": 13.5,
+      "dropTable": "drops_sanctuary_arc_priest",
+      "sprite": "ash_necromancer",
+      "size": "medium"
+    },
+    {
+      "id": "sanctuary_relic_warden",
+      "name": "성물 수호자 아르콘",
+      "tags": [
+        "construct"
+      ],
+      "level": 58,
+      "isBoss": true,
+      "ai": "melee",
+      "attackType": "boss_flame",
+      "hp": 88000,
+      "atk": 248,
+      "def": 246,
+      "exp": 26000,
+      "lawGain": 360,
+      "speed": 2.55,
+      "attackRange": 2.1,
+      "attackInterval": 1.25,
+      "aggroRange": 9.0,
+      "leashRange": 16.5,
+      "dropTable": "drops_sanctuary_relic_warden",
+      "sprite": "ember_tomb_lord",
+      "size": "large",
+      "patterns": [
+        {
+          "id": "archon_sanctuary_pulse",
+          "name": "성물의 심판 파동",
+          "shape": "circle",
+          "anchor": "self",
+          "radius": 3.1,
+          "triggerRange": 2.9,
+          "windupSec": 1.2,
+          "cooldownSec": 18.0,
+          "damageMultiplier": 1.72
+        },
+        {
+          "id": "archon_relic_lance",
+          "name": "아르콘의 성광 창격",
+          "shape": "line",
+          "anchor": "self",
+          "width": 2.0,
+          "length": 6.2,
+          "triggerRange": 3.7,
+          "windupSec": 1.1,
+          "cooldownSec": 13.5,
+          "damageMultiplier": 1.78
+        }
+      ]
     }
   ]
 }

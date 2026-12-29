@@ -34,7 +34,8 @@ export function buildSaveSignature(patch) {
     prefs.talents,
     prefs.stats,
     prefs.className,
-    poly.activeId ?? null
+    poly.activeId ?? null,
+    p.active_companion_id ?? null
   ]);
 }
 

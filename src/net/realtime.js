@@ -1037,6 +1037,7 @@ export function createRealtimeClient(customConfig = {}) {
       if (sample.anim || sample.pose) currentProfile.anim = String(sample.anim ?? sample.pose);
       if (sample.level) currentProfile.level = Number(sample.level);
       if (sample.polyId !== undefined) currentProfile.polyId = sample.polyId;
+      if (sample.align) currentProfile.align = String(sample.align);
       currentProfile.map = currentMapId;
     }
 
@@ -1068,6 +1069,9 @@ export function createRealtimeClient(customConfig = {}) {
       name: sample.name || currentProfile?.name || '',
       classId: sample.classId || currentProfile?.classId || 'knight',
       polyId: sample.polyId ?? currentProfile?.polyId ?? null,
+      ...(sample.align || currentProfile?.align
+        ? { align: String(sample.align || currentProfile?.align) }
+        : {}),
       level: Number(sample.level || currentProfile?.level || 1),
       map: currentMapId,
       x: Number(sample.x),

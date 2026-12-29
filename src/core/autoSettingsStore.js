@@ -14,6 +14,14 @@ export const AUTO_SETTING_RANGES = Object.freeze({
   mpReservePct: Object.freeze({ min: 0, max: 60, step: 5, def: 20 })
 });
 
+export const PVP_DEFENSE_POLICIES = Object.freeze([
+  'emergency_return',
+  'self_defense',
+  'ignore'
+]);
+
+export const DEFAULT_PVP_DEFENSE_POLICY = 'emergency_return';
+
 export const AUTO_SETTING_BOOL_DEFAULTS = Object.freeze({
   autoAttackSkill: true,
   autoSurvivalSkill: true,
@@ -23,7 +31,8 @@ export const AUTO_SETTING_BOOL_DEFAULTS = Object.freeze({
   autoUseHolyWater: true,
   autoReturnEnabled: true,
   autoReturnRequireNoPotion: true,
-  autoLeapOnDanger: false
+  autoLeapOnDanger: false,
+  autoSummonCompanion: true
 });
 
 function clampNumber(raw, range) {
@@ -93,6 +102,13 @@ export function sanitizeAutoSettings(raw) {
       out.skillAuto = cleanSkillAuto;
     }
   }
+  // [Phase C5] 피습 대응 정책 (valtra.autoSettings.v1 하위 호환 기본값: emergency_return)
+  const rawPvpPolicy =
+    typeof src.pvpDefensePolicy === 'string' ? src.pvpDefensePolicy.trim() : '';
+  out.pvpDefensePolicy = PVP_DEFENSE_POLICIES.includes(rawPvpPolicy)
+    ? rawPvpPolicy
+    : DEFAULT_PVP_DEFENSE_POLICY;
+
   // 레거시 필드 호환: 공격/생존 스킬 중 하나라도 켜져 있으면 autoUseSkill 유지
   out.autoUseSkill = out.autoAttackSkill || out.autoSurvivalSkill;
   return out;

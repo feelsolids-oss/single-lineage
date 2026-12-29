@@ -5547,3 +5547,435 @@ html[data-low-height="true"] .sb-tome-learn-btn {
   padding: 4px 8px;
   font-size: 12px;
 }
+
+/* ==========================================================================
+   Phase C5: 5단계 성향 배지 · 도라 상점 혼돈 할증 배너 · 속삭임 섬 [속죄 기원] 2단 모달
+   ========================================================================== */
+#hudAlignment {
+  cursor: pointer;
+  user-select: none;
+}
+.alignment-tag.grade-deep_order {
+  color: #fff7d6;
+  border-color: #3b82f6;
+  background: rgba(27, 42, 74, 0.88);
+}
+.alignment-tag.grade-order {
+  color: #cfd8e3;
+  border-color: #3b82f6;
+  background: rgba(27, 42, 74, 0.72);
+}
+.alignment-tag.grade-neutral {
+  color: #e6dec8;
+  border-color: #8f9aa8;
+  background: rgba(30, 35, 45, 0.76);
+}
+.alignment-tag.grade-chaos {
+  color: #fff7d6;
+  border-color: #c9302c;
+  background: rgba(122, 28, 28, 0.78);
+}
+.alignment-tag.grade-deep_chaos {
+  color: #f2c94c;
+  border-color: #c9302c;
+  background: rgba(122, 28, 28, 0.94);
+  box-shadow: inset 0 0 0 1px rgba(242, 201, 76, 0.32);
+}
+
+.buff-pill.shackle {
+  background: rgba(122, 28, 28, 0.9);
+  border: 1px solid #c9302c;
+  color: #fff7d6;
+}
+.buff-pill.atonement {
+  cursor: pointer;
+  pointer-events: auto;
+  background: rgba(110, 77, 30, 0.92);
+  border: 1px solid #f2c94c;
+  color: #fff7d6;
+  font-weight: 800;
+  touch-action: manipulation;
+}
+.buff-pill.atonement:hover {
+  background: rgba(166, 124, 82, 0.95);
+}
+
+.shop-chaos-surcharge-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 4px;
+  border: 1px solid #c9302c;
+  background: rgba(122, 28, 28, 0.38);
+  color: #fff7d6;
+  font-size: 11px;
+  font-weight: 800;
+}
+.shop-chaos-surcharge-banner strong {
+  color: #f2c94c;
+}
+.shop-surcharge-inline {
+  color: #c9302c;
+  font-weight: 800;
+  font-size: 10.5px;
+}
+
+.status-alignment-box {
+  margin-top: 10px;
+  padding: 9px 10px;
+  border-radius: 5px;
+  border: 1px solid rgba(166, 124, 82, 0.55);
+  background: rgba(16, 19, 26, 0.85);
+}
+.status-alignment-box.is-chaos {
+  border-color: rgba(201, 48, 44, 0.78);
+  background: rgba(42, 29, 36, 0.65);
+}
+.status-alignment-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #cfa863;
+}
+
+.atonement-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(166, 124, 82, 0.48);
+  background: rgba(16, 19, 26, 0.88);
+}
+.atonement-step-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.atonement-step-btn {
+  min-height: 36px;
+  font-size: 11.5px;
+  font-weight: 800;
+}
+.atonement-cost-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px;
+  border-radius: 5px;
+  border: 1px solid rgba(207, 168, 99, 0.42);
+  background: rgba(7, 8, 12, 0.72);
+  font-size: 12px;
+}
+.atonement-cost-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+html[data-layout-mode="portrait"] .atonement-step-btn {
+  min-height: var(--touch-min);
+}
+html[data-low-height="true"] .atonement-card {
+  padding: 6px 8px;
+  gap: 5px;
+}
+html[data-low-height="true"] .atonement-step-btn {
+  min-height: 30px;
+  font-size: 10.5px;
+}
+html[data-low-height="true"] .shop-chaos-surcharge-banner {
+  padding: 3px 6px;
+  font-size: 10px;
+}
+
+/* ==========================================================================
+   Phase C6: 1인 1슬롯 '사역마·원소 정령' 동행 배지 및 3모드 반응형 [동행] 모달
+   ========================================================================== */
+.buff-pill.companion {
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  font-weight: 800;
+  border: 1px solid rgba(74, 222, 128, 0.58);
+  background: rgba(20, 68, 42, 0.88);
+  color: #dcfce7;
+}
+.buff-pill.companion.is-standby {
+  border-color: rgba(207, 168, 99, 0.55);
+  background: rgba(45, 35, 22, 0.86);
+  color: #fde68a;
+}
+
+.comp-summary-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.comp-summary-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  border: 1px solid #4e3f2a;
+  background: rgba(18, 14, 10, 0.88);
+}
+.comp-sum-k {
+  font-size: 10px;
+  color: #b7a890;
+}
+.comp-summary-cell strong {
+  font-size: 11.5px;
+  color: #fff3c4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.comp-summary-cell strong.is-summoned {
+  color: #86efac;
+}
+
+.comp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.comp-row-btn {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: var(--touch-min);
+  padding: 7px 9px;
+  border-radius: 5px;
+  border: 1px solid #4b3d29;
+  background: linear-gradient(180deg, rgba(30, 24, 17, 0.94), rgba(18, 14, 10, 0.96));
+  color: #f5ebd6;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.comp-row-btn.is-selected {
+  border-color: #f0c252;
+  background: linear-gradient(180deg, rgba(84, 60, 22, 0.86), rgba(38, 27, 11, 0.95));
+  box-shadow: inset 0 0 0 1px rgba(242, 201, 76, 0.28);
+}
+.comp-row-btn.is-locked:not(.is-selected) {
+  opacity: 0.84;
+}
+.comp-row-canvas,
+.comp-detail-canvas,
+.comp-mini-icon {
+  flex-shrink: 0;
+  image-rendering: pixelated;
+  border-radius: 4px;
+  border: 1px solid rgba(143, 111, 59, 0.45);
+  background: #090b08;
+}
+.comp-row-main {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.comp-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.comp-row-name {
+  font-size: 12.5px;
+  color: #fff3c4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.comp-row-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.comp-detail-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.comp-aura-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(143, 111, 59, 0.42);
+  background: rgba(18, 14, 10, 0.86);
+}
+.comp-stat-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.comp-stat-chip {
+  padding: 4px 7px;
+  border-radius: 4px;
+  background: rgba(12, 10, 8, 0.9);
+  border: 1px solid #483b28;
+  font-size: 11px;
+  color: #cbb894;
+}
+.comp-stat-chip strong {
+  color: #fde68a;
+  margin-left: 3px;
+}
+.comp-stat-chip.is-assist {
+  border-color: rgba(74, 222, 128, 0.45);
+}
+.comp-stat-chip.is-assist strong {
+  color: #bbf7d0;
+}
+
+.comp-fuel-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.comp-fuel-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.comp-fuel-meta strong {
+  font-size: 12px;
+  color: #f5ebd6;
+}
+.comp-action-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.comp-action-grid .btn-classic {
+  width: 100%;
+  min-height: var(--touch-min);
+  font-size: 12.5px;
+  font-weight: 800;
+  touch-action: manipulation;
+}
+
+html[data-layout-mode="portrait"] .companion-split-layout.is-stacked .comp-list {
+  max-height: 28dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+}
+html[data-low-height="true"] .comp-summary-bar {
+  margin-bottom: 5px;
+  gap: 4px;
+}
+html[data-low-height="true"] .comp-summary-cell {
+  padding: 4px 6px;
+}
+html[data-low-height="true"] .comp-row-btn {
+  min-height: 36px;
+  padding: 4px 7px;
+}
+html[data-low-height="true"] .comp-row-canvas {
+  width: 28px;
+  height: 28px;
+}
+html[data-low-height="true"] .comp-detail-panel {
+  gap: 5px;
+}
+html[data-low-height="true"] .comp-aura-box,
+html[data-low-height="true"] .comp-fuel-box,
+html[data-low-height="true"] .comp-contract-box {
+  padding: 5px 7px;
+  gap: 4px;
+}
+html[data-low-height="true"] .comp-action-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+html[data-low-height="true"] .comp-action-grid .btn-classic {
+  min-height: 34px;
+  padding: 4px 8px;
+  font-size: 11.5px;
+}
+
+/* ==========================================================================
+   Phase C7: 성소 각인전 섹션 · 성소 수호 감면 배지 (portrait / square / landscape / 저높이)
+   ========================================================================== */
+.sanctuary-war-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+html[data-layout-mode="landscape"] .sanctuary-war-grid,
+html[data-layout-mode="square"] .sanctuary-war-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+html[data-low-height="true"] .sanctuary-war-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  margin-bottom: 4px;
+  font-size: 10.5px;
+}
+#btnSanctuaryImprint {
+  width: 100%;
+  min-height: var(--touch-min);
+  font-weight: 800;
+  touch-action: manipulation;
+}
+html[data-low-height="true"] #btnSanctuaryImprint {
+  min-height: 32px;
+  font-size: 11px;
+}
+.shop-sanctuary-discount-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 4px;
+  border: 1px solid #f2c94c;
+  background: rgba(110, 77, 30, 0.45);
+  color: #fff7d6;
+  font-size: 11px;
+  font-weight: 800;
+}
+.shop-sanctuary-discount-banner strong {
+  color: #f2c94c;
+}
+html[data-low-height="true"] .shop-sanctuary-discount-banner {
+  padding: 3px 6px;
+  font-size: 10px;
+}
+
+/* 제작 재료 획득처 안내 (재료 행 클릭 시 펼침) */
+.craft-mat-row.is-clickable { cursor: pointer; touch-action: manipulation; }
+.craft-mat-row.is-clickable:hover { filter: brightness(1.15); }
+.craft-mat-name small { margin-left: 4px; color: #cfa863; font-size: 9.5px; font-weight: 700; }
+.craft-mat-source {
+  margin: 2px 0 4px;
+  padding: 5px 8px;
+  border-radius: 4px;
+  border: 1px dashed rgba(207, 168, 99, 0.5);
+  background: rgba(12, 10, 8, 0.85);
+  color: #e6dec8;
+  font-size: 10.5px;
+  line-height: 1.45;
+  word-break: keep-all;
+}
+html[data-low-height="true"] .craft-mat-source { padding: 3px 6px; font-size: 9.5px; }

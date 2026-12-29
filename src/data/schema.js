@@ -60,6 +60,22 @@ export const VALID_CRAFT_CATEGORIES = Object.freeze(['weapon', 'armor', 'arcane'
 
 export const VALID_SKILL_UNLOCK_TYPES = Object.freeze(['level', 'tome']);
 
+export const VALID_COMPANION_ARCHETYPES = Object.freeze(['familiar', 'spirit']);
+
+export const VALID_COMPANION_ELEMENTS = Object.freeze(['physical', 'dark', 'wind', 'fire']);
+
+export const VALID_COMPANION_ATTACK_STYLES = Object.freeze(['melee', 'ranged']);
+
+export const VALID_COMPANION_AURA_KEYS = Object.freeze([
+  'moveSpeedBonus',
+  'atkSpeedBonus',
+  'defBonus',
+  'bossTelegraphReduction',
+  'mpRegenBonus',
+  'rangedHitBonus',
+  'critBonus'
+]);
+
 export const VALID_PLAYABLE_CLASSES = Object.freeze(['knight', 'elf', 'wizard', 'dark']);
 
 export const VALID_TALENT_EFFECT_KEYS = Object.freeze([
@@ -520,6 +536,167 @@ export function validateCraftRecipes(
   };
 }
 
+export function validateCompanions(
+  companions,
+  { file = 'data/items.json', logger = console.warn, itemsById = null } = {}
+) {
+  const errors = [];
+  const report = createReporter(file, logger, errors);
+
+  if (!Array.isArray(companions) || companions.length === 0) {
+    report('$companions', 'companions', 'Field "companions" must be a non-empty array.');
+    return { ok: false, valid: [], errors };
+  }
+
+  const valid = [];
+  const seenCompanionIds = new Set();
+  const seenContractIds = new Set();
+
+  companions.forEach((comp, idx) => {
+    const fallbackId = `$companions[${idx}]`;
+    if (!isPlainObject(comp)) {
+      report(fallbackId, '$entry', 'Companion entry must be an object.');
+      return;
+    }
+
+    const compId = isNonEmptyString(comp.id) ? comp.id : fallbackId;
+    let entryOk = true;
+    const fail = (field, msg) => {
+      entryOk = false;
+      report(compId, field, msg);
+    };
+
+    if (!isNonEmptyString(comp.id) || !ID_PATTERN.test(comp.id)) {
+      fail('id', 'Required lowercase alphanumeric/underscore companion id (/^[a-z0-9_]+$/).');
+    } else if (seenCompanionIds.has(comp.id)) {
+      fail('id', `Duplicate companion id "${comp.id}".`);
+    }
+
+    if (!isNonEmptyString(comp.name)) {
+      fail('name', 'Required non-empty companion name string.');
+    }
+
+    if (!isNonEmptyString(comp.contractItemId) || !ID_PATTERN.test(comp.contractItemId)) {
+      fail('contractItemId', 'Required valid contractItemId (/^[a-z0-9_]+$/).');
+    } else if (seenContractIds.has(comp.contractItemId)) {
+      fail('contractItemId', `Duplicate contractItemId "${comp.contractItemId}" across companions.`);
+    } else if (itemsById) {
+      const contractItem = itemsById.get(comp.contractItemId);
+      if (!contractItem) {
+        fail('contractItemId', `Companion "${compId}" references missing contract item "${comp.contractItemId}".`);
+      } else {
+        if (contractItem.kind !== 'companion_contract') {
+          fail(
+            'contractItemId',
+            `Contract item "${comp.contractItemId}" referenced by companion "${compId}" must have kind="companion_contract".`
+          );
+        }
+        if (contractItem.companionId !== comp.id) {
+          fail(
+            'contractItemId',
+            `Contract item "${comp.contractItemId}" companionId ("${contractItem.companionId}") does not match companion "${comp.id}".`
+          );
+        }
+        if (contractItem.bound === true) {
+          fail(
+            'contractItemId',
+            `Contract item "${comp.contractItemId}" must remain unbound (bound=false) before unlock.`
+          );
+        }
+      }
+    }
+
+    if (!isNonEmptyString(comp.archetype) || !VALID_COMPANION_ARCHETYPES.includes(comp.archetype)) {
+      fail('archetype', `Companion archetype must be one of [${VALID_COMPANION_ARCHETYPES.join(', ')}].`);
+    }
+
+    if (!isNonEmptyString(comp.element) || !VALID_COMPANION_ELEMENTS.includes(comp.element)) {
+      fail('element', `Companion element must be one of [${VALID_COMPANION_ELEMENTS.join(', ')}].`);
+    }
+
+    if (!isNonEmptyString(comp.attackStyle) || !VALID_COMPANION_ATTACK_STYLES.includes(comp.attackStyle)) {
+      fail('attackStyle', `Companion attackStyle must be one of [${VALID_COMPANION_ATTACK_STYLES.join(', ')}].`);
+    }
+
+    if (!isFiniteNumber(comp.assistIntervalSec) || comp.assistIntervalSec < 1.0 || comp.assistIntervalSec > 10.0) {
+      fail('assistIntervalSec', 'Required finite number assistIntervalSec in [1.0, 10.0].');
+    }
+
+    if (!isFiniteNumber(comp.assistAtkRatio) || comp.assistAtkRatio <= 0 || comp.assistAtkRatio > 0.35) {
+      fail('assistAtkRatio', 'Required finite number assistAtkRatio in (0, 0.35].');
+    }
+
+    if (
+      comp.assistFlatPerLevel !== undefined &&
+      (!isFiniteNumber(comp.assistFlatPerLevel) || comp.assistFlatPerLevel < 0 || comp.assistFlatPerLevel > 5)
+    ) {
+      fail('assistFlatPerLevel', 'Optional assistFlatPerLevel must be a finite number in [0, 5].');
+    }
+
+    if (!isNonEmptyString(comp.spriteKey)) {
+      fail('spriteKey', 'Required non-empty spriteKey string.');
+    }
+
+    if (!isPlainObject(comp.aura)) {
+      fail('aura', 'Required aura object.');
+    } else {
+      for (const [k, v] of Object.entries(comp.aura)) {
+        if (!VALID_COMPANION_AURA_KEYS.includes(k)) {
+          fail(`aura.${k}`, `Unknown aura key "${k}". Valid keys: [${VALID_COMPANION_AURA_KEYS.join(', ')}].`);
+        } else if (!isFiniteNumber(v) || v < 0) {
+          fail(`aura.${k}`, `Aura modifier "${k}" must be a finite number >= 0.`);
+        }
+      }
+    }
+
+    if (entryOk) {
+      seenCompanionIds.add(comp.id);
+      seenContractIds.add(comp.contractItemId);
+      valid.push({
+        ...comp,
+        sortOrder: Number.isInteger(comp.sortOrder) ? comp.sortOrder : (idx + 1) * 10,
+        assistFlatPerLevel: Number(comp.assistFlatPerLevel || 0),
+        aura: {
+          moveSpeedBonus: Number(comp.aura.moveSpeedBonus || 0),
+          atkSpeedBonus: Number(comp.aura.atkSpeedBonus || 0),
+          defBonus: Number(comp.aura.defBonus || 0),
+          bossTelegraphReduction: Number(comp.aura.bossTelegraphReduction || 0),
+          mpRegenBonus: Number(comp.aura.mpRegenBonus || 0),
+          rangedHitBonus: Number(comp.aura.rangedHitBonus || 0),
+          critBonus: Number(comp.aura.critBonus || 0)
+        }
+      });
+    }
+  });
+
+  if (itemsById) {
+    const validCompById = new Map(valid.map((c) => [c.id, c]));
+    for (const [itemId, item] of itemsById.entries()) {
+      if (item?.kind !== 'companion_contract') continue;
+      const linked = validCompById.get(item.companionId);
+      if (!linked) {
+        report(
+          itemId,
+          'companionId',
+          `Contract item "${itemId}" references missing companionId "${String(item.companionId ?? '')}".`
+        );
+      } else if (linked.contractItemId !== itemId) {
+        report(
+          itemId,
+          'companionId',
+          `Contract item "${itemId}" points to companion "${linked.id}" whose contractItemId is "${linked.contractItemId}".`
+        );
+      }
+    }
+  }
+
+  return {
+    ok: errors.length === 0,
+    valid,
+    errors
+  };
+}
+
 export function validateItemsDoc(
   doc,
   {
@@ -527,7 +704,8 @@ export function validateItemsDoc(
     logger = console.warn,
     strict = false,
     requireEnhanceRules = false,
-    requireCraftRecipes = false
+    requireCraftRecipes = false,
+    requireCompanions = false
   } = {}
 ) {
   const errors = [];
@@ -652,6 +830,27 @@ export function validateItemsDoc(
       }
     }
 
+    if (item.kind === 'companion_contract') {
+      if (item.slot !== 'consumable' || item.stackable !== true) {
+        fail('kind', 'Companion contract items (kind="companion_contract") must have slot="consumable" and stackable=true.');
+      }
+      if (item.bound === true) {
+        fail('bound', 'Companion contract items must be unbound (bound=false) before unlock.');
+      }
+      if (!isNonEmptyString(item.companionId) || !ID_PATTERN.test(item.companionId)) {
+        fail('companionId', 'Companion contract requires valid companionId (/^[a-z0-9_]+$/).');
+      }
+    }
+
+    if (item.kind === 'companion_fuel') {
+      if (item.slot !== 'consumable' || item.stackable !== true) {
+        fail('kind', 'Companion fuel items (kind="companion_fuel") must have slot="consumable" and stackable=true.');
+      }
+      if (!isFiniteNumber(item.duration) || item.duration <= 0) {
+        fail('duration', 'Companion fuel items require positive numeric duration.');
+      }
+    }
+
     if (enforceEnhanceContract && item.stackable === false) {
       if (item.maxEnhance !== EXPECTED_MAX_ENHANCE) {
         fail(
@@ -679,10 +878,11 @@ export function validateItemsDoc(
     }
   });
 
+  const validItemsMap = new Map(valid.map((it) => [it.id, it]));
+
   const enforceCraftContract = requireCraftRecipes || doc.craftRecipes !== undefined;
   let validCraftRecipes = [];
   if (enforceCraftContract) {
-    const validItemsMap = new Map(valid.map((it) => [it.id, it]));
     const crRes = validateCraftRecipes(doc.craftRecipes, {
       file,
       logger,
@@ -692,11 +892,24 @@ export function validateItemsDoc(
     validCraftRecipes = crRes.valid;
   }
 
+  const enforceCompanionContract = requireCompanions || doc.companions !== undefined;
+  let validCompanions = [];
+  if (enforceCompanionContract) {
+    const cpRes = validateCompanions(doc.companions, {
+      file,
+      logger,
+      itemsById: validItemsMap
+    });
+    errors.push(...cpRes.errors);
+    validCompanions = cpRes.valid;
+  }
+
   return {
     ok: strict ? errors.length === 0 : true,
     valid,
     enhanceRules: validEnhanceRules,
     craftRecipes: validCraftRecipes,
+    companions: validCompanions,
     errors
   };
 }
