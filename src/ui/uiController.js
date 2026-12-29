@@ -838,9 +838,6 @@ export function initUI() {
       const badge = document.createElement('div');
       badge.id = 'hudOnlineBadge';
       badge.className = 'online-count-badge';
-      badge.style.width = '100%';
-      badge.style.justifyContent = 'center';
-      badge.style.marginBottom = '4px';
       badge.textContent = `🟢 접속 1 / ${WORLD_MAX_CAPACITY}명`;
 
       const minimapPanel = els.minimapZoneName?.closest('.minimap-panel');
@@ -929,6 +926,11 @@ export function initUI() {
   const SOCIAL_BAR_STORAGE_KEY = 'valtra_ui_social_bar_collapsed';
   const MINIMAP_STORAGE_KEY = 'valtra_ui_minimap_collapsed';
   const SYSLOG_STORAGE_KEY = 'valtra_ui_syslog_collapsed';
+  const PARTY_FRAMES_STORAGE_KEY = 'valtra_ui_party_frames_collapsed';
+  let partyFramesCollapsed = false;
+  try {
+    partyFramesCollapsed = localStorage.getItem(PARTY_FRAMES_STORAGE_KEY) === '1';
+  } catch (_) {}
   let hudLayoutRaf = 0;
   let marqueeIdleCollapseTimer = null;
 
@@ -1670,12 +1672,14 @@ export function initUI() {
         container.textContent = '';
         container.classList.add('hidden');
         lastPartyHudSignature = '';
+        scheduleHudLayoutSync();
       }
       return;
     }
 
-    const sig = JSON.stringify(
-      partyModels.map((m) => [
+    const sig = JSON.stringify({
+      collapsed: partyFramesCollapsed,
+      members: partyModels.map((m) => [
         m.characterId,
         m.name,
         m.classId,
@@ -1686,12 +1690,38 @@ export function initUI() {
         m.isSanctuaryHolder,
         m.sameMap
       ])
-    );
+    });
     if (sig === lastPartyHudSignature) return;
     lastPartyHudSignature = sig;
 
     container.classList.remove('hidden');
+    container.classList.toggle('collapsed', partyFramesCollapsed);
     container.textContent = '';
+
+    const partyHeaderBtn = document.createElement('button');
+    partyHeaderBtn.type = 'button';
+    partyHeaderBtn.className = 'party-frames-header';
+    partyHeaderBtn.setAttribute('aria-expanded', partyFramesCollapsed ? 'false' : 'true');
+    partyHeaderBtn.title = '파티원 목록 접기/펼치기';
+    const headerTitle = document.createElement('span');
+    headerTitle.textContent = `👥 파티 ${partyModels.length}명`;
+    const headerArrow = document.createElement('span');
+    headerArrow.textContent = partyFramesCollapsed ? '▸' : '▾';
+    partyHeaderBtn.appendChild(headerTitle);
+    partyHeaderBtn.appendChild(headerArrow);
+    partyHeaderBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      partyFramesCollapsed = !partyFramesCollapsed;
+      try {
+        localStorage.setItem(PARTY_FRAMES_STORAGE_KEY, partyFramesCollapsed ? '1' : '0');
+      } catch (_) {}
+      container.classList.toggle('collapsed', partyFramesCollapsed);
+      partyHeaderBtn.setAttribute('aria-expanded', partyFramesCollapsed ? 'false' : 'true');
+      headerArrow.textContent = partyFramesCollapsed ? '▸' : '▾';
+      lastPartyHudSignature = '';
+      scheduleHudLayoutSync();
+    });
+    container.appendChild(partyHeaderBtn);
 
     for (const mem of partyModels) {
       const card = document.createElement('div');
@@ -1766,6 +1796,7 @@ export function initUI() {
       card.appendChild(metaCol);
       container.appendChild(card);
     }
+    scheduleHudLayoutSync();
   }
 
   // ==========================================================================

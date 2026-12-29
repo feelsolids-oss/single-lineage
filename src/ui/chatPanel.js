@@ -47,12 +47,43 @@ function injectChatPanelStyles() {
     html[data-layout-mode="landscape"] #chatPanel {
       left: max(8px, env(safe-area-inset-left, 0px));
       bottom: calc(var(--syslog-h, 92px) + 12px + env(safe-area-inset-bottom, 0px));
-      width: min(286px, calc(26vw - env(safe-area-inset-left, 0px)));
+      width: min(252px, calc(22vw - env(safe-area-inset-left, 0px)));
+    }
+
+    @media (max-width: 1080px) {
+      html[data-layout-mode="landscape"] #chatPanel {
+        bottom: calc(var(--hud-bottom-h, 66px) + var(--syslog-h, 52px) + 10px + env(safe-area-inset-bottom, 0px));
+        width: min(220px, calc(34vw - env(safe-area-inset-left, 0px)));
+      }
     }
 
     html[data-layout-mode="square"] #chatPanel {
       left: max(10px, env(safe-area-inset-left, 0px));
       width: min(240px, 34vw);
+    }
+
+    html[data-layout-mode="portrait"] #chatPanel {
+      left: max(5px, env(safe-area-inset-left, 0px));
+      bottom: calc(var(--hud-bottom-h, 126px) + var(--syslog-h, 52px) + 8px + env(safe-area-inset-bottom, 0px));
+    }
+
+    html[data-layout-mode="portrait"] #chatPanel:not(.collapsed) {
+      width: min(180px, calc(100vw - 178px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+    }
+
+    html[data-layout-mode="portrait"] #chatPanel.collapsed .chat-panel-header {
+      min-height: 20px;
+      padding: 1px 7px;
+    }
+
+    html[data-layout-mode="portrait"] #chatPanel.collapsed .chat-count-label,
+    html[data-layout-mode="portrait"] #chatPanel.collapsed .chat-collapse-btn {
+      font-size: 9px;
+    }
+
+    html[data-layout-mode="portrait"] #chatMessageList {
+      height: 36px;
+      font-size: 9px;
     }
 
     .chat-panel-header {
