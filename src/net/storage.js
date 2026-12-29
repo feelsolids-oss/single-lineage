@@ -1376,14 +1376,17 @@ export const StorageService = (() => {
         warehouse: Array.isArray(res.warehouse) ? res.warehouse : null
       };
     } catch (err) {
+      const missingRpc = err?.status === 404 || err?.code === 'PGRST202';
       const msg = showSaveAlertBanner(
-        'NETWORK_ERROR',
-        '서버와 통신할 수 없어 제작을 완료하지 못했습니다. 연결 상태를 확인해주세요.'
+        missingRpc ? 'RPC_NOT_DEPLOYED' : 'NETWORK_ERROR',
+        missingRpc
+          ? '서버 DB에 제작 기능(api_craft_item)이 아직 배포되지 않았습니다. 운영자에게 최신 마이그레이션 적용을 요청해주세요.'
+          : `서버와 통신할 수 없어 제작을 완료하지 못했습니다. 연결 상태를 확인해주세요.${err?.status ? ` (HTTP ${err.status})` : ''}`
       );
       return {
         ok: false,
         source: 'remote',
-        code: err?.code || 'NETWORK_ERROR',
+        code: missingRpc ? 'RPC_NOT_DEPLOYED' : (err?.code || 'NETWORK_ERROR'),
         error: msg
       };
     }
@@ -1449,14 +1452,17 @@ export const StorageService = (() => {
         warehouse: Array.isArray(res.warehouse) ? res.warehouse : null
       };
     } catch (err) {
+      const missingRpc = err?.status === 404 || err?.code === 'PGRST202';
       const msg = showSaveAlertBanner(
-        'NETWORK_ERROR',
-        '서버와 통신할 수 없어 비전 각인서 습득을 완료하지 못했습니다. 연결 상태를 확인해주세요.'
+        missingRpc ? 'RPC_NOT_DEPLOYED' : 'NETWORK_ERROR',
+        missingRpc
+          ? '서버 DB에 비전 각인서 기능(api_learn_skill_tome)이 아직 배포되지 않았습니다. 최신 마이그레이션 적용 상태를 확인해주세요.'
+          : `서버와 통신할 수 없어 비전 각인서 습득을 완료하지 못했습니다. 연결 상태를 확인해주세요.${err?.status ? ` (HTTP ${err.status})` : ''}`
       );
       return {
         ok: false,
         source: 'remote',
-        code: err?.code || 'NETWORK_ERROR',
+        code: missingRpc ? 'RPC_NOT_DEPLOYED' : (err?.code || 'NETWORK_ERROR'),
         error: msg
       };
     }
@@ -1531,14 +1537,17 @@ export const StorageService = (() => {
         clears_chaos: Boolean(res.clears_chaos)
       };
     } catch (err) {
+      const missingRpc = err?.status === 404 || err?.code === 'PGRST202';
       const msg = showSaveAlertBanner(
-        'NETWORK_ERROR',
-        '서버와 통신할 수 없어 속죄 기원을 완료하지 못했습니다. 연결 상태를 확인해주세요.'
+        missingRpc ? 'RPC_NOT_DEPLOYED' : 'NETWORK_ERROR',
+        missingRpc
+          ? '서버 DB에 속죄 기원 기능(api_atone_alignment)이 아직 배포되지 않았습니다. 최신 마이그레이션 적용 상태를 확인해주세요.'
+          : `서버와 통신할 수 없어 속죄 기원을 완료하지 못했습니다. 연결 상태를 확인해주세요.${err?.status ? ` (HTTP ${err.status})` : ''}`
       );
       return {
         ok: false,
         source: 'remote',
-        code: err?.code || 'NETWORK_ERROR',
+        code: missingRpc ? 'RPC_NOT_DEPLOYED' : (err?.code || 'NETWORK_ERROR'),
         error: msg
       };
     }
@@ -1615,14 +1624,17 @@ export const StorageService = (() => {
         warehouse: Array.isArray(res.warehouse) ? res.warehouse : null
       };
     } catch (err) {
+      const missingRpc = err?.status === 404 || err?.code === 'PGRST202';
       const msg = showSaveAlertBanner(
-        'NETWORK_ERROR',
-        '서버와 통신할 수 없어 동행 계약석 해금을 완료하지 못했습니다. 연결 상태를 확인해주세요.'
+        missingRpc ? 'RPC_NOT_DEPLOYED' : 'NETWORK_ERROR',
+        missingRpc
+          ? '서버 DB에 동행 해금 기능(api_unlock_companion)이 아직 배포되지 않았습니다. 최신 마이그레이션 적용 상태를 확인해주세요.'
+          : `서버와 통신할 수 없어 동행 계약석 해금을 완료하지 못했습니다. 연결 상태를 확인해주세요.${err?.status ? ` (HTTP ${err.status})` : ''}`
       );
       return {
         ok: false,
         source: 'remote',
-        code: err?.code || 'NETWORK_ERROR',
+        code: missingRpc ? 'RPC_NOT_DEPLOYED' : (err?.code || 'NETWORK_ERROR'),
         error: msg
       };
     }
@@ -1707,14 +1719,17 @@ export const StorageService = (() => {
         top_guilds: Array.isArray(res.top_guilds) ? res.top_guilds : []
       };
     } catch (err) {
+      const missingRpc = err?.status === 404 || err?.code === 'PGRST202';
       const msg = showSaveAlertBanner(
-        'NETWORK_ERROR',
-        '서버와 통신할 수 없어 성소 각인 점수가 정산되지 않았습니다. 네트워크 상태를 확인해주세요.'
+        missingRpc ? 'RPC_NOT_DEPLOYED' : 'NETWORK_ERROR',
+        missingRpc
+          ? '서버 DB에 성소 각인 점수 기능(api_submit_sanctuary_score)이 아직 배포되지 않았습니다. 최신 마이그레이션 적용 상태를 확인해주세요.'
+          : `서버와 통신할 수 없어 성소 각인 점수가 정산되지 않았습니다. 네트워크 상태를 확인해주세요.${err?.status ? ` (HTTP ${err.status})` : ''}`
       );
       return {
         ok: false,
         source: 'remote',
-        code: err?.code || 'NETWORK_ERROR',
+        code: missingRpc ? 'RPC_NOT_DEPLOYED' : (err?.code || 'NETWORK_ERROR'),
         error: msg
       };
     }
@@ -1782,14 +1797,17 @@ export const StorageService = (() => {
         notice_message: res.notice_message || ''
       };
     } catch (err) {
+      const missingRpc = err?.status === 404 || err?.code === 'PGRST202';
       const msg = showSaveAlertBanner(
-        'NETWORK_ERROR',
-        '서버와 통신할 수 없어 성소 각인 확정을 완료하지 못했습니다. 연결 상태를 확인해주세요.'
+        missingRpc ? 'RPC_NOT_DEPLOYED' : 'NETWORK_ERROR',
+        missingRpc
+          ? '서버 DB에 성소 각인 확정 기능(api_imprint_sanctuary)이 아직 배포되지 않았습니다. 최신 마이그레이션 적용 상태를 확인해주세요.'
+          : `서버와 통신할 수 없어 성소 각인 확정을 완료하지 못했습니다. 연결 상태를 확인해주세요.${err?.status ? ` (HTTP ${err.status})` : ''}`
       );
       return {
         ok: false,
         source: 'remote',
-        code: err?.code || 'NETWORK_ERROR',
+        code: missingRpc ? 'RPC_NOT_DEPLOYED' : (err?.code || 'NETWORK_ERROR'),
         error: msg
       };
     }
