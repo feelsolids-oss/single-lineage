@@ -135,6 +135,45 @@ export const ATLAS_CELL_PRESETS = Object.freeze({
   })
 });
 
+export const CONTACT_SHADOW_PRESETS = Object.freeze({
+  companion: Object.freeze({ tier: 'companion', rx: 10, ry: 4.5, alpha: 0.44 }),
+  small: Object.freeze({ tier: 'small', rx: 15, ry: 7, alpha: 0.48 }),
+  standard: Object.freeze({ tier: 'standard', rx: 19, ry: 9, alpha: 0.52 }),
+  large: Object.freeze({ tier: 'large', rx: 23, ry: 10.5, alpha: 0.55 }),
+  boss: Object.freeze({ tier: 'boss', rx: 33, ry: 15.5, alpha: 0.62 })
+});
+
+export function resolveEntityContactShadowSpec(entityOrKey) {
+  const key =
+    typeof entityOrKey === 'string'
+      ? entityOrKey.trim()
+      : resolveEntityAtlasKey(entityOrKey);
+  const entry = getAtlasManifestEntry(key);
+  if (
+    entry?.isBoss ||
+    (typeof entityOrKey === 'object' && (entityOrKey?.isBoss || entityOrKey?.tpl?.isBoss))
+  ) {
+    return CONTACT_SHADOW_PRESETS.boss;
+  }
+  if (entry?.entityKind === 'polymorph') {
+    return CONTACT_SHADOW_PRESETS.large;
+  }
+  if (
+    key.includes('golem') ||
+    key.includes('bear') ||
+    key.includes('hoof') ||
+    key.includes('executor') ||
+    key.includes('sentinel') ||
+    key.includes('guard')
+  ) {
+    return CONTACT_SHADOW_PRESETS.large;
+  }
+  if (key.includes('hound') || key.includes('imp') || key.includes('boar')) {
+    return CONTACT_SHADOW_PRESETS.small;
+  }
+  return CONTACT_SHADOW_PRESETS.standard;
+}
+
 const CLASS_LABELS = Object.freeze({
   knight: '철갑기사',
   elf: '숲의 엘프',
@@ -659,10 +698,19 @@ export function computeAtlasActionFrame({
   const col = spec.startCol + frameIndex;
   const row = spec.row;
   const flipX = Boolean(entry.mirrorLeft && isLeftLikeDirection(direction));
+  const motionPhase =
+    actionKey === 'attack' || actionKey === 'cast'
+      ? frameIndex === 0
+        ? 'windup'
+        : frameIndex <= 2
+          ? 'strike'
+          : 'recovery'
+      : null;
 
   return {
     atlasKey: entry.atlasKey,
     action: actionKey,
+    motionPhase,
     row,
     col,
     frameIndex,

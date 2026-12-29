@@ -28,11 +28,16 @@ import {
   computeTelegraphEscapePlan
 } from '../ai/bossPattern.js';
 import { PowerSaveManager } from '../core/powerSave.js';
+import { RemotePlayers } from './remotePlayers.js';
 import {
   classifyMonsterTargetRelation,
   selectAutoTarget
 } from '../core/autoPolicy.js';
-import { triggerMotionAction, resolveEntityMotionPose } from '../core/rules.js';
+import {
+  HIT_REACTION_CONTRACT,
+  triggerMotionAction,
+  resolveEntityMotionPose
+} from '../core/rules.js';
 
 export const PLAYER_COLLISION_RADIUS = 0.34;
 const COLLISION_SKIN_EPS = 0.025;
@@ -791,6 +796,9 @@ export function createEntitiesDomain(ctx = {}) {
         mob.x = rec.x;
         mob.y = rec.y;
       }
+      const prevHp = isReused ? Number(prev?.hp || 0) : 0;
+      const prevStun = isReused ? Number(prev?.stunTimer || 0) : 0;
+      const prevBind = isReused ? Number(prev?.bindTimer || 0) : 0;
       mob.netTargetX = rec.x;
       mob.netTargetY = rec.y;
       mob.homeX = rec.homeX;
@@ -799,6 +807,65 @@ export function createEntitiesDomain(ctx = {}) {
       mob.maxHp = rec.maxHp;
       mob.targetActorId = rec.targetActorId || null;
       mob.firstAttackerId = rec.firstAttackerId || null;
+
+      // Phase C8: 무패킷 오픈필드 몬스터 HP 스냅샷 감소 감지 기반 원격 캐릭터 로컬 타격 VFX 합성
+      if (
+        isReused &&
+        prevHp > rec.hp &&
+        !state.powerSaveActive &&
+        !PowerSaveManager.isPowerSaveActive() &&
+        state.player &&
+        isWithinAoiRadius(state.player, rec, AOI_RADIUS_TILES)
+      ) {
+        const selfId = String(state.activeCharacterId || state.player.id || '').trim();
+        const candidateId = String(rec.targetActorId || rec.firstAttackerId || '').trim();
+        let remoteAttacker =
+          candidateId && candidateId !== selfId
+            ? RemotePlayers.getPeerMetadata?.(candidateId)
+            : null;
+        if (!remoteAttacker) {
+          const peersOnMap = RemotePlayers.getPeersOnMap?.(map.id) || [];
+          let bestDist = 7.5;
+          for (let pIdx = 0; pIdx < peersOnMap.length; pIdx += 1) {
+            const p = peersOnMap[pIdx];
+            if (!p || p.id === selfId) continue;
+            const d = Math.hypot(Number(p.x) - rec.x, Number(p.y) - rec.y);
+            if (d < bestDist) {
+              bestDist = d;
+              remoteAttacker = p;
+            }
+          }
+        }
+        if (remoteAttacker) {
+          const dwx = rec.x - Number(remoteAttacker.x);
+          const dwy = rec.y - Number(remoteAttacker.y);
+          const sdx = (dwx - dwy) * 42;
+          const sdy = (dwx + dwy) * 21;
+          const sLen = Math.hypot(sdx, sdy);
+          mob.hitFlashTimer = HIT_REACTION_CONTRACT.hitFlashMs / 1000;
+          mob.lastHitAtMs = Math.max(0, (Number(state.worldTime) || 0) * 1000);
+          mob.lastHitCrit = false;
+          mob.lastHitStun = Boolean(rec.isStunned && prevStun <= 0);
+          mob.hitScreenDirX = sLen > 1e-3 ? sdx / sLen : 1;
+          mob.hitScreenDirY = sLen > 1e-3 ? sdy / sLen : 0;
+          const inferredSkillId =
+            rec.isStunned && prevStun <= 0
+              ? 'shock_stun'
+              : rec.isBound && prevBind <= 0
+                ? 'bind_arrow'
+                : '';
+          actions.emitSignatureVfx?.({
+            classId: remoteAttacker.classId || 'knight',
+            skillId: inferredSkillId,
+            fromWx: Number(remoteAttacker.x),
+            fromWy: Number(remoteAttacker.y),
+            wx: rec.x,
+            wy: rec.y,
+            stunDurationSec: rec.isStunned ? 1.4 : 0,
+            lightweight: true
+          });
+        }
+      }
       mob.aiState = rec.aiState || 'idle';
       mob.facing = rec.facing ?? -1;
       mob.provoked = Boolean(rec.provoked);
@@ -2126,6 +2193,10 @@ export function createEntitiesDomain(ctx = {}) {
             actions.resolvePlayerHitOnMonster?.(p.target, p.damageMult, {
               guaranteedHit: p.guaranteedHit,
               isSkill: Boolean(p.isSkill),
+              skillId: p.skillId || (p.kind === 'triple_arrow' || p.kind === 'spirit_pierce_arrow' || p.kind === 'bind_arrow' || p.kind === 'mana_bolt' ? p.kind : ''),
+              multiHitStepIndex: p.multiHitStepIndex,
+              multiHitTotal: p.multiHitTotal,
+              skipAutoSignatureVfx: true,
               skillVsTags: p.skillVsTags || null,
               bindDuration: p.bindDuration,
               slowRatio: p.slowRatio,
@@ -2145,6 +2216,9 @@ export function createEntitiesDomain(ctx = {}) {
   }
 
   function addFloatingText(wx, wy, text, style = 'normal', fixedDriftX = null, meta = null) {
+    if (state.powerSaveActive || PowerSaveManager.isPowerSaveActive()) {
+      return false;
+    }
     if (
       state.player &&
       Number.isFinite(Number(state.player.x)) &&
@@ -2168,7 +2242,7 @@ export function createEntitiesDomain(ctx = {}) {
     if (!policy.allow) {
       return false;
     }
-    if (state.floatingTexts.length >= 36 && source !== 'remote') {
+    if (state.floatingTexts.length >= 48 && source !== 'remote') {
       const evictIdx = state.floatingTexts.findIndex((ft) => ft.source === 'remote' || !ft.emphasized);
       if (evictIdx >= 0) {
         state.floatingTexts.splice(evictIdx, 1);
@@ -2181,6 +2255,13 @@ export function createEntitiesDomain(ctx = {}) {
       style: policy.style,
       source,
       emphasized: policy.emphasized,
+      preserveRawText: Boolean(meta?.preserveRawText),
+      headerLabel: meta?.headerLabel ? String(meta.headerLabel) : '',
+      showCritHeader: Boolean(meta?.showCritHeader),
+      delayMs: Math.max(0, Number(meta?.delayMs) || 0),
+      stepIndex: Number.isFinite(Number(meta?.stepIndex)) ? Number(meta.stepIndex) : undefined,
+      staggerX: Number.isFinite(Number(meta?.staggerX)) ? Number(meta.staggerX) : undefined,
+      staggerY: Number.isFinite(Number(meta?.staggerY)) ? Number(meta.staggerY) : undefined,
       age: 0,
       life: policy.style === 'crit' ? 1.05 : 0.82,
       driftX: fixedDriftX !== null ? Number(fixedDriftX) : (Math.random() - 0.5) * 16

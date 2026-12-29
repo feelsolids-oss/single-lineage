@@ -122,6 +122,13 @@ export function createRemotePlayersTracker(interpOptions = {}) {
   let aoiRadiusTiles = Number.isFinite(Number(interpOptions.aoiRadiusTiles))
     ? Number(interpOptions.aoiRadiusTiles)
     : AOI_RADIUS_TILES;
+  let remoteActionFxHandler =
+    typeof interpOptions.onRemoteActionFx === 'function' ? interpOptions.onRemoteActionFx : null;
+
+  function setRemoteActionFxHandler(handlerFn) {
+    remoteActionFxHandler = typeof handlerFn === 'function' ? handlerFn : null;
+    return remoteActionFxHandler;
+  }
 
   function normalizeOrigin(rawOrigin) {
     if (!rawOrigin || typeof rawOrigin !== 'object') return null;
@@ -353,6 +360,9 @@ export function createRemotePlayersTracker(interpOptions = {}) {
           if (nextKey !== peer.actionKey) {
             peer.actionKey = nextKey;
             peer.actionElapsedSec = 0;
+            if (nextKey === 'attack' || nextKey === 'cast') {
+              peer.pendingCombatFxKey = nextKey;
+            }
           }
           peer.anim = String(entry.anim);
         }
@@ -443,6 +453,9 @@ export function createRemotePlayersTracker(interpOptions = {}) {
       if (incomingActionKey !== peer.actionKey) {
         peer.actionKey = incomingActionKey;
         peer.actionElapsedSec = 0;
+        if (incomingActionKey === 'attack' || incomingActionKey === 'cast') {
+          peer.pendingCombatFxKey = incomingActionKey;
+        }
       }
       peer.anim = incomingAnim;
       if (hasCoords) {
@@ -516,8 +529,45 @@ export function createRemotePlayersTracker(interpOptions = {}) {
         peer.actionKey = nextActionKey;
         peer.anim = effectiveAnim;
         peer.actionElapsedSec = 0;
+        if (nextActionKey === 'attack' || nextActionKey === 'cast') {
+          peer.pendingCombatFxKey = nextActionKey;
+        }
       } else {
         peer.actionElapsedSec = (peer.actionElapsedSec || 0) + dt;
+        if (peer.actionKey === 'attack' && peer.actionElapsedSec >= 0.85) {
+          peer.actionElapsedSec = 0;
+          peer.pendingCombatFxKey = 'attack';
+        }
+      }
+
+      // Phase C8: 무패킷 12타일 AOI 내 원격 캐릭터 공격·시전 모션 감지 시 로컬 시그니처 이펙트 경량 합성
+      const fxCallback =
+        typeof aoiOpts?.onRemoteActionFx === 'function'
+          ? aoiOpts.onRemoteActionFx
+          : remoteActionFxHandler;
+      if (peer.pendingCombatFxKey && fxCallback && peer.inAoi) {
+        const lastFxAt = Number(peer.lastLocalFxAtMs || 0);
+        if (nowMs - lastFxAt >= 320) {
+          const px = Number(sample?.x ?? peer.x);
+          const py = Number(sample?.y ?? peer.y);
+          if (Number.isFinite(px) && Number.isFinite(py)) {
+            peer.lastLocalFxAtMs = nowMs;
+            const emittedKey = peer.pendingCombatFxKey;
+            peer.pendingCombatFxKey = null;
+            fxCallback({
+              peerId: peer.id,
+              classId: sample?.classId || peer.classId || 'knight',
+              actionKey: emittedKey,
+              x: px,
+              y: py,
+              dir: sample?.dir ?? peer.dir ?? 1
+            });
+          }
+        } else {
+          peer.pendingCombatFxKey = null;
+        }
+      } else if (isPowerSave || !peer.inAoi) {
+        peer.pendingCombatFxKey = null;
       }
     }
   }
@@ -582,7 +632,28 @@ export function createRemotePlayersTracker(interpOptions = {}) {
     const drawX = snapX + motionDesc.offsetX;
     const drawY = snapY + motionDesc.offsetY;
 
-    // 발밑 타원 그림자 및 은은한 청록 동맹 발판 링
+    // 발밑 오프스크린 접지 그림자 + 타원 그림자 및 은은한 청록 동맹 발판 링
+    if (canUseDomOffscreenCanvas() && typeof SpriteBank.getContactShadowSprite === 'function') {
+      const stamp = SpriteBank.getContactShadowSprite(meta.shadowRx);
+      if (stamp && stamp.width > 0 && stamp.height > 0) {
+        const dw = Math.round(meta.shadowRx * 2.2);
+        const dh = Math.round(meta.shadowRy * 2.2);
+        ctx.save();
+        ctx.globalAlpha = 0.44;
+        ctx.drawImage(
+          stamp,
+          0,
+          0,
+          stamp.width,
+          stamp.height,
+          Math.round(snapX + 2 - dw * 0.5),
+          Math.round(snapY + 2 - dh * 0.5),
+          dw,
+          dh
+        );
+        ctx.restore();
+      }
+    }
     ctx.save();
     ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
     ctx.beginPath();
@@ -624,6 +695,10 @@ export function createRemotePlayersTracker(interpOptions = {}) {
       { direction: visual.direction, dx: drawX, dy: drawY },
       { culled: peer.inAoi === false }
     ).drawn;
+    const peerSyncedFrameIdx =
+      motionDesc.actionKey === 'attack' || motionDesc.actionKey === 'cast'
+        ? Math.min(3, Math.max(0, Math.floor(motionDesc.progress * 4)))
+        : visual.frameIndex;
     const drawnByAtlas =
       drawnByExternal ||
       (visual.sheetId
@@ -631,7 +706,7 @@ export function createRemotePlayersTracker(interpOptions = {}) {
             ctx,
             visual.sheetId,
             motionDesc.spriteState || visual.state,
-            visual.frameIndex,
+            peerSyncedFrameIdx,
             drawX,
             drawY,
             { direction: visual.direction }
@@ -669,10 +744,15 @@ export function createRemotePlayersTracker(interpOptions = {}) {
     const remoteCompanionId =
       sample.companionId !== undefined ? sample.companionId : (peer.companionId ?? null);
     if (remoteCompanionId && peer.inAoi !== false) {
+      const compShadow =
+        canUseDomOffscreenCanvas() && typeof SpriteBank.getContactShadowSprite === 'function'
+          ? SpriteBank.getContactShadowSprite(8)
+          : null;
       drawProceduralCompanion(ctx, remoteCompanionId, drawX, drawY, {
         facing: visual.facing,
         worldTime: peer.animTimer || 0,
         scale: 2,
+        contactShadowStamp: compShadow,
         powerSave: false
       });
     }
@@ -1002,6 +1082,7 @@ export function createRemotePlayersTracker(interpOptions = {}) {
     syncAoi,
     setDensity,
     getInterpWindow,
+    setRemoteActionFxHandler,
     removePeer,
     syncFromPresence,
     onMovePacket,

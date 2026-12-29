@@ -31,6 +31,7 @@ import {
 import { SoundEngine } from '../audio/soundEngine.js';
 import { GameData } from '../data/gameData.js';
 import { PowerSaveManager } from '../core/powerSave.js';
+import { RemotePlayers } from './remotePlayers.js';
 import { createPartyExpBatcher } from '../core/expBatcher.js';
 import { buildSaveSignature } from '../core/saveGate.js';
 import { POLL_POLICY } from '../core/pollPolicy.js';
@@ -99,6 +100,9 @@ import {
   getTalentTreeState,
   CAST_REJECT_CODES,
   MOTION_STATES,
+  HIT_REACTION_CONTRACT,
+  resolveMultiHitStaggerOffsets,
+  computeMultiHitFloaterLayout,
   findClassSkill,
   getClassSkillDefs,
   sanitizeUnlockedSkills,
@@ -1249,6 +1253,36 @@ export function createCombatDomain(ctx = {}) {
     }
   }
 
+  function computeIsoHitScreenVector(fromX, fromY, toX, toY, fallbackSign = 1) {
+    const dwx = Number(toX) - Number(fromX);
+    const dwy = Number(toY) - Number(fromY);
+    const sdx = (dwx - dwy) * 42;
+    const sdy = (dwx + dwy) * 21;
+    const sLen = Math.hypot(sdx, sdy);
+    if (sLen > 1e-3) {
+      return { dirX: sdx / sLen, dirY: sdy / sLen };
+    }
+    return { dirX: Number(fallbackSign) < 0 ? -1 : 1, dirY: 0 };
+  }
+
+  function recordEntityVisualHit(
+    targetEntity,
+    fromX,
+    fromY,
+    toX,
+    toY,
+    { isCrit = false, isStun = false, fallbackSign = 1 } = {}
+  ) {
+    if (!targetEntity || typeof targetEntity !== 'object') return;
+    const vec = computeIsoHitScreenVector(fromX, fromY, toX, toY, fallbackSign);
+    targetEntity.hitFlashTimer = HIT_REACTION_CONTRACT.hitFlashMs / 1000;
+    targetEntity.lastHitAtMs = Math.max(0, (Number(state.worldTime) || 0) * 1000);
+    targetEntity.lastHitCrit = Boolean(isCrit);
+    targetEntity.lastHitStun = Boolean(isStun);
+    targetEntity.hitScreenDirX = vec.dirX;
+    targetEntity.hitScreenDirY = vec.dirY;
+  }
+
   function performNormalAttack(mob) {
     const player = state.player;
     const derivedStats = state.derivedStats;
@@ -1264,14 +1298,26 @@ export function createCombatDomain(ctx = {}) {
     if ((actorState.castLockTimer || 0) > 0) return { ok: false, code: 'CAST_LOCKED' };
 
     actorState.attackCooldown = derivedStats.attackInterval;
+    const attackAnimDurSec = Math.min(0.32, derivedStats.attackInterval * 0.75);
+    actorState.lastActionSkillId = null;
+    actorState.lastAttackAnimDurSec = attackAnimDurSec;
     const nextPose = triggerMotionAction(actorState, MOTION_STATES.ATTACK, {
-      durationSec: Math.min(0.32, derivedStats.attackInterval * 0.75)
+      durationSec: attackAnimDurSec
     });
     actions.facePoint?.(mob.x, mob.y);
     actions.flushPriorityNetState?.('attack', { anim: nextPose });
 
     if (delivery === 'bow') {
       SoundEngine.playBowShoot();
+      actions.emitSignatureVfx?.({
+        classId: player.classId,
+        skillId: '',
+        fromWx: player.x,
+        fromWy: player.y,
+        wx: mob.x,
+        wy: mob.y,
+        facing: actorState.facing
+      });
       actions.spawnProjectile?.({
         fromPlayer: true,
         kind: 'arrow',
@@ -1302,9 +1348,19 @@ export function createCombatDomain(ctx = {}) {
         const manaBoltSk = findClassSkill(cls, 'mana_bolt');
         const skillBonus = Number(derivedStats.talentModifiers?.skillDamageBonus) || 0;
         const boltMult = rep.damageMult * (1 + skillBonus) * swingPowerMult;
+        actions.emitSignatureVfx?.({
+          classId: player.classId,
+          skillId: 'mana_bolt',
+          fromWx: player.x,
+          fromWy: player.y,
+          wx: mob.x,
+          wy: mob.y,
+          facing: actorState.facing
+        });
         actions.spawnProjectile?.({
           fromPlayer: true,
           kind: 'mana_bolt',
+          skillId: 'mana_bolt',
           x: player.x,
           y: player.y,
           target: mob,
@@ -1324,6 +1380,15 @@ export function createCombatDomain(ctx = {}) {
         };
       }
 
+      actions.emitSignatureVfx?.({
+        classId: player.classId,
+        skillId: '',
+        fromWx: player.x,
+        fromWy: player.y,
+        wx: mob.x,
+        wy: mob.y,
+        facing: actorState.facing
+      });
       actions.spawnProjectile?.({
         fromPlayer: true,
         kind: 'magic_bolt',
@@ -1345,7 +1410,11 @@ export function createCombatDomain(ctx = {}) {
       };
     }
 
-    resolvePlayerHitOnMonster(mob, swingPowerMult, {});
+    const activeBasicSkillId =
+      player.classId === 'dark' && (Number(player.buffs?.abyssFangRemainSec) || 0) > 0
+        ? 'abyss_fang'
+        : '';
+    resolvePlayerHitOnMonster(mob, swingPowerMult, { skillId: activeBasicSkillId });
     return { ok: true, code: 'OK', attackVariant: 'basic', replacedBySkill: null, mpSpent: 0 };
   }
 
@@ -1445,13 +1514,46 @@ export function createCombatDomain(ctx = {}) {
         });
       }
     }
-    mob.hitFlashTimer = 0.11;
+    const willStun = Boolean(opts.stunDuration && mob.hp > 0);
+    recordEntityVisualHit(
+      mob,
+      state.player?.x ?? mob.x,
+      state.player?.y ?? mob.y,
+      mob.x,
+      mob.y,
+      {
+        isCrit: Boolean(isCrit || isDouble),
+        isStun: willStun,
+        fallbackSign: state.actorState?.facing || 1
+      }
+    );
     mob.provoked = true;
 
-    if (!opts.silentSlash) {
-      SoundEngine.playSwordSlash(isCrit || isDouble);
+    if (!opts.skipAutoSignatureVfx) {
+      actions.emitSignatureVfx?.({
+        classId: state.player?.classId || 'knight',
+        skillId: opts.skillId || '',
+        fromWx: state.player?.x ?? mob.x,
+        fromWy: state.player?.y ?? mob.y,
+        wx: mob.x,
+        wy: mob.y,
+        isCrit: Boolean(isCrit || isDouble),
+        stunDurationSec: opts.stunDuration || 0,
+        facing: state.actorState?.facing || 1
+      });
     }
 
+    if (!opts.silentSlash) {
+      SoundEngine.playSwordSlash(isCrit || isDouble, state.player?.classId);
+    }
+
+    if (isCrit || isDouble || willStun || opts.isUltimate) {
+      actions.triggerMicroShake?.({
+        isCrit: Boolean(isCrit || isDouble),
+        isStun: willStun,
+        isUltimate: Boolean(opts.isUltimate)
+      });
+    }
     if (isCrit || isDouble || opts.heavyShake) {
       if (!opts.isSplash) {
         actions.triggerShake?.(opts.heavyShake ? 9 : 4.5, opts.heavyShake ? 0.24 : 0.13);
@@ -1478,19 +1580,109 @@ export function createCombatDomain(ctx = {}) {
       );
     }
 
-    const baseLabel = isDouble ? `이중타격! ${ownerHitDmg}` : isCrit ? `${ownerHitDmg}!` : `${ownerHitDmg}`;
-    const label = isWeaknessHit ? `✦${baseLabel}` : baseLabel;
-    const floaterStyle = isWeaknessHit
-      ? 'weakness'
-      : isCrit || isDouble
-        ? 'crit'
-        : 'normal';
-    actions.addFloatingText?.(mob.x, mob.y, label, floaterStyle, null, {
-      source: 'self',
-      isSkill: Boolean(opts.isSkill),
-      isCrit: Boolean(isCrit || isDouble),
-      isWeaknessHit
-    });
+    const willBind = Boolean(opts.bindDuration && mob.hp > 0);
+    const statusTag = willStun ? 'STUN!' : willBind ? 'BIND!' : '';
+    const activeSkillId = String(opts.skillId || '');
+    const isDualStaggerHit =
+      (activeSkillId === 'shadow_strike' || activeSkillId === 'abyss_fang' || isDouble) &&
+      ownerHitDmg >= 2;
+    const isTriplePierceHit = activeSkillId === 'spirit_pierce_arrow' && ownerHitDmg >= 3;
+
+    if (isTriplePierceHit || isDualStaggerHit) {
+      const splitDamages = isTriplePierceHit
+        ? (() => {
+            const h1 = Math.max(1, Math.floor(ownerHitDmg * 0.32));
+            const h2 = Math.max(1, Math.floor(ownerHitDmg * 0.33));
+            return [h1, h2, Math.max(1, ownerHitDmg - h1 - h2)];
+          })()
+        : (() => {
+            const h1 = Math.max(1, Math.floor(ownerHitDmg * 0.48));
+            return [h1, Math.max(1, ownerHitDmg - h1)];
+          })();
+      const layout = computeMultiHitFloaterLayout({
+        skillId: isTriplePierceHit ? 'spirit_pierce_arrow' : 'shadow_strike',
+        hitCount: splitDamages.length,
+        yStepPx: 13,
+        xStepPx: 11
+      });
+      for (let sIdx = 0; sIdx < layout.length; sIdx += 1) {
+        const step = layout[sIdx];
+        const isLastStep = sIdx === layout.length - 1;
+        const suffix = isLastStep && statusTag ? ` ${statusTag}` : '';
+        const prefix = isWeaknessHit ? '✦ ' : '';
+        const hitStyle =
+          isLastStep && statusTag === 'STUN!'
+            ? 'stun'
+            : isLastStep && statusTag === 'BIND!'
+              ? 'bind'
+              : isWeaknessHit
+                ? 'weakness'
+                : isCrit || isDouble
+                  ? 'crit'
+                  : 'damage';
+        actions.addFloatingText?.(
+          mob.x,
+          mob.y,
+          `${prefix}-${splitDamages[sIdx]}${suffix}`,
+          hitStyle,
+          0,
+          {
+            source: 'self',
+            isSkill: Boolean(opts.isSkill),
+            isCrit: Boolean(isCrit || isDouble),
+            isWeaknessHit,
+            preserveRawText: true,
+            headerLabel: isCrit || isDouble ? 'CRITICAL' : '',
+            delayMs: step.delayMs,
+            stepIndex: step.stepIndex,
+            staggerX: step.offsetX,
+            staggerY: step.offsetY
+          }
+        );
+      }
+    } else {
+      let stepLayout = null;
+      if (Number.isInteger(opts.multiHitStepIndex) && Number(opts.multiHitTotal) > 1) {
+        const layout = computeMultiHitFloaterLayout({
+          skillId: activeSkillId || 'triple_arrow',
+          hitCount: Number(opts.multiHitTotal),
+          yStepPx: 13,
+          xStepPx: 11
+        });
+        stepLayout = layout[Math.min(layout.length - 1, Math.max(0, opts.multiHitStepIndex))] || null;
+      }
+      const suffix = statusTag ? ` ${statusTag}` : '';
+      const prefix = isWeaknessHit ? '✦ ' : '';
+      const floaterStyle =
+        statusTag === 'STUN!'
+          ? 'stun'
+          : statusTag === 'BIND!'
+            ? 'bind'
+            : isWeaknessHit
+              ? 'weakness'
+              : isCrit || isDouble
+                ? 'crit'
+                : 'damage';
+      actions.addFloatingText?.(
+        mob.x,
+        mob.y,
+        `${prefix}-${ownerHitDmg}${suffix}`,
+        floaterStyle,
+        stepLayout ? 0 : null,
+        {
+          source: 'self',
+          isSkill: Boolean(opts.isSkill),
+          isCrit: Boolean(isCrit || isDouble),
+          isWeaknessHit,
+          isStatus: Boolean(statusTag),
+          preserveRawText: true,
+          headerLabel: isCrit || isDouble ? 'CRITICAL' : '',
+          stepIndex: stepLayout ? stepLayout.stepIndex : undefined,
+          staggerX: stepLayout ? stepLayout.offsetX : undefined,
+          staggerY: stepLayout ? stepLayout.offsetY : undefined
+        }
+      );
+    }
 
     if (assistDmg > 0 && !isCombatQuotaDormant()) {
       const elemColors =
@@ -1527,9 +1719,10 @@ export function createCombatDomain(ctx = {}) {
     if (opts.stunDuration && mob.hp > 0) {
       appliedStunSec = Number(opts.stunDuration) || 0;
       mob.stunTimer = Math.max(mob.stunTimer, appliedStunSec);
-      actions.addFloatingText?.(mob.x, mob.y - 0.3, '기절!', 'crit', null, {
+      actions.addFloatingText?.(mob.x, mob.y - 0.3, 'STUN!', 'stun', null, {
         source: 'self',
-        isStatus: true
+        isStatus: true,
+        preserveRawText: true
       });
     }
 
@@ -1545,9 +1738,10 @@ export function createCombatDomain(ctx = {}) {
       appliedSlowRatio = bindDebuff.slowRatio;
       mob.bindTimer = Math.max(mob.bindTimer || 0, bindDebuff.durationSec);
       mob.bindSlowRatio = Math.max(mob.bindSlowRatio || 0, bindDebuff.slowRatio);
-      actions.addFloatingText?.(mob.x, mob.y - 0.3, '속박!', 'crit', null, {
+      actions.addFloatingText?.(mob.x, mob.y - 0.3, 'BIND!', 'bind', null, {
         source: 'self',
-        isStatus: true
+        isStatus: true,
+        preserveRawText: true
       });
     }
 
@@ -1695,9 +1889,13 @@ export function createCombatDomain(ctx = {}) {
     if (pickedNearest) actorState.targetMonster = validTarget;
     player.mp -= spec.mpCost;
     setSkillCooldownRemaining(cls, sk.id, spec.cooldownSec);
+    actorState.lastActionSkillId = sk.id;
     if (spec.motionFamily === MOTION_STATES.CAST) {
+      actorState.lastCastAnimDurSec = spec.animDurationSec;
       // 마법 시전 동작 중에는 평타 주기도 함께 점유되어 시전+평타 동시 타격(초과 DPS)을 차단
       actorState.attackCooldown = Math.max(actorState.attackCooldown || 0, spec.animDurationSec);
+    } else {
+      actorState.lastAttackAnimDurSec = spec.animDurationSec;
     }
     const nextPose = triggerMotionAction(actorState, spec.motionFamily, {
       durationSec: spec.animDurationSec,
@@ -1737,6 +1935,7 @@ export function createCombatDomain(ctx = {}) {
       });
       resolvePlayerHitOnMonster(target, skillMult, {
         isSkill: true,
+        skillId: 'shock_stun',
         skillVsTags: sk.vsTags || null,
         guaranteedHit: true,
         stunDuration: sk.stunDuration,
@@ -1747,7 +1946,18 @@ export function createCombatDomain(ctx = {}) {
     } else if (sk.id === 'triple_arrow') {
       const castEpoch = state.combatActionEpoch || 0;
       const castMapId = player.mapId;
-      for (let i = 0; i < 3; i++) {
+      const staggerOffsets = resolveMultiHitStaggerOffsets('triple_arrow');
+      SoundEngine.playTripleArrow ? SoundEngine.playTripleArrow() : SoundEngine.playBowShoot();
+      actions.emitSignatureVfx?.({
+        classId: player.classId,
+        skillId: 'triple_arrow',
+        fromWx: player.x,
+        fromWy: player.y,
+        wx: target.x,
+        wy: target.y,
+        facing: actorState.facing
+      });
+      for (let i = 0; i < staggerOffsets.length; i++) {
         const tid = setTimeout(() => {
           state.pendingSkillTimers?.delete(tid);
           if (
@@ -1759,10 +1969,15 @@ export function createCombatDomain(ctx = {}) {
           ) {
             return;
           }
-          SoundEngine.playBowShoot();
+          if (i > 0 && !SoundEngine.playTripleArrow) {
+            SoundEngine.playBowShoot();
+          }
           actions.spawnProjectile?.({
             fromPlayer: true,
             kind: 'triple_arrow',
+            skillId: 'triple_arrow',
+            multiHitStepIndex: i,
+            multiHitTotal: staggerOffsets.length,
             x: state.player.x,
             y: state.player.y,
             target,
@@ -1773,7 +1988,7 @@ export function createCombatDomain(ctx = {}) {
             isSkill: true,
             skillVsTags: sk.vsTags || null
           });
-        }, i * 95);
+        }, staggerOffsets[i]);
         state.pendingSkillTimers?.add(tid);
       }
       actions.log?.(`[삼연사] ${target.tpl.name}에게 바람의 화살 3연사를 퍼붓습니다!`, 'combat');
@@ -1782,6 +1997,15 @@ export function createCombatDomain(ctx = {}) {
       const ty = target.y;
       const castEpoch = state.combatActionEpoch || 0;
       const castMapId = player.mapId;
+      actions.emitSignatureVfx?.({
+        classId: player.classId,
+        skillId: 'meteor_strike',
+        fromWx: player.x,
+        fromWy: player.y,
+        wx: tx,
+        wy: ty,
+        facing: actorState.facing
+      });
       state.groundEffects?.push({
         type: 'meteor_fall',
         x: tx,
@@ -1803,6 +2027,7 @@ export function createCombatDomain(ctx = {}) {
         }
         SoundEngine.playMagicExplosion();
         actions.triggerShake?.(11, 0.36);
+        actions.triggerMicroShake?.({ isUltimate: true });
         actions.triggerScreenFlash?.('rgba(251, 146, 60, 1)', 0.24);
         state.groundEffects?.push({
           type: 'meteor_ring',
@@ -1821,6 +2046,9 @@ export function createCombatDomain(ctx = {}) {
         victims.forEach((m) => {
           resolvePlayerHitOnMonster(m, skillMult, {
             isSkill: true,
+            skillId: 'meteor_strike',
+            isUltimate: true,
+            skipAutoSignatureVfx: true,
             skillVsTags: sk.vsTags || null,
             guaranteedHit: true,
             isAoe: true,
@@ -1831,6 +2059,8 @@ export function createCombatDomain(ctx = {}) {
       state.pendingSkillTimers?.add(tid);
       actions.log?.('[유성 낙하] 하늘에서 거대한 화염 유성을 소환합니다!', 'combat');
     } else if (sk.id === 'shadow_strike') {
+      const startX = player.x;
+      const startY = player.y;
       actions.spawnBurstParticles?.(player.x, player.y, '#a855f7', 14);
       const ang = Math.atan2(player.y - target.y, player.x - target.x);
       const landX = target.x + Math.cos(ang) * 0.85;
@@ -1841,7 +2071,17 @@ export function createCombatDomain(ctx = {}) {
         player.y = landY;
         actions.ensurePlayerUnstuck?.(map);
       }
-      SoundEngine.playStunSlam();
+      SoundEngine.playClassAttack?.('dark', true);
+      actions.emitSignatureVfx?.({
+        classId: player.classId,
+        skillId: 'shadow_strike',
+        fromWx: startX,
+        fromWy: startY,
+        wx: target.x,
+        wy: target.y,
+        isCrit: true,
+        facing: actorState.facing
+      });
       state.groundEffects?.push({
         type: 'cross_slash',
         x: target.x,
@@ -1851,6 +2091,9 @@ export function createCombatDomain(ctx = {}) {
       });
       resolvePlayerHitOnMonster(target, skillMult, {
         isSkill: true,
+        skillId: 'shadow_strike',
+        skipAutoSignatureVfx: true,
+        silentSlash: true,
         skillVsTags: sk.vsTags || null,
         guaranteedHit: true,
         guaranteedCrit: true,
@@ -1936,6 +2179,8 @@ export function createCombatDomain(ctx = {}) {
 
     player.mp = Math.max(0, player.mp - spec.mpCost);
     setSkillCooldownRemaining(cls, sk.id, spec.cooldownSec);
+    actorState.lastActionSkillId = sk.id;
+    actorState.lastCastAnimDurSec = spec.animDurationSec;
     actorState.attackCooldown = Math.max(actorState.attackCooldown || 0, spec.animDurationSec);
     const nextPose = triggerMotionAction(actorState, spec.motionFamily, {
       durationSec: spec.animDurationSec,
@@ -1946,6 +2191,15 @@ export function createCombatDomain(ctx = {}) {
       spec.motionFamily === MOTION_STATES.CAST ? 'cast' : 'skill',
       { anim: nextPose }
     );
+    actions.emitSignatureVfx?.({
+      classId: player.classId,
+      skillId: sk.id,
+      fromWx: player.x,
+      fromWy: player.y,
+      wx: player.x,
+      wy: player.y,
+      facing: actorState.facing
+    });
 
     if (sk.id === 'counter_stance') {
       const dur = Math.max(1, Number(sk.duration) || 8);
@@ -2438,8 +2692,12 @@ export function createCombatDomain(ctx = {}) {
 
     player.mp = Math.max(0, player.mp - spec.mpCost);
     setSkillCooldownRemaining(cls, sk.id, spec.cooldownSec);
+    actorState.lastActionSkillId = sk.id;
     if (spec.motionFamily === MOTION_STATES.CAST) {
+      actorState.lastCastAnimDurSec = spec.animDurationSec;
       actorState.attackCooldown = Math.max(actorState.attackCooldown || 0, spec.animDurationSec);
+    } else {
+      actorState.lastAttackAnimDurSec = spec.animDurationSec;
     }
     const nextPose = triggerMotionAction(actorState, spec.motionFamily, {
       durationSec: spec.animDurationSec,
@@ -2454,6 +2712,15 @@ export function createCombatDomain(ctx = {}) {
       spec.motionFamily === MOTION_STATES.CAST ? 'cast' : 'skill',
       { anim: nextPose }
     );
+    actions.emitSignatureVfx?.({
+      classId: player.classId,
+      skillId: sk.id,
+      fromWx: player.x,
+      fromWy: player.y,
+      wx: validTarget ? validTarget.x : player.x,
+      wy: validTarget ? validTarget.y : player.y,
+      facing: actorState.facing
+    });
 
     const skillBonus = Number(derivedStats.talentModifiers?.skillDamageBonus) || 0;
     const skillMult =
@@ -2678,17 +2945,18 @@ export function createCombatDomain(ctx = {}) {
     }
 
     if (sk.id === 'spirit_pierce_arrow') {
-      SoundEngine.playBowShoot?.();
-      actions.spawnBurstParticles?.(player.x, player.y, VALTRA_PALETTE_BY_KEY.emerald_leaf, 10);
+      SoundEngine.playTripleArrow ? SoundEngine.playTripleArrow() : SoundEngine.playBowShoot?.();
+      actions.spawnBurstParticles?.(player.x, player.y, VALTRA_PALETTE_BY_KEY.venom_emerald, 10);
       actions.spawnProjectile?.({
         fromPlayer: true,
         kind: 'spirit_pierce_arrow',
+        skillId: 'spirit_pierce_arrow',
         x: player.x,
         y: player.y,
         target: validTarget,
         speed: 18.4,
         damageMult: skillMult,
-        color: VALTRA_PALETTE_BY_KEY.emerald_leaf,
+        color: VALTRA_PALETTE_BY_KEY.venom_emerald,
         guaranteedHit: true,
         isSkill: true,
         skillVsTags: sk.vsTags || null
@@ -2706,6 +2974,7 @@ export function createCombatDomain(ctx = {}) {
       const radius = Math.max(1.0, Number(sk.aoeRadius) || 2.6);
       SoundEngine.playMagicExplosion?.();
       actions.triggerShake?.(8.5, 0.26);
+      actions.triggerMicroShake?.({ isUltimate: true });
       state.groundEffects?.push({
         type: 'meteor_ring',
         x: tx,
@@ -2724,6 +2993,9 @@ export function createCombatDomain(ctx = {}) {
         const dealt =
           resolvePlayerHitOnMonster(m, skillMult, {
             isSkill: true,
+            skillId: 'holy_light_judgment',
+            isUltimate: true,
+            skipAutoSignatureVfx: true,
             skillVsTags: sk.vsTags || null,
             guaranteedHit: true,
             isAoe: true,
@@ -2834,8 +3106,10 @@ export function createCombatDomain(ctx = {}) {
       actions.addFloatingText?.(
         player.x,
         player.y,
-        shadowEvadeActive ? '그림자 회피!' : '회피',
-        'miss'
+        'MISS',
+        'miss',
+        null,
+        { preserveRawText: true }
       );
       return { evaded: true, damage: 0, countered: false, counterDamage: 0 };
     }
@@ -2910,7 +3184,17 @@ export function createCombatDomain(ctx = {}) {
     }
 
     player.hp = Math.max(0, player.hp - dmg);
-    state.actorState.hitFlashTimer = 0.09;
+    recordEntityVisualHit(
+      state.actorState,
+      attacker?.x ?? player.x,
+      attacker?.y ?? player.y,
+      player.x,
+      player.y,
+      {
+        isCrit: Boolean(isBossHit),
+        fallbackSign: -(state.actorState?.facing || 1)
+      }
+    );
     if (attacker && dmg > 0) {
       const takenSelfId = resolveSelfCharacterId();
       if (takenSelfId) {
@@ -3100,8 +3384,19 @@ export function createCombatDomain(ctx = {}) {
 
     player.hp = Math.max(0, player.hp - dmg);
     if (state.actorState) {
-      state.actorState.hitFlashTimer = 0.14;
+      recordEntityVisualHit(
+        state.actorState,
+        boss?.x ?? telegraph?.x ?? player.x,
+        boss?.y ?? telegraph?.y ?? player.y,
+        player.x,
+        player.y,
+        {
+          isCrit: true,
+          fallbackSign: -(state.actorState?.facing || 1)
+        }
+      );
     }
+    actions.triggerMicroShake?.({ isBossTelegraph: true });
     {
       const patternSelfId = resolveSelfCharacterId();
       if (patternSelfId && boss && dmg > 0) {
@@ -3598,7 +3893,35 @@ export function createCombatDomain(ctx = {}) {
     });
 
     mob.provoked = true;
-    mob.hitFlashTimer = 0.09;
+    const remotePeer = RemotePlayers.getPeerMetadata?.(attackerId);
+    recordEntityVisualHit(
+      mob,
+      remotePeer?.x ?? mob.x,
+      remotePeer?.y ?? mob.y,
+      mob.x,
+      mob.y,
+      {
+        isCrit: Boolean(pkt.crit),
+        isStun: stunSec > 0
+      }
+    );
+    if (
+      !state.powerSaveActive &&
+      !PowerSaveManager.isPowerSaveActive() &&
+      isWithinAoiRadius(state.player, mob, AOI_RADIUS_TILES)
+    ) {
+      actions.emitSignatureVfx?.({
+        classId: remotePeer?.classId || 'knight',
+        skillId: stunSec > 0 ? 'shock_stun' : bindSec > 0 ? 'bind_arrow' : '',
+        fromWx: remotePeer?.x ?? mob.x,
+        fromWy: remotePeer?.y ?? mob.y,
+        wx: mob.x,
+        wy: mob.y,
+        isCrit: Boolean(pkt.crit),
+        stunDurationSec: stunSec,
+        lightweight: true
+      });
+    }
     if (stunSec > 0 || !mob.targetActorId || mob.aiState === 'idle' || mob.aiState === 'patrol') {
       if (mob.aiState === 'idle' || mob.aiState === 'patrol') {
         mob.aiState = 'chase';

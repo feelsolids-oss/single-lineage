@@ -1,0 +1,332 @@
+/* ==========================================================================
+   hudModel.js - Phase C9 다크 판타지 오브(Orb) HUD · 원형 미니맵 · 파티 카드 · 컬러 전투로그 순수 규칙 SSOT
+   - DOM / Canvas / window / 네트워크 의존 0건 (environment: 'node' 100% 호환)
+   - HP/MP 유리 오브 수위 클램프(0~100%) 및 위기 경고(<=25%) 판정
+   - 미니맵 공식 지역명 + 타일 좌표 포맷터
+   - 4클래스 파티원 카드 뷰모델 정규화
+   - 카테고리 말머리([전투]/[획득]/[파티]/[결의단]/[성소]) 분류, 하이라이트 토큰화, 70줄 상한 FIFO 큐
+   ========================================================================== */
+
+export const COMBAT_LOG_MAX_LINES = 70;
+export const ORB_CRISIS_THRESHOLD_PCT = 25;
+
+export const OFFICIAL_CLASS_NAMES = Object.freeze({
+  knight: '철갑기사',
+  elf: '숲의 엘프',
+  wizard: '흑마법사',
+  dark: '그림자 암살자'
+});
+
+export const LOG_CATEGORY_SPECS = Object.freeze({
+  combat: Object.freeze({
+    id: 'combat',
+    prefix: '[전투]',
+    tagClass: 'log-tag-combat',
+    lineClass: 'log-cat-combat'
+  }),
+  loot: Object.freeze({
+    id: 'loot',
+    prefix: '[획득]',
+    tagClass: 'log-tag-loot',
+    lineClass: 'log-cat-loot'
+  }),
+  party: Object.freeze({
+    id: 'party',
+    prefix: '[파티]',
+    tagClass: 'log-tag-party',
+    lineClass: 'log-cat-party'
+  }),
+  guild: Object.freeze({
+    id: 'guild',
+    prefix: '[결의단]',
+    tagClass: 'log-tag-guild',
+    lineClass: 'log-cat-guild'
+  }),
+  sanctuary: Object.freeze({
+    id: 'sanctuary',
+    prefix: '[성소]',
+    tagClass: 'log-tag-sanctuary',
+    lineClass: 'log-cat-sanctuary'
+  }),
+  system: Object.freeze({
+    id: 'system',
+    prefix: '[전투]',
+    tagClass: 'log-tag-combat',
+    lineClass: 'log-cat-combat'
+  })
+});
+
+/**
+ * 현재/최대 HP·MP로부터 유리 오브 액체 수위(0~100%)와 위기 맥동 여부를 순수 산출한다.
+ */
+export function computeOrbVitalMetrics({
+  cur = 0,
+  max = 100,
+  lowThresholdPct = ORB_CRISIS_THRESHOLD_PCT
+} = {}) {
+  const safeMax = Number(max);
+  const safeCur = Number(cur);
+  if (!Number.isFinite(safeMax) || safeMax <= 0) {
+    return {
+      cur: 0,
+      max: 0,
+      ratio: 0,
+      pct: 0,
+      heightCss: '0%',
+      isCrisis: false,
+      isEmpty: true,
+      isFull: false
+    };
+  }
+  const clampedCur = Number.isFinite(safeCur) ? Math.max(0, Math.min(safeMax, safeCur)) : 0;
+  const ratio = clampedCur / safeMax;
+  const pct = Number((ratio * 100).toFixed(2));
+  const threshold = Number.isFinite(Number(lowThresholdPct)) ? Number(lowThresholdPct) : ORB_CRISIS_THRESHOLD_PCT;
+
+  return {
+    cur: Math.round(clampedCur),
+    max: Math.round(safeMax),
+    ratio: Number(ratio.toFixed(4)),
+    pct,
+    heightCss: `${pct}%`,
+    isCrisis: pct > 0 && pct <= threshold,
+    isEmpty: pct <= 0,
+    isFull: pct >= 100
+  };
+}
+
+/**
+ * 원형 미니맵 하단 공식 맵 명칭 및 정수 타일 좌표 문자열을 반환한다.
+ */
+export function formatMinimapLocationLabel({ mapName = '속삭임 섬', x = 0, y = 0 } = {}) {
+  const cleanName = String(mapName || '속삭임 섬').trim() || '속삭임 섬';
+  const tx = Number.isFinite(Number(x)) ? Math.max(0, Math.floor(Number(x))) : 0;
+  const ty = Number.isFinite(Number(y)) ? Math.max(0, Math.floor(Number(y))) : 0;
+  return {
+    mapName: cleanName,
+    tx,
+    ty,
+    coordText: `${tx}, ${ty}`,
+    combinedText: `${cleanName} (${tx}, ${ty})`
+  };
+}
+
+/**
+ * 좌상단 최대 4인 파티 프레임 뷰모델을 구성한다.
+ */
+export function buildPartyHudMembersModel({
+  player = null,
+  derivedStats = null,
+  social = null,
+  onlinePeers = []
+} = {}) {
+  if (!player) return [];
+  const rawMembers = Array.isArray(social?.partyMembers) ? social.partyMembers : [];
+  if (!social?.party || rawMembers.length === 0) {
+    return [];
+  }
+
+  const selfId = String(player.id || social?.characterId || '').trim();
+  const selfNameLower = String(player.nickname || '').trim().toLowerCase();
+  const peerById = new Map();
+  const peerByName = new Map();
+  for (const pr of Array.isArray(onlinePeers) ? onlinePeers : []) {
+    if (!pr) continue;
+    const pid = String(pr.character_id || pr.id || '').trim();
+    const pname = String(pr.name || '').trim().toLowerCase();
+    if (pid) peerById.set(pid, pr);
+    if (pname) peerByName.set(pname, pr);
+  }
+
+  return rawMembers.slice(0, 4).map((m) => {
+    const mid = String(m.character_id || m.id || '').trim();
+    const mName = String(m.name || m.nickname || '모험가').trim() || '모험가';
+    const isSelf =
+      (selfId && mid && selfId === mid) ||
+      (selfNameLower && mName.toLowerCase() === selfNameLower);
+    const peer = peerById.get(mid) || peerByName.get(mName.toLowerCase()) || null;
+    const rawClassId = String(
+      (isSelf ? player.classId : m.class_id || peer?.classId) || 'knight'
+    )
+      .trim()
+      .toLowerCase();
+    const classId = rawClassId in OFFICIAL_CLASS_NAMES ? rawClassId : 'knight';
+    const className = OFFICIAL_CLASS_NAMES[classId];
+    const level = Math.max(
+      1,
+      Math.min(60, Math.floor(Number(isSelf ? player.level : m.level ?? peer?.level ?? 1) || 1))
+    );
+
+    let hpPct = 100;
+    let mpPct = 100;
+    if (isSelf && derivedStats) {
+      hpPct = computeOrbVitalMetrics({ cur: player.hp, max: derivedStats.maxHp }).pct;
+      mpPct = computeOrbVitalMetrics({ cur: player.mp, max: derivedStats.maxMp }).pct;
+    } else if (peer && Number(peer.maxHp) > 0 && Number.isFinite(Number(peer.hp))) {
+      hpPct = computeOrbVitalMetrics({ cur: peer.hp, max: peer.maxHp }).pct;
+      mpPct =
+        Number(peer.maxMp) > 0 && Number.isFinite(Number(peer.mp))
+          ? computeOrbVitalMetrics({ cur: peer.mp, max: peer.maxMp }).pct
+          : 100;
+    } else if (Number(m.max_hp) > 0 && Number.isFinite(Number(m.hp))) {
+      hpPct = computeOrbVitalMetrics({ cur: m.hp, max: m.max_hp }).pct;
+    }
+
+    const isSanctuaryHolder = Boolean(
+      isSelf
+        ? social?.isSanctuaryHolder || social?.guild?.is_sanctuary_holder
+        : m.is_sanctuary_holder || peer?.isSanctuaryHolder
+    );
+    const sameMap = isSelf
+      ? true
+      : peer
+        ? String(peer.map || peer.mapId || '') === String(player.mapId || '')
+        : Boolean(m.online !== false);
+
+    return {
+      characterId: mid || mName,
+      name: mName,
+      isSelf,
+      isLeader: Boolean(m.is_leader),
+      classId,
+      className,
+      level,
+      hpPct,
+      mpPct,
+      isSanctuaryHolder,
+      isOnline: isSelf || Boolean(peer || m.online !== false),
+      sameMap
+    };
+  });
+}
+
+/**
+ * 로그 메시지와 기존 카테고리를 분석하여 표준 다크 판타지 말머리([전투]/[획득]/[파티]/[결의단]/[성소])와
+ * XSS-안전 textContent 토큰 배열을 생성한다.
+ */
+export function classifyUnifiedLogEntry(rawMessage = '', rawCategory = 'info') {
+  const raw = String(rawMessage ?? '').trim();
+  const cat = String(rawCategory || 'info').trim().toLowerCase();
+
+  let bucket = 'combat';
+  if (raw.startsWith('[성소]') || /성소|각인전|각인의 제단|아르콘|속박|속죄/.test(raw)) {
+    bucket = 'sanctuary';
+  } else if (raw.startsWith('[결의단]') || /결의단|공용 창고/.test(raw)) {
+    bucket = 'guild';
+  } else if (raw.startsWith('[파티]') || cat === 'party' || /파티|협동 보너스|시너지/.test(raw)) {
+    bucket = 'party';
+  } else if (
+    raw.startsWith('[획득]') ||
+    cat === 'gold' ||
+    cat === 'drop' ||
+    cat === 'legend' ||
+    cat === 'enchant-ok' ||
+    /크로니아|획득|전리품|드롭|강화 성공|제작 완료/.test(raw)
+  ) {
+    bucket = 'loot';
+  } else {
+    bucket = 'combat';
+  }
+
+  const spec = LOG_CATEGORY_SPECS[bucket] || LOG_CATEGORY_SPECS.combat;
+  const strippedBody = raw.replace(/^\[(전투|획득|파티|결의단|성소)\]\s*/, '');
+  const segments = tokenizeLogSegments(strippedBody, bucket);
+
+  return {
+    categoryKey: spec.id,
+    prefix: spec.prefix,
+    tagClass: spec.tagClass,
+    lineClass: spec.lineClass,
+    bodyText: strippedBody,
+    segments
+  };
+}
+
+export function tokenizeLogSegments(bodyText = '', bucket = 'combat') {
+  const text = String(bodyText || '');
+  if (!text) return [];
+
+  if (bucket === 'combat') {
+    const pattern = /(치명타!?|기절!?|스턴!?|속박!?|반격!?|\b\d[\d,]*\s*(?:피해|데미지|회복)?|[+-]\d[\d,]*%?)/g;
+    return splitByHighlightRegex(text, pattern, (match) => {
+      if (/치명타|기절|스턴|속박/.test(match)) return 'log-hl-crit';
+      return 'log-hl-dmg';
+    });
+  }
+
+  if (bucket === 'loot') {
+    const pattern = /(\+?\d[\d,]*\s*크로니아|\[[^\]]+\]|\+\d+\s*[가-힣A-Za-z0-9_ ]{1,16}|\b\d[\d,]*개)/g;
+    return splitByHighlightRegex(text, pattern, () => 'log-hl-gold');
+  }
+
+  return [{ text, highlightClass: null }];
+}
+
+function splitByHighlightRegex(text, regex, resolveClass) {
+  const segments = [];
+  let lastIdx = 0;
+  let match;
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > lastIdx) {
+      segments.push({
+        text: text.slice(lastIdx, match.index),
+        highlightClass: null
+      });
+    }
+    const token = match[0];
+    segments.push({
+      text: token,
+      highlightClass: resolveClass(token)
+    });
+    lastIdx = match.index + token.length;
+    if (match.index === regex.lastIndex) {
+      regex.lastIndex += 1;
+    }
+  }
+  if (lastIdx < text.length) {
+    segments.push({
+      text: text.slice(lastIdx),
+      highlightClass: null
+    });
+  }
+  return segments;
+}
+
+/**
+ * 최대 maxLines(기본 70줄) 상한을 유지하는 순수 FIFO 로그 큐
+ */
+export function createBoundedLogQueue(maxLines = COMBAT_LOG_MAX_LINES) {
+  const cap = Math.max(1, Math.floor(Number(maxLines) || COMBAT_LOG_MAX_LINES));
+  const items = [];
+
+  function push(rawMessage, rawCategory = 'info') {
+    const entry = classifyUnifiedLogEntry(rawMessage, rawCategory);
+    items.push(entry);
+    let evicted = 0;
+    while (items.length > cap) {
+      items.shift();
+      evicted += 1;
+    }
+    return {
+      entry,
+      size: items.length,
+      evicted
+    };
+  }
+
+  function getEntries() {
+    return items.slice();
+  }
+
+  function clear() {
+    items.length = 0;
+  }
+
+  return {
+    maxLines: cap,
+    push,
+    getEntries,
+    size: () => items.length,
+    clear
+  };
+}

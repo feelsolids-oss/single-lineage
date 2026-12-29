@@ -49,6 +49,47 @@ export function classifyLayoutMode({ width = 1280, height = 720 } = {}) {
     : LAYOUT_MODES.PORTRAIT;
 }
 
+export const HUD_SCALE_TOKENS_BY_MODE = Object.freeze({
+  landscape: Object.freeze({
+    orbSizePx: 72,
+    minimapSizePx: 116,
+    hudScale: 1,
+    logVisibleLines: 6,
+    compactLog: false
+  }),
+  landscape_low: Object.freeze({
+    orbSizePx: 54,
+    minimapSizePx: 90,
+    hudScale: 0.88,
+    logVisibleLines: 3,
+    compactLog: true
+  }),
+  square: Object.freeze({
+    orbSizePx: 60,
+    minimapSizePx: 102,
+    hudScale: 0.94,
+    logVisibleLines: 4,
+    compactLog: false
+  }),
+  portrait: Object.freeze({
+    orbSizePx: 48,
+    minimapSizePx: 88,
+    hudScale: 0.86,
+    logVisibleLines: 3,
+    compactLog: true
+  })
+});
+
+export function resolveHudScaleTokens({ mode = LAYOUT_MODES.LANDSCAPE, lowHeight = false } = {}) {
+  if (mode === LAYOUT_MODES.PORTRAIT) {
+    return HUD_SCALE_TOKENS_BY_MODE.portrait;
+  }
+  if (mode === LAYOUT_MODES.SQUARE) {
+    return lowHeight ? HUD_SCALE_TOKENS_BY_MODE.landscape_low : HUD_SCALE_TOKENS_BY_MODE.square;
+  }
+  return lowHeight ? HUD_SCALE_TOKENS_BY_MODE.landscape_low : HUD_SCALE_TOKENS_BY_MODE.landscape;
+}
+
 /**
  * 현재 뷰포트에 대한 전체 적응형 UI 상태(3모드, 저높이 여부, 공통 모달 분할 여부, HUD 정책)를 산출한다.
  */
@@ -61,6 +102,7 @@ export function resolveAdaptiveLayoutState({ width = 1280, height = 720 } = {}) 
   const isSplitModal =
     mode === LAYOUT_MODES.LANDSCAPE && w >= LAYOUT_THRESHOLDS.splitModalMinWidthPx;
   const modalLayout = isSplitModal ? 'split' : 'stacked';
+  const hudTokens = resolveHudScaleTokens({ mode, lowHeight });
 
   return {
     width: w,
@@ -72,6 +114,10 @@ export function resolveAdaptiveLayoutState({ width = 1280, height = 720 } = {}) 
     isSplitModal,
     minTouchTargetPx: LAYOUT_THRESHOLDS.minTouchTargetPx,
     modalMaxHeightCss: `${LAYOUT_THRESHOLDS.modalMaxHeightDvh}dvh`,
+    hudTokens,
+    orbSizeCss: `${hudTokens.orbSizePx}px`,
+    minimapSizeCss: `${hudTokens.minimapSizePx}px`,
+    hudScaleCss: String(hudTokens.hudScale),
     dockStrategy:
       mode === LAYOUT_MODES.LANDSCAPE
         ? 'corner-split'
@@ -129,6 +175,16 @@ export function applyLayoutModeToRoot(
     rootEl.setAttribute('data-layout-mode', nextMode);
     rootEl.setAttribute('data-low-height', nextLow);
     rootEl.setAttribute('data-modal-layout', nextModal);
+  }
+  const tokens = layoutState.hudTokens || resolveHudScaleTokens({
+    mode: nextMode,
+    lowHeight: Boolean(layoutState.lowHeight)
+  });
+  if (rootEl?.style && typeof rootEl.style.setProperty === 'function') {
+    rootEl.style.setProperty('--orb-size', `${tokens.orbSizePx}px`);
+    rootEl.style.setProperty('--minimap-size', `${tokens.minimapSizePx}px`);
+    rootEl.style.setProperty('--hud-scale', String(tokens.hudScale));
+    rootEl.style.setProperty('--log-visible-lines', String(tokens.logVisibleLines));
   }
   if (hudEl && typeof hudEl.setAttribute === 'function') {
     hudEl.setAttribute('data-layout-mode', nextMode);

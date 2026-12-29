@@ -272,6 +272,7 @@ export function drawProceduralCompanion(
     worldTime = 0,
     attackAnimTimer = 0,
     scale = 2,
+    contactShadowStamp = null,
     powerSave = false,
     centered = false
   } = {}
@@ -314,8 +315,31 @@ export function drawProceduralCompanion(
 
   let rectCount = 0;
 
-  // 발밑 픽셀 그림자 (오직 VALTRA_PALETTE_32 색상만 사용)
+  // 발밑 오프스크린 접지 그림자 스탬프 + 픽셀 그림자 (오직 VALTRA_PALETTE_32 색상만 사용)
   if (!centered) {
+    if (
+      contactShadowStamp &&
+      typeof ctx.drawImage === 'function' &&
+      contactShadowStamp.width > 0
+    ) {
+      const stamp = contactShadowStamp;
+      const dw = Math.round(9 * Math.min(2, pxScale));
+      const dh = Math.round(4.5 * Math.min(2, pxScale));
+      ctx.save?.();
+      if ('globalAlpha' in ctx) ctx.globalAlpha = 0.42;
+      ctx.drawImage(
+        stamp,
+        0,
+        0,
+        stamp.width,
+        stamp.height,
+        Math.round(anchorX - dw * 0.5),
+        Math.round(shadowY - dh * 0.5),
+        dw,
+        dh
+      );
+      ctx.restore?.();
+    }
     ctx.save?.();
     if ('globalAlpha' in ctx) ctx.globalAlpha = 0.44;
     ctx.fillStyle = VALTRA_PALETTE_BY_KEY.abyss_void;

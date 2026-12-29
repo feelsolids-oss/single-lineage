@@ -329,6 +329,21 @@ export const SoundEngine = (() => {
     return { osc, gain };
   }
 
+  // 치명타(CRITICAL) 적중 전용 어택 크런치 레이어 (단일 대표 채널에 무부하 중첩)
+  function playCritCrunchLayer(ac, startOffset = 0) {
+    createNoise(ac, 0.048, 'bandpass', 2650, 2.5, 0.17, startOffset, false);
+    playTone(ac, {
+      type: 'square',
+      freq: 790,
+      endFreq: 155,
+      startOffset,
+      duration: 0.055,
+      gainVal: 0.12,
+      filterType: 'bandpass',
+      filterFreq: 1150
+    });
+  }
+
   // 4대 직업별 공격 사운드 프리셋
   function playClassAttack(classId = activeClassId, isCritical = false) {
     const resolved = VALID_CLASSES.has(classId) ? classId : 'default';
@@ -339,81 +354,112 @@ export const SoundEngine = (() => {
     const now = ac.currentTime || 0;
 
     if (resolved === 'knight') {
-      // 철갑기사: 중저음 금속성 타격 + 짧은 피치 드롭
+      // 철갑기사: 묵직한 중저음 금속 타격음 + 고역 스파크 배음
       playTone(ac, {
         type: isCritical ? 'sawtooth' : 'triangle',
-        freq: isCritical ? 460 : 340,
-        endFreq: 95,
-        duration: isCritical ? 0.17 : 0.13,
-        gainVal: isCritical ? 0.24 : 0.18,
+        freq: isCritical ? 420 : 310,
+        endFreq: 82,
+        duration: isCritical ? 0.18 : 0.14,
+        gainVal: isCritical ? 0.24 : 0.19,
         trackChannel: true
       });
       playTone(ac, {
         type: 'square',
-        freq: isCritical ? 1120 : 880,
-        endFreq: 420,
-        duration: 0.075,
-        gainVal: 0.09,
+        freq: isCritical ? 1480 : 1180,
+        endFreq: 520,
+        duration: 0.072,
+        gainVal: 0.085,
         filterType: 'bandpass',
-        filterFreq: 950
+        filterFreq: 1260
       });
-      createNoise(ac, 0.11, 'bandpass', 1100, 2.2, isCritical ? 0.2 : 0.14);
+      playTone(ac, {
+        type: 'sine',
+        freq: isCritical ? 2360 : 1920,
+        endFreq: 980,
+        startOffset: 0.012,
+        duration: 0.055,
+        gainVal: 0.06
+      });
+      createNoise(ac, 0.11, 'bandpass', 1240, 2.3, isCritical ? 0.2 : 0.14);
+      if (isCritical) playCritCrunchLayer(ac, 0.008);
       return true;
     }
 
     if (resolved === 'elf') {
-      // 숲의 엘프: 고주파 밴드패스/하이패스 스윕 기반의 날카로운 시위·화살음
+      // 숲의 엘프: 팽팽한 활시위 탄성음 + 짧은 바람 가르는 화살 비행음
       playTone(ac, {
         type: 'triangle',
-        freq: isCritical ? 360 : 290,
-        endFreq: 120,
+        freq: isCritical ? 365 : 305,
+        endFreq: 118,
         duration: 0.11,
         gainVal: 0.17,
         trackChannel: true
       });
-      const n = createNoise(ac, 0.11, 'highpass', isCritical ? 3800 : 3200, 2.8, isCritical ? 0.18 : 0.13, 0.01);
+      playTone(ac, {
+        type: 'sine',
+        freq: isCritical ? 730 : 610,
+        endFreq: 235,
+        duration: 0.065,
+        gainVal: 0.075
+      });
+      const n = createNoise(ac, 0.115, 'highpass', isCritical ? 3900 : 3300, 2.9, isCritical ? 0.18 : 0.13, 0.012);
       if (n) {
-        n.filter.frequency.exponentialRampToValueAtTime(1600, now + 0.11);
+        n.filter.frequency.exponentialRampToValueAtTime(1550, now + 0.115);
       }
+      if (isCritical) playCritCrunchLayer(ac, 0.018);
       return true;
     }
 
     if (resolved === 'wizard') {
-      // 흑마법사: 저주파 공명 + 노이즈 엔벨로프 기반의 화염 마력 폭발음
+      // 흑마법사: 저주파 공명 + 화염·비전 노이즈 버스트
       playTone(ac, {
         type: 'sawtooth',
-        freq: isCritical ? 185 : 150,
-        endFreq: 46,
+        freq: isCritical ? 188 : 154,
+        endFreq: 45,
         duration: isCritical ? 0.24 : 0.19,
         gainVal: isCritical ? 0.22 : 0.16,
         filterType: 'lowpass',
-        filterFreq: 680,
+        filterFreq: 690,
         trackChannel: true
       });
-      const n = createNoise(ac, isCritical ? 0.22 : 0.17, 'lowpass', 1350, 1.1, isCritical ? 0.24 : 0.18);
+      const n = createNoise(ac, isCritical ? 0.22 : 0.17, 'lowpass', 1420, 1.15, isCritical ? 0.24 : 0.18);
       if (n) {
-        n.filter.frequency.exponentialRampToValueAtTime(240, now + 0.18);
+        n.filter.frequency.exponentialRampToValueAtTime(230, now + 0.18);
       }
+      if (isCritical) playCritCrunchLayer(ac, 0.01);
       return true;
     }
 
     if (resolved === 'dark') {
-      // 그림자 암살자: 어택이 매우 짧은 고속 하이패스 쌍검 슬래시음
-      const n1 = createNoise(ac, 0.065, 'highpass', 3600, 2.4, isCritical ? 0.22 : 0.16, 0, true);
+      // 그림자 암살자: 날카롭고 빠른 이중 칼날 교차음 (0ms + 50ms 교차 슬래시)
+      const n1 = createNoise(ac, 0.062, 'highpass', 3700, 2.5, isCritical ? 0.22 : 0.16, 0, true);
       if (n1) {
-        n1.filter.frequency.exponentialRampToValueAtTime(1400, now + 0.06);
+        n1.filter.frequency.exponentialRampToValueAtTime(1450, now + 0.06);
       }
       playTone(ac, {
         type: 'sawtooth',
-        freq: isCritical ? 1480 : 1220,
-        endFreq: 380,
-        duration: 0.06,
-        gainVal: 0.13,
+        freq: isCritical ? 1540 : 1280,
+        endFreq: 390,
+        duration: 0.058,
+        gainVal: 0.125,
         filterType: 'highpass',
-        filterFreq: 900
+        filterFreq: 940
       });
-      // 쌍검 두 번째 빠른 슬래시
-      createNoise(ac, 0.055, 'highpass', 4100, 2.6, isCritical ? 0.18 : 0.12, 0.045);
+      const n2 = createNoise(ac, 0.056, 'highpass', 4280, 2.7, isCritical ? 0.19 : 0.13, 0.05);
+      if (n2) {
+        n2.filter.frequency.exponentialRampToValueAtTime(1720, now + 0.105);
+      }
+      playTone(ac, {
+        type: 'sawtooth',
+        freq: isCritical ? 1760 : 1490,
+        endFreq: 480,
+        startOffset: 0.05,
+        duration: 0.052,
+        gainVal: 0.1,
+        filterType: 'highpass',
+        filterFreq: 1080
+      });
+      if (isCritical) playCritCrunchLayer(ac, 0.025);
       return true;
     }
 
@@ -429,6 +475,7 @@ export const SoundEngine = (() => {
       duration: isCritical ? 0.17 : 0.11,
       gainVal: isCritical ? 0.2 : 0.13
     });
+    if (isCritical) playCritCrunchLayer(ac, 0.01);
     return true;
   }
 
@@ -437,28 +484,52 @@ export const SoundEngine = (() => {
     return playClassAttack(classId, isCritical);
   }
 
-  // 충격 스턴 / 강타 타격음
+  // 충격 스턴 / 강타 타격음 (둔중한 금속 종소리 임팩트 배음 레이어링)
   function playStunSlam() {
     if (!canPlaySfx('stun_slam')) return false;
     const ac = ensureContext();
     if (!ac) return false;
 
     createNoise(ac, 0.28, 'lowpass', 920, 1.2, 0.3, 0, true);
-    [150, 620, 930].forEach((freq, idx) => {
+    [145, 440, 660, 990].forEach((freq, idx) => {
       playTone(ac, {
-        type: idx === 0 ? 'sawtooth' : 'sine',
+        type: idx === 0 ? 'sawtooth' : idx === 1 ? 'triangle' : 'sine',
         freq,
-        endFreq: idx === 0 ? 48 : freq * 0.78,
-        duration: 0.32,
-        gainVal: idx === 0 ? 0.24 : 0.1
+        endFreq: idx === 0 ? 46 : freq * 0.84,
+        duration: idx === 0 ? 0.3 : 0.38,
+        gainVal: idx === 0 ? 0.24 : idx === 1 ? 0.12 : 0.08
       });
     });
     return true;
   }
 
-  // 2. 활 시위 소리
+  // 2. 활 시위 소리 및 삼연사 3연속 어택 엔벨로프
   function playBowShoot() {
     return playClassAttack('elf', false);
+  }
+
+  function playTripleArrow() {
+    if (!canPlaySfx('triple_arrow')) return false;
+    const ac = ensureContext();
+    if (!ac) return false;
+    const now = ac.currentTime || 0;
+
+    [0, 0.075, 0.15].forEach((offset, idx) => {
+      playTone(ac, {
+        type: 'triangle',
+        freq: 300 + idx * 24,
+        endFreq: 122 + idx * 10,
+        startOffset: offset,
+        duration: 0.085,
+        gainVal: 0.145,
+        trackChannel: idx === 0
+      });
+      const n = createNoise(ac, 0.085, 'highpass', 3350 + idx * 220, 2.8, 0.12, offset + 0.008);
+      if (n) {
+        n.filter.frequency.exponentialRampToValueAtTime(1600, now + offset + 0.09);
+      }
+    });
+    return true;
   }
 
   // 일반 마법 탄환 발사음
@@ -466,7 +537,7 @@ export const SoundEngine = (() => {
     return playClassAttack('wizard', false);
   }
 
-  // 3. 마법 폭발음 (유성 낙하 광역 폭발)
+  // 3. 마법 폭발음 (유성 낙하 화염 폭발 저역 노이즈 버스트)
   function playMagicExplosion() {
     if (!canPlaySfx('magic_explosion')) return false;
     const ac = ensureContext();
@@ -475,16 +546,17 @@ export const SoundEngine = (() => {
 
     playTone(ac, {
       type: 'sawtooth',
-      freq: 135,
-      endFreq: 28,
-      duration: 0.52,
+      freq: 138,
+      endFreq: 26,
+      duration: 0.54,
       gainVal: 0.3,
       trackChannel: true
     });
-    const n = createNoise(ac, 0.48, 'lowpass', 1400, 0.9, 0.32);
+    const n = createNoise(ac, 0.5, 'lowpass', 1480, 0.95, 0.33);
     if (n) {
-      n.filter.frequency.exponentialRampToValueAtTime(180, now + 0.48);
+      n.filter.frequency.exponentialRampToValueAtTime(165, now + 0.5);
     }
+    createNoise(ac, 0.24, 'bandpass', 640, 1.4, 0.16, 0.02);
     return true;
   }
 
@@ -516,7 +588,7 @@ export const SoundEngine = (() => {
     return true;
   }
 
-  // 치유 마법 효과음
+  // 치유 마법 효과음 (맑은 화음 차임 + 옥타브 하모닉 쉬머)
   function playHeal() {
     if (!canPlaySfx('heal')) return false;
     const ac = ensureContext();
@@ -527,9 +599,16 @@ export const SoundEngine = (() => {
         type: 'sine',
         freq,
         startOffset: i * 0.055,
-        duration: 0.32,
+        duration: 0.34,
         gainVal: 0.12,
         trackChannel: i === 0
+      });
+      playTone(ac, {
+        type: 'triangle',
+        freq: freq * 2,
+        startOffset: i * 0.055 + 0.012,
+        duration: 0.22,
+        gainVal: 0.045
       });
     });
     return true;
@@ -893,6 +972,7 @@ export const SoundEngine = (() => {
     playSwordSlash,
     playStunSlam,
     playBowShoot,
+    playTripleArrow,
     playMagicBolt,
     playMagicExplosion,
     playPotionDrink,

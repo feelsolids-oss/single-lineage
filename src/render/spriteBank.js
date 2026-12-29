@@ -5,9 +5,13 @@
    ========================================================================== */
 
 export const SpriteBank = (() => {
-  const actorFrames = {}; // key -> { frames: { idle:[], walk:[], attack:[] }, white: {...}, w, h, anchorY }
+  const actorFrames = {}; // key -> { frames: { idle:[], walk:[], attack:[] }, white: {...}, crimson: {...}, w, h, anchorY }
   const propSprites = {}; // key -> canvas or array of canvases
+  const decorPropSprites = {}; // key -> array of prebaked ground decor stamps
+  const cliffSprites = {}; // key -> prebaked 2.5D cliff stamp
+  const classPortraitSprites = {}; // classId -> 48x48 procedural bust portrait canvas
   const tileSprites = {}; // type_variant -> canvas
+  const contactShadowSprites = {}; // tier -> prebaked contact shadow stamp canvas
   const iconCache = {};   // iconType -> canvas
   let initialized = false;
 
@@ -31,21 +35,65 @@ export const SpriteBank = (() => {
     ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
   }
 
-  // 피격 시 하얀색 플래시 연출용 실루엣 마스크 생성
-  function makeWhiteSilhouette(srcCanvas) {
+  // 피격 시 아이보리/크림슨 플래시 연출용 실루엣 마스크 생성
+  function makeTintedSilhouette(srcCanvas, fillHex = '#fff7d6') {
     const { c, ctx } = makeCanvas(srcCanvas.width, srcCanvas.height);
     ctx.drawImage(srcCanvas, 0, 0);
-    ctx.globalCompositeOperation = 'source-in';
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, c.width, c.height);
-    ctx.globalCompositeOperation = 'source-over';
+    if ('globalCompositeOperation' in ctx) {
+      ctx.globalCompositeOperation = 'source-in';
+      ctx.fillStyle = fillHex;
+      ctx.fillRect(0, 0, c.width, c.height);
+      ctx.globalCompositeOperation = 'source-over';
+    }
     return c;
   }
 
+  function makeWhiteSilhouette(srcCanvas) {
+    return makeTintedSilhouette(srcCanvas, '#fff7d6');
+  }
+
+  // 오프스크린 다층 반투명 다크 타원 접지 그림자(Contact Shadow) 베이킹
+  function bakeContactShadowStamp(halfW, halfH) {
+    const W = halfW * 2 + 4;
+    const H = halfH * 2 + 4;
+    const { c, ctx } = makeCanvas(W, H);
+    const cx = W * 0.5;
+    const cy = H * 0.5;
+
+    for (let y = 0; y < H; y += 2) {
+      for (let x = 0; x < W; x += 2) {
+        const nx = (x + 1 - cx) / Math.max(1, halfW);
+        const ny = (y + 1 - cy) / Math.max(1, halfH);
+        const r2 = nx * nx + ny * ny;
+        if (r2 > 1.0) continue;
+        if (r2 <= 0.34) {
+          ctx.globalAlpha = 0.72;
+          px(ctx, x, y, 2, 2, '#090b08');
+        } else if (r2 <= 0.68) {
+          ctx.globalAlpha = 0.5;
+          px(ctx, x, y, 2, 2, '#141816');
+        } else {
+          ctx.globalAlpha = 0.26;
+          px(ctx, x, y, 2, 2, '#1f2428');
+        }
+      }
+    }
+    ctx.globalAlpha = 1;
+    return c;
+  }
+
+  function bakeAllContactShadows() {
+    contactShadowSprites.companion = bakeContactShadowStamp(11, 5);
+    contactShadowSprites.small = bakeContactShadowStamp(16, 8);
+    contactShadowSprites.standard = bakeContactShadowStamp(20, 10);
+    contactShadowSprites.large = bakeContactShadowStamp(25, 12);
+    contactShadowSprites.boss = bakeContactShadowStamp(35, 17);
+  }
+
   // ==========================================================================
-  // 1. 아이소메트릭 바닥 타일 텍스처 (64 x 32 다이아몬드 도트 타일)
+  // 1. 아이소메트릭 다층 바닥 타일 스탬프 (64 x 32 · 4종 변형 시드로 격자 경계 완화)
   // ==========================================================================
-  function bakeDiamondTile(baseColors, speckColors, borderDark, variantSeed) {
+  function bakeDiamondTile(baseColors, speckColors, crackColor, mossColor, variantSeed) {
     const W = 64;
     const H = 32;
     const { c, ctx } = makeCanvas(W, H);
@@ -55,7 +103,7 @@ export const SpriteBank = (() => {
       return seed / 0x7fffffff;
     };
 
-    // 2px 도트 단위로 다이아몬드 내부 채우기
+    // 1층: 2px 도트 단위로 다이아몬드 내부 채우기 + 미세 돌결·모래 입자
     for (let y = 0; y < H; y += 2) {
       const dy = Math.abs(y + 1 - H / 2) / (H / 2);
       const halfW = Math.floor((1 - dy) * (W / 2));
@@ -64,63 +112,407 @@ export const SpriteBank = (() => {
       for (let x = startX; x < endX; x += 2) {
         const col = baseColors[Math.floor(rnd() * baseColors.length)];
         px(ctx, x, y, 2, 2, col);
-        if (rnd() < 0.12 && speckColors.length) {
+        if (rnd() < 0.16 && speckColors.length) {
           px(ctx, x, y, 2, 1, speckColors[Math.floor(rnd() * speckColors.length)]);
         }
       }
     }
 
-    // 타일 경계 음영선 (다크 판타지 특유의 묵직한 석재/토양 타일 결)
-    ctx.fillStyle = borderDark;
-    for (let i = 0; i < 16; i++) {
-      px(ctx, 32 - i * 2, i, 2, 1, borderDark);
-      px(ctx, 32 + i * 2 - 2, i, 2, 1, borderDark);
+    // 2층: 유기적인 이끼·모래 패치 클러스터 (타일 격자 경계를 자연스럽게 허묾)
+    if (mossColor) {
+      const patchCount = 2 + (variantSeed % 2);
+      for (let p = 0; p < patchCount; p += 1) {
+        const cx = 18 + Math.floor(rnd() * 28);
+        const cy = 9 + Math.floor(rnd() * 14);
+        px(ctx, cx, cy, 4, 2, mossColor);
+        if (rnd() < 0.65) px(ctx, cx + 2, cy + 1, 3, 2, mossColor);
+      }
+    }
+
+    // 3층: 미세 석판/토양 균열 헤어라인 (강한 격자 테두리 대신 자연 균열선)
+    if (crackColor) {
+      const startX = 20 + (variantSeed % 4) * 5;
+      const startY = 10 + ((variantSeed * 3) % 7);
+      for (let s = 0; s < 5; s += 1) {
+        const ox = startX + s * 2;
+        const oy = startY + ((s + variantSeed) % 2);
+        px(ctx, ox, oy, 2, 1, crackColor);
+      }
     }
 
     return c;
   }
 
   function bakeAllTiles() {
-    // 0: 짙은 다크 판타지 잔디
-    for (let v = 0; v < 4; v++) {
+    // 0: 다크 판타지 야외 토양·이끼 바닥 (4종 변형)
+    for (let v = 0; v < 4; v += 1) {
       tileSprites[`0_${v}`] = bakeDiamondTile(
-        ['#182515', '#1b2a17', '#152012', '#1f301a'],
-        ['#283d22', '#10180e', '#2f4527'],
-        'rgba(8, 14, 7, 0.55)',
+        ['#182515', '#1b2817', '#152012', '#1f2d1a'],
+        ['#283b22', '#11190f', '#2c3626', '#332b20'],
+        'rgba(9, 11, 8, 0.42)',
+        v % 2 === 0 ? '#24381f' : '#2a241b',
         10 + v
       );
+      // 협곡·지하 미궁 암석 바닥 테마 (valley_ruins)
+      tileSprites[`valley_0_${v}`] = bakeDiamondTile(
+        ['#212529', '#1c2024', '#262b30', '#181c20'],
+        ['#343a40', '#131619', '#2e2922'],
+        'rgba(9, 11, 8, 0.5)',
+        v % 2 === 0 ? '#2b3028' : '#2e261f',
+        110 + v
+      );
+      // 업화 벌판·심연 제단 화산재 암석 테마 (hellfire_waste)
+      tileSprites[`hellfire_0_${v}`] = bakeDiamondTile(
+        ['#211816', '#1b1312', '#281d1a', '#17100f'],
+        ['#3b2620', '#120c0b', '#4a2518'],
+        'rgba(10, 7, 7, 0.55)',
+        v === 1 ? '#451f18' : '#2b201c',
+        210 + v
+      );
     }
-    // 1: 거점 광장 회색 돌바닥
-    for (let v = 0; v < 3; v++) {
+
+    // 1: 거점 광장·제단 고대 석판 바닥 (4종 변형)
+    for (let v = 0; v < 4; v += 1) {
       const tile = bakeDiamondTile(
-        ['#34373a', '#2e3134', '#3b3e42', '#292c2f'],
-        ['#494d52', '#1f2124', '#2d3829'],
-        'rgba(15, 16, 18, 0.72)',
+        ['#33373b', '#2d3135', '#3a3e43', '#292c30'],
+        ['#494e54', '#1f2226', '#363b32'],
+        'rgba(15, 17, 20, 0.52)',
+        v === 2 ? '#2b3628' : null,
         30 + v
       );
-      // 석판 줄눈 디테일 추가
       const ctx = tile.getContext('2d');
-      px(ctx, 18, 15, 28, 1, '#202224');
-      px(ctx, 30, 8, 1, 16, '#202224');
+      if (v % 2 === 0) {
+        px(ctx, 20, 15, 22, 1, 'rgba(20, 22, 25, 0.65)');
+      } else {
+        px(ctx, 31, 9, 1, 14, 'rgba(20, 22, 25, 0.6)');
+      }
       tileSprites[`1_${v}`] = tile;
     }
-    // 2: 어두운 흙길
-    for (let v = 0; v < 3; v++) {
+
+    // 2: 풍화된 고대 흙길·돌길 (4종 변형)
+    for (let v = 0; v < 4; v += 1) {
       tileSprites[`2_${v}`] = bakeDiamondTile(
-        ['#2c231a', '#261e16', '#33281e', '#221a13'],
-        ['#3e3124', '#1a140e'],
-        'rgba(14, 10, 7, 0.5)',
+        ['#2c231a', '#261e16', '#33281e', '#231b14'],
+        ['#423426', '#1a140e', '#4d4337'],
+        'rgba(14, 10, 7, 0.45)',
+        '#382d21',
         50 + v
       );
     }
-    // 3: 보스 고대 제단 석판
-    for (let v = 0; v < 2; v++) {
+
+    // 3: 보스·성소 고대 제단 균열 석판 (4종 변형)
+    for (let v = 0; v < 4; v += 1) {
       tileSprites[`3_${v}`] = bakeDiamondTile(
-        ['#261c21', '#2d2027', '#1f171b'],
-        ['#52232c', '#3d2c35'],
-        'rgba(12, 6, 9, 0.75)',
+        ['#271d22', '#2e2128', '#20171c', '#2a1f25'],
+        ['#52242d', '#3d2c35', '#613328'],
+        'rgba(11, 6, 9, 0.62)',
+        v % 2 === 0 ? '#3b232b' : null,
         70 + v
       );
+    }
+  }
+
+  // ==========================================================================
+  // 1-B. 2.5D 절벽 단차 스탬프 (cliff_front · cliff_ridge · cliff_edge) 오프스크린 베이킹
+  // ==========================================================================
+  function bakeCliffStamps() {
+    // 전면 절벽 암벽 (cliff_front): 상단 밝은 석재 능선 -> 수직 암벽 균열 명암 -> 남쪽 바닥 드리움 그림자
+    for (let v = 0; v < 4; v += 1) {
+      const W = 64;
+      const H = 54;
+      const { c, ctx } = makeCanvas(W, H);
+
+      // 남쪽 바닥에 드리워지는 반투명 절벽 그림자 (Drop Shadow)
+      ctx.fillStyle = 'rgba(9, 11, 8, 0.46)';
+      for (let sy = 32; sy < 46; sy += 2) {
+        const shrink = Math.floor((sy - 32) * 1.3);
+        px(ctx, 10 + shrink, sy, Math.max(8, 44 - shrink * 2), 2, 'rgba(9, 11, 8, 0.44)');
+      }
+      px(ctx, 16, 46, 32, 4, 'rgba(9, 11, 8, 0.22)');
+
+      // 수직 암벽 본체 (다크 점판암·흑요석 단층 명암)
+      for (let x = 8; x < 56; x += 2) {
+        const distMid = Math.abs(x - 31) / 24;
+        const topY = Math.round(6 + distMid * 9);
+        const wallH = Math.max(12, 22 - Math.round(distMid * 5));
+        const shade =
+          x < 24 ? '#2b3036' : x < 38 ? '#1f2428' : '#141816';
+        px(ctx, x, topY + 3, 2, wallH, '#090b08');
+        px(ctx, x, topY + 2, 2, wallH - 2, shade);
+        // 수직 균열 디테일
+        if ((x + v * 6) % 10 === 0) {
+          px(ctx, x, topY + 5, 1, Math.max(6, wallH - 7), '#090b08');
+        } else if ((x + v * 4) % 8 === 0) {
+          px(ctx, x, topY + 4, 2, 4, '#353a3f');
+        }
+        // 상단 밝은 석재 능선 하이라이트 (Ridge Crest)
+        px(ctx, x, topY, 2, 2, x < 34 ? '#9aa6b5' : '#6e7885');
+        px(ctx, x, topY + 2, 2, 2, '#535b63');
+      }
+
+      cliffSprites[`cliff_front_${v}`] = c;
+    }
+
+    // 상단 능선 하이라이트 (cliff_ridge)
+    for (let v = 0; v < 2; v += 1) {
+      const { c, ctx } = makeCanvas(64, 34);
+      for (let i = 0; i < 15; i += 1) {
+        const lx = 30 - i * 2;
+        const rx = 32 + i * 2;
+        const y = 3 + i;
+        px(ctx, lx, y, 3, 2, '#6e7885');
+        px(ctx, lx, y + 2, 3, 2, '#1f2428');
+        px(ctx, rx, y, 3, 2, '#535b63');
+        px(ctx, rx, y + 2, 3, 2, '#141816');
+      }
+      if (v === 1) {
+        px(ctx, 26, 7, 10, 2, '#9aa6b5');
+      }
+      cliffSprites[`cliff_ridge_${v}`] = c;
+    }
+
+    // 동·서 측면 암벽 음영 (cliff_edge_w / cliff_edge_e)
+    for (const side of ['w', 'e']) {
+      for (let v = 0; v < 2; v += 1) {
+        const { c, ctx } = makeCanvas(64, 42);
+        const isWest = side === 'w';
+        for (let i = 0; i < 14; i += 1) {
+          const x = isWest ? 10 + i * 2 : 50 - i * 2;
+          const y = 8 + Math.floor(i * 0.9);
+          px(ctx, x, y, 4, 14, '#090b08');
+          px(ctx, x + 1, y + 1, 3, 11, isWest ? '#2a3036' : '#181c20');
+          px(ctx, x + 1, y, 2, 2, isWest ? '#6e7885' : '#535b63');
+        }
+        px(ctx, isWest ? 6 : 36, 24, 20, 6, 'rgba(9, 11, 8, 0.34)');
+        cliffSprites[`cliff_edge_${side}_${v}`] = c;
+      }
+    }
+  }
+
+  // ==========================================================================
+  // 1-C. 비충돌 지면 환경 프롭 스탬프 (1px 어두운 외곽선 + 접지 그림자 포함)
+  // ==========================================================================
+  function bakeGroundDecorStamps() {
+    const outline = '#090b08';
+
+    // 1) ruin_pillar: 무너진 석조 아치/기둥 잔해 (지면 레이어용)
+    decorPropSprites.ruin_pillar = [0, 1].map((v) => {
+      const { c, ctx } = makeCanvas(40, 28);
+      px(ctx, 6, 17, 28, 7, 'rgba(9, 11, 8, 0.44)');
+      px(ctx, 7, 11, 25, 10, outline);
+      px(ctx, 8, 12, 23, 8, '#353a3f');
+      px(ctx, 9, 12, 20, 3, '#6e7885');
+      px(ctx, 11, 15, 17, 2, '#535b63');
+      // 부러진 단면 및 홈
+      px(ctx, 15 + v * 3, 12, 2, 8, outline);
+      px(ctx, 23, 13, 2, 6, '#1f2428');
+      if (v === 0) {
+        px(ctx, 10, 17, 5, 2, '#283f22');
+      }
+      return { canvas: c, anchorY: 20, scale: 1.7 };
+    });
+
+    // 2) beast_skull: 거대 괴수 두개골 잔해
+    decorPropSprites.beast_skull = [0, 1].map((v) => {
+      const { c, ctx } = makeCanvas(34, 26);
+      px(ctx, 6, 16, 22, 6, 'rgba(9, 11, 8, 0.45)');
+      // 뿔 실루엣 & 1px 다크 외곽선
+      px(ctx, 4, 7, 7, 5, outline);
+      px(ctx, 23, 7, 7, 5, outline);
+      px(ctx, 5, 8, 5, 3, '#9e8c72');
+      px(ctx, 24, 8, 5, 3, '#85755e');
+      // 두개골 본체
+      px(ctx, 9, 7, 16, 13, outline);
+      px(ctx, 10, 8, 14, 11, '#d8ceb8');
+      px(ctx, 11, 8, 11, 4, '#efe7d6');
+      // 안와(눈구멍) & 비강 암부
+      px(ctx, 12, 12, 3, 3, outline);
+      px(ctx, 19, 12, 3, 3, outline);
+      px(ctx, 16, 15, 2, 3, '#241b14');
+      if (v === 1) {
+        px(ctx, 15, 9, 1, 5, '#4a2c1d');
+      }
+      return { canvas: c, anchorY: 19, scale: 1.65 };
+    });
+
+    // 3) bone_scatter: 흩어진 고대 백골·갈비뼈 더미
+    decorPropSprites.bone_scatter = [0, 1].map((v) => {
+      const { c, ctx } = makeCanvas(32, 22);
+      px(ctx, 5, 13, 22, 5, 'rgba(9, 11, 8, 0.38)');
+      // 뼈다귀 조각 3개 + 1px 외곽선
+      px(ctx, 6, 9, 12, 4, outline);
+      px(ctx, 7, 10, 10, 2, '#e6dec8');
+      px(ctx, 14, 12, 12, 4, outline);
+      px(ctx, 15, 13, 10, 2, '#cfc5ad');
+      px(ctx, 10 + v * 2, 6, 7, 5, outline);
+      px(ctx, 11 + v * 2, 7, 5, 3, '#dfd6bf');
+      px(ctx, 12 + v * 2, 8, 1, 1, outline);
+      return { canvas: c, anchorY: 15, scale: 1.6 };
+    });
+
+    // 4) cracked_slab: 균열 바위·고대 돌계단 석판 질감
+    decorPropSprites.cracked_slab = [0, 1].map((v) => {
+      const { c, ctx } = makeCanvas(38, 24);
+      px(ctx, 5, 14, 28, 6, 'rgba(9, 11, 8, 0.36)');
+      px(ctx, 6, 8, 26, 10, outline);
+      px(ctx, 7, 9, 24, 8, '#353a3f');
+      px(ctx, 8, 9, 22, 2, '#535b63');
+      // 번개형 균열선
+      px(ctx, 13 + v * 3, 10, 2, 4, outline);
+      px(ctx, 15 + v * 3, 13, 4, 2, outline);
+      px(ctx, 19 + v * 2, 14, 2, 3, outline);
+      return { canvas: c, anchorY: 16, scale: 1.65 };
+    });
+
+    // 5) dry_shrub: 메마른 황무지 가시 수풀
+    decorPropSprites.dry_shrub = [0, 1].map((v) => {
+      const { c, ctx } = makeCanvas(28, 22);
+      px(ctx, 6, 15, 16, 4, 'rgba(9, 11, 8, 0.35)');
+      px(ctx, 12, 11, 4, 6, outline);
+      px(ctx, 7, 8, 14, 7, outline);
+      px(ctx, 8, 9, 12, 5, v === 0 ? '#4a3723' : '#323d22');
+      px(ctx, 10, 7, 8, 3, v === 0 ? '#6b5033' : '#44542e');
+      return { canvas: c, anchorY: 17, scale: 1.55 };
+    });
+
+    // 6) extinguished_brazier: 꺼져가는 지하 미궁 화로 잔해
+    decorPropSprites.extinguished_brazier = [0, 1].map((v) => {
+      const { c, ctx } = makeCanvas(28, 24);
+      px(ctx, 5, 16, 18, 5, 'rgba(9, 11, 8, 0.44)');
+      px(ctx, 7, 9, 14, 10, outline);
+      px(ctx, 8, 10, 12, 8, '#2b3036');
+      px(ctx, 9, 10, 10, 3, '#1f2428');
+      px(ctx, 11, 11, 6, 2, v === 0 ? '#7a1c1c' : '#535b63');
+      if (v === 0) px(ctx, 13, 11, 2, 1, '#d95b16');
+      return { canvas: c, anchorY: 18, scale: 1.6 };
+    });
+
+    // 7) paved_emblem: 마을·성소 정돈된 석조 보도블록 문양
+    decorPropSprites.paved_emblem = [0, 1].map((v) => {
+      const { c, ctx } = makeCanvas(36, 20);
+      px(ctx, 6, 5, 24, 10, outline);
+      px(ctx, 7, 6, 22, 8, '#353a3f');
+      px(ctx, 10, 7, 16, 6, '#535b63');
+      px(ctx, 15, 8, 6, 4, v === 0 ? '#b8861b' : '#6e7885');
+      return { canvas: c, anchorY: 12, scale: 1.6 };
+    });
+
+    // 8) rune_boundary_stone: 고대 룬 경계석
+    decorPropSprites.rune_boundary_stone = [0, 1].map((v) => {
+      const { c, ctx } = makeCanvas(24, 26);
+      px(ctx, 4, 18, 16, 5, 'rgba(9, 11, 8, 0.42)');
+      px(ctx, 6, 6, 12, 15, outline);
+      px(ctx, 7, 7, 10, 13, '#353a3f');
+      px(ctx, 8, 7, 4, 12, '#535b63');
+      px(ctx, 11, 10, 2, 6, v === 0 ? '#3b82f6' : '#f2c94c');
+      return { canvas: c, anchorY: 20, scale: 1.55 };
+    });
+  }
+
+  // ==========================================================================
+  // 1-D. 4클래스 고유 다크 판타지 초상화 (48 x 48 오프스크린 베이킹 · 파티창/프로필용)
+  // ==========================================================================
+  function bakeClassPortraits() {
+    const specs = [
+      { id: 'knight', bgTop: '#2b241d', bgBot: '#120f0c', rim: '#c9a86a' },
+      { id: 'elf', bgTop: '#1b281d', bgBot: '#0d140e', rim: '#8c734b' },
+      { id: 'wizard', bgTop: '#21192e', bgBot: '#0d0a14', rim: '#9b7bc7' },
+      { id: 'dark', bgTop: '#26171a', bgBot: '#0c090a', rim: '#a34848' }
+    ];
+
+    for (const sp of specs) {
+      const { c, ctx } = makeCanvas(48, 48);
+      // 배경 석재·암부 그라데이션 도트
+      px(ctx, 0, 0, 48, 48, '#090b08');
+      px(ctx, 1, 1, 46, 23, sp.bgTop);
+      px(ctx, 1, 24, 46, 23, sp.bgBot);
+
+      if (sp.id === 'knight') {
+        // 철갑기사: 중갑 견갑 + 강철 바이저 투구 + 진홍 깃장식
+        px(ctx, 6, 31, 36, 15, '#1f2428');
+        px(ctx, 8, 32, 32, 13, '#6e7885');
+        px(ctx, 10, 33, 12, 5, '#9aa6b5');
+        px(ctx, 18, 35, 12, 3, '#c9a86a');
+        // 붉은 투구 깃
+        px(ctx, 20, 4, 9, 7, '#7a1c1c');
+        px(ctx, 22, 3, 6, 5, '#c9302c');
+        // 철제 투구 본체
+        px(ctx, 12, 9, 24, 23, '#090b08');
+        px(ctx, 13, 10, 22, 21, '#6e7885');
+        px(ctx, 15, 11, 14, 9, '#9aa6b5');
+        px(ctx, 17, 12, 8, 4, '#cfd8e3');
+        // T자 바이저 슬릿 & 황동 코받이
+        px(ctx, 15, 19, 18, 4, '#090b08');
+        px(ctx, 22, 16, 4, 12, '#c9a86a');
+        px(ctx, 17, 20, 4, 2, '#fff7d6');
+        px(ctx, 27, 20, 4, 2, '#fff7d6');
+      } else if (sp.id === 'elf') {
+        // 숲의 엘프: 숲빛 후드 + 금발 머리결 + 에메랄드 서클릿 + 장궁 실루엣
+        // 등 뒤 장궁
+        px(ctx, 36, 6, 3, 36, '#78492e');
+        px(ctx, 38, 8, 2, 32, '#a66d46');
+        px(ctx, 34, 8, 1, 30, '#e6dec8');
+        // 망토 & 후드 어깨
+        px(ctx, 7, 31, 32, 15, '#182615');
+        px(ctx, 9, 32, 28, 13, '#283f22');
+        px(ctx, 19, 33, 8, 5, '#c9a86a');
+        // 녹색 후드 & 금발 머리카락
+        px(ctx, 11, 7, 25, 24, '#182615');
+        px(ctx, 13, 9, 21, 12, '#283f22');
+        px(ctx, 13, 13, 5, 17, '#f2c94c');
+        px(ctx, 29, 13, 5, 17, '#b8861b');
+        // 얼굴 & 서클릿
+        px(ctx, 16, 14, 15, 15, '#d6ab88');
+        px(ctx, 15, 13, 17, 3, '#c9a86a');
+        px(ctx, 22, 12, 3, 4, '#22c55e');
+        px(ctx, 18, 19, 3, 2, '#1f2428');
+        px(ctx, 26, 19, 3, 2, '#1f2428');
+      } else if (sp.id === 'wizard') {
+        // 흑마법사: 심연 비전 로브 후드 + 암흑 얼굴 그늘 + 푸른·보라 비전 안광
+        // 지팡이 보주 실루엣
+        px(ctx, 37, 10, 6, 6, '#7c3aed');
+        px(ctx, 39, 11, 2, 2, '#fff7d6');
+        px(ctx, 39, 16, 2, 28, '#4a2c1d');
+        // 비전 로브 어깨
+        px(ctx, 6, 31, 34, 15, '#1d1530');
+        px(ctx, 8, 32, 30, 13, '#2d3554');
+        px(ctx, 19, 32, 8, 13, '#b8861b');
+        // 깊은 마도사 후드
+        px(ctx, 10, 5, 26, 27, '#141024');
+        px(ctx, 12, 7, 22, 24, '#2d3554');
+        px(ctx, 15, 13, 16, 16, '#090b08');
+        // 빛나는 비전 안광
+        px(ctx, 17, 19, 4, 3, '#3b82f6');
+        px(ctx, 25, 19, 4, 3, '#3b82f6');
+        px(ctx, 18, 20, 2, 1, '#fff7d6');
+        px(ctx, 26, 20, 2, 1, '#fff7d6');
+      } else {
+        // 그림자 암살자: 암흑 두건·진홍 복면 + 금빛 예리한 안광 + 쌍검 실루엣
+        px(ctx, 7, 7, 3, 16, '#6e7885');
+        px(ctx, 38, 7, 3, 16, '#9aa6b5');
+        px(ctx, 6, 31, 36, 15, '#141816');
+        px(ctx, 9, 32, 30, 13, '#1f2428');
+        px(ctx, 15, 33, 18, 4, '#7a1c1c');
+        // 두건 & 암흑 복면
+        px(ctx, 12, 8, 24, 24, '#090b08');
+        px(ctx, 13, 9, 22, 13, '#1f2428');
+        px(ctx, 14, 17, 20, 6, '#9e7458');
+        px(ctx, 13, 21, 22, 10, '#7a1c1c');
+        px(ctx, 15, 22, 18, 6, '#4a1216');
+        // 날카로운 금빛 안광
+        px(ctx, 16, 18, 5, 2, '#f2c94c');
+        px(ctx, 27, 18, 5, 2, '#f2c94c');
+        px(ctx, 18, 18, 2, 2, '#fff7d6');
+        px(ctx, 28, 18, 2, 2, '#fff7d6');
+      }
+
+      // 앤틱 금속 테두리 베젤
+      px(ctx, 0, 0, 48, 1, sp.rim);
+      px(ctx, 0, 47, 48, 1, '#4a3b24');
+      px(ctx, 0, 0, 1, 48, sp.rim);
+      px(ctx, 47, 0, 1, 48, '#4a3b24');
+
+      classPortraitSprites[sp.id] = c;
     }
   }
 
@@ -693,6 +1085,7 @@ export const SpriteBank = (() => {
     const H = 44;
     const sets = { idle: [], walk: [], attack: [] };
     const white = { idle: [], walk: [], attack: [] };
+    const crimson = { idle: [], walk: [], attack: [] };
 
     const counts = { idle: 2, walk: 4, attack: 3 };
     Object.keys(counts).forEach((pose) => {
@@ -701,10 +1094,11 @@ export const SpriteBank = (() => {
         drawHumanoidPixelFrame(ctx, cfg, pose, i);
         sets[pose].push(c);
         white[pose].push(makeWhiteSilhouette(c));
+        crimson[pose].push(makeTintedSilhouette(c, '#c9302c'));
       }
     });
 
-    actorFrames[id] = { frames: sets, white, w: W, h: H, scale: cfg.scale || 2.05 };
+    actorFrames[id] = { frames: sets, white, crimson, w: W, h: H, scale: cfg.scale || 2.05 };
   }
 
   function bakeAllActors() {
@@ -1158,9 +1552,26 @@ export const SpriteBank = (() => {
   function init() {
     if (initialized) return;
     bakeAllTiles();
+    bakeCliffStamps();
+    bakeGroundDecorStamps();
+    bakeClassPortraits();
+    bakeAllContactShadows();
     bakeAllActors();
     bakeEnvironmentProps();
     initialized = true;
+  }
+
+  function getContactShadowSprite(tierOrRx = 'standard') {
+    init();
+    if (typeof tierOrRx === 'string' && contactShadowSprites[tierOrRx]) {
+      return contactShadowSprites[tierOrRx];
+    }
+    const rx = Number(tierOrRx) || 19;
+    if (rx >= 28) return contactShadowSprites.boss;
+    if (rx >= 21.5) return contactShadowSprites.large;
+    if (rx >= 17) return contactShadowSprites.standard;
+    if (rx >= 13) return contactShadowSprites.small;
+    return contactShadowSprites.companion;
   }
 
   function resolveFallbackActorKey(rawKey) {
@@ -1185,14 +1596,66 @@ export const SpriteBank = (() => {
 
   function getPropSprite(propType) {
     init();
-    return propSprites[propType];
+    if (propSprites[propType]) return propSprites[propType];
+    const decor = decorPropSprites[propType];
+    return Array.isArray(decor) ? decor[0] : undefined;
   }
 
-  function getTileSprite(tileCode, x, y) {
+  function getDecorPropSprite(propType, variant = 0) {
     init();
-    const variants = tileCode === 0 ? 4 : tileCode === 3 ? 2 : 3;
-    const v = Math.abs((x * 31 + y * 17) % variants);
+    const list = decorPropSprites[propType];
+    if (Array.isArray(list) && list.length > 0) {
+      return list[Math.abs(Number(variant) | 0) % list.length];
+    }
+    return propSprites[propType] || null;
+  }
+
+  function getCliffSprite(kind = 'cliff_front', mask = 1, variant = 0) {
+    init();
+    const v4 = Math.abs(Number(variant) | 0) % 4;
+    const v2 = v4 % 2;
+    if (kind === 'cliff_front') {
+      return cliffSprites[`cliff_front_${v4}`] || cliffSprites.cliff_front_0;
+    }
+    if (kind === 'cliff_edge') {
+      const side = (Number(mask) & 4) ? 'w' : 'e';
+      return cliffSprites[`cliff_edge_${side}_${v2}`] || cliffSprites.cliff_edge_w_0;
+    }
+    return cliffSprites[`cliff_ridge_${v2}`] || cliffSprites.cliff_ridge_0;
+  }
+
+  function getTileSprite(tileCode, x, y, tileset = '') {
+    init();
+    const h = (((x | 0) * 73856093) ^ ((y | 0) * 19349663)) >>> 0;
+    const v = h % 4;
+    if (tileCode === 0) {
+      if (tileset === 'valley_ruins' && tileSprites[`valley_0_${v}`]) {
+        return tileSprites[`valley_0_${v}`];
+      }
+      if (tileset === 'hellfire_waste' && tileSprites[`hellfire_0_${v}`]) {
+        return tileSprites[`hellfire_0_${v}`];
+      }
+    }
     return tileSprites[`${tileCode}_${v}`] || tileSprites['0_0'];
+  }
+
+  function getClassPortraitCanvas(classId = 'knight') {
+    init();
+    const clean = String(classId || 'knight').trim().toLowerCase();
+    return classPortraitSprites[clean] || classPortraitSprites.knight;
+  }
+
+  function drawClassPortrait(canvasEl, classId = 'knight') {
+    if (!canvasEl || typeof canvasEl.getContext !== 'function') return false;
+    init();
+    const src = getClassPortraitCanvas(classId);
+    if (!src) return false;
+    const ctx = canvasEl.getContext('2d');
+    if (!ctx) return false;
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
+    ctx.drawImage(src, 0, 0, canvasEl.width, canvasEl.height);
+    return true;
   }
 
   // UI 캔버스에 아이콘/아바타 그리기 헬퍼
@@ -1221,7 +1684,12 @@ export const SpriteBank = (() => {
     init,
     getActorSprite,
     getPropSprite,
+    getDecorPropSprite,
+    getCliffSprite,
     getTileSprite,
+    getClassPortraitCanvas,
+    drawClassPortrait,
+    getContactShadowSprite,
     getIconCanvas,
     drawIconToCanvas,
     drawActorPortrait

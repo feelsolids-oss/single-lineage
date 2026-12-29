@@ -35,6 +35,14 @@
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
   --touch-min: 44px;
+  --orb-size: 72px;
+  --minimap-size: 116px;
+  --hud-scale: 1;
+  --log-visible-lines: 6;
+  --df-stone-deep: #1c1a17;
+  --df-stone-surface: #2b2620;
+  --df-bezel-bronze: #8c734b;
+  --df-bezel-gold: #c9a86a;
 }
 
 * {
@@ -5979,3 +5987,610 @@ html[data-low-height="true"] .shop-sanctuary-discount-banner {
   word-break: keep-all;
 }
 html[data-low-height="true"] .craft-mat-source { padding: 3px 6px; font-size: 9.5px; }
+
+/* ==========================================================================
+   Phase C9: 클래식 다크 판타지 석재·금속 HUD · 좌우 유리 오브(Orb) 액션바 ·
+             원형 레이더 미니맵 · 4인 파티 초상화 프레임 · 카테고리 컬러 통합 로그
+   ========================================================================== */
+
+/* 1. 모드별 HUD 스케일 토큰 (--orb-size, --minimap-size, --hud-scale) */
+html[data-layout-mode="landscape"] {
+  --orb-size: 72px;
+  --minimap-size: 116px;
+  --hud-scale: 1;
+  --log-visible-lines: 6;
+}
+html[data-layout-mode="square"] {
+  --orb-size: 60px;
+  --minimap-size: 102px;
+  --hud-scale: 0.94;
+  --log-visible-lines: 4;
+}
+html[data-layout-mode="portrait"] {
+  --orb-size: 48px;
+  --minimap-size: 88px;
+  --hud-scale: 0.86;
+  --log-visible-lines: 3;
+}
+html[data-low-height="true"] {
+  --orb-size: 54px;
+  --minimap-size: 90px;
+  --hud-scale: 0.88;
+  --log-visible-lines: 3;
+}
+
+/* 2. 석재 질감 프레임(#1c1a17 ~ #2b2620) & 앤틱 브론즈/골드 베젤(#8c734b, #c9a86a) */
+.top-left-profile.stone-panel,
+.minimap-panel.stone-panel {
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(201, 168, 106, 0.12), transparent 66%),
+    linear-gradient(180deg, var(--df-stone-surface) 0%, var(--df-stone-deep) 100%);
+  border: 1.5px solid var(--df-bezel-bronze);
+  box-shadow:
+    inset 0 1px 0 rgba(201, 168, 106, 0.28),
+    inset 0 0 0 1px rgba(10, 9, 8, 0.8),
+    0 8px 22px rgba(0, 0, 0, 0.85);
+}
+
+.sanctuary-crest-pill {
+  padding: 0 4px;
+  border-radius: 3px;
+  background: linear-gradient(180deg, #4b3817, #241a0b);
+  border: 1px solid var(--df-bezel-gold);
+  color: #fde68a;
+  font-size: 8.5px;
+  font-weight: 900;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* 3. 좌상단 파티원 프레임 (최대 4인 절차적 초상화 & 고시인성 적·청 게이지) */
+.hud-party-frames {
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(140, 115, 75, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  pointer-events: auto;
+}
+
+.party-member-card {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 5px;
+  border-radius: 3px;
+  background: linear-gradient(180deg, rgba(35, 31, 26, 0.94), rgba(22, 19, 16, 0.96));
+  border: 1px solid rgba(140, 115, 75, 0.62);
+  box-shadow: inset 0 1px 0 rgba(201, 168, 106, 0.14);
+}
+.party-member-card.is-self {
+  border-color: var(--df-bezel-gold);
+}
+.party-member-card.is-distant {
+  opacity: 0.68;
+}
+
+.party-portrait-box {
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border-radius: 3px;
+  border: 1px solid var(--df-bezel-gold);
+  background: #0d0b09;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.party-portrait-box canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  image-rendering: pixelated;
+}
+
+.party-member-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.party-member-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 9.5px;
+  line-height: 1.15;
+}
+.party-member-name {
+  font-weight: 800;
+  color: #f4ead5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.party-member-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+.party-sanctuary-badge {
+  color: #f2c94c;
+  font-size: 9.5px;
+  text-shadow: 0 0 4px rgba(242, 201, 76, 0.55);
+}
+.party-member-lv {
+  color: var(--df-bezel-gold);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.party-member-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.party-bar-track {
+  height: 6px;
+  background: #090807;
+  border: 1px solid #3c342a;
+  border-radius: 2px;
+  overflow: hidden;
+}
+.party-bar-track.mp {
+  height: 4px;
+}
+.party-bar-fill {
+  height: 100%;
+  transition: width 0.16s ease-out;
+}
+.party-bar-fill.hp {
+  background: linear-gradient(180deg, #e04642 0%, #991b1b 70%, #580f0f 100%);
+}
+.party-bar-fill.mp {
+  background: linear-gradient(180deg, #4b8df8 0%, #1e40af 72%, #13255c 100%);
+}
+
+/* 4. 우상단 원형 레이더 미니맵 (금속 링 베젤 · 십자 방위 눈금 · 공식 지역명 & 좌표) */
+.minimap-panel.circular-radar-panel {
+  width: auto;
+  min-width: calc(var(--minimap-size) + 18px);
+  padding: 5px 8px 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  border-radius: 10px;
+}
+.minimap-panel.circular-radar-panel .minimap-header {
+  width: 100%;
+  justify-content: space-between;
+  margin-bottom: 3px;
+}
+.minimap-panel.circular-radar-panel.collapsed .minimap-location-bar {
+  margin-top: 0;
+}
+
+.minimap-canvas-wrap.minimap-radar-ring {
+  position: relative;
+  width: var(--minimap-size);
+  height: var(--minimap-size);
+  border-radius: 50%;
+  padding: 3px;
+  background:
+    radial-gradient(circle at 32% 24%, rgba(201, 168, 106, 0.35), transparent 52%),
+    linear-gradient(145deg, #c9a86a 0%, #6e5735 50%, #3b2d1b 100%);
+  border: 1.5px solid #c9a86a;
+  box-shadow:
+    inset 0 0 8px rgba(0, 0, 0, 0.9),
+    0 4px 14px rgba(0, 0, 0, 0.85);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.minimap-radar-ring #minimapCanvas {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  display: block;
+}
+
+.radar-tick {
+  position: absolute;
+  z-index: 2;
+  font-size: 8px;
+  font-weight: 900;
+  color: #e6cf9e;
+  text-shadow: 0 1px 2px #000;
+  pointer-events: none;
+  line-height: 1;
+}
+.radar-tick.tick-n { top: 3px; left: 50%; transform: translateX(-50%); color: #ffd86b; }
+.radar-tick.tick-s { bottom: 3px; left: 50%; transform: translateX(-50%); }
+.radar-tick.tick-w { left: 4px; top: 50%; transform: translateY(-50%); }
+.radar-tick.tick-e { right: 4px; top: 50%; transform: translateY(-50%); }
+
+.minimap-location-bar {
+  width: 100%;
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(12, 11, 10, 0.82);
+  border: 1px solid rgba(140, 115, 75, 0.52);
+  pointer-events: auto;
+}
+.minimap-coord-label {
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #c9a86a;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.minimap-legend {
+  width: 100%;
+  gap: 4px;
+}
+.dot.ally {
+  background: #22c55e;
+}
+
+/* 5. 좌하단 석재 테두리 반투명 통합 전투·획득·소셜 로그 (rgba(14, 13, 12, 0.76)) */
+.system-log-box {
+  background: rgba(14, 13, 12, 0.76);
+  border: 1px solid var(--df-bezel-bronze);
+  box-shadow:
+    inset 0 1px 0 rgba(201, 168, 106, 0.18),
+    0 6px 18px rgba(0, 0, 0, 0.75);
+  border-radius: 4px;
+  width: min(296px, calc(100vw - 134px));
+}
+.system-log-box .log-header {
+  background: linear-gradient(180deg, rgba(43, 38, 32, 0.92), rgba(28, 26, 23, 0.92));
+  border-bottom: 1px solid rgba(140, 115, 75, 0.45);
+  color: #dec696;
+}
+.system-log-box .log-messages {
+  height: calc(var(--log-visible-lines, 6) * 14.5px + 6px);
+  max-height: 112px;
+  overflow-y: auto;
+  pointer-events: auto;
+  justify-content: flex-start;
+  padding: 3px 7px;
+}
+.log-prefix {
+  font-weight: 900;
+  margin-right: 4px;
+}
+.log-tag-combat { color: #e2d8c5; }
+.log-tag-loot { color: #f2c94c; }
+.log-tag-party { color: #34d399; }
+.log-tag-guild { color: #f59e0b; }
+.log-tag-sanctuary { color: #c084fc; }
+
+.log-cat-combat .log-body { color: #f5efe0; }
+.log-cat-loot .log-body { color: #fde68a; }
+.log-cat-party .log-body { color: #6ee7b7; }
+.log-cat-guild .log-body { color: #fcd34d; }
+.log-cat-sanctuary .log-body { color: #e9d5ff; }
+
+.log-hl-dmg {
+  color: #fb923c;
+  font-weight: 800;
+}
+.log-hl-crit {
+  color: #f87171;
+  font-weight: 900;
+}
+.log-hl-gold {
+  color: #ffd86b;
+  font-weight: 800;
+}
+
+/* 6. 하단 중앙 클래식 좌우 유리 오브(Orb) 아치형 액션바 */
+.bottom-classic-hud {
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(201, 168, 106, 0.14), transparent 68%),
+    linear-gradient(180deg, #2b2620 0%, #1c1a17 72%, #11100e 100%);
+  border-top: 2px solid var(--df-bezel-gold);
+  border-left: 2px solid var(--df-bezel-bronze);
+  border-right: 2px solid var(--df-bezel-bronze);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 245, 214, 0.2),
+    0 -8px 24px rgba(0, 0, 0, 0.92);
+  border-radius: 14px 14px 0 0;
+  width: min(740px, 98vw);
+  padding: 5px 10px calc(4px + env(safe-area-inset-bottom, 0px));
+}
+
+.hud-orb-arch-deck {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vital-orb {
+  position: relative;
+  width: var(--orb-size);
+  height: var(--orb-size);
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 55%, #161311 0%, #070605 85%);
+  border: 2.5px solid var(--df-bezel-gold);
+  outline: 1px solid #090807;
+  box-shadow:
+    inset 0 0 14px rgba(0, 0, 0, 0.96),
+    0 0 0 2px #3b2f1e,
+    0 4px 14px rgba(0, 0, 0, 0.88);
+  overflow: hidden;
+  flex-shrink: 0;
+  pointer-events: auto;
+}
+
+.vital-orb .orb-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 100%;
+  transition: height 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hp-orb .orb-fill {
+  background:
+    radial-gradient(circle at 36% 28%, rgba(255, 138, 128, 0.92) 0%, rgba(201, 48, 44, 0.95) 45%, #6e0f12 82%, #3a0608 100%);
+}
+.mp-orb .orb-fill {
+  background:
+    radial-gradient(circle at 36% 28%, rgba(125, 211, 252, 0.92) 0%, rgba(37, 99, 235, 0.95) 46%, #132c7a 82%, #09153d 100%);
+}
+
+.orb-meniscus {
+  position: absolute;
+  top: 0;
+  left: -8%;
+  right: -8%;
+  height: 4px;
+  border-radius: 50%;
+  background: linear-gradient(90deg, transparent 5%, rgba(255, 247, 214, 0.65) 50%, transparent 95%);
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.45);
+}
+
+.orb-inner-shadow {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  box-shadow:
+    inset 0 -8px 14px rgba(0, 0, 0, 0.72),
+    inset 0 3px 8px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+}
+
+.vital-orb .orb-gloss {
+  position: absolute;
+  inset: 0;
+  width: auto;
+  height: auto;
+  transform: none;
+  border-radius: 50%;
+  background:
+    radial-gradient(ellipse 46% 28% at 32% 23%, rgba(255, 255, 255, 0.56) 0%, rgba(255, 255, 255, 0.14) 58%, transparent 100%),
+    radial-gradient(circle at 70% 76%, rgba(255, 245, 214, 0.14) 0%, transparent 45%);
+  pointer-events: none;
+}
+
+@keyframes orbCrisisPulse {
+  0%, 100% {
+    border-color: #ef4444;
+    box-shadow: inset 0 0 14px rgba(220, 38, 38, 0.75), 0 0 8px rgba(239, 68, 68, 0.65);
+  }
+  50% {
+    border-color: #fca5a5;
+    box-shadow: inset 0 0 20px rgba(239, 68, 68, 0.95), 0 0 18px rgba(248, 113, 113, 0.95);
+  }
+}
+.hp-orb.is-crisis {
+  animation: orbCrisisPulse 1.05s ease-in-out infinite;
+}
+body:has(#powerSaveOverlay:not(.hidden)) .hp-orb.is-crisis {
+  animation: none;
+}
+
+.orb-center-bridge {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.orb-status-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: rgba(12, 11, 9, 0.74);
+  border: 1px solid rgba(140, 115, 75, 0.45);
+}
+
+.orb-hero-identity {
+  font-size: 10.5px;
+  font-weight: 900;
+  color: #f3dfb2;
+  white-space: nowrap;
+}
+
+.orb-vital-readouts {
+  flex: 0 1 auto;
+  flex-direction: row;
+  align-items: center;
+  gap: 5px;
+}
+.orb-vital-readouts .heavy-bar {
+  height: 14px;
+  min-width: 96px;
+  padding: 0 5px;
+  border-color: rgba(140, 115, 75, 0.55);
+}
+.orb-vital-readouts .heavy-bar-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  opacity: 0.42;
+}
+.orb-vital-readouts .heavy-bar-text {
+  position: relative;
+  font-size: 9.5px;
+}
+
+.orb-center-bridge .exp-strip-wrap {
+  position: relative;
+  height: 9px;
+  margin-top: 0;
+  background: #0c0b09;
+  border: 1px solid var(--df-bezel-bronze);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.orb-center-bridge .exp-strip-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #8c6518 0%, #d4a73c 55%, #ffe07d 100%);
+  box-shadow: 0 0 8px rgba(242, 201, 76, 0.55);
+}
+.orb-center-bridge .exp-strip-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 8.5px;
+  font-weight: 900;
+  color: #fff9e6;
+  text-shadow: -1px 0 0 #000, 1px 0 0 #000, 0 -1px 0 #000, 0 1px 0 #000;
+}
+
+.orb-center-bridge .quickslots-bar {
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 3px;
+}
+
+.orb-metal-menu-dock {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 3px;
+  pointer-events: auto;
+}
+.orb-dock-btn {
+  height: 21px;
+  padding: 0 2px;
+  border-radius: 3px;
+  border: 1px solid var(--df-bezel-bronze);
+  background: linear-gradient(180deg, #352e25 0%, #1c1814 100%);
+  box-shadow: inset 0 1px 0 rgba(201, 168, 106, 0.28);
+  color: #e6d5b3;
+  font-size: 9.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  touch-action: manipulation;
+}
+.orb-dock-btn:hover {
+  border-color: var(--df-bezel-gold);
+  color: #ffd86b;
+  background: linear-gradient(180deg, #4a3e2e 0%, #262019 100%);
+}
+.orb-dock-btn:active {
+  transform: translateY(1px);
+}
+
+/* 7. Step 4: 3모드(landscape / square / portrait) & 저높이(<= 500px) 반응형 구도 */
+html[data-layout-mode="landscape"] .bottom-classic-hud {
+  left: 50%;
+  right: auto;
+  bottom: max(2px, var(--safe-bottom));
+  transform: translateX(-50%);
+  width: min(680px, calc(100vw - 420px - var(--safe-left) - var(--safe-right)));
+  min-width: 410px;
+  border-radius: 14px 14px 0 0;
+  padding: 5px 9px calc(4px + var(--safe-bottom));
+}
+html[data-layout-mode="landscape"] .bottom-classic-hud .vital-orb {
+  display: block;
+}
+html[data-layout-mode="landscape"] .bottom-right-actions {
+  right: max(8px, var(--safe-right));
+  bottom: max(8px, var(--safe-bottom));
+}
+html[data-layout-mode="landscape"] .system-log-box:not(.collapsed) {
+  width: min(286px, calc(26vw - var(--safe-left)));
+}
+
+@media (max-width: 1080px) {
+  html[data-layout-mode="landscape"] .bottom-classic-hud {
+    width: min(540px, calc(100vw - 230px - var(--safe-left) - var(--safe-right)));
+    min-width: 340px;
+  }
+  html[data-layout-mode="landscape"] .bottom-right-actions {
+    bottom: calc(var(--hud-bottom-h, 76px) + 6px + var(--safe-bottom));
+  }
+}
+
+html[data-layout-mode="square"] .bottom-classic-hud {
+  width: min(620px, calc(100vw - 20px - var(--safe-left) - var(--safe-right)));
+  max-width: 620px;
+}
+html[data-layout-mode="square"] .bottom-classic-hud .vital-orb {
+  display: block;
+}
+
+html[data-layout-mode="portrait"] .bottom-classic-hud .hud-orb-arch-deck {
+  flex-direction: row;
+  align-items: center;
+  gap: 5px;
+}
+html[data-layout-mode="portrait"] .bottom-classic-hud .vital-orb {
+  display: block;
+}
+html[data-layout-mode="portrait"] .orb-vital-readouts .heavy-bar {
+  min-width: 72px;
+  height: 13px;
+}
+html[data-layout-mode="portrait"] .orb-center-bridge .quickslots-bar {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+html[data-layout-mode="portrait"] .orb-metal-menu-dock {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+html[data-layout-mode="portrait"] .system-log-box .log-messages,
+html[data-low-height="true"] .system-log-box .log-messages {
+  height: 48px;
+  max-height: 52px;
+  font-size: 9.5px;
+}
+html[data-low-height="true"] .orb-metal-menu-dock {
+  display: none;
+}
+html[data-low-height="true"] .orb-status-strip {
+  padding: 0 4px;
+}
+html[data-low-height="true"] .bottom-classic-hud .quickslot {
+  height: 36px;
+  min-height: 36px;
+}
+html[data-low-height="true"] .hud-party-frames {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
+}

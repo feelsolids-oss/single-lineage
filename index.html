@@ -113,17 +113,18 @@
       </div>
     </div>
 
-    <!-- 좌상단: 캐릭터 프로필 & 현재 HP/MP 바 -->
+    <!-- 좌상단: 캐릭터 프로필 & 최대 4인 파티 프레임 -->
     <div class="top-left-profile stone-panel">
       <div class="profile-header">
         <div class="profile-avatar-box">
-          <canvas id="profileAvatarCanvas" width="44" height="44"></canvas>
+          <canvas id="profileAvatarCanvas" width="48" height="48"></canvas>
           <span class="profile-lv-badge" id="hudLevelBadge">Lv.1</span>
         </div>
         <div class="profile-meta">
           <div class="profile-name-line">
             <span id="hudNickname" class="profile-nickname">영웅</span>
             <span id="hudClassName" class="profile-class-tag">철갑기사</span>
+            <span id="hudSanctuaryHolderBadge" class="sanctuary-crest-pill hidden" title="성소 수호 결의단">⚜수호</span>
           </div>
           <div class="profile-sub-line">
             <span id="hudAlignment" class="alignment-tag neutral" title="성향 등급 및 실효 보정 확인">중립 500</span>
@@ -164,22 +165,32 @@
         <button type="button" id="hudAtonementBtn" class="buff-pill atonement hidden" title="속삭임 섬 성소에서 속죄 기원 열기">🕯 속죄 기원</button>
         <button type="button" id="hudBasicReplaceBadge" class="buff-pill basic-replace hidden" title="마력 탄환 평타 대체 상태 (클릭해 스킬창 열기)">평타</button>
       </div>
+
+      <!-- 파티 소속 시 최대 4인 파티원 초상화 & HP/MP 카드 리스트 -->
+      <div id="hudPartyFrames" class="hud-party-frames hidden" aria-label="파티원 초상화 및 체력 상태"></div>
     </div>
 
-    <!-- 우상단: 미니맵 + 컴팩트 메뉴 + 보조 팝오버 + 접이식 소셜 바 -->
+    <!-- 우상단: 원형 레이더 미니맵 + 컴팩트 메뉴 + 보조 팝오버 + 접이식 소셜 바 -->
     <div class="top-right-cluster">
-      <div class="minimap-panel stone-panel" id="minimapPanel">
+      <div class="minimap-panel stone-panel circular-radar-panel" id="minimapPanel">
         <div class="minimap-header">
-          <span id="minimapZoneName" class="zone-title safe">속삭임 섬 [안전지대]</span>
           <span id="hudWorldClockBadge" class="world-clock-badge phase-day" title="결정론적 월드 시간대 (24분 주기)">낮</span>
           <button type="button" id="btnMinimapToggle" class="btn-tiny-icon" title="미니맵 접기/펼치기" aria-expanded="true">▾</button>
         </div>
-        <div class="minimap-canvas-wrap">
-          <canvas id="minimapCanvas" width="156" height="114"></canvas>
+        <div class="minimap-canvas-wrap minimap-radar-ring">
+          <span class="radar-tick tick-n" aria-hidden="true">N</span>
+          <span class="radar-tick tick-e" aria-hidden="true">E</span>
+          <span class="radar-tick tick-s" aria-hidden="true">S</span>
+          <span class="radar-tick tick-w" aria-hidden="true">W</span>
+          <canvas id="minimapCanvas" width="124" height="124"></canvas>
+        </div>
+        <div class="minimap-location-bar">
+          <span id="minimapZoneName" class="zone-title safe">속삭임 섬</span>
+          <span id="minimapCoordText" class="minimap-coord-label">13, 14</span>
         </div>
         <div class="minimap-legend">
           <span><i class="dot player"></i>나</span>
-          <span><i class="dot npc"></i>NPC</span>
+          <span><i class="dot ally"></i>동료</span>
           <span><i class="dot mob"></i>몹</span>
           <span><i class="dot boss"></i>보스</span>
           <span><i class="dot portal"></i>포탈</span>
@@ -274,10 +285,10 @@
       </div>
     </div>
 
-    <!-- 하단 좌측: 반투명 시스템 로그창 -->
+    <!-- 하단 좌측: 반투명 다크 석재 카테고리 컬러 전투·획득·소셜 통합 로그창 -->
     <div class="system-log-box" id="systemLogBox">
       <div class="log-header">
-        <span>시스템 기록</span>
+        <span>전투 · 연대기 로그</span>
         <button type="button" id="btnToggleLog" class="log-collapse-btn">접기</button>
       </div>
       <div class="log-messages" id="systemLogList"></div>
@@ -321,46 +332,69 @@
       </div>
     </div>
 
-    <!-- 하단 중앙: 묵직한 석재/금속 질감 클래식 HUD -->
+    <!-- 하단 중앙: 다크 판타지 석재·금속 아치형 좌우 유리 오브(Orb) 액션바 -->
     <div class="bottom-classic-hud">
-      <div class="hud-main-deck">
-        <!-- 좌측: 붉은 HP 구슬/바 & 푸른 MP 구슬/바 -->
-        <div class="hud-vitals-cluster">
-          <div class="vital-orb-group">
-            <div class="vital-orb hp-orb">
-              <div class="orb-fill" id="orbHpFill"></div>
-              <div class="orb-gloss"></div>
-              <span class="orb-label">HP</span>
-            </div>
-            <div class="vital-bar-stack">
+      <div class="hud-orb-arch-deck hud-main-deck">
+        <!-- 좌측: 진홍색 유리 HP 오브 -->
+        <div class="vital-orb hp-orb" id="orbHpVessel" title="생명력 (HP 25% 이하 위기 맥동)">
+          <div class="orb-fill" id="orbHpFill">
+            <div class="orb-meniscus"></div>
+          </div>
+          <div class="orb-inner-shadow"></div>
+          <div class="orb-gloss"></div>
+          <span class="orb-label">HP</span>
+        </div>
+
+        <!-- 중앙 패널: 상단 상태줄 -> 중단 황금 경험치 바 -> 하단 단축 슬롯 & 금속 메뉴 도크 -->
+        <div class="orb-center-bridge">
+          <div class="orb-status-strip">
+            <span id="orbHeroIdentity" class="orb-hero-identity">Lv.1 철갑기사</span>
+            <div class="vital-bar-stack orb-vital-readouts">
               <div class="heavy-bar hp">
                 <div class="heavy-bar-fill" id="hudHpBarFill"></div>
-                <span class="heavy-bar-text" id="hudHpBarText">180 / 180</span>
+                <span class="heavy-bar-text" id="hudHpBarText">[HP 180/180]</span>
               </div>
               <div class="heavy-bar mp">
                 <div class="heavy-bar-fill" id="hudMpBarFill"></div>
-                <span class="heavy-bar-text" id="hudMpBarText">40 / 40</span>
+                <span class="heavy-bar-text" id="hudMpBarText">[MP 40/40]</span>
               </div>
             </div>
-            <div class="vital-orb mp-orb">
-              <div class="orb-fill" id="orbMpFill"></div>
-              <div class="orb-gloss"></div>
-              <span class="orb-label">MP</span>
-            </div>
+          </div>
+
+          <!-- 중단 황금 경험치 게이지 -->
+          <div class="exp-strip-wrap">
+            <div class="exp-segments"></div>
+            <div class="exp-strip-fill" id="hudExpFill"></div>
+            <span class="exp-strip-text" id="hudExpText">0.0%</span>
+          </div>
+
+          <!-- 하단 단축 슬롯 행 -->
+          <div class="quickslots-bar" id="quickslotsBar">
+            <!-- JS로 1~0번 클래식 퀵슬롯 렌더링 -->
+          </div>
+
+          <!-- 하단 금속 시스템 모달 진입 도크 -->
+          <div class="orb-metal-menu-dock" role="toolbar" aria-label="하단 금속 시스템 도크">
+            <button type="button" class="orb-dock-btn" data-modal="shop" title="잡화 상점 (B)">상점</button>
+            <button type="button" class="orb-dock-btn" data-modal="forge" title="대장장이 철루 강화·제작 공방">제작·강화</button>
+            <button type="button" class="orb-dock-btn" data-modal="inventory" title="인벤토리 (I)">인벤</button>
+            <button type="button" class="orb-dock-btn" data-modal="warehouse" title="개인 창고">창고</button>
+            <button type="button" class="orb-dock-btn" data-modal="skills" title="전용 스킬북 (K)">스킬북</button>
+            <button type="button" class="orb-dock-btn" data-modal="companion" title="사역마·원소 정령 동행 (Y)">동행</button>
+            <button type="button" class="orb-dock-btn" data-modal="guild" title="결의단 및 성소 각인전">각인전</button>
+            <button type="button" class="orb-dock-btn" data-modal="autosetting" title="스마트 오토 설정 (O)">오토</button>
           </div>
         </div>
 
-        <!-- 우측: 1~8번 단축키 퀵슬롯 -->
-        <div class="quickslots-bar" id="quickslotsBar">
-          <!-- JS로 1~8번 클래식 퀵슬롯 렌더링 -->
+        <!-- 우측: 심해청색 유리 MP 오브 -->
+        <div class="vital-orb mp-orb" id="orbMpVessel" title="마력 (MP)">
+          <div class="orb-fill" id="orbMpFill">
+            <div class="orb-meniscus"></div>
+          </div>
+          <div class="orb-inner-shadow"></div>
+          <div class="orb-gloss"></div>
+          <span class="orb-label">MP</span>
         </div>
-      </div>
-
-      <!-- 하단 얇은 EXP(%) 바 -->
-      <div class="exp-strip-wrap">
-        <div class="exp-segments"></div>
-        <div class="exp-strip-fill" id="hudExpFill"></div>
-        <span class="exp-strip-text" id="hudExpText">EXP 0.00%</span>
       </div>
     </div>
   </div>

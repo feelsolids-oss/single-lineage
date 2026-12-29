@@ -7,6 +7,7 @@
 
 import { AOI_RADIUS_TILES } from '../net/netConfig.js';
 import { classifyLayoutMode } from '../ui/layoutMode.js';
+import { HIT_REACTION_CONTRACT, resolveMicroShakeSpec } from '../core/combatContract.js';
 
 export const VIEWPORT_TILE_W = 84;
 export const VIEWPORT_TILE_H = 42;
@@ -493,5 +494,120 @@ export function bindUnifiedViewportResize({
         } catch (_) {}
       }
     }
+  };
+}
+
+/* ==========================================================================
+   Phase C8 — 카메라 마이크로 쉐이크 (HIT_REACTION_CONTRACT.microShake 정합)
+   - 치명타(2.5px / 100ms), 스턴·궁극기·보스 예고 장판 피격(4.0px / 150ms)
+   - OLED 절전(powerSave) 활성 시 오프셋 0 고정
+   ========================================================================== */
+
+export function createCameraMicroShakeState() {
+  return {
+    ampPx: 0,
+    durationSec: 0,
+    remainingSec: 0,
+    elapsedSec: 0,
+    phaseSeed: 0,
+    offsetX: 0,
+    offsetY: 0
+  };
+}
+
+export function triggerCameraMicroShake(
+  shakeState,
+  {
+    isCrit = false,
+    isStun = false,
+    isUltimate = false,
+    isBossTelegraph = false,
+    ampPx = null,
+    durationMs = null,
+    powerSave = false
+  } = {}
+) {
+  if (!shakeState || typeof shakeState !== 'object') return null;
+  if (powerSave) {
+    shakeState.ampPx = 0;
+    shakeState.durationSec = 0;
+    shakeState.remainingSec = 0;
+    shakeState.offsetX = 0;
+    shakeState.offsetY = 0;
+    return shakeState;
+  }
+
+  let targetAmp = 0;
+  let targetDurMs = 0;
+  if (Number(ampPx) > 0 && Number(durationMs) > 0) {
+    targetAmp = Math.min(6, Math.max(0.5, Number(ampPx)));
+    targetDurMs = Math.min(400, Math.max(30, Number(durationMs)));
+  } else {
+    const spec = resolveMicroShakeSpec({
+      isCrit,
+      isStun,
+      isUltimate,
+      isBossTelegraph,
+      powerSave: false
+    });
+    if (!spec.active) return shakeState;
+    targetAmp = spec.ampPx;
+    targetDurMs = spec.durationMs;
+  }
+
+  const targetDurSec = targetDurMs / 1000;
+  if (targetAmp >= shakeState.ampPx || shakeState.remainingSec <= 0) {
+    shakeState.ampPx = targetAmp;
+    shakeState.durationSec = Math.max(shakeState.durationSec || 0, targetDurSec);
+    shakeState.remainingSec = targetDurSec;
+    shakeState.elapsedSec = 0;
+    shakeState.phaseSeed = ((shakeState.phaseSeed || 0) + 1) % 16;
+  }
+  return shakeState;
+}
+
+export function stepCameraMicroShake(shakeState, dtRaw = 0, { powerSave = false } = {}) {
+  if (!shakeState || typeof shakeState !== 'object') {
+    return { active: false, offsetX: 0, offsetY: 0 };
+  }
+  if (powerSave) {
+    shakeState.ampPx = 0;
+    shakeState.remainingSec = 0;
+    shakeState.offsetX = 0;
+    shakeState.offsetY = 0;
+    return { active: false, offsetX: 0, offsetY: 0 };
+  }
+
+  const dt = Math.max(0, Number(dtRaw) || 0);
+  if (!(shakeState.remainingSec > 0) || !(shakeState.ampPx > 0)) {
+    shakeState.remainingSec = 0;
+    shakeState.ampPx = 0;
+    shakeState.offsetX = 0;
+    shakeState.offsetY = 0;
+    return { active: false, offsetX: 0, offsetY: 0 };
+  }
+
+  shakeState.elapsedSec = (shakeState.elapsedSec || 0) + dt;
+  shakeState.remainingSec = Math.max(0, shakeState.remainingSec - dt);
+  if (shakeState.remainingSec <= 0) {
+    shakeState.ampPx = 0;
+    shakeState.durationSec = 0;
+    shakeState.offsetX = 0;
+    shakeState.offsetY = 0;
+    return { active: false, offsetX: 0, offsetY: 0 };
+  }
+
+  const dur = Math.max(0.03, shakeState.durationSec || HIT_REACTION_CONTRACT.microShake.crit.durationMs / 1000);
+  const decay = Math.pow(shakeState.remainingSec / dur, 1.35);
+  const mag = shakeState.ampPx * decay;
+  const freq = 56;
+  const phase = shakeState.elapsedSec * freq + (shakeState.phaseSeed || 0) * 1.17;
+  shakeState.offsetX = Number((Math.cos(phase) * mag).toFixed(3));
+  shakeState.offsetY = Number((Math.sin(phase * 1.31) * mag * 0.82).toFixed(3));
+
+  return {
+    active: true,
+    offsetX: shakeState.offsetX,
+    offsetY: shakeState.offsetY
   };
 }

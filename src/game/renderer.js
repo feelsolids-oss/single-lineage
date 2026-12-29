@@ -15,6 +15,9 @@ import { AOI_RADIUS_TILES, isWithinAoiRadius } from '../net/netConfig.js';
 import {
   WIZARD_BASIC_SPLASH_HALF_TILES,
   DEFAULT_DAY_WORLD_CLOCK,
+  HIT_REACTION_CONTRACT,
+  resolveAttackMotionPhase,
+  computeVisualHitReaction,
   resolvePresenceCompanionId,
   resolveSanctuaryWarClock,
   normalizeSanctuaryAltar,
@@ -62,11 +65,120 @@ import {
   readLiveViewportMetrics,
   resolveDenseHudClusterOffsets,
   resolveFloaterCanvasFontPx,
-  saveStoredCameraFovPreset
+  saveStoredCameraFovPreset,
+  createCameraMicroShakeState,
+  triggerCameraMicroShake,
+  stepCameraMicroShake
 } from './viewportCamera.js';
 
 export const TILE_W = 84;
 export const TILE_H = 42;
+export const MINIMAP_THROTTLE_MS = 100;
+
+export function resolveWorldAmbientLightingSpec(
+  phaseId = 'day',
+  mapType = 'field',
+  isSafeZone = false
+) {
+  const normPhase = String(phaseId || 'day').trim().toLowerCase();
+  const normType = String(mapType || 'field').trim().toLowerCase();
+  const isDungeon = normType === 'dungeon';
+
+  if (isDungeon || normPhase === 'night') {
+    return Object.freeze({
+      mode: isDungeon ? 'dungeon' : 'night',
+      tintPrimaryKey: 'cloth_indigo',
+      tintPrimaryAlpha: isDungeon ? 0.28 : 0.24,
+      tintSecondaryKey: 'abyss_void',
+      tintSecondaryAlpha: isDungeon ? 0.24 : 0.18,
+      vignetteKey: 'abyss_void',
+      vignetteAlpha: 0.32,
+      needsWarmHalo: true,
+      haloIntensity: isSafeZone ? 0.85 : 1.0
+    });
+  }
+
+  if (normPhase === 'dusk') {
+    return Object.freeze({
+      mode: 'dusk',
+      tintPrimaryKey: 'flame_amber',
+      tintPrimaryAlpha: 0.12,
+      tintSecondaryKey: 'blood_crimson',
+      tintSecondaryAlpha: 0.09,
+      vignetteKey: 'shadow_obsidian',
+      vignetteAlpha: 0.22,
+      needsWarmHalo: true,
+      haloIntensity: 0.58
+    });
+  }
+
+  if (normPhase === 'dawn') {
+    return Object.freeze({
+      mode: 'dawn',
+      tintPrimaryKey: 'cloth_indigo',
+      tintPrimaryAlpha: 0.1,
+      tintSecondaryKey: 'gold_legend',
+      tintSecondaryAlpha: 0.05,
+      vignetteKey: 'shadow_obsidian',
+      vignetteAlpha: 0.18,
+      needsWarmHalo: true,
+      haloIntensity: 0.42
+    });
+  }
+
+  // day (기본 선명 채도 + 외곽 얕은 다크 비네팅 0.14)
+  return Object.freeze({
+    mode: 'day',
+    tintPrimaryKey: 'abyss_void',
+    tintPrimaryAlpha: 0,
+    tintSecondaryKey: 'abyss_void',
+    tintSecondaryAlpha: 0,
+    vignetteKey: isSafeZone ? 'shadow_obsidian' : 'abyss_void',
+    vignetteAlpha: 0.14,
+    needsWarmHalo: false,
+    haloIntensity: 0
+  });
+}
+
+export function normalizeMinimapCoord({
+  wx = 0,
+  wy = 0,
+  mapWidth = 32,
+  mapHeight = 32,
+  canvasSize = 124,
+  padding = 7
+} = {}) {
+  const safeW = Math.max(1, Number(mapWidth) || 32);
+  const safeH = Math.max(1, Number(mapHeight) || 32);
+  const size = Math.max(24, Number(canvasSize) || 124);
+  const cx = size * 0.5;
+  const cy = size * 0.5;
+  const maxR = Math.max(4, cx - Math.max(2, Number(padding) || 7));
+
+  const nx = Math.max(0, Math.min(1, Number(wx) / safeW));
+  const ny = Math.max(0, Math.min(1, Number(wy) / safeH));
+  let px = padding + nx * (size - padding * 2);
+  let py = padding + ny * (size - padding * 2);
+
+  const dx = px - cx;
+  const dy = py - cy;
+  const dist = Math.hypot(dx, dy);
+  const clamped = dist > maxR;
+  if (clamped && dist > 1e-5) {
+    const ratio = maxR / dist;
+    px = cx + dx * ratio;
+    py = cy + dy * ratio;
+  }
+
+  return {
+    nx: Number(nx.toFixed(4)),
+    ny: Number(ny.toFixed(4)),
+    x: Number(px.toFixed(2)),
+    y: Number(py.toFixed(2)),
+    radiusLimit: maxR,
+    clamped
+  };
+}
 
 const PALETTE_RGB_CACHE = Object.freeze(
   Object.fromEntries(
@@ -127,10 +239,16 @@ export function createRendererDomain(ctx = {}) {
       dpr: 1,
       fovPreset: loadStoredCameraFovPreset(),
       flashColor: null,
-      flashAlpha: 0
+      flashAlpha: 0,
+      microShake: createCameraMicroShakeState()
     };
-  } else if (!state.camera.fovPreset) {
-    state.camera.fovPreset = loadStoredCameraFovPreset();
+  } else {
+    if (!state.camera.fovPreset) {
+      state.camera.fovPreset = loadStoredCameraFovPreset();
+    }
+    if (!state.camera.microShake) {
+      state.camera.microShake = createCameraMicroShakeState();
+    }
   }
   if (!state.hudInsets) {
     state.hudInsets = { top: 0, bottom: 0 };
@@ -151,6 +269,13 @@ export function createRendererDomain(ctx = {}) {
   const atlasMotionTracker = createAtlasMotionTracker();
   let nightMaskSurface = null;
   let nightMaskCtx = null;
+  let minimapStaticCache = {
+    mapId: '',
+    width: 0,
+    height: 0,
+    surface: null
+  };
+  let lastMinimapDrawAtMs = -Infinity;
 
   function worldToIso(wx, wy) {
     return {
@@ -185,9 +310,43 @@ export function createRendererDomain(ctx = {}) {
   }
 
   function triggerShake(intensity = 6, duration = 0.18) {
+    if (state.powerSaveActive || PowerSaveManager.isPowerSaveActive()) return;
     state.camera.shakeIntensity = Math.max(state.camera.shakeIntensity, intensity);
     state.camera.shakeDuration = Math.max(state.camera.shakeDuration, duration);
     state.camera.shakeTime = state.camera.shakeDuration;
+  }
+
+  function triggerMicroShake(triggerOpts = {}) {
+    const isPs = Boolean(state.powerSaveActive || PowerSaveManager.isPowerSaveActive());
+    if (!state.camera.microShake) {
+      state.camera.microShake = createCameraMicroShakeState();
+    }
+    return triggerCameraMicroShake(state.camera.microShake, {
+      ...triggerOpts,
+      powerSave: isPs
+    });
+  }
+
+  function emitSignatureVfx(eventSpec = {}) {
+    const isPs = Boolean(state.powerSaveActive || PowerSaveManager.isPowerSaveActive());
+    combatFx.setPowerSave(isPs);
+    if (isPs) {
+      return { spawned: 0, skipped: true, skippedByPowerSave: true };
+    }
+    const aoiOrigin =
+      state.player && Number.isFinite(Number(state.player.x)) && Number.isFinite(Number(state.player.y))
+        ? state.player
+        : undefined;
+    const activeRadius = Math.max(
+      AOI_RADIUS_TILES,
+      Number(state.camera?.cullRadiusTiles) || AOI_RADIUS_TILES
+    );
+    return combatFx.spawnClassSignatureVfx({
+      ...eventSpec,
+      aoiOrigin,
+      aoiRadius: activeRadius,
+      powerSave: false
+    });
   }
 
   function triggerScreenFlash(color = 'rgba(255, 215, 90, 1)', alpha = 0.32) {
@@ -364,17 +523,33 @@ export function createRendererDomain(ctx = {}) {
     camera.isoX += (targetIso.ix - camera.isoX) * lerp;
     camera.isoY += (targetIso.iy - camera.isoY) * lerp;
 
+    const isPs = Boolean(state.powerSaveActive || PowerSaveManager.isPowerSaveActive());
+    if (!camera.microShake) {
+      camera.microShake = createCameraMicroShakeState();
+    }
+    const micro = stepCameraMicroShake(camera.microShake, dt, { powerSave: isPs });
+
+    if (isPs) {
+      camera.shakeTime = 0;
+      camera.shakeIntensity = 0;
+      camera.offsetX = 0;
+      camera.offsetY = 0;
+      camera.flashAlpha = 0;
+      return;
+    }
+
+    let baseOffX = 0;
+    let baseOffY = 0;
     if (camera.shakeTime > 0) {
       camera.shakeTime = Math.max(0, camera.shakeTime - dt);
       const ratio = camera.shakeTime / (camera.shakeDuration || 0.1);
       const mag = camera.shakeIntensity * ratio;
-      camera.offsetX = (Math.random() * 2 - 1) * mag;
-      camera.offsetY = (Math.random() * 2 - 1) * mag;
+      baseOffX = (Math.random() * 2 - 1) * mag;
+      baseOffY = (Math.random() * 2 - 1) * mag;
       if (camera.shakeTime === 0) camera.shakeIntensity = 0;
-    } else {
-      camera.offsetX = 0;
-      camera.offsetY = 0;
     }
+    camera.offsetX = baseOffX + micro.offsetX;
+    camera.offsetY = baseOffY + micro.offsetY;
 
     if (camera.flashAlpha > 0) {
       camera.flashAlpha = Math.max(0, camera.flashAlpha - dt * 1.1);
@@ -398,16 +573,67 @@ export function createRendererDomain(ctx = {}) {
     gCtx.fillRect(0, 0, W, H);
     applyCrispPixelContext(gCtx);
 
-    // 1. 레이어 1 - 바닥 지형 및 월드 구조물 (타일 -> 지면 마커/장판 -> 구조물/포탈/드롭)
+    // 1. 레이어 1 - 다층 바닥 지형 -> 2.5D 절벽 단차 -> 비충돌 환경 프롭 -> 지면 마커/장판 -> 구조물/포탈/드롭
     const hasOffscreenDom = canUseOffscreenDomCanvas();
-    for (let ty = 0; ty < map.size; ty++) {
-      for (let tx = 0; tx < map.size; tx++) {
+    const mapW = map.width || map.size;
+    const mapH = map.height || map.size;
+    for (let ty = 0; ty < mapH; ty++) {
+      for (let tx = 0; tx < mapW; tx++) {
         const { sx, sy } = worldToScreen(tx + 0.5, ty + 0.5);
         if (sx < -TILE_W || sx > W + TILE_W || sy < -TILE_H || sy > H + TILE_H) continue;
         if (hasOffscreenDom) {
-          const tileImg = SpriteBank.getTileSprite(map.tiles[ty][tx], tx, ty);
+          const code = map.tiles[ty][tx];
+          const tileImg = SpriteBank.getTileSprite(code, tx, ty, map.tileset);
           gCtx.drawImage(tileImg, Math.round(sx - TILE_W * 0.5), Math.round(sy - TILE_H * 0.5), TILE_W, TILE_H);
+          // 도로·광장·제단 석판과 야지(code 0) 경계에 2.5D 석재 단차 턱 음영 표현 (논리 충돌 불변)
+          if (code === 0 && ty + 1 < mapH && (map.tiles[ty + 1]?.[tx] ?? 0) > 0) {
+            const ridgeStamp = SpriteBank.getCliffSprite?.('cliff_ridge', 2, (tx + ty) & 1);
+            if (ridgeStamp) {
+              gCtx.save();
+              gCtx.globalAlpha = 0.45;
+              gCtx.drawImage(
+                ridgeStamp,
+                Math.round(sx - TILE_W * 0.5),
+                Math.round(sy - TILE_H * 0.12),
+                TILE_W,
+                Math.round(TILE_H * 0.62)
+              );
+              gCtx.restore();
+            }
+          }
         }
+      }
+    }
+
+    // 1-A) 2.5D 절벽 암벽 & 능선 & 측면 음영 스탬프 (논리 충돌 불변 순수 시각 레이어)
+    if (hasOffscreenDom && Array.isArray(map.cliffTiles) && typeof SpriteBank.getCliffSprite === 'function') {
+      for (let i = 0; i < map.cliffTiles.length; i += 1) {
+        const cf = map.cliffTiles[i];
+        const { sx, sy } = worldToScreen(cf.tx + 0.5, cf.ty + 0.5);
+        if (sx < -TILE_W * 1.2 || sx > W + TILE_W * 1.2 || sy < -TILE_H * 1.6 || sy > H + TILE_H * 1.6) {
+          continue;
+        }
+        const stamp = SpriteBank.getCliffSprite(cf.kind, cf.mask, cf.variant);
+        if (!stamp) continue;
+        const drawW = TILE_W;
+        const drawH = Math.round((stamp.height / Math.max(1, stamp.width)) * TILE_W);
+        const offsetY = cf.kind === 'cliff_front' ? Math.round(TILE_H * 0.62) : Math.round(TILE_H * 0.5);
+        gCtx.drawImage(stamp, Math.round(sx - drawW * 0.5), Math.round(sy - offsetY), drawW, drawH);
+      }
+    }
+
+    // 1-B) 비충돌 지면 데코 프롭 (유적 잔해·괴수 두개골·백골·균열 석판·경계석: 지면 위·엔티티 아래)
+    if (hasOffscreenDom && Array.isArray(map.decorProps) && typeof SpriteBank.getDecorPropSprite === 'function') {
+      for (let i = 0; i < map.decorProps.length; i += 1) {
+        const dp = map.decorProps[i];
+        const { sx, sy } = worldToScreen(dp.x, dp.y);
+        if (sx < -120 || sx > W + 120 || sy < -120 || sy > H + 120) continue;
+        const spr = SpriteBank.getDecorPropSprite(dp.type, dp.variant);
+        if (!spr?.canvas) continue;
+        const dw = Math.round(spr.canvas.width * (spr.scale || 1.6));
+        const dh = Math.round(spr.canvas.height * (spr.scale || 1.6));
+        const ay = Math.round((spr.anchorY || spr.canvas.height * 0.7) * (spr.scale || 1.6));
+        gCtx.drawImage(spr.canvas, Math.round(sx - dw * 0.5), Math.round(sy - ay), dw, dh);
       }
     }
 
@@ -521,7 +747,11 @@ export function createRendererDomain(ctx = {}) {
       const arch = resolveMonsterArchetype(mob);
       const snapX = Math.round(pos.sx);
       const snapY = Math.round(pos.sy);
-      shadowQueue.push(() => drawShadowEllipse(snapX, snapY, arch.shadowRx, arch.shadowRy, 0.5));
+      const mobShadowRx = arch.isBoss ? Math.round(arch.shadowRx * 1.15) : arch.shadowRx;
+      const mobShadowRy = arch.isBoss ? Math.round(arch.shadowRy * 1.15) : arch.shadowRy;
+      shadowQueue.push(() =>
+        drawShadowEllipse(snapX, snapY, mobShadowRx, mobShadowRy, arch.isBoss ? 0.6 : 0.52)
+      );
       entityList.push({
         depthY: pos.iy,
         draw: () =>
@@ -610,12 +840,10 @@ export function createRendererDomain(ctx = {}) {
       entityList[i].draw();
     }
 
-    // 투사체·유성 및 다크 판타지 조명 비네팅
+    // 투사체·유성 -> 레이어 4 & 5 타격 VFX·데미지 플로터 -> 다크 판타지 시간대 조명·비네팅 패스
     renderProjectilesAndMeteors();
-    renderTorchLightingAndVignette(map);
-
-    // 레이어 4 & 5 - 타격 이펙트 아틀라스 & 픽셀 파티클 풀 -> 고가시성 데미지 플로터
     renderParticlesAndDamagePopups();
+    renderTorchLightingAndVignette(map);
 
     // 레이어 6 - 월드 상단 HUD/UI (밀집 시 체력바·이름표 겹침 완화 스태거 + 정수 픽셀 스냅)
     const hudEntries = worldTopHudQueue.map((entry) =>
@@ -643,6 +871,27 @@ export function createRendererDomain(ctx = {}) {
     const gCtx = state.ctx;
     const snapX = Math.round(sx);
     const snapY = Math.round(sy);
+    if (canUseOffscreenDomCanvas() && typeof SpriteBank.getContactShadowSprite === 'function') {
+      const stamp = SpriteBank.getContactShadowSprite(rx);
+      if (stamp && stamp.width > 0 && stamp.height > 0) {
+        const dw = Math.round(rx * 2.25);
+        const dh = Math.round(ry * 2.25);
+        gCtx.save();
+        gCtx.globalAlpha = Math.min(1, alpha * 0.92);
+        gCtx.drawImage(
+          stamp,
+          0,
+          0,
+          stamp.width,
+          stamp.height,
+          Math.round(snapX + 2 - dw * 0.5),
+          Math.round(snapY + 2 - dh * 0.5),
+          dw,
+          dh
+        );
+        gCtx.restore();
+      }
+    }
     gCtx.save();
     gCtx.fillStyle = `rgba(0, 0, 0, ${alpha})`;
     gCtx.beginPath();
@@ -1365,14 +1614,76 @@ export function createRendererDomain(ctx = {}) {
     const snapY = Math.round(Number(sy) || 0);
     const isDying = Boolean(renderOpts.isDyingFade || Number(mob.hp) <= 0);
     const dir = Number(mob.facing) < 0 ? 'left' : 'right';
+
+    const nowMs = Math.max(0, (Number(state.worldTime) || 0) * 1000);
+    const hasHitTimestamp = Number.isFinite(Number(mob.lastHitAtMs));
+    const hitReaction =
+      !isDying && hasHitTimestamp
+        ? computeVisualHitReaction({
+            elapsedMs: Math.max(0, nowMs - Number(mob.lastHitAtMs)),
+            dirX: Number.isFinite(Number(mob.hitScreenDirX))
+              ? Number(mob.hitScreenDirX)
+              : dir === 'left'
+                ? 1
+                : -1,
+            dirY: Number.isFinite(Number(mob.hitScreenDirY)) ? Number(mob.hitScreenDirY) : 0,
+            isCrit: Boolean(mob.lastHitCrit),
+            isStun: Boolean(mob.lastHitStun || Number(mob.stunTimer) > 0),
+            entity: mob
+          })
+        : null;
     const hitVisual = !isDying
-      ? computeHitVisualOffset(mob.hitFlashTimer, {
-          duration: 0.11,
-          seed: String(mob.uid || '').length
-        })
+      ? hitReaction && (hitReaction.flashActive || hitReaction.knockbackActive)
+        ? {
+            active: hitReaction.flashActive,
+            flashAlpha: hitReaction.flashAlpha,
+            offsetX: Math.round(hitReaction.visualOffsetX),
+            offsetY: Math.round(hitReaction.visualOffsetY),
+            tintColor: mob.lastHitCrit
+              ? VALTRA_PALETTE_BY_KEY.holy_ivory
+              : VALTRA_PALETTE_BY_KEY.blood_scarlet
+          }
+        : computeHitVisualOffset(mob.hitFlashTimer, {
+            duration: HIT_REACTION_CONTRACT.hitFlashMs / 1000,
+            seed: String(mob.uid || '').length
+          })
       : { active: false, flashAlpha: 0, offsetX: 0, offsetY: 0 };
-    const drawX = snapX + hitVisual.offsetX;
-    const drawY = snapY + hitVisual.offsetY;
+
+    // 몬스터 공격 스윙 모션(windup -> strike -> recovery) 방향성 전진 오프셋
+    let mobLungeX = 0;
+    let mobLungeY = 0;
+    if (!isDying && ((Number(mob.attackAnimTimer) || 0) > 0 || mob.pose === 'attack')) {
+      const playerRef = state.player;
+      let tdx = dir === 'left' ? -1 : 1;
+      let tdy = 0;
+      if (playerRef && Number.isFinite(Number(playerRef.x)) && Number.isFinite(Number(playerRef.y))) {
+        const pScr = worldToScreen(playerRef.x, playerRef.y);
+        const sdx = pScr.sx - snapX;
+        const sdy = pScr.sy - snapY;
+        const sLen = Math.hypot(sdx, sdy);
+        if (sLen > 1) {
+          tdx = sdx / sLen;
+          tdy = sdy / sLen;
+        }
+      }
+      const atkDurMs = 340;
+      const atkProgress =
+        Number(mob.attackAnimTimer) > 0
+          ? Math.max(0, Math.min(1, 1 - (Number(mob.attackAnimTimer) * 1000) / atkDurMs))
+          : ((Number(mob.animTimer) || 0) * 3) % 1;
+      const lungePhase = resolveAttackMotionPhase({
+        progress: atkProgress,
+        swingArchetype: tpl?.attackType === 'bow' ? 'bow_shot' : tpl?.attackType === 'magic' ? 'staff_cast' : 'heavy_slash',
+        baseDurationMs: atkDurMs,
+        dirX: tdx,
+        dirY: tdy
+      });
+      mobLungeX = Math.round(lungePhase.lungeOffsetX);
+      mobLungeY = Math.round(lungePhase.lungeOffsetY);
+    }
+
+    const drawX = snapX + hitVisual.offsetX + mobLungeX;
+    const drawY = snapY + hitVisual.offsetY + mobLungeY;
 
     const animState = isDying
       ? 'dead'
@@ -1387,9 +1698,27 @@ export function createRendererDomain(ctx = {}) {
       ? Math.max(0, Number(renderOpts.deathElapsedMs) || 0)
       : Math.max(0, (Number(mob.animTimer) || 0) * 1000);
 
-    // 1) 발밑 그림자 타원 (월드 논리 좌표 정수 스냅 고정)
+    // 1) 발밑 그림자 타원 및 속박 고리 (월드 논리 좌표 정수 스냅 고정)
     if (!renderOpts.skipShadow) {
       drawShadowEllipse(snapX, snapY, arch.shadowRx, arch.shadowRy, isDying ? 0.24 : 0.5);
+    }
+    if (!isDying && Number(mob.bindTimer) > 0 && typeof gCtx.ellipse === 'function') {
+      const bindPulse = 1 + Math.sin((state.worldTime || 0) * 7.5) * 1.4;
+      gCtx.save();
+      gCtx.strokeStyle = VALTRA_PALETTE_BY_KEY.venom_emerald;
+      gCtx.lineWidth = 2;
+      gCtx.beginPath();
+      gCtx.ellipse(
+        snapX,
+        snapY,
+        Math.max(10, arch.shadowRx + 2 + bindPulse),
+        Math.max(5, arch.shadowRy + 1 + bindPulse * 0.5),
+        0,
+        0,
+        Math.PI * 2
+      );
+      gCtx.stroke();
+      gCtx.restore();
     }
 
     // 2) Stage 11 외부 PNG 아틀라스 우선 → 미존재 시 32색 절차적 픽셀 스프라이트 폴백
@@ -1469,12 +1798,33 @@ export function createRendererDomain(ctx = {}) {
       const readMetrics = computeReadabilityMetrics(state.camera?.zoom || 1);
       const shiftY = Math.round(Number(stackShiftY) || 0);
       if (Number(mob.stunTimer) > 0) {
+        const ringY = Math.round(snapY - arch.hudOffsetY + shiftY + 6);
+        if (typeof gCtx.ellipse === 'function') {
+          gCtx.save();
+          gCtx.strokeStyle = 'rgba(242, 201, 76, 0.55)';
+          gCtx.lineWidth = 1.4;
+          gCtx.beginPath();
+          gCtx.ellipse(snapX, ringY, 17, 5.5, 0, 0, Math.PI * 2);
+          gCtx.stroke();
+          gCtx.restore();
+        }
         for (let s = 0; s < 3; s++) {
           const ang = (state.worldTime || 0) * 7 + (s * Math.PI * 2) / 3;
-          const starX = snapX + Math.cos(ang) * 16;
-          const starY = snapY - arch.hudOffsetY + shiftY + 6 + Math.sin(ang) * 5;
+          const starX = Math.round(snapX + Math.cos(ang) * 17);
+          const starY = Math.round(ringY + Math.sin(ang) * 5.5);
+          const trailAng = ang - 0.36;
+          const trailX = Math.round(snapX + Math.cos(trailAng) * 17);
+          const trailY = Math.round(ringY + Math.sin(trailAng) * 5.5);
+          gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.gold_antique;
+          gCtx.fillRect(trailX - 1, trailY - 1, 3, 3);
+          gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.abyss_void;
+          gCtx.fillRect(starX - 3, starY - 1, 7, 3);
+          gCtx.fillRect(starX - 1, starY - 3, 3, 7);
           gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.gold_legend;
-          gCtx.fillRect(Math.round(starX - 2), Math.round(starY - 2), 5, 5);
+          gCtx.fillRect(starX - 2, starY, 5, 1);
+          gCtx.fillRect(starX, starY - 2, 1, 5);
+          gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.holy_ivory;
+          gCtx.fillRect(starX, starY, 1, 1);
         }
       }
 
@@ -1656,16 +2006,67 @@ export function createRendererDomain(ctx = {}) {
 
     const snapX = Math.round(Number(sx) || 0);
     const snapY = Math.round(Number(sy) || 0);
-    const hitVisual = computeHitVisualOffset(actorState.hitFlashTimer, {
-      duration: 0.11,
-      isPlayer: true
-    });
+    const nowMs = Math.max(0, (Number(state.worldTime) || 0) * 1000);
+    const hasPlayerHitTs = Number.isFinite(Number(actorState.lastHitAtMs));
+    const playerHitReaction = hasPlayerHitTs
+      ? computeVisualHitReaction({
+          elapsedMs: Math.max(0, nowMs - Number(actorState.lastHitAtMs)),
+          dirX: Number.isFinite(Number(actorState.hitScreenDirX))
+            ? Number(actorState.hitScreenDirX)
+            : -visual.facing,
+          dirY: Number.isFinite(Number(actorState.hitScreenDirY))
+            ? Number(actorState.hitScreenDirY)
+            : 0,
+          isCrit: Boolean(actorState.lastHitCrit),
+          isStun: Boolean(Number(actorState.stunTimer) > 0),
+          entity: player
+        })
+      : null;
+    const hitVisual =
+      playerHitReaction && (playerHitReaction.flashActive || playerHitReaction.knockbackActive)
+        ? {
+            active: playerHitReaction.flashActive,
+            flashAlpha: playerHitReaction.flashAlpha,
+            offsetX: Math.round(playerHitReaction.visualOffsetX),
+            offsetY: Math.round(playerHitReaction.visualOffsetY),
+            tintColor: VALTRA_PALETTE_BY_KEY.blood_scarlet
+          }
+        : computeHitVisualOffset(actorState.hitFlashTimer, {
+            duration: HIT_REACTION_CONTRACT.hitFlashMs / 1000,
+            isPlayer: true
+          });
+
+    let targetScreenDirX = null;
+    let targetScreenDirY = null;
+    const activeTarget = actorState.targetMonster;
+    if (
+      activeTarget &&
+      Number(activeTarget.hp) > 0 &&
+      Number.isFinite(Number(activeTarget.x)) &&
+      Number.isFinite(Number(activeTarget.y))
+    ) {
+      const tPos = worldToScreen(activeTarget.x, activeTarget.y);
+      const sdx = tPos.sx - snapX;
+      const sdy = tPos.sy - snapY;
+      const sLen = Math.hypot(sdx, sdy);
+      if (sLen > 1) {
+        targetScreenDirX = sdx / sLen;
+        targetScreenDirY = sdy / sLen;
+      }
+    }
+
     const motionDesc = resolveMotionRenderDescriptor({
       pose: actorState.pose,
       animTimer: actorState.animTimer,
       attackAnimTimer: actorState.attackAnimTimer,
       castAnimTimer: actorState.castAnimTimer,
+      attackDurationSec: actorState.lastAttackAnimDurSec || undefined,
+      castDurationSec: actorState.lastCastAnimDurSec || undefined,
       facing: visual.facing,
+      dirX: targetScreenDirX,
+      dirY: targetScreenDirY,
+      speedMultiplier: derivedStats.atkSpeedMult || 1.0,
+      skillId: actorState.lastActionSkillId || null,
       classId: visual.classId,
       isPolymorphed: visual.isPolymorphed
     });
@@ -1708,12 +2109,17 @@ export function createRendererDomain(ctx = {}) {
       { powerSave: Boolean(state.powerSaveActive || PowerSaveManager.isPowerSaveActive()) }
     );
     const drawnByExternal = playerDraw.drawn;
+    const activeSpriteState = motionDesc.spriteState || visual.state;
+    const syncedFrameIdx =
+      motionDesc.actionKey === 'attack' || motionDesc.actionKey === 'cast'
+        ? Math.min(3, Math.max(0, Math.floor(motionDesc.progress * 4)))
+        : visual.frameIndex;
     const drawnByProceduralAtlas =
       !drawnByExternal && visual.sheetId
         ? drawAtlasSprite(
             visual.sheetId,
-            motionDesc.spriteState || visual.state,
-            visual.frameIndex,
+            activeSpriteState,
+            syncedFrameIdx,
             drawX,
             drawY,
             {
@@ -1755,13 +2161,30 @@ export function createRendererDomain(ctx = {}) {
     // 2-c) 소환 활성 동행체(사역마·원소 정령) 32색 절차적 추종/부유 드로잉 (절전 시 생략)
     const activeCompanionId = resolvePresenceCompanionId(player, GameData.COMPANIONS_BY_ID);
     if (activeCompanionId) {
+      const companionShadow =
+        canUseOffscreenDomCanvas() && typeof SpriteBank.getContactShadowSprite === 'function'
+          ? SpriteBank.getContactShadowSprite(8)
+          : null;
       drawProceduralCompanion(gCtx, activeCompanionId, drawX, drawY, {
         facing: visual.facing,
         worldTime: Number(state.worldTime) || 0,
         attackAnimTimer: Number(actorState.companionAttackAnimTimer) || 0,
         scale: 2,
+        contactShadowStamp: companionShadow,
         powerSave: Boolean(state.powerSaveActive || PowerSaveManager.isPowerSaveActive())
       });
+    }
+
+    if ((Number(player.buffs?.manaShieldRemainSec) || 0) > 0 && typeof gCtx.ellipse === 'function') {
+      const shieldPulse = Math.sin((state.worldTime || 0) * 6.5) * 1.5;
+      gCtx.save();
+      gCtx.globalAlpha = 0.42;
+      gCtx.strokeStyle = VALTRA_PALETTE_BY_KEY.arcane_azure;
+      gCtx.lineWidth = 1.8;
+      gCtx.beginPath();
+      gCtx.ellipse(drawX, drawY - 26, 22 + shieldPulse, 26 + shieldPulse, 0, 0, Math.PI * 2);
+      gCtx.stroke();
+      gCtx.restore();
     }
 
     // 3) 고강화 무기/변신 오라 및 피격 히트 플래시 연출
@@ -1823,12 +2246,16 @@ export function createRendererDomain(ctx = {}) {
       } else if (drawnByProceduralAtlas) {
         drawAtlasSprite(visual.sheetId, visual.state, visual.frameIndex, drawX, drawY, {
           direction: visual.direction,
-          silhouetteColor: VALTRA_PALETTE_BY_KEY.holy_ivory,
+          silhouetteColor: hitVisual.tintColor || VALTRA_PALETTE_BY_KEY.holy_ivory,
           alpha: flashAlpha
         });
       } else if (legacySpr) {
+        const flashSet =
+          hitVisual.tintColor === VALTRA_PALETTE_BY_KEY.blood_scarlet && legacySpr.crimson
+            ? legacySpr.crimson
+            : legacySpr.white;
         const whiteImg =
-          legacySpr.white[visual.state]?.[legacyFrameIdx] || legacySpr.white.idle[0];
+          flashSet[visual.state]?.[legacyFrameIdx] || legacySpr.white.idle[0];
         const w = Math.round(legacySpr.w * legacySpr.scale);
         const h = Math.round(legacySpr.h * legacySpr.scale);
         gCtx.save();
@@ -2210,42 +2637,43 @@ export function createRendererDomain(ctx = {}) {
     applyCrispPixelContext(gCtx);
     const clock = state.worldClock || DEFAULT_DAY_WORLD_CLOCK;
     const phaseId = clock.phaseId || 'day';
-    const ambientDarkness = Math.max(0, Math.min(0.85, Number(clock.ambientDarkness) || 0));
-    const lanternIntensity = Math.max(0, Math.min(1, Number(clock.lanternIntensity) || 0));
+    const lightSpec = resolveWorldAmbientLightingSpec(phaseId, map.type, Boolean(map.isSafeZone));
+    const isDungeon = String(map.type || '').toLowerCase() === 'dungeon';
+    const ambientDarkness = isDungeon
+      ? Math.max(0.42, Math.min(0.85, Number(clock.ambientDarkness) || 0.42))
+      : Math.max(0, Math.min(0.85, Number(clock.ambientDarkness) || 0));
+    const lanternIntensity = lightSpec.needsWarmHalo
+      ? Math.max(lightSpec.haloIntensity, Math.min(1, Number(clock.lanternIntensity) || 0))
+      : 0;
     const sources = collectWorldLanternSources(map, W, H, lanternIntensity);
 
-    // 1) 시간대별 VALTRA_PALETTE_32 분위기 색조 & 픽셀 스텝 야간 암전 마스크
-    if (phaseId === 'dusk' && ambientDarkness > 0.01) {
+    // 1) 시간대·던전별 색온도 틴트 (day=무틴트 선명 채도, dusk=황혼 앰버·적갈색, night/dungeon=심연 청회색·암흑)
+    if (lightSpec.tintPrimaryAlpha > 0.005) {
       gCtx.save();
-      gCtx.fillStyle = paletteKeyToRgba('flame_ember', ambientDarkness * 0.34);
+      gCtx.fillStyle = paletteKeyToRgba(lightSpec.tintPrimaryKey, lightSpec.tintPrimaryAlpha);
       gCtx.fillRect(0, 0, W, H);
-      gCtx.fillStyle = paletteKeyToRgba('cloth_indigo', ambientDarkness * 0.32);
-      gCtx.fillRect(0, 0, W, H);
-      gCtx.restore();
-    } else if (phaseId === 'dawn' && ambientDarkness > 0.01) {
-      gCtx.save();
-      gCtx.fillStyle = paletteKeyToRgba('cloth_indigo', ambientDarkness * 0.42);
-      gCtx.fillRect(0, 0, W, H);
-      gCtx.fillStyle = paletteKeyToRgba('gold_legend', ambientDarkness * 0.14);
-      gCtx.fillRect(0, 0, W, H);
+      if (lightSpec.tintSecondaryAlpha > 0.005) {
+        gCtx.fillStyle = paletteKeyToRgba(lightSpec.tintSecondaryKey, lightSpec.tintSecondaryAlpha);
+        gCtx.fillRect(0, 0, W, H);
+      }
       gCtx.restore();
     }
 
-    if (ambientDarkness >= 0.2) {
+    if (ambientDarkness >= 0.2 && (lightSpec.mode === 'night' || lightSpec.mode === 'dungeon')) {
       const pixelStep = 4;
       const maskW = Math.max(16, Math.ceil(W / pixelStep));
       const maskH = Math.max(16, Math.ceil(H / pixelStep));
       const maskObj = ensureNightLightmapMask(maskW, maskH);
-      const darkAlpha = map.isSafeZone ? ambientDarkness * 0.78 : ambientDarkness;
+      const darkAlpha = map.isSafeZone ? ambientDarkness * 0.68 : ambientDarkness * 0.76;
 
       if (maskObj && typeof maskObj.ctx.createRadialGradient === 'function') {
         const mCtx = maskObj.ctx;
         mCtx.save();
         mCtx.globalCompositeOperation = 'source-over';
         mCtx.clearRect(0, 0, maskW, maskH);
-        mCtx.fillStyle = paletteKeyToRgba('abyss_void', darkAlpha * 0.74);
+        mCtx.fillStyle = paletteKeyToRgba('abyss_void', darkAlpha * 0.58);
         mCtx.fillRect(0, 0, maskW, maskH);
-        mCtx.fillStyle = paletteKeyToRgba('cloth_indigo', darkAlpha * 0.62);
+        mCtx.fillStyle = paletteKeyToRgba('cloth_indigo', darkAlpha * 0.46);
         mCtx.fillRect(0, 0, maskW, maskH);
 
         if (sources.length > 0 && lanternIntensity > 0.02) {
@@ -2254,10 +2682,10 @@ export function createRendererDomain(ctx = {}) {
             const s = sources[i];
             const mx = Math.round(s.sx / pixelStep);
             const my = Math.round(s.sy / pixelStep);
-            const mr = Math.max(6, Math.round((s.radiusPx / pixelStep) * (0.65 + lanternIntensity * 0.35)));
-            const cutGrad = mCtx.createRadialGradient(mx, my, Math.max(1, Math.round(mr * 0.16)), mx, my, mr);
-            cutGrad.addColorStop(0, `rgba(0, 0, 0, ${Number(Math.min(0.96, 0.88 * s.alphaScale).toFixed(3))})`);
-            cutGrad.addColorStop(0.58, `rgba(0, 0, 0, ${Number((0.52 * s.alphaScale).toFixed(3))})`);
+            const mr = Math.max(8, Math.round((s.radiusPx / pixelStep) * (0.72 + lanternIntensity * 0.34)));
+            const cutGrad = mCtx.createRadialGradient(mx, my, Math.max(1, Math.round(mr * 0.18)), mx, my, mr);
+            cutGrad.addColorStop(0, `rgba(0, 0, 0, ${Number(Math.min(0.97, 0.9 * s.alphaScale).toFixed(3))})`);
+            cutGrad.addColorStop(0.58, `rgba(0, 0, 0, ${Number((0.55 * s.alphaScale).toFixed(3))})`);
             cutGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
             mCtx.fillStyle = cutGrad;
             mCtx.beginPath();
@@ -2272,27 +2700,26 @@ export function createRendererDomain(ctx = {}) {
         gCtx.drawImage(maskObj.surface, 0, 0, maskW, maskH, 0, 0, W, H);
         gCtx.restore();
       } else {
-        // 헤드리스/오프스크린 미지원 환경 안전 폴백 (32색 팔레트 단일 색조)
         gCtx.save();
-        gCtx.fillStyle = paletteKeyToRgba('cloth_indigo', darkAlpha * 0.55);
+        gCtx.fillStyle = paletteKeyToRgba('cloth_indigo', darkAlpha * 0.42);
         gCtx.fillRect(0, 0, W, H);
         gCtx.restore();
       }
     }
 
-    // 2) 따뜻한 등불·횃불 광원 글로우 (VALTRA_PALETTE_32 색상만 사용)
-    if (sources.length > 0 && typeof gCtx.createRadialGradient === 'function') {
+    // 2) 로컬 플레이어·포탈 마법진·각인의 제단 주변 부드러운 원형 시야 광원 (Warm Torchlight Halo)
+    if (lightSpec.needsWarmHalo && sources.length > 0 && typeof gCtx.createRadialGradient === 'function') {
       gCtx.save();
       gCtx.globalCompositeOperation = 'lighter';
       const glowScale = Math.max(0.45, lanternIntensity);
       for (let i = 0; i < sources.length; i += 1) {
         const s = sources[i];
         const r = s.radiusPx;
-        const coreA = 0.22 * glowScale * s.alphaScale;
-        const midA = 0.09 * glowScale * s.alphaScale;
+        const coreA = 0.2 * glowScale * s.alphaScale;
+        const midA = 0.085 * glowScale * s.alphaScale;
         const grad = gCtx.createRadialGradient(s.sx, s.sy, 4, s.sx, s.sy, r);
         grad.addColorStop(0, paletteKeyToRgba(s.coreKey, coreA));
-        grad.addColorStop(0.52, paletteKeyToRgba(s.midKey, midA));
+        grad.addColorStop(0.54, paletteKeyToRgba(s.midKey, midA));
         grad.addColorStop(1, paletteKeyToRgba(s.midKey, 0));
         gCtx.fillStyle = grad;
         gCtx.beginPath();
@@ -2302,17 +2729,20 @@ export function createRendererDomain(ctx = {}) {
       gCtx.restore();
     }
 
-    // 3) 다크 판타지 외곽 비네트 (VALTRA_PALETTE_32 abyss_void / shadow_obsidian)
+    // 3) 다크 판타지 외곽 비네팅 (day=0.14, dusk=0.22, night/dungeon=0.32)
     if (typeof gCtx.createRadialGradient === 'function') {
       gCtx.save();
       const outerR = Math.max(W, H) * 0.72;
-      const innerR = Math.min(W, H) * (map.isSafeZone ? 0.34 : 0.26);
+      const innerR = Math.min(W, H) * (lightSpec.mode === 'day' ? 0.36 : 0.28);
       const vig = gCtx.createRadialGradient(W * 0.5, H * 0.5, innerR, W * 0.5, H * 0.5, outerR);
-      const edgeKey = map.isSafeZone ? 'shadow_obsidian' : 'abyss_void';
-      const edgeAlpha = (map.isSafeZone ? 0.48 : 0.64) + ambientDarkness * 0.14;
-      vig.addColorStop(0, paletteKeyToRgba(edgeKey, 0));
-      vig.addColorStop(1, paletteKeyToRgba(edgeKey, Math.min(0.82, edgeAlpha)));
+      vig.addColorStop(0, paletteKeyToRgba(lightSpec.vignetteKey, 0));
+      vig.addColorStop(1, paletteKeyToRgba(lightSpec.vignetteKey, lightSpec.vignetteAlpha));
       gCtx.fillStyle = vig;
+      gCtx.fillRect(0, 0, W, H);
+      gCtx.restore();
+    } else {
+      gCtx.save();
+      gCtx.fillStyle = paletteKeyToRgba(lightSpec.vignetteKey, lightSpec.vignetteAlpha * 0.25);
       gCtx.fillRect(0, 0, W, H);
       gCtx.restore();
     }
@@ -2429,81 +2859,260 @@ export function createRendererDomain(ctx = {}) {
     });
   }
 
-  function renderMinimap() {
-    if (state.powerSaveActive || PowerSaveManager.isPowerSaveActive()) return;
+  function drawStaticMinimapBackdrop(targetCtx, map, size) {
+    const cx = size * 0.5;
+    const cy = size * 0.5;
+    const radius = Math.max(10, cx - 2);
+    const pad = 7;
+    const mapW = map.width || map.size;
+    const mapH = map.height || map.size;
+    const cellW = (size - pad * 2) / mapW;
+    const cellH = (size - pad * 2) / mapH;
+
+    if (typeof targetCtx.clearRect === 'function') {
+      targetCtx.clearRect(0, 0, size, size);
+    }
+
+    targetCtx.save?.();
+    if (typeof targetCtx.beginPath === 'function' && typeof targetCtx.arc === 'function' && typeof targetCtx.clip === 'function') {
+      targetCtx.beginPath();
+      targetCtx.arc(cx, cy, radius, 0, Math.PI * 2);
+      targetCtx.clip();
+    }
+
+    targetCtx.fillStyle = map.isSafeZone ? '#121614' : map.type === 'dungeon' ? '#101218' : '#0f1410';
+    targetCtx.fillRect(0, 0, size, size);
+
+    // 지형 통로/광장/절벽 벽 실루엣 베이킹
+    for (let y = 0; y < mapH; y += 1) {
+      for (let x = 0; x < mapW; x += 1) {
+        const walkable = typeof map.isWalkable === 'function' ? map.isWalkable(x, y) : true;
+        const code = map.tiles?.[y]?.[x] ?? 0;
+        if (!walkable) {
+          targetCtx.fillStyle = '#24292e';
+        } else if (code === 1) {
+          targetCtx.fillStyle = '#3f454a';
+        } else if (code === 2) {
+          targetCtx.fillStyle = '#3b2f22';
+        } else if (code === 3) {
+          targetCtx.fillStyle = '#4a222d';
+        } else {
+          continue;
+        }
+        targetCtx.fillRect(
+          Math.floor(pad + x * cellW),
+          Math.floor(pad + y * cellH),
+          Math.ceil(cellW),
+          Math.ceil(cellH)
+        );
+      }
+    }
+
+    // 원형 레이더 십자 방위선 & 동심원 눈금
+    if (typeof targetCtx.strokeRect === 'function' || typeof targetCtx.beginPath === 'function') {
+      targetCtx.fillStyle = 'rgba(201, 168, 106, 0.14)';
+      targetCtx.fillRect(Math.round(cx), 4, 1, size - 8);
+      targetCtx.fillRect(4, Math.round(cy), size - 8, 1);
+      if (typeof targetCtx.arc === 'function' && typeof targetCtx.stroke === 'function') {
+        targetCtx.strokeStyle = 'rgba(201, 168, 106, 0.18)';
+        targetCtx.lineWidth = 1;
+        targetCtx.beginPath();
+        targetCtx.arc(cx, cy, Math.round(radius * 0.56), 0, Math.PI * 2);
+        targetCtx.stroke();
+      }
+    }
+
+    targetCtx.restore?.();
+  }
+
+  function ensureMinimapStaticSurface(map, size) {
+    if (!canUseOffscreenDomCanvas()) return null;
+    if (
+      minimapStaticCache.surface &&
+      minimapStaticCache.mapId === map.id &&
+      minimapStaticCache.width === size &&
+      minimapStaticCache.height === size
+    ) {
+      return minimapStaticCache.surface;
+    }
+    const surface = document.createElement('canvas');
+    surface.width = size;
+    surface.height = size;
+    const sCtx = surface.getContext('2d');
+    if (!sCtx) return null;
+    sCtx.imageSmoothingEnabled = false;
+    drawStaticMinimapBackdrop(sCtx, map, size);
+    minimapStaticCache = {
+      mapId: map.id,
+      width: size,
+      height: size,
+      surface
+    };
+    return surface;
+  }
+
+  function renderMinimap(nowMs = undefined) {
+    if (state.powerSaveActive || PowerSaveManager.isPowerSaveActive()) return false;
     const minimapCtx = state.minimapCtx;
     const minimapCanvas = state.minimapCanvas;
     const player = state.player;
-    if (!minimapCtx || !minimapCanvas || !player) return;
+    if (!minimapCtx || !minimapCanvas || !player) return false;
 
     const map = GameData.MAPS[player.mapId];
-    if (!map) return;
-    const W = minimapCanvas.width;
-    const H = minimapCanvas.height;
+    if (!map) return false;
 
-    minimapCtx.fillStyle = map.isSafeZone ? '#111613' : '#0d130d';
-    minimapCtx.fillRect(0, 0, W, H);
+    const clockNow = Number.isFinite(Number(nowMs))
+      ? Number(nowMs)
+      : typeof performance !== 'undefined' && typeof performance.now === 'function'
+        ? performance.now()
+        : Date.now();
+    const mapChanged = minimapStaticCache.mapId !== map.id;
+    if (!mapChanged && clockNow - lastMinimapDrawAtMs < MINIMAP_THROTTLE_MS) {
+      return false;
+    }
+    lastMinimapDrawAtMs = clockNow;
 
-    const scaleX = W / map.size;
-    const scaleY = H / map.size;
+    const size = Math.min(minimapCanvas.width || 124, minimapCanvas.height || 124);
+    const cx = size * 0.5;
+    const cy = size * 0.5;
+    const radius = Math.max(10, cx - 2);
+    const pad = 7;
+    const mapW = map.width || map.size;
+    const mapH = map.height || map.size;
 
-    for (let y = 0; y < map.size; y += 1) {
-      for (let x = 0; x < map.size; x += 1) {
-        const code = map.tiles[y][x];
-        if (code === 1) minimapCtx.fillStyle = '#3f4448';
-        else if (code === 2) minimapCtx.fillStyle = '#3b2e21';
-        else if (code === 3) minimapCtx.fillStyle = '#451f2b';
-        else continue;
-        minimapCtx.fillRect(x * scaleX, y * scaleY, Math.ceil(scaleX), Math.ceil(scaleY));
-      }
+    if (typeof minimapCtx.clearRect === 'function') {
+      minimapCtx.clearRect(0, 0, minimapCanvas.width, minimapCanvas.height);
     }
 
-    map.portals.forEach((pt) => {
-      minimapCtx.fillStyle = '#c084fc';
+    const staticSurface = ensureMinimapStaticSurface(map, size);
+    if (staticSurface && typeof minimapCtx.drawImage === 'function') {
+      minimapCtx.drawImage(staticSurface, 0, 0);
+    } else {
+      minimapStaticCache.mapId = map.id;
+      drawStaticMinimapBackdrop(minimapCtx, map, size);
+    }
+
+    minimapCtx.save?.();
+    if (typeof minimapCtx.beginPath === 'function' && typeof minimapCtx.arc === 'function' && typeof minimapCtx.clip === 'function') {
       minimapCtx.beginPath();
-      minimapCtx.arc(pt.x * scaleX, pt.y * scaleY, 4, 0, Math.PI * 2);
-      minimapCtx.fill();
-    });
-
-    if (map.altar) {
-      const ax = Math.round(map.altar.x * scaleX);
-      const ay = Math.round(map.altar.y * scaleY);
-      minimapCtx.fillStyle = VALTRA_PALETTE_BY_KEY.abyss_void;
-      minimapCtx.fillRect(ax - 4, ay - 4, 8, 8);
-      minimapCtx.fillStyle = VALTRA_PALETTE_BY_KEY.gold_legend;
-      minimapCtx.fillRect(ax - 3, ay - 3, 6, 6);
-      minimapCtx.fillStyle = VALTRA_PALETTE_BY_KEY.holy_ivory;
-      minimapCtx.fillRect(ax - 1, ay - 1, 2, 2);
+      minimapCtx.arc(cx, cy, radius, 0, Math.PI * 2);
+      minimapCtx.clip();
     }
 
-    map.npcs.forEach((npc) => {
-      minimapCtx.fillStyle = '#38bdf8';
-      minimapCtx.fillRect(npc.x * scaleX - 2, npc.y * scaleY - 2, 4, 4);
+    const toPt = (wx, wy) =>
+      normalizeMinimapCoord({
+        wx,
+        wy,
+        mapWidth: mapW,
+        mapHeight: mapH,
+        canvasSize: size,
+        padding: pad
+      });
+
+    // 1) 포탈 강조 마커 (비전 보라·청색 이중 링)
+    (map.portals || []).forEach((pt) => {
+      const p = toPt(pt.x, pt.y);
+      minimapCtx.fillStyle = '#090b08';
+      minimapCtx.fillRect(Math.round(p.x - 3), Math.round(p.y - 3), 7, 7);
+      minimapCtx.fillStyle = '#a855f7';
+      minimapCtx.fillRect(Math.round(p.x - 2), Math.round(p.y - 2), 5, 5);
+      minimapCtx.fillStyle = '#e9d5ff';
+      minimapCtx.fillRect(Math.round(p.x), Math.round(p.y), 1, 1);
     });
 
+    // 2) 결의의 성소 각인의 제단 강조 마커
+    if (map.altar) {
+      const ap = toPt(map.altar.x, map.altar.y);
+      const ax = Math.round(ap.x);
+      const ay = Math.round(ap.y);
+      minimapCtx.fillStyle = VALTRA_PALETTE_BY_KEY.abyss_void;
+      minimapCtx.fillRect(ax - 4, ay - 4, 9, 9);
+      minimapCtx.fillStyle = VALTRA_PALETTE_BY_KEY.gold_legend;
+      minimapCtx.fillRect(ax - 3, ay - 3, 7, 7);
+      minimapCtx.fillStyle = VALTRA_PALETTE_BY_KEY.holy_ivory;
+      minimapCtx.fillRect(ax - 1, ay - 1, 3, 3);
+    }
+
+    // 3) 마을 NPC (하늘색 점)
+    (map.npcs || []).forEach((npc) => {
+      const np = toPt(npc.x, npc.y);
+      minimapCtx.fillStyle = '#38bdf8';
+      minimapCtx.fillRect(Math.round(np.x - 2), Math.round(np.y - 2), 4, 4);
+    });
+
+    // 4) 주변 몬스터(적색 점) & 보스 강조 마커(황금·진홍 맥동)
     (state.monsters || []).forEach((m) => {
-      if (m.hp <= 0) return;
-      if (m.tpl.isBoss) {
-        const r = 4.5 + Math.sin(state.worldTime * 8) * 1.5;
-        minimapCtx.fillStyle = '#facc15';
-        minimapCtx.beginPath();
-        minimapCtx.arc(m.x * scaleX, m.y * scaleY, r, 0, Math.PI * 2);
-        minimapCtx.fill();
-        minimapCtx.strokeStyle = '#ef4444';
-        minimapCtx.lineWidth = 1.5;
-        minimapCtx.stroke();
+      if (!m || m.hp <= 0) return;
+      const mp = toPt(m.x, m.y);
+      if (m.tpl?.isBoss) {
+        const r = 4.2 + Math.sin((state.worldTime || 0) * 7) * 1.1;
+        if (typeof minimapCtx.arc === 'function') {
+          minimapCtx.fillStyle = '#f2c94c';
+          minimapCtx.beginPath();
+          minimapCtx.arc(mp.x, mp.y, r, 0, Math.PI * 2);
+          minimapCtx.fill();
+          minimapCtx.strokeStyle = '#c9302c';
+          minimapCtx.lineWidth = 1.5;
+          minimapCtx.stroke();
+        } else {
+          minimapCtx.fillStyle = '#f2c94c';
+          minimapCtx.fillRect(Math.round(mp.x - 3), Math.round(mp.y - 3), 7, 7);
+        }
       } else {
         minimapCtx.fillStyle = '#ef4444';
-        minimapCtx.fillRect(m.x * scaleX - 1.5, m.y * scaleY - 1.5, 3, 3);
+        minimapCtx.fillRect(Math.round(mp.x - 1.5), Math.round(mp.y - 1.5), 3, 3);
       }
     });
 
-    RemotePlayers.drawMinimapDots(minimapCtx, player.mapId, scaleX, scaleY, Date.now());
+    // 5) 파티원·원격 유저 녹색 점 (#22c55e)
+    const peers =
+      typeof RemotePlayers?.getPeersOnMap === 'function'
+        ? RemotePlayers.getPeersOnMap(player.mapId) || []
+        : [];
+    for (let i = 0; i < peers.length; i += 1) {
+      const pr = peers[i];
+      const pp = toPt(pr.x, pr.y);
+      minimapCtx.fillStyle = '#090b08';
+      minimapCtx.fillRect(Math.round(pp.x - 2), Math.round(pp.y - 2), 5, 5);
+      minimapCtx.fillStyle = '#22c55e';
+      minimapCtx.fillRect(Math.round(pp.x - 1.5), Math.round(pp.y - 1.5), 3, 3);
+    }
 
-    minimapCtx.fillStyle = '#ffffff';
-    minimapCtx.beginPath();
-    minimapCtx.arc(player.x * scaleX, player.y * scaleY, 3.5, 0, Math.PI * 2);
-    minimapCtx.fill();
+    // 6) 내 위치 밝은 금색/백색 점
+    const me = toPt(player.x, player.y);
+    if (typeof minimapCtx.arc === 'function') {
+      minimapCtx.fillStyle = '#f2c94c';
+      minimapCtx.beginPath();
+      minimapCtx.arc(me.x, me.y, 4.2, 0, Math.PI * 2);
+      minimapCtx.fill();
+      minimapCtx.fillStyle = '#fff7d6';
+      minimapCtx.beginPath();
+      minimapCtx.arc(me.x, me.y, 2.3, 0, Math.PI * 2);
+      minimapCtx.fill();
+    } else {
+      minimapCtx.fillStyle = '#fff7d6';
+      minimapCtx.fillRect(Math.round(me.x - 2), Math.round(me.y - 2), 4, 4);
+    }
+
+    minimapCtx.restore?.();
+
+    // 외곽 앤틱 골드·브론즈 방위 눈금 링
+    if (typeof minimapCtx.arc === 'function' && typeof minimapCtx.stroke === 'function') {
+      minimapCtx.save?.();
+      minimapCtx.strokeStyle = '#8c734b';
+      minimapCtx.lineWidth = 2;
+      minimapCtx.beginPath();
+      minimapCtx.arc(cx, cy, radius, 0, Math.PI * 2);
+      minimapCtx.stroke();
+      minimapCtx.fillStyle = '#c9a86a';
+      minimapCtx.fillRect(Math.round(cx - 1), 1, 2, 4);
+      minimapCtx.fillRect(Math.round(cx - 1), size - 5, 2, 4);
+      minimapCtx.fillRect(1, Math.round(cy - 1), 4, 2);
+      minimapCtx.fillRect(size - 5, Math.round(cy - 1), 4, 2);
+      minimapCtx.restore?.();
+    }
+
+    return true;
   }
 
   return {
@@ -2511,7 +3120,9 @@ export function createRendererDomain(ctx = {}) {
     worldToScreen,
     screenToWorld,
     triggerShake,
+    triggerMicroShake,
     triggerScreenFlash,
+    emitSignatureVfx,
     applyViewportLayout,
     syncViewportNow,
     getCameraFovPreset,

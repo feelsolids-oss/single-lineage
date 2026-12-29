@@ -8,6 +8,7 @@ import { ChatService } from '../net/chat.js';
 import { GameEngine } from '../core/gameEngine.js';
 import { SessionManager } from '../net/session.js';
 import { sanitizeRoomCode } from '../net/netConfig.js';
+import { COMBAT_LOG_MAX_LINES } from '../core/hudModel.js';
 
 let panelInitialized = false;
 
@@ -21,14 +22,14 @@ function injectChatPanelStyles() {
     #chatPanel {
       position: fixed;
       left: max(6px, env(safe-area-inset-left, 0px));
-      bottom: calc(var(--hud-bottom-h, 64px) + var(--syslog-h, 46px) + 8px + env(safe-area-inset-bottom, 0px));
-      width: min(272px, calc(100vw - 134px));
+      bottom: calc(var(--hud-bottom-h, 64px) + var(--syslog-h, 68px) + 8px + env(safe-area-inset-bottom, 0px));
+      width: min(296px, calc(100vw - 134px));
       z-index: 23;
-      background: rgba(13, 11, 9, 0.72);
-      border: 1px solid rgba(143, 111, 59, 0.52);
-      border-radius: 5px;
+      background: rgba(14, 13, 12, 0.76);
+      border: 1px solid #8c734b;
+      box-shadow: inset 0 1px 0 rgba(201, 168, 106, 0.2), 0 4px 14px rgba(0, 0, 0, 0.72);
+      border-radius: 4px;
       backdrop-filter: blur(2px);
-      box-shadow: 0 3px 10px rgba(0, 0, 0, 0.6);
       display: flex;
       flex-direction: column;
       overflow: hidden;
@@ -39,14 +40,14 @@ function injectChatPanelStyles() {
       width: auto;
       max-width: 164px;
       border-radius: 999px;
-      background: rgba(15, 13, 10, 0.62);
-      border-color: rgba(143, 111, 59, 0.45);
+      background: rgba(14, 13, 12, 0.76);
+      border-color: #8c734b;
     }
 
     html[data-layout-mode="landscape"] #chatPanel {
       left: max(8px, env(safe-area-inset-left, 0px));
-      bottom: calc(var(--syslog-h, 30px) + 12px + env(safe-area-inset-bottom, 0px));
-      width: min(236px, calc(30vw - env(safe-area-inset-left, 0px)));
+      bottom: calc(var(--syslog-h, 92px) + 12px + env(safe-area-inset-bottom, 0px));
+      width: min(286px, calc(26vw - env(safe-area-inset-left, 0px)));
     }
 
     html[data-layout-mode="square"] #chatPanel {
@@ -152,11 +153,23 @@ function injectChatPanelStyles() {
     }
 
     .chat-msg-tag.tag-room {
-      color: #86efac;
+      color: #6ee7b7;
     }
 
     .chat-msg-tag.tag-all {
-      color: #d6c39d;
+      color: #c9a86a;
+    }
+
+    .chat-msg-tag.tag-party {
+      color: #34d399;
+    }
+
+    .chat-msg-tag.tag-guild {
+      color: #fbbf24;
+    }
+
+    .chat-msg-tag.tag-sanctuary {
+      color: #c084fc;
     }
 
     .chat-msg-name {
@@ -399,16 +412,31 @@ export function initChatPanel() {
       st.player?.nickname || SessionManager.getSession()?.nickname || ''
     ).toLowerCase();
 
+    const cappedMessages = Array.isArray(messages)
+      ? messages.slice(-COMBAT_LOG_MAX_LINES)
+      : [];
+
     msgList.textContent = '';
-    for (const m of messages) {
+    for (const m of cappedMessages) {
       const row = document.createElement('div');
       row.className = 'chat-msg-row';
       if (m.id) row.dataset.msgId = String(m.id);
 
+      const rawBody = String(m.message ?? '');
       const tagSpan = document.createElement('span');
-      const isRoom = m.channel === 'room';
-      tagSpan.className = `chat-msg-tag ${isRoom ? 'tag-room' : 'tag-all'}`;
-      tagSpan.textContent = isRoom ? '[방]' : '[전체]';
+      if (rawBody.startsWith('[성소]')) {
+        tagSpan.className = 'chat-msg-tag tag-sanctuary';
+        tagSpan.textContent = '[성소]';
+      } else if (rawBody.startsWith('[결의단]')) {
+        tagSpan.className = 'chat-msg-tag tag-guild';
+        tagSpan.textContent = '[결의단]';
+      } else if (rawBody.startsWith('[파티]') || m.channel === 'room') {
+        tagSpan.className = 'chat-msg-tag tag-party';
+        tagSpan.textContent = rawBody.startsWith('[파티]') ? '[파티]' : '[방]';
+      } else {
+        tagSpan.className = 'chat-msg-tag tag-all';
+        tagSpan.textContent = '[전체]';
+      }
 
       const isSelf =
         (selfCharId && m.characterId && String(m.characterId) === selfCharId) ||
@@ -420,7 +448,7 @@ export function initChatPanel() {
 
       const bodySpan = document.createElement('span');
       bodySpan.className = 'chat-msg-body';
-      bodySpan.textContent = m.message;
+      bodySpan.textContent = rawBody.replace(/^\[(파티|결의단|성소)\]\s*/, '');
 
       row.appendChild(tagSpan);
       row.appendChild(nameSpan);
@@ -428,7 +456,11 @@ export function initChatPanel() {
       msgList.appendChild(row);
     }
 
-    countLabel.textContent = `${messages.length}/50`;
+    while (msgList.children.length > COMBAT_LOG_MAX_LINES) {
+      msgList.removeChild(msgList.firstChild);
+    }
+
+    countLabel.textContent = `${cappedMessages.length}/${COMBAT_LOG_MAX_LINES}`;
     msgList.scrollTop = msgList.scrollHeight;
   }
 

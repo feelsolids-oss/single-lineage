@@ -24,6 +24,31 @@ const PROP_DEFAULT_RADIUS = Object.freeze({
   torch: 0.35
 });
 
+export const CLIFF_BITMASK = Object.freeze({
+  NONE: 0,
+  FRONT: 1, // 남쪽(ty + 1)이 바닥 타일인 전면 절벽 암벽 (cliff_front)
+  RIDGE: 2, // 상단(북쪽) 절벽 능선 하이라이트 (cliff_ridge)
+  EDGE_W: 4, // 서쪽(tx - 1) 바닥 경계 측면 암벽 음영 (cliff_edge)
+  EDGE_E: 8 // 동쪽(tx + 1) 바닥 경계 측면 암벽 음영 (cliff_edge)
+});
+
+export const DECOR_PROP_THEMES = Object.freeze({
+  field: Object.freeze([
+    'ruin_pillar',
+    'beast_skull',
+    'bone_scatter',
+    'cracked_slab',
+    'dry_shrub'
+  ]),
+  dungeon: Object.freeze([
+    'cracked_slab',
+    'bone_scatter',
+    'ruin_pillar',
+    'extinguished_brazier'
+  ]),
+  sanctuary: Object.freeze(['paved_emblem', 'rune_boundary_stone'])
+});
+
 export function hashMapSeed(str = '') {
   const input = String(str || 'valtra_map');
   let h = 2166136261 >>> 0;
@@ -32,6 +57,256 @@ export function hashMapSeed(str = '') {
     h = Math.imul(h, 16777619) >>> 0;
   }
   return h || 918273;
+}
+
+export function computeDeterministicTileHash(mapId = 'valtra_map', tx = 0, ty = 0, salt = 0) {
+  let h = hashMapSeed(mapId) >>> 0;
+  h ^= Math.imul((tx | 0) + 0x9e3779b9, 2246822519) >>> 0;
+  h = Math.imul(h ^ (h >>> 15), 3266489917) >>> 0;
+  h ^= Math.imul((ty | 0) + 0x85ebca6b, 668265263) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 374761393) >>> 0;
+  h ^= Math.imul((salt | 0) + 0xc2b2ae35, 2654435761) >>> 0;
+  return (h ^ (h >>> 16)) >>> 0;
+}
+
+export function isMapTileWalkable(map, tx, ty, actorRadius = 0.34) {
+  if (!map || typeof map !== 'object') return false;
+  const width = Math.max(1, Math.floor(Number(map.width ?? map.size ?? 0)));
+  const height = Math.max(1, Math.floor(Number(map.height ?? map.size ?? 0)));
+  const ix = Math.floor(Number(tx));
+  const iy = Math.floor(Number(ty));
+  if (!Number.isFinite(ix) || !Number.isFinite(iy)) return false;
+  if (ix < 0 || iy < 0 || ix >= width || iy >= height) return false;
+
+  const wx = ix + 0.5;
+  const wy = iy + 0.5;
+  if (wx < 1.5 || wx > width - 1.5 || wy < 1.5 || wy > height - 1.5) {
+    return false;
+  }
+
+  if (
+    Array.isArray(map.collisionGrid) &&
+    Array.isArray(map.collisionGrid[iy]) &&
+    Boolean(map.collisionGrid[iy][ix])
+  ) {
+    return false;
+  }
+
+  const tileCode = map.tiles?.[iy]?.[ix];
+  if (typeof tileCode === 'number' && (tileCode < 0 || tileCode >= 8)) {
+    return false;
+  }
+
+  const props = Array.isArray(map.props) ? map.props : [];
+  const safeActorR = Math.max(0, Number(actorRadius) || 0);
+  for (let i = 0; i < props.length; i += 1) {
+    const p = props[i];
+    if (!p) continue;
+    const r = (Number(p.radius) || 0.45) + safeActorR * 0.65;
+    if (Math.hypot(wx - Number(p.x), wy - Number(p.y)) < r) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function resolveCliffPrimaryKind(mask = 0) {
+  const m = Number(mask) | 0;
+  if (m & CLIFF_BITMASK.FRONT) return 'cliff_front';
+  if (m & (CLIFF_BITMASK.EDGE_W | CLIFF_BITMASK.EDGE_E)) return 'cliff_edge';
+  if (m & CLIFF_BITMASK.RIDGE) return 'cliff_ridge';
+  return null;
+}
+
+export function computeCliffAutotileLayer(map) {
+  const width = Math.max(1, Math.floor(Number(map?.width ?? map?.size ?? 0)));
+  const height = Math.max(1, Math.floor(Number(map?.height ?? map?.size ?? 0)));
+  const walkableGrid = Array.from({ length: height }, (_, ty) =>
+    Array.from({ length: width }, (__, tx) => isMapTileWalkable(map, tx, ty))
+  );
+  const isFloor = (x, y) =>
+    x >= 0 && y >= 0 && x < width && y < height && walkableGrid[y][x] === true;
+  const isWall = (x, y) =>
+    x >= 0 && y >= 0 && x < width && y < height && walkableGrid[y][x] === false;
+
+  const maskGrid = Array.from({ length: height }, () => Array(width).fill(0));
+  const kindGrid = Array.from({ length: height }, () => Array(width).fill(null));
+  const tiles = [];
+
+  for (let ty = 0; ty < height; ty += 1) {
+    for (let tx = 0; tx < width; tx += 1) {
+      if (!isWall(tx, ty)) continue;
+      let mask = CLIFF_BITMASK.NONE;
+      if (isFloor(tx, ty + 1)) {
+        mask |= CLIFF_BITMASK.FRONT;
+      }
+      if (ty === 0 || isFloor(tx, ty - 1)) {
+        mask |= CLIFF_BITMASK.RIDGE;
+      }
+      if (isFloor(tx - 1, ty)) {
+        mask |= CLIFF_BITMASK.EDGE_W;
+      }
+      if (isFloor(tx + 1, ty)) {
+        mask |= CLIFF_BITMASK.EDGE_E;
+      }
+      if (mask === CLIFF_BITMASK.NONE) continue;
+      const kind = resolveCliffPrimaryKind(mask);
+      const variant = computeDeterministicTileHash(map?.id || 'valtra_map', tx, ty, 17) % 4;
+      maskGrid[ty][tx] = mask;
+      kindGrid[ty][tx] = kind;
+      tiles.push({
+        tx,
+        ty,
+        mask,
+        kind,
+        variant,
+        hasFrontShadow: Boolean(mask & CLIFF_BITMASK.FRONT)
+      });
+    }
+  }
+
+  return {
+    maskGrid,
+    kindGrid,
+    tiles
+  };
+}
+
+export function resolveDecorThemeKey(map = {}) {
+  const id = String(map?.id || '').trim().toLowerCase();
+  const type = String(map?.type || '').trim().toLowerCase();
+  if (map?.safe || map?.isSafeZone || type === 'town' || map?.warZone || id === 'sanctuary_citadel') {
+    return 'sanctuary';
+  }
+  if (type === 'dungeon' || id.includes('crypt') || id.includes('abyss_altar')) {
+    return 'dungeon';
+  }
+  return 'field';
+}
+
+export function generateDeterministicDecorProps(map = {}) {
+  const width = Math.max(1, Math.floor(Number(map.width ?? map.size ?? 0)));
+  const height = Math.max(1, Math.floor(Number(map.height ?? map.size ?? 0)));
+  const mapId = String(map.id || 'valtra_map');
+  const themeKey = resolveDecorThemeKey(map);
+  const palette = DECOR_PROP_THEMES[themeKey] || DECOR_PROP_THEMES.field;
+  const portals = Array.isArray(map.portals) ? map.portals : [];
+  const npcs = Array.isArray(map.npcs) ? map.npcs : [];
+  const solidProps = Array.isArray(map.props) ? map.props : [];
+  const spawnX = Number(map.spawnX ?? width * 0.5);
+  const spawnY = Number(map.spawnY ?? height * 0.5);
+  const altar = map.altar && typeof map.altar === 'object' ? map.altar : null;
+
+  const candidates = [];
+  let totalWalkableTiles = 0;
+
+  for (let ty = 1; ty < height - 1; ty += 1) {
+    for (let tx = 1; tx < width - 1; tx += 1) {
+      if (!isMapTileWalkable(map, tx, ty)) continue;
+      totalWalkableTiles += 1;
+      const wx = tx + 0.5;
+      const wy = ty + 0.5;
+
+      // 포탈 반경 2.5타일 이내 제외
+      if (portals.some((pt) => Math.hypot(wx - Number(pt.x), wy - Number(pt.y)) <= 2.5)) {
+        continue;
+      }
+      // 스폰 지점 직근 보호
+      if (Math.hypot(wx - spawnX, wy - spawnY) <= 2.2) {
+        continue;
+      }
+      // 결의의 성소 중앙 각인의 제단 반경 4.0타일 이내 제외
+      if (
+        altar &&
+        Math.hypot(wx - Number(altar.x), wy - Number(altar.y)) <=
+          Math.max(4.0, (Number(altar.radius) || 3.5) + 0.5)
+      ) {
+        continue;
+      }
+      // 마을 상점·대장간·창고·기념비·NPC 중심부 제외
+      if (npcs.some((n) => Math.hypot(wx - Number(n.x), wy - Number(n.y)) <= 2.6)) {
+        continue;
+      }
+      if (
+        (map.safe || map.isSafeZone) &&
+        Math.hypot(wx - width * 0.5, wy - height * 0.5) <= 3.2
+      ) {
+        continue;
+      }
+      // 기존 충돌 오브젝트와 시각 겹침 방지
+      if (
+        solidProps.some(
+          (p) => Math.hypot(wx - Number(p.x), wy - Number(p.y)) <= (Number(p.radius) || 0.5) + 0.75
+        )
+      ) {
+        continue;
+      }
+
+      const h = computeDeterministicTileHash(mapId, tx, ty, 53);
+      candidates.push({ tx, ty, wx, wy, h });
+    }
+  }
+
+  if (totalWalkableTiles === 0 || candidates.length === 0) {
+    return [];
+  }
+
+  // 맵별 시드로 4.6% ~ 6.4% 목표 밀도(4~7% 규격 내) 결정론적 산출
+  const densitySeed = hashMapSeed(`${mapId}:decor_density`);
+  const targetRatio = 0.048 + ((densitySeed % 15) / 1000); // 0.048 ~ 0.062
+  const targetCount = Math.max(
+    1,
+    Math.min(candidates.length, Math.round(totalWalkableTiles * targetRatio))
+  );
+
+  // 해시 상위 후보 선택 후 인접 1타일 과밀 방지 필터 + 부족분 보충으로 정확한 밀도 보장
+  const sorted = [...candidates].sort((a, b) => a.h - b.h || a.ty - b.ty || a.tx - b.tx);
+  const selected = [];
+  const occupiedKey = new Set();
+
+  for (let i = 0; i < sorted.length && selected.length < targetCount; i += 1) {
+    const c = sorted[i];
+    let hasNeighbor = false;
+    for (let dy = -1; dy <= 1 && !hasNeighbor; dy += 1) {
+      for (let dx = -1; dx <= 1; dx += 1) {
+        if (occupiedKey.has(`${c.tx + dx},${c.ty + dy}`)) {
+          hasNeighbor = true;
+          break;
+        }
+      }
+    }
+    if (hasNeighbor) continue;
+    occupiedKey.add(`${c.tx},${c.ty}`);
+    selected.push(c);
+  }
+
+  for (let i = 0; i < sorted.length && selected.length < targetCount; i += 1) {
+    const c = sorted[i];
+    if (occupiedKey.has(`${c.tx},${c.ty}`)) continue;
+    occupiedKey.add(`${c.tx},${c.ty}`);
+    selected.push(c);
+  }
+
+  selected.sort((a, b) => a.ty - b.ty || a.tx - b.tx);
+
+  return selected.map((c) => {
+    const typeHash = computeDeterministicTileHash(mapId, c.tx, c.ty, 97);
+    const offsetHash = computeDeterministicTileHash(mapId, c.tx, c.ty, 131);
+    const propType = palette[typeHash % palette.length];
+    const jitterX = (((offsetHash & 0xff) / 255) - 0.5) * 0.24;
+    const jitterY = ((((offsetHash >>> 8) & 0xff) / 255) - 0.5) * 0.24;
+    return Object.freeze({
+      type: propType,
+      theme: themeKey,
+      tx: c.tx,
+      ty: c.ty,
+      x: Number((c.wx + jitterX).toFixed(2)),
+      y: Number((c.wy + jitterY).toFixed(2)),
+      variant: (typeHash >>> 8) % 4,
+      collidable: false,
+      radius: 0
+    });
+  });
 }
 
 function createSeededRng(seedValue) {
@@ -304,7 +579,7 @@ export function buildMapFromDefinition(mapDef = {}) {
       }
     : null;
 
-  return {
+  const builtMap = {
     id: mapDef.id,
     name: mapDef.name,
     type: mapDef.type || (safe ? 'town' : 'field'),
@@ -336,4 +611,14 @@ export function buildMapFromDefinition(mapDef = {}) {
     spawns: Array.isArray(mapDef.spawns) ? mapDef.spawns.map((s) => ({ ...s })) : [],
     spawnZones
   };
+
+  const cliffLayer = computeCliffAutotileLayer(builtMap);
+  const decorProps = generateDeterministicDecorProps(builtMap);
+  builtMap.cliffMaskGrid = cliffLayer.maskGrid;
+  builtMap.cliffKindGrid = cliffLayer.kindGrid;
+  builtMap.cliffTiles = cliffLayer.tiles;
+  builtMap.decorProps = decorProps;
+  builtMap.isWalkable = (tx, ty) => isMapTileWalkable(builtMap, tx, ty);
+
+  return builtMap;
 }

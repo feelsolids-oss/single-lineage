@@ -660,6 +660,15 @@ export function createLoopDomain(ctx = {}) {
     const actualHealed = Math.max(0, Math.round(state.player.hp - prevHp));
     actions.addFloatingText?.(state.player.x, state.player.y, `+${healAmount}`, 'heal');
     actions.spawnBurstParticles?.(state.player.x, state.player.y, '#4ade80', 12);
+    actions.emitSignatureVfx?.({
+      classId: 'wizard',
+      skillId: 'mass_heal',
+      fromWx: Number.isFinite(Number(pkt.x)) ? Number(pkt.x) : state.player.x,
+      fromWy: Number.isFinite(Number(pkt.y)) ? Number(pkt.y) : state.player.y,
+      wx: state.player.x,
+      wy: state.player.y,
+      lightweight: true
+    });
     const who = String(pkt.casterName || '동료 마도사');
     actions.log?.(`✨ [${who}의 광역 치유] 생명력을 ${healAmount} 회복했습니다.`, 'exp');
     state.callbacks?.onHudUpdate?.();
@@ -691,6 +700,15 @@ export function createLoopDomain(ctx = {}) {
     const actualHealed = Math.max(0, Math.round(state.player.hp - prevHp));
     actions.addFloatingText?.(state.player.x, state.player.y, `+${healAmount}`, 'heal');
     actions.spawnBurstParticles?.(state.player.x, state.player.y, '#86efac', 12);
+    actions.emitSignatureVfx?.({
+      classId: 'wizard',
+      skillId: 'single_heal',
+      fromWx: Number.isFinite(Number(pkt.x)) ? Number(pkt.x) : state.player.x,
+      fromWy: Number.isFinite(Number(pkt.y)) ? Number(pkt.y) : state.player.y,
+      wx: state.player.x,
+      wy: state.player.y,
+      lightweight: true
+    });
     const who = String(pkt.casterName || '동료 마도사');
     actions.log?.(`💚 [${who}의 생명 치유] 생명력을 ${healAmount} 회복했습니다.`, 'exp');
     state.callbacks?.onHudUpdate?.();
@@ -808,7 +826,40 @@ export function createLoopDomain(ctx = {}) {
         RemotePlayers.update(dt, wallNow, {
           origin: player,
           radius: activeCullRadius,
-          powerSave: skipCanvasRender
+          powerSave: skipCanvasRender,
+          onRemoteActionFx: skipCanvasRender
+            ? null
+            : (ev) => {
+                if (!ev || !isWithinAoiRadius(player, ev, AOI_RADIUS_TILES)) return;
+                const searchRange =
+                  ev.classId === 'elf' || ev.classId === 'wizard' ? 7.5 : 2.8;
+                let nearestMob = null;
+                let bestDist = searchRange;
+                const monsters = state.monsters || [];
+                for (let mIdx = 0; mIdx < monsters.length; mIdx += 1) {
+                  const m = monsters[mIdx];
+                  if (!m || !(m.hp > 0)) continue;
+                  const d = Math.hypot(m.x - ev.x, m.y - ev.y);
+                  if (d <= bestDist) {
+                    bestDist = d;
+                    nearestMob = m;
+                  }
+                }
+                const faceSign = Number(ev.dir) < 0 ? -1 : 1;
+                const tx = nearestMob ? nearestMob.x : ev.x + faceSign * 0.9;
+                const ty = nearestMob ? nearestMob.y : ev.y - faceSign * 0.9;
+                actions.emitSignatureVfx?.({
+                  classId: ev.classId || 'knight',
+                  skillId:
+                    ev.actionKey === 'cast' && ev.classId === 'wizard' ? 'mana_bolt' : '',
+                  fromWx: ev.x,
+                  fromWy: ev.y,
+                  wx: tx,
+                  wy: ty,
+                  facing: faceSign,
+                  lightweight: true
+                });
+              }
         });
         actions.updateCamera?.(dt);
         if (!skipCanvasRender) {
@@ -1125,6 +1176,28 @@ export function createLoopDomain(ctx = {}) {
           )
         ) {
           actions.spawnBurstParticles?.(Number(pkt.x), Number(pkt.y), pkt.color || '#fde047', 12);
+          const fxPeer = RemotePlayers.getPeerMetadata?.(String(pkt.id));
+          if (fxPeer) {
+            const clsId = fxPeer.classId || 'knight';
+            const inferredSkill =
+              clsId === 'wizard'
+                ? 'meteor_strike'
+                : clsId === 'dark'
+                  ? 'shadow_strike'
+                  : clsId === 'elf'
+                    ? 'triple_arrow'
+                    : 'shock_stun';
+            actions.emitSignatureVfx?.({
+              classId: clsId,
+              skillId: inferredSkill,
+              fromWx: Number.isFinite(Number(fxPeer.x)) ? Number(fxPeer.x) : Number(pkt.x),
+              fromWy: Number.isFinite(Number(fxPeer.y)) ? Number(fxPeer.y) : Number(pkt.y),
+              wx: Number(pkt.x),
+              wy: Number(pkt.y),
+              isCrit: clsId === 'dark',
+              lightweight: true
+            });
+          }
         }
       }),
       pr.onChange((list) => {

@@ -1767,7 +1767,24 @@ export {
   resolveManaShieldDamage,
   resolveManaDrainEffect,
   resolveBindArrowDebuff,
-  estimateSecondarySkillSustainProfile
+  estimateSecondarySkillSustainProfile,
+  ATTACK_MOTION_PHASES,
+  MIN_MOTION_SPEED_MULTIPLIER,
+  MAX_MOTION_SPEED_MULTIPLIER,
+  CLASS_SWING_ARCHETYPES,
+  SWING_ARCHETYPE_PHASE_SPECS,
+  DEFAULT_SINGLE_HIT_STAGGER_MS,
+  SKILL_MULTI_HIT_PROFILES,
+  HIT_REACTION_CONTRACT,
+  clampMotionSpeedMultiplier,
+  resolveClassSwingArchetype,
+  resolveMultiHitStaggerOffsets,
+  resolveCombatPresentationProfile,
+  resolveAttackMotionTiming,
+  resolveAttackMotionPhase,
+  computeMultiHitFloaterLayout,
+  computeVisualHitReaction,
+  resolveMicroShakeSpec
 } from './combatContract.js';
 
 export {

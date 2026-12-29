@@ -86,6 +86,13 @@ import {
   DEFAULT_DAY_WORLD_CLOCK,
   resolveNightUndeadAwakening
 } from '../core/rules.js';
+import {
+  COMBAT_LOG_MAX_LINES,
+  computeOrbVitalMetrics,
+  formatMinimapLocationLabel,
+  buildPartyHudMembersModel,
+  classifyUnifiedLogEntry
+} from '../core/hudModel.js';
 
 export function buildTargetTagBadgesModel({
   tags = [],
@@ -336,11 +343,14 @@ export function initUI() {
     hudCompanionBadge: document.getElementById('hudCompanionBadge'),
     hudAtonementBtn: document.getElementById('hudAtonementBtn'),
     hudBasicReplaceBadge: document.getElementById('hudBasicReplaceBadge'),
+    hudSanctuaryHolderBadge: document.getElementById('hudSanctuaryHolderBadge'),
+    hudPartyFrames: document.getElementById('hudPartyFrames'),
     hudLegendaryBadge: document.getElementById('hudLegendaryBadge'),
     deathPenaltyToast: document.getElementById('deathPenaltyToast'),
 
     minimapPanel: document.getElementById('minimapPanel'),
     minimapZoneName: document.getElementById('minimapZoneName'),
+    minimapCoordText: document.getElementById('minimapCoordText'),
     hudWorldClockBadge: document.getElementById('hudWorldClockBadge'),
     btnMinimapToggle: document.getElementById('btnMinimapToggle'),
     hudOnlineBadge: document.getElementById('hudOnlineBadge'),
@@ -398,6 +408,9 @@ export function initUI() {
     psHoldProgressFill: document.getElementById('psHoldProgressFill'),
     psTapHint: document.getElementById('psTapHint'),
 
+    orbHpVessel: document.getElementById('orbHpVessel'),
+    orbMpVessel: document.getElementById('orbMpVessel'),
+    orbHeroIdentity: document.getElementById('orbHeroIdentity'),
     orbHpFill: document.getElementById('orbHpFill'),
     orbMpFill: document.getElementById('orbMpFill'),
     hudHpBarFill: document.getElementById('hudHpBarFill'),
@@ -1394,12 +1407,33 @@ export function initUI() {
   });
 
   function appendSystemLog(msg, category = 'info') {
+    if (!els.systemLogList) return;
+    const parsed = classifyUnifiedLogEntry(msg, category);
     const line = document.createElement('div');
-    line.className = `log-line log-${category}`;
-    line.textContent = msg;
+    line.className = `log-line log-${category} ${parsed.lineClass}`;
+
+    const tagSpan = document.createElement('span');
+    tagSpan.className = `log-prefix ${parsed.tagClass}`;
+    tagSpan.textContent = parsed.prefix;
+    line.appendChild(tagSpan);
+
+    const bodySpan = document.createElement('span');
+    bodySpan.className = 'log-body';
+    for (const seg of parsed.segments) {
+      if (!seg.text) continue;
+      if (seg.highlightClass) {
+        const hl = document.createElement('span');
+        hl.className = seg.highlightClass;
+        hl.textContent = seg.text;
+        bodySpan.appendChild(hl);
+      } else {
+        bodySpan.appendChild(document.createTextNode(seg.text));
+      }
+    }
+    line.appendChild(bodySpan);
     els.systemLogList.appendChild(line);
 
-    while (els.systemLogList.children.length > 60) {
+    while (els.systemLogList.children.length > COMBAT_LOG_MAX_LINES) {
       els.systemLogList.removeChild(els.systemLogList.firstChild);
     }
     els.systemLogList.scrollTop = els.systemLogList.scrollHeight;
@@ -1619,6 +1653,121 @@ export function initUI() {
     }
   }
 
+  let lastPartyHudSignature = '';
+
+  function renderTopLeftPartyFrames(st) {
+    const container = els.hudPartyFrames;
+    if (!container) return;
+    const partyModels = buildPartyHudMembersModel({
+      player: st.player,
+      derivedStats: st.derivedStats,
+      social: st.social,
+      onlinePeers: GameEngine.getOnlinePeers?.() || []
+    });
+
+    if (partyModels.length === 0) {
+      if (lastPartyHudSignature !== '') {
+        container.textContent = '';
+        container.classList.add('hidden');
+        lastPartyHudSignature = '';
+      }
+      return;
+    }
+
+    const sig = JSON.stringify(
+      partyModels.map((m) => [
+        m.characterId,
+        m.name,
+        m.classId,
+        m.level,
+        Math.round(m.hpPct),
+        Math.round(m.mpPct),
+        m.isLeader,
+        m.isSanctuaryHolder,
+        m.sameMap
+      ])
+    );
+    if (sig === lastPartyHudSignature) return;
+    lastPartyHudSignature = sig;
+
+    container.classList.remove('hidden');
+    container.textContent = '';
+
+    for (const mem of partyModels) {
+      const card = document.createElement('div');
+      card.className = `party-member-card${mem.isSelf ? ' is-self' : ''}${!mem.sameMap ? ' is-distant' : ''}`;
+      card.dataset.memberId = mem.characterId;
+
+      const portraitWrap = document.createElement('div');
+      portraitWrap.className = 'party-portrait-box';
+      const pCanvas = document.createElement('canvas');
+      pCanvas.width = 36;
+      pCanvas.height = 36;
+      if (typeof SpriteBank.drawClassPortrait === 'function') {
+        SpriteBank.drawClassPortrait(pCanvas, mem.classId);
+      } else {
+        SpriteBank.drawActorPortrait(pCanvas, mem.classId);
+      }
+      portraitWrap.appendChild(pCanvas);
+
+      const metaCol = document.createElement('div');
+      metaCol.className = 'party-member-meta';
+
+      const topRow = document.createElement('div');
+      topRow.className = 'party-member-top';
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'party-member-name';
+      nameEl.textContent = `${mem.isLeader ? '👑 ' : ''}${mem.name}`;
+      topRow.appendChild(nameEl);
+
+      const badgeGroup = document.createElement('span');
+      badgeGroup.className = 'party-member-badges';
+
+      if (mem.isSanctuaryHolder) {
+        const crest = document.createElement('span');
+        crest.className = 'party-sanctuary-badge';
+        crest.textContent = '⚜';
+        crest.title = '성소 수호 결의단';
+        badgeGroup.appendChild(crest);
+      }
+
+      const lvEl = document.createElement('span');
+      lvEl.className = 'party-member-lv';
+      lvEl.textContent = `Lv.${mem.level}`;
+      badgeGroup.appendChild(lvEl);
+
+      topRow.appendChild(badgeGroup);
+
+      const barsWrap = document.createElement('div');
+      barsWrap.className = 'party-member-bars';
+
+      const hpTrack = document.createElement('div');
+      hpTrack.className = 'party-bar-track hp';
+      const hpFill = document.createElement('div');
+      hpFill.className = 'party-bar-fill hp';
+      hpFill.style.width = `${mem.hpPct}%`;
+      hpTrack.appendChild(hpFill);
+
+      const mpTrack = document.createElement('div');
+      mpTrack.className = 'party-bar-track mp';
+      const mpFill = document.createElement('div');
+      mpFill.className = 'party-bar-fill mp';
+      mpFill.style.width = `${mem.mpPct}%`;
+      mpTrack.appendChild(mpFill);
+
+      barsWrap.appendChild(hpTrack);
+      barsWrap.appendChild(mpTrack);
+
+      metaCol.appendChild(topRow);
+      metaCol.appendChild(barsWrap);
+
+      card.appendChild(portraitWrap);
+      card.appendChild(metaCol);
+      container.appendChild(card);
+    }
+  }
+
   // ==========================================================================
   // 3. 실시간 HUD 동기화
   // ==========================================================================
@@ -1672,15 +1821,19 @@ export function initUI() {
     const d = st.derivedStats;
     const a = st.actorState;
 
-    // 프로필 아바타 (32색 픽셀 캐릭터·변신 아틀라스 초상화로 실시간 전환!)
+    // 프로필 아바타 (절차적 4클래스 고유 다크 판타지 초상화 또는 변신 초상화)
     const isPolyActive = Boolean(p.polymorph?.activeId && p.polymorph.remainSec > 0);
-    const avatarKey = isPolyActive ? `poly_${p.polymorph.activeId}` : p.classId;
+    const avatarKey = isPolyActive ? `poly_${p.polymorph.activeId}` : `portrait_${p.classId}`;
     if (avatarKey !== lastAvatarSpriteKey) {
-      drawAtlasPortraitOrFallback(
-        els.profileAvatarCanvas,
-        isPolyActive ? 'polymorph' : p.classId,
-        avatarKey
-      );
+      if (!isPolyActive && typeof SpriteBank.drawClassPortrait === 'function') {
+        SpriteBank.drawClassPortrait(els.profileAvatarCanvas, p.classId);
+      } else {
+        drawAtlasPortraitOrFallback(
+          els.profileAvatarCanvas,
+          isPolyActive ? 'polymorph' : p.classId,
+          isPolyActive ? `poly_${p.polymorph.activeId}` : p.classId
+        );
+      }
       lastAvatarSpriteKey = avatarKey;
     }
 
@@ -1689,6 +1842,16 @@ export function initUI() {
     els.hudLevelBadge.classList.toggle('is-max', isMaxLevel(safeHeroLv));
     els.hudNickname.textContent = p.nickname;
     els.hudClassName.textContent = p.className;
+    if (els.orbHeroIdentity) {
+      els.orbHeroIdentity.textContent = `Lv.${safeHeroLv} ${p.className}`;
+    }
+    if (els.hudSanctuaryHolderBadge) {
+      const isHolder = Boolean(
+        st.social?.isSanctuaryHolder || st.social?.guild?.is_sanctuary_holder
+      );
+      els.hudSanctuaryHolderBadge.classList.toggle('hidden', !isHolder);
+    }
+    renderTopLeftPartyFrames(st);
 
     // 성향치 5단계 (고결한 질서 850~1000 / 질서 700~849 / 중립 300~699 / 혼돈 150~299 / 심연의 혼돈 0~149)
     const align = clampAlignment(p.alignment ?? st.social?.alignmentScore ?? 500);
@@ -1737,36 +1900,41 @@ export function initUI() {
       }
     }
 
-    // HP / MP 바 및 하단 구슬
+    // HP / MP 바 및 하단 좌우 유리 오브(Orb) 수위·위기 맥동
     const hpCur = Math.ceil(p.hp);
     const mpCur = Math.floor(p.mp);
-    const hpPct = Math.max(0, Math.min(100, (hpCur / d.maxHp) * 100));
-    const mpPct = Math.max(0, Math.min(100, (mpCur / d.maxMp) * 100));
+    const hpOrb = computeOrbVitalMetrics({ cur: hpCur, max: d.maxHp });
+    const mpOrb = computeOrbVitalMetrics({ cur: mpCur, max: d.maxMp });
+    const hpPct = hpOrb.pct;
+    const mpPct = mpOrb.pct;
 
     els.topHpFill.style.width = `${hpPct}%`;
     els.topHpText.textContent = `${hpCur.toLocaleString()} / ${d.maxHp.toLocaleString()}`;
     els.topMpFill.style.width = `${mpPct}%`;
     els.topMpText.textContent = `${mpCur.toLocaleString()} / ${d.maxMp.toLocaleString()}`;
 
-    els.orbHpFill.style.height = `${hpPct}%`;
-    els.orbMpFill.style.height = `${mpPct}%`;
+    els.orbHpFill.style.height = hpOrb.heightCss;
+    els.orbMpFill.style.height = mpOrb.heightCss;
+    if (els.orbHpVessel) {
+      els.orbHpVessel.classList.toggle('is-crisis', hpOrb.isCrisis);
+    }
     els.hudHpBarFill.style.width = `${hpPct}%`;
-    els.hudHpBarText.textContent = `HP ${hpCur.toLocaleString()} / ${d.maxHp.toLocaleString()}`;
+    els.hudHpBarText.textContent = `[HP ${hpCur.toLocaleString()}/${d.maxHp.toLocaleString()}]`;
     els.hudMpBarFill.style.width = `${mpPct}%`;
-    els.hudMpBarText.textContent = `MP ${mpCur.toLocaleString()} / ${d.maxMp.toLocaleString()}`;
+    els.hudMpBarText.textContent = `[MP ${mpCur.toLocaleString()}/${d.maxMp.toLocaleString()}]`;
 
-    // 경험치 바 (Lv.60 만렙 도달 시 MAX 100% 깔끔 렌더링)
+    // 경험치 바 (얇고 선명한 황금빛 수평 게이지 + 중앙 {expPct.toFixed(1)}% 텍스트)
     const atMaxHeroLv = isMaxLevel(safeHeroLv);
     els.hudExpText.classList.toggle('is-max', atMaxHeroLv);
     if (atMaxHeroLv) {
       els.hudExpFill.style.width = '100%';
-      els.hudExpText.textContent = `Lv.${MAX_LEVEL} EXP MAX (100%)`;
+      els.hudExpText.textContent = '100.0% (MAX)';
     } else {
       const expNeeded = Math.max(1, GameData.getExpNeeded(safeHeroLv));
       const curExp = Math.max(0, Math.floor(Number(p.exp) || 0));
       const expPct = Math.max(0, Math.min(100, (curExp / expNeeded) * 100));
       els.hudExpFill.style.width = `${expPct}%`;
-      els.hudExpText.textContent = `Lv.${safeHeroLv} EXP ${expPct.toFixed(2)}% (${curExp.toLocaleString()} / ${expNeeded.toLocaleString()})`;
+      els.hudExpText.textContent = `${expPct.toFixed(1)}%`;
     }
 
     renderLegendaryCooldownBadge(st.legendaryCooldown || null);
@@ -1890,17 +2058,23 @@ export function initUI() {
           map.bossMonsterId &&
           Number(map.killsForBoss) > 0
       );
+      const locInfo = formatMinimapLocationLabel({
+        mapName: map.name,
+        x: p.x,
+        y: p.y
+      });
+      els.minimapZoneName.textContent = locInfo.mapName;
       if (map.isSafeZone) {
-        els.minimapZoneName.textContent = `${map.name} [안전지대]`;
         els.minimapZoneName.className = 'zone-title safe';
       } else if (!mapHasBoss) {
-        els.minimapZoneName.textContent = `${map.name} [안전파밍]`;
         els.minimapZoneName.className = 'zone-title farming';
       } else {
-        els.minimapZoneName.textContent = `${map.name} [사냥터]`;
         els.minimapZoneName.className = 'zone-title danger';
       }
       els.minimapZoneName.title = '클릭하여 사냥터 · 지역 이동 창 열기';
+      if (els.minimapCoordText) {
+        els.minimapCoordText.textContent = locInfo.coordText;
+      }
 
       if (els.hudOnlineBadge) {
         const onlineCnt = Math.max(1, Number(st.onlineCount || 1));
@@ -5367,7 +5541,9 @@ export function initUI() {
       }
     }
 
-    document.querySelectorAll('.menu-icon-btn[data-modal], .popover-menu-item[data-modal]').forEach((btn) => {
+    document
+      .querySelectorAll('.menu-icon-btn[data-modal], .popover-menu-item[data-modal], .orb-dock-btn[data-modal]')
+      .forEach((btn) => {
       btn.addEventListener('click', () => {
         SoundEngine.unlock();
         setSettingsPopoverOpen(false);

@@ -2073,3 +2073,629 @@ export function estimateSecondarySkillSustainProfile(
     counterDpsBonusMult: Number(counterDpsBonusMult.toFixed(4))
   };
 }
+
+// ============================================================================
+// 5) Phase C8 — 3단계 공격 모션 FSM(windup/strike/recovery)·다단 히트 시차·시각 전용 피격 리액션 계약
+//    - DOM / Canvas / window 의존 0건 (순수 규칙 SSOT)
+//    - speedMultiplier = 1.0 기본 호출 시 기존 공격 주기와 1ms 오차 없이 100% 일치
+//    - 피격 넉백 오프셋은 순수 렌더링 전용(논리 타일 x, y 및 서버 저장 좌표 절대 불변)
+// ============================================================================
+
+export const ATTACK_MOTION_PHASES = Object.freeze({
+  IDLE: 'idle',
+  WINDUP: 'windup',
+  STRIKE: 'strike',
+  RECOVERY: 'recovery'
+});
+
+export const MIN_MOTION_SPEED_MULTIPLIER = 0.5;
+export const MAX_MOTION_SPEED_MULTIPLIER = 2.0;
+
+export const CLASS_SWING_ARCHETYPES = Object.freeze({
+  knight: 'heavy_slash',
+  elf: 'bow_shot',
+  wizard: 'staff_cast',
+  dark: 'dual_slash'
+});
+
+export const SWING_ARCHETYPE_PHASE_SPECS = Object.freeze({
+  heavy_slash: Object.freeze({
+    archetype: 'heavy_slash',
+    windupEnd: 0.3,
+    strikeEnd: 0.62,
+    hitMoment: 0.36,
+    windupPullbackPx: -1.5,
+    strikeLungePx: 3.5
+  }),
+  bow_shot: Object.freeze({
+    archetype: 'bow_shot',
+    windupEnd: 0.34,
+    strikeEnd: 0.58,
+    hitMoment: 0.38,
+    windupPullbackPx: -1.5,
+    strikeLungePx: 3.5
+  }),
+  staff_cast: Object.freeze({
+    archetype: 'staff_cast',
+    windupEnd: 0.36,
+    strikeEnd: 0.64,
+    hitMoment: 0.42,
+    windupPullbackPx: -1.5,
+    strikeLungePx: 3.5
+  }),
+  dual_slash: Object.freeze({
+    archetype: 'dual_slash',
+    windupEnd: 0.22,
+    strikeEnd: 0.58,
+    hitMoment: 0.28,
+    windupPullbackPx: -1.5,
+    strikeLungePx: 3.5
+  })
+});
+
+export const DEFAULT_SINGLE_HIT_STAGGER_MS = Object.freeze([0]);
+
+export const SKILL_MULTI_HIT_PROFILES = Object.freeze({
+  triple_arrow: Object.freeze({
+    skillId: 'triple_arrow',
+    classId: 'elf',
+    swingArchetype: 'bow_shot',
+    vfxSignature: 'elf_triple_volley',
+    hitCount: 3,
+    staggerOffsetsMs: Object.freeze([0, 75, 150])
+  }),
+  spirit_pierce_arrow: Object.freeze({
+    skillId: 'spirit_pierce_arrow',
+    classId: 'elf',
+    swingArchetype: 'bow_shot',
+    vfxSignature: 'elf_spirit_pierce',
+    hitCount: 3,
+    staggerOffsetsMs: Object.freeze([0, 75, 150]),
+    isUltimate: true
+  }),
+  shadow_strike: Object.freeze({
+    skillId: 'shadow_strike',
+    classId: 'dark',
+    swingArchetype: 'dual_slash',
+    vfxSignature: 'dark_cross_strike',
+    hitCount: 2,
+    staggerOffsetsMs: Object.freeze([0, 65])
+  }),
+  abyss_fang: Object.freeze({
+    skillId: 'abyss_fang',
+    classId: 'dark',
+    swingArchetype: 'dual_slash',
+    vfxSignature: 'dark_abyss_fang',
+    hitCount: 2,
+    staggerOffsetsMs: Object.freeze([0, 65]),
+    isUltimate: true
+  }),
+  shock_stun: Object.freeze({
+    skillId: 'shock_stun',
+    classId: 'knight',
+    swingArchetype: 'heavy_slash',
+    vfxSignature: 'knight_shock_stun',
+    hitCount: 1,
+    staggerOffsetsMs: DEFAULT_SINGLE_HIT_STAGGER_MS,
+    appliesStun: true
+  }),
+  counter_stance: Object.freeze({
+    skillId: 'counter_stance',
+    classId: 'knight',
+    swingArchetype: 'heavy_slash',
+    vfxSignature: 'knight_steel_bastion',
+    hitCount: 1,
+    staggerOffsetsMs: DEFAULT_SINGLE_HIT_STAGGER_MS
+  }),
+  ironwall_roar: Object.freeze({
+    skillId: 'ironwall_roar',
+    classId: 'knight',
+    swingArchetype: 'heavy_slash',
+    vfxSignature: 'knight_ironwall_roar',
+    hitCount: 1,
+    staggerOffsetsMs: DEFAULT_SINGLE_HIT_STAGGER_MS,
+    isUltimate: true
+  }),
+  gale_bow: Object.freeze({
+    skillId: 'gale_bow',
+    classId: 'elf',
+    swingArchetype: 'bow_shot',
+    vfxSignature: 'elf_gale_wind',
+    hitCount: 1,
+    staggerOffsetsMs: DEFAULT_SINGLE_HIT_STAGGER_MS
+  }),
+  bind_arrow: Object.freeze({
+    skillId: 'bind_arrow',
+    classId: 'elf',
+    swingArchetype: 'bow_shot',
+    vfxSignature: 'elf_bind_snare',
+    hitCount: 1,
+    staggerOffsetsMs: DEFAULT_SINGLE_HIT_STAGGER_MS,
+    appliesBind: true
+  }),
+  meteor_strike: Object.freeze({
+    skillId: 'meteor_strike',
+    classId: 'wizard',
+    swingArchetype: 'staff_cast',
+    vfxSignature: 'wizard_meteor_strike',
+    hitCount: 1,
+    staggerOffsetsMs: DEFAULT_SINGLE_HIT_STAGGER_MS
+  }),
+  holy_light_judgment: Object.freeze({
+    skillId: 'holy_light_judgment',
+    classId: 'wizard',
+    swingArchetype: 'staff_cast',
+    vfxSignature: 'wizard_holy_judgment',
+    hitCount: 1,
+    staggerOffsetsMs: DEFAULT_SINGLE_HIT_STAGGER_MS,
+    isUltimate: true
+  }),
+  single_heal: Object.freeze({
+    skillId: 'single_heal',
+    classId: 'wizard',
+    swingArchetype: 'staff_cast',
+    vfxSignature: 'wizard_emerald_heal',
+    hitCount: 1,
+    staggerOffsetsMs: DEFAULT_SINGLE_HIT_STAGGER_MS,
+    isHeal: true
+  }),
+  mass_heal: Object.freeze({
+    skillId: 'mass_heal',
+    classId: 'wizard',
+    swingArchetype: 'staff_cast',
+    vfxSignature: 'wizard_emerald_heal',
+    hitCount: 1,
+    staggerOffsetsMs: DEFAULT_SINGLE_HIT_STAGGER_MS,
+    isHeal: true
+  }),
+  mana_bolt: Object.freeze({
+    skillId: 'mana_bolt',
+    classId: 'wizard',
+    swingArchetype: 'staff_cast',
+    vfxSignature: 'wizard_arcane_bolt',
+    hitCount: 1,
+    staggerOffsetsMs: DEFAULT_SINGLE_HIT_STAGGER_MS
+  }),
+  mana_drain: Object.freeze({
+    skillId: 'mana_drain',
+    classId: 'wizard',
+    swingArchetype: 'staff_cast',
+    vfxSignature: 'wizard_mana_drain',
+    hitCount: 1,
+    staggerOffsetsMs: DEFAULT_SINGLE_HIT_STAGGER_MS
+  }),
+  mana_shield: Object.freeze({
+    skillId: 'mana_shield',
+    classId: 'wizard',
+    swingArchetype: 'staff_cast',
+    vfxSignature: 'wizard_mana_shield',
+    hitCount: 1,
+    staggerOffsetsMs: DEFAULT_SINGLE_HIT_STAGGER_MS
+  }),
+  shadow_evasion: Object.freeze({
+    skillId: 'shadow_evasion',
+    classId: 'dark',
+    swingArchetype: 'dual_slash',
+    vfxSignature: 'dark_shadow_mist',
+    hitCount: 1,
+    staggerOffsetsMs: DEFAULT_SINGLE_HIT_STAGGER_MS
+  })
+});
+
+export const HIT_REACTION_CONTRACT = Object.freeze({
+  hitFlashMs: 85,
+  knockbackDecayMs: 140,
+  // 논리 타일 좌표(x, y) 및 서버 저장 좌표는 절대 변경하지 않는 순수 렌더링 오프셋 계약
+  logicalCoordsImmutable: true,
+  knockbackPx: Object.freeze({
+    normal: 3.5,
+    crit: 6.5,
+    stun: 6.5,
+    critOrStun: 6.5
+  }),
+  microShake: Object.freeze({
+    crit: Object.freeze({ ampPx: 2.5, durationMs: 100 }),
+    stun: Object.freeze({ ampPx: 4.0, durationMs: 150 }),
+    ultimate: Object.freeze({ ampPx: 4.0, durationMs: 150 }),
+    bossTelegraph: Object.freeze({ ampPx: 4.0, durationMs: 150 }),
+    heavy: Object.freeze({ ampPx: 4.0, durationMs: 150 })
+  })
+});
+
+export function clampMotionSpeedMultiplier(speedMultiplier = 1.0) {
+  const n = Number(speedMultiplier);
+  if (!Number.isFinite(n)) return 1.0;
+  return Math.max(MIN_MOTION_SPEED_MULTIPLIER, Math.min(MAX_MOTION_SPEED_MULTIPLIER, n));
+}
+
+export function resolveClassSwingArchetype(classId = 'knight') {
+  const clean = String(classId || '').trim().toLowerCase();
+  return CLASS_SWING_ARCHETYPES[clean] || CLASS_SWING_ARCHETYPES.knight;
+}
+
+export function resolveMultiHitStaggerOffsets(skillId = null) {
+  const clean = String(skillId || '').trim();
+  const profile = clean ? SKILL_MULTI_HIT_PROFILES[clean] : null;
+  if (profile && Array.isArray(profile.staggerOffsetsMs)) {
+    return [...profile.staggerOffsetsMs];
+  }
+  return [...DEFAULT_SINGLE_HIT_STAGGER_MS];
+}
+
+export function resolveCombatPresentationProfile({
+  classId = 'knight',
+  skillId = null
+} = {}) {
+  const cleanClass = CLASS_COMBAT_BASELINES[classId] ? classId : 'knight';
+  const cleanSkill = String(skillId || '').trim();
+  const skillProfile = cleanSkill ? SKILL_MULTI_HIT_PROFILES[cleanSkill] || null : null;
+  const swingArchetype =
+    skillProfile?.swingArchetype || resolveClassSwingArchetype(cleanClass);
+  const staggerOffsetsMs = skillProfile
+    ? [...skillProfile.staggerOffsetsMs]
+    : [...DEFAULT_SINGLE_HIT_STAGGER_MS];
+  const defaultVfxByClass = {
+    knight: 'knight_crescent_slash',
+    elf: 'elf_emerald_arrow',
+    wizard: 'wizard_arcane_cast',
+    dark: 'dark_dual_cross'
+  };
+
+  return {
+    classId: cleanClass,
+    skillId: cleanSkill || null,
+    swingArchetype,
+    vfxSignature: skillProfile?.vfxSignature || defaultVfxByClass[cleanClass],
+    hitCount: staggerOffsetsMs.length,
+    staggerOffsetsMs,
+    isMultiHit: staggerOffsetsMs.length > 1,
+    isUltimate: Boolean(skillProfile?.isUltimate),
+    appliesStun: Boolean(skillProfile?.appliesStun),
+    appliesBind: Boolean(skillProfile?.appliesBind),
+    isHeal: Boolean(skillProfile?.isHeal)
+  };
+}
+
+/**
+ * 3단계 공격 모션 FSM(windup -> strike -> recovery) 정규화 비율(0.0~1.0) 및 실효 시간(ms) 산출.
+ * - speedMultiplier 기본값(1.0) 호출 시 baseDurationMs와 1ms도 어긋나지 않고 정확히 일치한다.
+ */
+export function resolveAttackMotionTiming({
+  classId = 'knight',
+  skillId = null,
+  swingArchetype = null,
+  baseDurationMs = null,
+  baseDurationSec = null,
+  speedMultiplier = 1.0
+} = {}) {
+  const cleanClass = CLASS_COMBAT_BASELINES[classId] ? classId : 'knight';
+  const cleanSkill = String(skillId || '').trim();
+  const resolvedArchetype =
+    (swingArchetype && SWING_ARCHETYPE_PHASE_SPECS[swingArchetype] ? swingArchetype : null) ||
+    SKILL_MULTI_HIT_PROFILES[cleanSkill]?.swingArchetype ||
+    resolveClassSwingArchetype(cleanClass);
+  const phaseSpec =
+    SWING_ARCHETYPE_PHASE_SPECS[resolvedArchetype] || SWING_ARCHETYPE_PHASE_SPECS.heavy_slash;
+
+  let rawBaseMs;
+  if (baseDurationMs !== null && baseDurationMs !== undefined && Number(baseDurationMs) > 0) {
+    rawBaseMs = Number(baseDurationMs);
+  } else if (
+    baseDurationSec !== null &&
+    baseDurationSec !== undefined &&
+    Number(baseDurationSec) > 0
+  ) {
+    rawBaseMs = Number(baseDurationSec) * 1000;
+  } else if (cleanSkill && SKILL_CAST_PROFILES[cleanSkill]) {
+    rawBaseMs = SKILL_CAST_PROFILES[cleanSkill].animDurationSec * 1000;
+  } else {
+    rawBaseMs = CLASS_COMBAT_BASELINES[cleanClass].baseIntervalSec * 1000;
+  }
+
+  const effSpeed = clampMotionSpeedMultiplier(speedMultiplier);
+  const totalDurationMs =
+    effSpeed === 1.0 ? rawBaseMs : Number((rawBaseMs / effSpeed).toFixed(3));
+
+  const windupRatio = phaseSpec.windupEnd;
+  const strikeRatio = Number((phaseSpec.strikeEnd - phaseSpec.windupEnd).toFixed(6));
+  const recoveryRatio = Number((1 - phaseSpec.strikeEnd).toFixed(6));
+
+  const windupMs = Number((totalDurationMs * windupRatio).toFixed(3));
+  const strikeMs = Number((totalDurationMs * strikeRatio).toFixed(3));
+  const recoveryMs = Number(Math.max(0, totalDurationMs - windupMs - strikeMs).toFixed(3));
+  const hitMomentMs = Number((totalDurationMs * phaseSpec.hitMoment).toFixed(3));
+
+  return {
+    classId: cleanClass,
+    skillId: cleanSkill || null,
+    swingArchetype: phaseSpec.archetype,
+    speedMultiplier: effSpeed,
+    baseDurationMs: rawBaseMs,
+    totalDurationMs,
+    windupRange: Object.freeze([0.0, phaseSpec.windupEnd]),
+    strikeRange: Object.freeze([phaseSpec.windupEnd, phaseSpec.strikeEnd]),
+    recoveryRange: Object.freeze([phaseSpec.strikeEnd, 1.0]),
+    windupRatio,
+    strikeRatio,
+    recoveryRatio,
+    hitMomentNorm: phaseSpec.hitMoment,
+    windupMs,
+    strikeMs,
+    recoveryMs,
+    strikeStartMs: windupMs,
+    recoveryStartMs: Number((windupMs + strikeMs).toFixed(3)),
+    hitMomentMs,
+    windupPullbackPx: phaseSpec.windupPullbackPx,
+    strikeLungePx: phaseSpec.strikeLungePx
+  };
+}
+
+function normalizeUnitDirection(dirX = 1, dirY = 0) {
+  const dx = Number(dirX);
+  const dy = Number(dirY);
+  if (!Number.isFinite(dx) && !Number.isFinite(dy)) {
+    return { dirX: 1, dirY: 0 };
+  }
+  const safeX = Number.isFinite(dx) ? dx : 0;
+  const safeY = Number.isFinite(dy) ? dy : 0;
+  const len = Math.hypot(safeX, safeY);
+  if (len <= 1e-6) {
+    return { dirX: 1, dirY: 0 };
+  }
+  return {
+    dirX: Number((safeX / len).toFixed(6)),
+    dirY: Number((safeY / len).toFixed(6))
+  };
+}
+
+/**
+ * 경과 시간(elapsedMs) 또는 정규화 진행률(progress 0~1)에서 현재 공격 모션 위상(windup/strike/recovery)과
+ * 타깃 방향 전진/후진 시각 오프셋(lungePx, lungeOffsetX, lungeOffsetY)을 순수 계산한다.
+ */
+export function resolveAttackMotionPhase({
+  elapsedMs = 0,
+  progress = null,
+  classId = 'knight',
+  skillId = null,
+  swingArchetype = null,
+  baseDurationMs = null,
+  baseDurationSec = null,
+  speedMultiplier = 1.0,
+  dirX = 1,
+  dirY = 0
+} = {}) {
+  const timing = resolveAttackMotionTiming({
+    classId,
+    skillId,
+    swingArchetype,
+    baseDurationMs,
+    baseDurationSec,
+    speedMultiplier
+  });
+  const unitDir = normalizeUnitDirection(dirX, dirY);
+
+  let normProgress;
+  if (progress !== null && progress !== undefined && Number.isFinite(Number(progress))) {
+    normProgress = clampNumber(progress, 0, 1, 0);
+  } else {
+    const safeElapsed = Math.max(0, Number(elapsedMs) || 0);
+    normProgress = clampNumber(
+      timing.totalDurationMs > 0 ? safeElapsed / timing.totalDurationMs : 1,
+      0,
+      1,
+      0
+    );
+  }
+
+  const wEnd = timing.windupRange[1];
+  const sEnd = timing.strikeRange[1];
+
+  let phase = ATTACK_MOTION_PHASES.RECOVERY;
+  let phaseProgress = 0;
+  let lungeScalarPx = 0;
+
+  if (normProgress < wEnd) {
+    phase = ATTACK_MOTION_PHASES.WINDUP;
+    phaseProgress = wEnd > 0 ? normProgress / wEnd : 1;
+    // windup: 미세 후진 (-1.5px)
+    const easeIn = Math.sin(phaseProgress * Math.PI * 0.5);
+    lungeScalarPx = timing.windupPullbackPx * easeIn;
+  } else if (normProgress < sEnd) {
+    phase = ATTACK_MOTION_PHASES.STRIKE;
+    const span = Math.max(1e-6, sEnd - wEnd);
+    phaseProgress = (normProgress - wEnd) / span;
+    // strike: 타깃 방향 전진 (+3.5px)
+    const snapIn = phaseProgress < 0.25 ? phaseProgress / 0.25 : 1;
+    lungeScalarPx =
+      timing.windupPullbackPx * (1 - snapIn) + timing.strikeLungePx * snapIn;
+  } else {
+    phase = ATTACK_MOTION_PHASES.RECOVERY;
+    const span = Math.max(1e-6, 1 - sEnd);
+    phaseProgress = Math.min(1, (normProgress - sEnd) / span);
+    // recovery: ease-out 원위치 보간 복귀 (+3.5px -> 0px)
+    const remain = Math.pow(1 - phaseProgress, 1.65);
+    lungeScalarPx = timing.strikeLungePx * remain;
+  }
+
+  const cleanLunge = Number(lungeScalarPx.toFixed(4));
+  return {
+    phase,
+    progress: Number(normProgress.toFixed(6)),
+    phaseProgress: Number(Math.max(0, Math.min(1, phaseProgress)).toFixed(6)),
+    passedHitMoment: normProgress >= timing.hitMomentNorm,
+    isStrikeWindow: phase === ATTACK_MOTION_PHASES.STRIKE,
+    isHitWindow: phase === ATTACK_MOTION_PHASES.STRIKE,
+    swingArchetype: timing.swingArchetype,
+    speedMultiplier: timing.speedMultiplier,
+    totalDurationMs: timing.totalDurationMs,
+    dirX: unitDir.dirX,
+    dirY: unitDir.dirY,
+    lungePx: cleanLunge,
+    lungeOffsetX: Number((unitDir.dirX * cleanLunge).toFixed(4)),
+    lungeOffsetY: Number((unitDir.dirY * cleanLunge).toFixed(4)),
+    timing
+  };
+}
+
+/**
+ * 다단 히트 시차(staggerOffsetsMs) 기반 플로팅 전투 텍스트 계단식 비겹침 오프셋 산출기
+ * - Y축 단차(12~14px, 기본 13px)와 미세 X축 교차 오프셋을 부여해 숫자가 겹치지 않도록 보장
+ */
+export function computeMultiHitFloaterLayout(
+  skillIdOrOffsets = null,
+  { stepYPx = 13, stepXPx = 9, yStepPx = null, xStepPx = null } = {}
+) {
+  let offsetsMs;
+  let effStepY = yStepPx ?? stepYPx;
+  let effStepX = xStepPx ?? stepXPx;
+
+  if (
+    skillIdOrOffsets &&
+    typeof skillIdOrOffsets === 'object' &&
+    !Array.isArray(skillIdOrOffsets)
+  ) {
+    const cfg = skillIdOrOffsets;
+    effStepY = cfg.yStepPx ?? cfg.stepYPx ?? effStepY;
+    effStepX = cfg.xStepPx ?? cfg.stepXPx ?? effStepX;
+    if (Array.isArray(cfg.staggerOffsetsMs) && cfg.staggerOffsetsMs.length > 0) {
+      offsetsMs = cfg.staggerOffsetsMs.map((v) => Math.max(0, Number(v) || 0));
+    } else {
+      offsetsMs = resolveMultiHitStaggerOffsets(cfg.skillId || null);
+    }
+    const targetCount = Math.trunc(Number(cfg.hitCount) || 0);
+    if (targetCount > offsetsMs.length) {
+      const gap = offsetsMs.length >= 2 ? offsetsMs[1] - offsetsMs[0] : 70;
+      while (offsetsMs.length < targetCount) {
+        offsetsMs.push((offsetsMs[offsetsMs.length - 1] || 0) + gap);
+      }
+    } else if (targetCount > 0 && targetCount < offsetsMs.length) {
+      offsetsMs = offsetsMs.slice(0, targetCount);
+    }
+  } else if (Array.isArray(skillIdOrOffsets)) {
+    offsetsMs = skillIdOrOffsets.map((v) => Math.max(0, Number(v) || 0));
+  } else {
+    offsetsMs = resolveMultiHitStaggerOffsets(skillIdOrOffsets);
+  }
+
+  const cleanStepY = clampNumber(effStepY, 12, 16, 13);
+  const cleanStepX = clampNumber(effStepX, 4, 18, 9);
+  const xPattern = [0, -1, 1, -0.65, 0.65];
+
+  return offsetsMs.map((delayMs, hitIndex) => ({
+    hitIndex,
+    stepIndex: hitIndex,
+    delayMs,
+    offsetX: Math.round(xPattern[hitIndex % xPattern.length] * cleanStepX),
+    offsetY: -Math.round(hitIndex * cleanStepY)
+  }));
+}
+
+/**
+ * 시각 전용 피격 리액션(플래시 85ms + ease-out 미세 넉백 140ms) 순수 산출기
+ * - entity를 전달받더라도 논리 좌표(entity.x, entity.y)는 단 1비트도 변경하지 않는다.
+ */
+export function computeVisualHitReaction({
+  elapsedMs = Infinity,
+  dirX = 1,
+  dirY = 0,
+  isCrit = false,
+  isStun = false,
+  entity = null
+} = {}) {
+  const logicalX = entity && typeof entity === 'object' ? entity.x : undefined;
+  const logicalY = entity && typeof entity === 'object' ? entity.y : undefined;
+  const elapsed = Number(elapsedMs);
+
+  if (!Number.isFinite(elapsed) || elapsed < 0) {
+    return {
+      flashActive: false,
+      flashAlpha: 0,
+      knockbackActive: false,
+      maxKnockbackPx: 0,
+      knockbackMagPx: 0,
+      visualOffsetX: 0,
+      visualOffsetY: 0,
+      logicalPositionImmutable: true,
+      logicalX,
+      logicalY
+    };
+  }
+
+  const flashWindow = HIT_REACTION_CONTRACT.hitFlashMs;
+  const decayWindow = HIT_REACTION_CONTRACT.knockbackDecayMs;
+  const flashActive = elapsed < flashWindow;
+  const flashRatio = flashActive ? 1 - elapsed / flashWindow : 0;
+  const flashAlpha = flashActive ? Number((0.32 + flashRatio * 0.56).toFixed(4)) : 0;
+
+  const knockbackActive = elapsed < decayWindow;
+  const maxKb =
+    isCrit || isStun
+      ? HIT_REACTION_CONTRACT.knockbackPx.critOrStun
+      : HIT_REACTION_CONTRACT.knockbackPx.normal;
+
+  let knockbackMagPx = 0;
+  let visualOffsetX = 0;
+  let visualOffsetY = 0;
+
+  if (knockbackActive) {
+    const t = elapsed / decayWindow;
+    // ease-out 감쇠 복원: t=0에서 최대 반동(maxKb), t->1에서 부드럽게 0으로 수렴
+    const easeOut = Math.pow(1 - t, 2);
+    knockbackMagPx = Number((maxKb * easeOut).toFixed(4));
+    const unit = normalizeUnitDirection(dirX, dirY);
+    visualOffsetX = Number((unit.dirX * knockbackMagPx).toFixed(4));
+    visualOffsetY = Number((unit.dirY * knockbackMagPx).toFixed(4));
+  }
+
+  return {
+    flashActive,
+    flashAlpha,
+    knockbackActive,
+    maxKnockbackPx: maxKb,
+    knockbackMagPx,
+    visualOffsetX,
+    visualOffsetY,
+    logicalPositionImmutable: true,
+    logicalX,
+    logicalY
+  };
+}
+
+/**
+ * HIT_REACTION_CONTRACT.microShake 규격에 따른 카메라 마이크로 쉐이크 스펙 산출기
+ * - powerSave 활성 시 즉시 { active: false, ampPx: 0, durationMs: 0 } 반환
+ */
+export function resolveMicroShakeSpec({
+  isCrit = false,
+  isStun = false,
+  isUltimate = false,
+  isBossTelegraph = false,
+  powerSave = false
+} = {}) {
+  if (powerSave) {
+    return { active: false, ampPx: 0, durationMs: 0, kind: 'none' };
+  }
+  if (isStun || isUltimate || isBossTelegraph) {
+    const spec = isBossTelegraph
+      ? HIT_REACTION_CONTRACT.microShake.bossTelegraph
+      : isUltimate
+        ? HIT_REACTION_CONTRACT.microShake.ultimate
+        : HIT_REACTION_CONTRACT.microShake.stun;
+    return {
+      active: true,
+      ampPx: spec.ampPx,
+      durationMs: spec.durationMs,
+      kind: isBossTelegraph ? 'bossTelegraph' : isUltimate ? 'ultimate' : 'stun'
+    };
+  }
+  if (isCrit) {
+    const spec = HIT_REACTION_CONTRACT.microShake.crit;
+    return {
+      active: true,
+      ampPx: spec.ampPx,
+      durationMs: spec.durationMs,
+      kind: 'crit'
+    };
+  }
+  return { active: false, ampPx: 0, durationMs: 0, kind: 'none' };
+}
