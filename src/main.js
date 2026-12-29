@@ -27,10 +27,30 @@ function registerServiceWorker() {
   const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
   const swUrl = `${base}sw.js`;
 
+  let reloadingOnUpdate = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloadingOnUpdate) return;
+    const loginOverlay = document.getElementById('loginOverlay');
+    const onGateScreen = loginOverlay && !loginOverlay.classList.contains('hidden');
+    if (onGateScreen) {
+      reloadingOnUpdate = true;
+      const url = new URL(window.location.href);
+      url.searchParams.set('v', String(Date.now()));
+      window.location.replace(url.toString());
+    }
+  });
+
   window.addEventListener('load', () => {
     navigator.serviceWorker
       .register(swUrl, { scope: base, updateViaCache: 'none' })
-      .then((reg) => reg.update().catch(() => {}))
+      .then((reg) => {
+        reg.update().catch(() => {});
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') {
+            reg.update().catch(() => {});
+          }
+        });
+      })
       .catch(() => {});
   });
 }

@@ -35,9 +35,14 @@ import {
 import {
   LAYOUT_THRESHOLDS,
   MODAL_SPLIT_CLASSES,
+  UI_SCALE_PRESETS,
+  UI_SCALE_PRESET_ORDER,
   applyLayoutModeToRoot,
   createSplitModalContainer,
-  resolveAdaptiveLayoutState
+  cycleUiScalePreset,
+  normalizeUiScalePreset,
+  resolveAdaptiveLayoutState,
+  resolveEffectiveUiClusterScale
 } from './layoutMode.js';
 import {
   SHOP_QUICK_DELTAS,
@@ -360,11 +365,14 @@ export function initUI() {
     btnHudCompanion: document.getElementById('btnHudCompanion'),
     btnHudSettingsToggle: document.getElementById('btnHudSettingsToggle'),
     hudSettingsPopover: document.getElementById('hud-settings-popover'),
+    btnUiScaleToggle: document.getElementById('btnUiScaleToggle'),
+    uiScaleToggleLabel: document.getElementById('uiScaleToggleLabel'),
     btnFovToggle: document.getElementById('btnFovToggle'),
     fovToggleLabel: document.getElementById('fovToggleLabel'),
     btnSoundToggle: document.getElementById('btnSoundToggle'),
     soundToggleIcon: document.getElementById('soundToggleIcon'),
     soundToggleLabel: document.getElementById('soundToggleLabel'),
+    btnForceAppRefresh: document.getElementById('btnForceAppRefresh'),
     btnManualSave: document.getElementById('btnManualSave'),
     hudSocialBar: document.getElementById('hudSocialBar'),
     btnSocialBarToggle: document.getElementById('btnSocialBarToggle'),
@@ -927,10 +935,39 @@ export function initUI() {
   const MINIMAP_STORAGE_KEY = 'valtra_ui_minimap_collapsed';
   const SYSLOG_STORAGE_KEY = 'valtra_ui_syslog_collapsed';
   const PARTY_FRAMES_STORAGE_KEY = 'valtra_ui_party_frames_collapsed';
+  const UI_SCALE_STORAGE_KEY = 'valtra_ui_scale_preset';
   let partyFramesCollapsed = false;
+  let currentUiScalePreset = 'auto';
   try {
     partyFramesCollapsed = localStorage.getItem(PARTY_FRAMES_STORAGE_KEY) === '1';
+    currentUiScalePreset = normalizeUiScalePreset(localStorage.getItem(UI_SCALE_STORAGE_KEY) || 'auto');
   } catch (_) {}
+
+  function syncUiScaleToggleLabel() {
+    if (!els.uiScaleToggleLabel) return;
+    const effPct = Math.round(
+      resolveEffectiveUiClusterScale({
+        layoutState: currentLayoutState,
+        presetId: currentUiScalePreset
+      }) * 100
+    );
+    const shortLbl = UI_SCALE_PRESETS[currentUiScalePreset]?.shortLabel || '자동';
+    els.uiScaleToggleLabel.textContent =
+      currentUiScalePreset === 'auto' ? `UI 크기: 자동(${effPct}%)` : `UI 크기: ${shortLbl}`;
+  }
+
+  function applyUiScalePreset(nextPreset, persist = true) {
+    currentUiScalePreset = normalizeUiScalePreset(nextPreset);
+    if (persist) {
+      try {
+        localStorage.setItem(UI_SCALE_STORAGE_KEY, currentUiScalePreset);
+      } catch (_) {}
+    }
+    syncAdaptiveLayoutMode();
+    syncUiScaleToggleLabel();
+    scheduleHudLayoutSync();
+    return currentUiScalePreset;
+  }
   let hudLayoutRaf = 0;
   let marqueeIdleCollapseTimer = null;
 
@@ -999,8 +1036,10 @@ export function initUI() {
     applyLayoutModeToRoot(document.documentElement, nextState, {
       hudEl: els.hudLayer,
       modalBoxEl: els.classicModalBox,
-      win: window
+      win: window,
+      uiScalePreset: currentUiScalePreset
     });
+    syncUiScaleToggleLabel();
 
     // 열려 있는 2단 공통 모달의 분할 상태도 리로드 없이 즉시 동기화 (오토 사냥·절전 상태 보존)
     const shopSplitActive =
@@ -4621,6 +4660,11 @@ export function initUI() {
       )
       .join('');
 
+    const uiScaleOptionsHtml = UI_SCALE_PRESET_ORDER.map((id) => {
+      const pItem = UI_SCALE_PRESETS[id];
+      return `<option value="${pItem.id}" ${pItem.id === currentUiScalePreset ? 'selected' : ''}>${pItem.label}</option>`;
+    }).join('');
+
     const splitCls = currentLayoutState?.isSplitModal
       ? MODAL_SPLIT_CLASSES.splitState
       : MODAL_SPLIT_CLASSES.stackedState;
@@ -4629,7 +4673,11 @@ export function initUI() {
       <div class="${MODAL_SPLIT_CLASSES.container} ${splitCls}" data-modal-split="true">
         <div class="${MODAL_SPLIT_CLASSES.leftPane}">
           <div class="setting-group">
-            <div style="font-size:13px; font-weight:800; color:#ffd86b; margin-bottom:6px;">🔭 카메라 시야 설정</div>
+            <div style="font-size:13px; font-weight:800; color:#ffd86b; margin-bottom:6px;">🔍 화면 · 인터페이스(HUD) 크기 설정</div>
+            <div class="setting-row">
+              <span>인터페이스(HUD) 배율 (모바일 64%·74% 슬림 조절 지원)</span>
+              <select id="selUiScalePreset" class="social-select">${uiScaleOptionsHtml}</select>
+            </div>
             <div class="setting-row">
               <span>사냥터 카메라 시야 배율 (짧은 축 기준 · 12타일 경계 보호)</span>
               <select id="selCameraFovPreset" class="social-select">${fovOptionsHtml}</select>
@@ -4696,6 +4744,23 @@ export function initUI() {
         </div>
       </div>
     `;
+
+    const selUiScale = body.querySelector('#selUiScalePreset');
+    if (selUiScale) {
+      selUiScale.onchange = (e) => {
+        const applied = applyUiScalePreset(e.target.value, true);
+        const effPct = Math.round(
+          resolveEffectiveUiClusterScale({
+            layoutState: currentLayoutState,
+            presetId: applied
+          }) * 100
+        );
+        GameEngine.log(
+          `[UI 크기] 인터페이스 배율이 '${UI_SCALE_PRESETS[applied]?.label || applied}' (${effPct}%)로 적용되었습니다.`,
+          'info'
+        );
+      };
+    }
 
     const selFov = body.querySelector('#selCameraFovPreset');
     if (selFov) {
@@ -5626,6 +5691,52 @@ export function initUI() {
       setSettingsPopoverOpen(false);
       GameEngine.saveCurrentCharacter(false);
     });
+
+    syncUiScaleToggleLabel();
+    if (els.btnUiScaleToggle) {
+      els.btnUiScaleToggle.addEventListener('click', (e) => {
+        e.stopPropagation();
+        SoundEngine.unlock();
+        const nextPreset = cycleUiScalePreset(currentUiScalePreset);
+        applyUiScalePreset(nextPreset, true);
+        if (activeModalType === 'autosetting') {
+          renderActiveModal();
+        }
+        const effPct = Math.round(
+          resolveEffectiveUiClusterScale({
+            layoutState: currentLayoutState,
+            presetId: nextPreset
+          }) * 100
+        );
+        GameEngine.log(
+          `[UI 크기] 인터페이스 배율: ${UI_SCALE_PRESETS[nextPreset]?.label || nextPreset} (${effPct}%)`,
+          'info'
+        );
+      });
+    }
+
+    if (els.btnForceAppRefresh) {
+      els.btnForceAppRefresh.addEventListener('click', async () => {
+        SoundEngine.unlock();
+        setSettingsPopoverOpen(false);
+        try {
+          await GameEngine.saveCurrentCharacter?.(true);
+        } catch (_) {}
+        try {
+          if (window.caches && caches.keys) {
+            const ks = await caches.keys();
+            await Promise.all(ks.map((k) => caches.delete(k)));
+          }
+          if (navigator.serviceWorker?.getRegistrations) {
+            const regs = await navigator.serviceWorker.getRegistrations();
+            await Promise.all(regs.map((r) => r.update().catch(() => {})));
+          }
+        } catch (_) {}
+        const url = new URL(window.location.href);
+        url.searchParams.set('v', String(Date.now()));
+        window.location.replace(url.toString());
+      });
+    }
 
     const syncFovToggleLabel = () => {
       if (!els.fovToggleLabel) return;

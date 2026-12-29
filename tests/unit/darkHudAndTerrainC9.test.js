@@ -31,7 +31,9 @@ import {
 import {
   LAYOUT_MODES,
   applyLayoutModeToRoot,
+  cycleUiScalePreset,
   resolveAdaptiveLayoutState,
+  resolveEffectiveUiClusterScale,
   resolveModalSplitContract
 } from '../../src/ui/layoutMode.js';
 import { PowerSaveManager } from '../../src/core/powerSave.js';
@@ -325,6 +327,14 @@ describe('[Phase C9] 다크 판타지 오브(Orb) HUD · 원형 미니맵 · 컬
     expect(resolveModalSplitContract({ width: 844, height: 390 }).isSplit).toBe(true);
     expect(root.style.getPropertyValue('--orb-size')).toBe('54px');
     expect(root.style.getPropertyValue('--log-visible-lines')).toBe('3');
+    expect(Number(root.style.getPropertyValue('--ui-cluster-scale'))).toBeCloseTo(0.72, 2);
+
+    expect(resolveEffectiveUiClusterScale({ layoutState: land, presetId: 'auto' })).toBe(1);
+    expect(resolveEffectiveUiClusterScale({ layoutState: portrait, presetId: 'auto' })).toBeCloseTo(0.8, 2);
+    expect(resolveEffectiveUiClusterScale({ layoutState: lowLand, presetId: 'xs' })).toBeCloseTo(0.64, 2);
+    expect(cycleUiScalePreset('auto')).toBe('xs');
+    applyLayoutModeToRoot(root, lowLand, { uiScalePreset: 'xs' });
+    expect(Number(root.style.getPropertyValue('--ui-cluster-scale'))).toBeCloseTo(0.64, 2);
 
     // 3-B. worldClock 연동 다크 판타지 조명 프리셋 검증 (day 0.14 / dusk 0.22 / night·dungeon 0.32 + Halo)
     const daySpec = resolveWorldAmbientLightingSpec('day', 'field', false);

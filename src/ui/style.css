@@ -38,6 +38,7 @@
   --orb-size: 72px;
   --minimap-size: 116px;
   --hud-scale: 1;
+  --ui-cluster-scale: 1;
   --log-visible-lines: 6;
   --df-stone-deep: #1c1a17;
   --df-stone-surface: #2b2620;
@@ -1045,8 +1046,8 @@ html, body {
   position: absolute;
   top: 82px;
   right: 0;
-  width: clamp(132px, 36vw, 158px);
-  max-height: calc(100dvh - 110px);
+  width: clamp(144px, 38vw, 174px);
+  max-height: calc((100dvh - 104px) / var(--ui-cluster-scale, 1));
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 4px;
@@ -6001,6 +6002,7 @@ html[data-layout-mode="landscape"] {
   --orb-size: 72px;
   --minimap-size: 116px;
   --hud-scale: 1;
+  --ui-cluster-scale: 1;
   --log-visible-lines: 6;
 }
 html[data-layout-mode="square"] {
@@ -6549,14 +6551,50 @@ body:has(#powerSaveOverlay:not(.hidden)) .hp-orb.is-crisis {
   transform: translateY(1px);
 }
 
-/* 7. Step 4: 3모드(landscape / square / portrait) & 저높이(<= 500px) 반응형 구도 */
+/* 7. Step 4: 3모드(landscape / square / portrait) & 저높이(<= 500px) + 전역 HUD 배율(--ui-cluster-scale) 구도 */
+
+/* 코너별 HUD 클러스터 기준점 고정 비례 스케일링 (사냥터 시야 확보 & 사용자 실시간 UI 배율 조절) */
+.hud-layer .top-left-profile {
+  transform-origin: top left;
+  transform: scale(var(--ui-cluster-scale, 1));
+}
+.hud-layer .top-right-cluster {
+  transform-origin: top right;
+  transform: scale(var(--ui-cluster-scale, 1));
+}
+.hud-layer .bottom-right-actions {
+  transform-origin: bottom right;
+  transform: scale(var(--ui-cluster-scale, 1));
+}
+.hud-layer .system-log-box {
+  transform-origin: bottom left;
+  transform: scale(var(--ui-cluster-scale, 1));
+}
+.hud-layer .top-center-wrap {
+  transform-origin: top center;
+  transform: translateX(-50%) scale(var(--ui-cluster-scale, 1));
+}
+.hud-layer .bottom-classic-hud {
+  transform-origin: bottom center;
+  transform: translateX(-50%) scale(var(--ui-cluster-scale, 1));
+}
+
+/* @media (max-height: 520px) 의 vital-bar-stack 세로 적층 오염 차단 -> 항상 1줄 가로 배치 */
+.bottom-classic-hud .orb-vital-readouts {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 5px;
+}
+
 html[data-layout-mode="landscape"] .bottom-classic-hud {
   left: 50%;
   right: auto;
   bottom: max(2px, var(--safe-bottom));
-  transform: translateX(-50%);
-  width: min(640px, calc(100vw - 520px - var(--safe-left) - var(--safe-right)));
-  min-width: 430px;
+  transform-origin: bottom center;
+  transform: translateX(-50%) scale(var(--ui-cluster-scale, 1));
+  width: min(640px, calc((100vw - 420px - var(--safe-left) - var(--safe-right)) / var(--ui-cluster-scale, 1)));
+  min-width: 410px;
   border-radius: 14px 14px 0 0;
   padding: 5px 9px calc(4px + var(--safe-bottom));
 }
@@ -6565,34 +6603,52 @@ html[data-layout-mode="landscape"] .bottom-classic-hud .vital-orb {
 }
 html[data-layout-mode="landscape"] .bottom-right-actions {
   right: max(8px, var(--safe-right));
-  bottom: max(8px, var(--safe-bottom));
+  bottom: max(6px, var(--safe-bottom));
 }
 html[data-layout-mode="landscape"] .system-log-box {
   left: max(8px, var(--safe-left));
-  bottom: max(8px, var(--safe-bottom));
+  bottom: max(6px, var(--safe-bottom));
 }
 html[data-layout-mode="landscape"] .system-log-box:not(.collapsed) {
-  width: min(252px, calc(22vw - var(--safe-left)));
+  width: min(244px, calc(22vw / var(--ui-cluster-scale, 1)));
 }
 
+/* 스마트폰·소형 태블릿 가로(<=1080px): 상단 타겟바 중앙 보정 & 하단 3분할(로그 | 오브바 | 액션버튼) 무충돌 정렬 */
 @media (max-width: 1080px) {
+  html[data-layout-mode="landscape"] .top-center-wrap {
+    left: 44%;
+    width: min(250px, calc((100vw - 410px) / var(--ui-cluster-scale, 1)));
+  }
   html[data-layout-mode="landscape"] .bottom-classic-hud {
-    width: min(540px, calc(100vw - 20px - var(--safe-left) - var(--safe-right)));
-    min-width: 320px;
-  }
-  html[data-layout-mode="landscape"] .bottom-right-actions {
-    bottom: calc(var(--hud-bottom-h, 66px) + 6px + var(--safe-bottom));
-  }
-  html[data-layout-mode="landscape"] .system-log-box {
-    bottom: calc(var(--hud-bottom-h, 66px) + 6px + var(--safe-bottom));
+    width: min(468px, calc((100vw - 300px - var(--safe-left) - var(--safe-right)) / var(--ui-cluster-scale, 1)));
+    min-width: 356px;
+    padding: 4px 7px calc(3px + var(--safe-bottom));
   }
   html[data-layout-mode="landscape"] .system-log-box:not(.collapsed) {
-    width: min(220px, calc(34vw - var(--safe-left)));
+    width: min(196px, calc((50vw - 200px - var(--safe-left)) / var(--ui-cluster-scale, 1)));
+  }
+}
+
+/* 초소형 가로 창(<680px)에서만 로그·액션버튼을 하단 오브바 위로 적층 */
+@media (max-width: 680px) {
+  html[data-layout-mode="landscape"] .bottom-classic-hud {
+    width: min(460px, calc((100vw - 16px - var(--safe-left) - var(--safe-right)) / var(--ui-cluster-scale, 1)));
+    min-width: 310px;
+  }
+  html[data-layout-mode="landscape"] .bottom-right-actions {
+    bottom: calc(var(--hud-bottom-h, 52px) + 5px + var(--safe-bottom));
+  }
+  html[data-layout-mode="landscape"] .system-log-box {
+    bottom: calc(var(--hud-bottom-h, 52px) + 5px + var(--safe-bottom));
   }
 }
 
 html[data-layout-mode="square"] .bottom-classic-hud {
-  width: min(620px, calc(100vw - 20px - var(--safe-left) - var(--safe-right)));
+  left: 50%;
+  right: auto;
+  transform-origin: bottom center;
+  transform: translateX(-50%) scale(var(--ui-cluster-scale, 1));
+  width: min(620px, calc((100vw - 20px - var(--safe-left) - var(--safe-right)) / var(--ui-cluster-scale, 1)));
   max-width: 620px;
 }
 html[data-layout-mode="square"] .bottom-classic-hud .vital-orb {
@@ -6609,8 +6665,17 @@ html[data-layout-mode="square"] .orb-vital-readouts .heavy-bar {
 }
 
 /* 스마트폰 세로(portrait): 중앙 사냥터 시야 개방 + 상하좌우 패널 충돌 차단 컴팩트 규격 */
+html[data-layout-mode="portrait"] .top-center-wrap {
+  top: calc(var(--hud-left-bottom, 58px) + 4px);
+  left: max(6px, var(--safe-left));
+  transform-origin: top left;
+  transform: scale(var(--ui-cluster-scale, 1));
+  width: min(216px, calc((100vw - 150px - var(--safe-left) - var(--safe-right)) / var(--ui-cluster-scale, 1)));
+  min-width: 0;
+  align-items: flex-start;
+}
 html[data-layout-mode="portrait"] .top-left-profile {
-  width: clamp(130px, 37vw, 154px);
+  width: clamp(138px, 40vw, 162px);
   padding: 3px 5px;
 }
 html[data-layout-mode="portrait"] .profile-header {
@@ -6618,44 +6683,44 @@ html[data-layout-mode="portrait"] .profile-header {
   margin-bottom: 2px;
 }
 html[data-layout-mode="portrait"] .profile-avatar-box {
-  width: 25px;
-  height: 25px;
+  width: 26px;
+  height: 26px;
 }
 html[data-layout-mode="portrait"] .profile-lv-badge {
-  font-size: 8px;
+  font-size: 8.5px;
   padding: 0 3px;
   bottom: -3px;
   right: -3px;
 }
 html[data-layout-mode="portrait"] .profile-nickname {
-  font-size: 10.5px;
+  font-size: 11px;
 }
 html[data-layout-mode="portrait"] .profile-class-tag {
-  font-size: 8px;
+  font-size: 8.5px;
   padding: 0 3px;
 }
 html[data-layout-mode="portrait"] .profile-sub-line {
-  font-size: 8.5px;
+  font-size: 9px;
   gap: 3px;
 }
 html[data-layout-mode="portrait"] .alignment-tag {
-  font-size: 8px;
+  font-size: 8.5px;
   padding: 0 4px;
 }
 html[data-layout-mode="portrait"] .profile-footer-stats {
   gap: 2px 3px;
-  font-size: 8.5px;
+  font-size: 9px;
   margin-top: 2px;
   padding-top: 2px;
 }
 html[data-layout-mode="portrait"] .buff-pill {
-  font-size: 8px;
+  font-size: 8.5px;
   padding: 0 3px;
   line-height: 1.28;
-  max-width: 84px;
+  max-width: 88px;
 }
 html[data-layout-mode="portrait"] .legendary-cd-badge {
-  font-size: 8px;
+  font-size: 8.5px;
   padding: 1px 4px;
   margin-top: 2px;
 }
@@ -6665,7 +6730,7 @@ html[data-layout-mode="portrait"] .hud-party-frames {
   gap: 2px;
 }
 html[data-layout-mode="portrait"] .party-frames-header {
-  font-size: 8px;
+  font-size: 8.5px;
   padding: 1px 4px;
 }
 html[data-layout-mode="portrait"] .party-member-card {
@@ -6673,11 +6738,11 @@ html[data-layout-mode="portrait"] .party-member-card {
   gap: 4px;
 }
 html[data-layout-mode="portrait"] .party-portrait-box {
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
 }
 html[data-layout-mode="portrait"] .party-member-top {
-  font-size: 8.5px;
+  font-size: 9px;
   line-height: 1.1;
 }
 html[data-layout-mode="portrait"] .party-member-bars {
@@ -6692,10 +6757,10 @@ html[data-layout-mode="portrait"] .party-bar-track.mp {
 
 /* portrait 우상단: 컴팩트 원형 미니맵 + 우측 정렬 메뉴 그리드 + 슬림 앱 설치/소셜 바 */
 html[data-layout-mode="portrait"] .top-right-cluster {
-  gap: 2px;
+  gap: 3px;
 }
 html[data-layout-mode="portrait"] .minimap-panel.circular-radar-panel {
-  width: clamp(94px, 27vw, 112px);
+  width: clamp(100px, 29vw, 118px);
   min-width: 0;
   padding: 3px 5px 4px;
   border-radius: 8px;
@@ -6708,7 +6773,7 @@ html[data-layout-mode="portrait"] .minimap-panel.circular-radar-panel .minimap-h
   margin-bottom: 2px;
 }
 html[data-layout-mode="portrait"] .minimap-panel .world-clock-badge {
-  font-size: 8px;
+  font-size: 8.5px;
   padding: 0 4px;
 }
 html[data-layout-mode="portrait"] .minimap-panel .btn-tiny-icon {
@@ -6718,18 +6783,18 @@ html[data-layout-mode="portrait"] .minimap-panel .btn-tiny-icon {
   padding: 0 3px;
 }
 html[data-layout-mode="portrait"] .minimap-panel .online-count-badge {
-  font-size: 8px;
+  font-size: 8.5px;
   padding: 1px 4px;
   gap: 3px;
   margin-bottom: 2px;
 }
 html[data-layout-mode="portrait"] .minimap-canvas-wrap.minimap-radar-ring {
-  width: clamp(60px, 17.5vw, 70px);
-  height: clamp(60px, 17.5vw, 70px);
+  width: clamp(64px, 19vw, 74px);
+  height: clamp(64px, 19vw, 74px);
   padding: 2px;
 }
 html[data-layout-mode="portrait"] .radar-tick {
-  font-size: 7px;
+  font-size: 7.5px;
 }
 html[data-layout-mode="portrait"] .minimap-location-bar {
   margin-top: 2px;
@@ -6738,54 +6803,60 @@ html[data-layout-mode="portrait"] .minimap-location-bar {
 }
 html[data-layout-mode="portrait"] .minimap-location-bar .zone-title,
 html[data-layout-mode="portrait"] .minimap-coord-label {
-  font-size: 8px;
+  font-size: 8.5px;
 }
 html[data-layout-mode="portrait"] .top-menu-grid {
-  gap: 2px;
+  gap: 3px;
 }
 html[data-layout-mode="portrait"] .top-menu-core-row {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  width: 122px;
+  width: 134px;
   gap: 2px;
 }
 html[data-layout-mode="portrait"] .top-menu-core-row .menu-icon-btn,
 html[data-layout-mode="portrait"] .social-chips-list .menu-icon-btn {
-  width: 29px;
-  height: 29px;
+  width: 32px;
+  height: 32px;
   gap: 1px;
 }
 html[data-layout-mode="portrait"] .menu-icon-btn .m-lbl {
-  font-size: 7.5px;
+  font-size: 8px;
 }
 html[data-layout-mode="portrait"] .hud-settings-popover {
-  top: 63px;
+  top: 68px;
 }
 html[data-layout-mode="portrait"] .pwa-install-btn {
   width: auto;
   align-self: flex-end;
-  height: 20px;
-  padding: 0 7px;
+  height: 22px;
+  padding: 0 8px;
   gap: 3px;
-  font-size: 8.5px;
-  border-radius: 10px;
+  font-size: 9px;
+  border-radius: 11px;
 }
 html[data-layout-mode="portrait"] .hud-social-bar {
   gap: 2px;
 }
 html[data-layout-mode="portrait"] .social-bar-toggle {
-  height: 20px;
+  height: 21px;
   padding: 0 7px;
-  font-size: 8.5px;
+  font-size: 9px;
 }
 html[data-layout-mode="portrait"] .social-chips-list {
-  grid-template-columns: repeat(4, 29px);
+  grid-template-columns: repeat(4, 32px);
   gap: 2px;
 }
 
-/* portrait 하단 오브 액션바: 상단 오브+게이지 / 중단 풀폭 5x2 퀵슬롯 / 하단 풀폭 1줄 도크 */
+/* portrait 하단 오브 액션바: 화면 전체 폭(100vw / scale) 고정 + 비례 높이 축소 */
 html[data-layout-mode="portrait"] .bottom-classic-hud {
+  left: 50%;
+  right: auto;
+  width: calc(100vw / var(--ui-cluster-scale, 1));
+  max-width: calc(100vw / var(--ui-cluster-scale, 1));
+  transform-origin: bottom center;
+  transform: translateX(-50%) scale(var(--ui-cluster-scale, 1));
   padding:
     3px
     max(5px, var(--safe-right))
@@ -6794,7 +6865,7 @@ html[data-layout-mode="portrait"] .bottom-classic-hud {
 }
 html[data-layout-mode="portrait"] .bottom-classic-hud .hud-orb-arch-deck {
   display: grid;
-  grid-template-columns: 36px minmax(0, 1fr) 36px;
+  grid-template-columns: 38px minmax(0, 1fr) 38px;
   grid-template-rows: auto auto auto auto;
   align-items: center;
   gap: 2px 5px;
@@ -6804,8 +6875,8 @@ html[data-layout-mode="portrait"] .bottom-classic-hud .orb-center-bridge {
 }
 html[data-layout-mode="portrait"] .bottom-classic-hud .vital-orb {
   display: block;
-  width: 36px;
-  height: 36px;
+  width: 38px;
+  height: 38px;
   border-width: 2px;
 }
 html[data-layout-mode="portrait"] .bottom-classic-hud .hp-orb {
@@ -6817,7 +6888,7 @@ html[data-layout-mode="portrait"] .bottom-classic-hud .mp-orb {
   grid-row: 1 / span 2;
 }
 html[data-layout-mode="portrait"] .bottom-classic-hud .orb-label {
-  font-size: 8px;
+  font-size: 8.5px;
 }
 html[data-layout-mode="portrait"] .bottom-classic-hud .orb-status-strip {
   grid-column: 2;
@@ -6836,11 +6907,11 @@ html[data-layout-mode="portrait"] .bottom-classic-hud .orb-vital-readouts {
 }
 html[data-layout-mode="portrait"] .orb-vital-readouts .heavy-bar {
   min-width: 0;
-  height: 13px;
+  height: 14px;
   padding: 0 3px;
 }
 html[data-layout-mode="portrait"] .orb-vital-readouts .heavy-bar-text {
-  font-size: 8.5px;
+  font-size: 9px;
 }
 html[data-layout-mode="portrait"] .orb-center-bridge .exp-strip-wrap {
   grid-column: 2;
@@ -6848,7 +6919,7 @@ html[data-layout-mode="portrait"] .orb-center-bridge .exp-strip-wrap {
   height: 8px;
 }
 html[data-layout-mode="portrait"] .orb-center-bridge .exp-strip-text {
-  font-size: 7.5px;
+  font-size: 8px;
 }
 html[data-layout-mode="portrait"] .orb-center-bridge .quickslots-bar {
   grid-column: 1 / -1;
@@ -6857,12 +6928,12 @@ html[data-layout-mode="portrait"] .orb-center-bridge .quickslots-bar {
   gap: 2px;
 }
 html[data-layout-mode="portrait"] .bottom-classic-hud .quickslot {
-  height: 30px;
-  min-height: 30px;
+  height: 32px;
+  min-height: 32px;
 }
 html[data-layout-mode="portrait"] .bottom-classic-hud .quickslot canvas {
-  width: 18px;
-  height: 18px;
+  width: 19px;
+  height: 19px;
 }
 html[data-layout-mode="portrait"] .orb-metal-menu-dock {
   grid-column: 1 / -1;
@@ -6871,8 +6942,8 @@ html[data-layout-mode="portrait"] .orb-metal-menu-dock {
   gap: 2px;
 }
 html[data-layout-mode="portrait"] .orb-dock-btn {
-  height: 19px;
-  font-size: 8.5px;
+  height: 20px;
+  font-size: 9px;
   letter-spacing: -0.3px;
   padding: 0 1px;
 }
@@ -6880,108 +6951,178 @@ html[data-layout-mode="portrait"] .orb-dock-btn {
 /* portrait 좌하단 로그 & 우하단 액션 버튼 수평·수직 충돌 방지 */
 html[data-layout-mode="portrait"] .bottom-right-actions {
   right: max(5px, var(--safe-right));
-  bottom: calc(var(--hud-bottom-h, 126px) + 5px + var(--safe-bottom));
+  bottom: calc(var(--hud-bottom-h, 108px) + 5px + var(--safe-bottom));
   gap: 3px;
 }
 html[data-layout-mode="portrait"] .action-circle-row {
   gap: 3px;
 }
 html[data-layout-mode="portrait"] .auto-buff-pill {
-  height: 19px;
+  height: 20px;
   padding: 0 5px;
-  font-size: 8px;
+  font-size: 8.5px;
 }
 html[data-layout-mode="portrait"] .action-circle-btn {
-  width: 36px;
-  height: 36px;
-  min-width: 36px;
-  min-height: 36px;
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  min-height: 38px;
 }
 html[data-layout-mode="portrait"] .action-circle-btn .ac-icon {
-  font-size: 12px;
+  font-size: 13px;
 }
 html[data-layout-mode="portrait"] .action-circle-btn .ac-label {
-  font-size: 7.5px;
+  font-size: 8px;
 }
 html[data-layout-mode="portrait"] .action-circle-btn .ac-key {
-  width: 12px;
-  height: 12px;
-  font-size: 7.5px;
+  width: 13px;
+  height: 13px;
+  font-size: 8px;
 }
 html[data-layout-mode="portrait"] .action-circle-btn.auto-btn {
-  width: 42px;
-  height: 42px;
-  min-width: 42px;
-  min-height: 42px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
 }
 html[data-layout-mode="portrait"] .auto-title {
-  font-size: 9.5px;
+  font-size: 10px;
 }
 html[data-layout-mode="portrait"] .auto-sub {
-  font-size: 7.5px;
+  font-size: 8px;
 }
 html[data-layout-mode="portrait"] .system-log-box {
   left: max(5px, var(--safe-left));
-  bottom: calc(var(--hud-bottom-h, 126px) + 5px + var(--safe-bottom));
+  bottom: calc(var(--hud-bottom-h, 108px) + 5px + var(--safe-bottom));
 }
 html[data-layout-mode="portrait"] .system-log-box:not(.collapsed) {
-  width: min(172px, calc(100vw - 178px - var(--safe-left) - var(--safe-right)));
+  width: min(192px, calc((100vw - 16px - var(--safe-left) - var(--safe-right)) / var(--ui-cluster-scale, 1) - 180px));
 }
 html[data-layout-mode="portrait"] .system-log-box .log-header {
-  min-height: 18px;
+  min-height: 19px;
   padding: 1px 6px;
-  font-size: 8.5px;
+  font-size: 9px;
 }
 html[data-layout-mode="portrait"] .system-log-box .log-messages {
-  height: 32px;
-  max-height: 34px;
+  height: 34px;
+  max-height: 36px;
   padding: 2px 5px;
-  font-size: 8.5px;
+  font-size: 9px;
   line-height: 1.25;
 }
 
-/* 저높이 가로(<= 500px) 컴팩트 스케일 */
-html[data-low-height="true"] .system-log-box .log-messages {
-  height: 42px;
-  max-height: 46px;
+/* 스마트폰 가로 저높이(<= 500px): 중복 게이지 제거 · 1줄 상태줄 · 슬림 파티 카드 */
+html[data-low-height="true"] .top-left-profile {
+  width: clamp(148px, 21vw, 174px);
+  padding: 3px 5px;
+}
+html[data-low-height="true"] .top-left-profile .profile-bars {
+  display: none;
+}
+html[data-low-height="true"] .profile-avatar-box {
+  width: 26px;
+  height: 26px;
+}
+html[data-low-height="true"] .buff-pill {
+  font-size: 8.5px;
+  padding: 0 3px;
+  line-height: 1.25;
+}
+html[data-low-height="true"] .legendary-cd-badge {
+  font-size: 8.5px;
+  padding: 1px 4px;
+}
+html[data-low-height="true"] .hud-party-frames {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  margin-top: 3px;
+  padding-top: 3px;
+}
+html[data-low-height="true"] .party-frames-header {
+  grid-column: 1 / -1;
+  font-size: 8.5px;
+  padding: 1px 4px;
+}
+html[data-low-height="true"] .party-member-card {
+  padding: 2px 3px;
+  gap: 3px;
+}
+html[data-low-height="true"] .party-portrait-box {
+  width: 18px;
+  height: 18px;
+}
+html[data-low-height="true"] .party-member-top {
+  font-size: 8.5px;
+  line-height: 1.1;
+}
+html[data-low-height="true"] .party-bar-track {
+  height: 4px;
+}
+html[data-low-height="true"] .party-bar-track.mp {
+  height: 2.5px;
+}
+html[data-low-height="true"] .system-log-box .log-header {
+  min-height: 19px;
+  padding: 1px 6px;
   font-size: 9px;
+}
+html[data-low-height="true"] .system-log-box .log-messages {
+  height: 36px;
+  max-height: 38px;
+  font-size: 9px;
+  line-height: 1.25;
 }
 html[data-low-height="true"] .orb-metal-menu-dock {
   display: none;
 }
+html[data-low-height="true"] .bottom-classic-hud .orb-hero-identity {
+  display: none;
+}
+html[data-low-height="true"] .bottom-classic-hud .orb-vital-readouts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+  gap: 4px;
+}
+html[data-low-height="true"] .orb-vital-readouts .heavy-bar {
+  min-width: 0;
+  height: 13px;
+}
 html[data-low-height="true"] .orb-status-strip {
-  padding: 0 4px;
+  padding: 1px 4px;
 }
 html[data-low-height="true"] .bottom-classic-hud .vital-orb {
-  width: 44px;
-  height: 44px;
+  width: 40px;
+  height: 40px;
+  border-width: 2px;
 }
 html[data-low-height="true"] .bottom-classic-hud .quickslot {
-  height: 32px;
-  min-height: 32px;
+  height: 30px;
+  min-height: 30px;
 }
 html[data-low-height="true"] .orb-center-bridge .exp-strip-wrap {
-  height: 7px;
+  height: 6px;
 }
 html[data-low-height="true"] .action-circle-btn {
-  width: 36px;
-  height: 36px;
-  min-width: 36px;
-  min-height: 36px;
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  min-height: 38px;
 }
 html[data-low-height="true"] .action-circle-btn.auto-btn {
-  width: 42px;
-  height: 42px;
-  min-width: 42px;
-  min-height: 42px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
 }
 html[data-low-height="true"] .minimap-panel.circular-radar-panel {
   min-width: 0;
-  padding: 3px 6px 4px;
+  padding: 3px 5px 4px;
 }
 html[data-low-height="true"] .minimap-canvas-wrap.minimap-radar-ring {
-  width: 66px;
-  height: 66px;
+  width: 64px;
+  height: 64px;
   padding: 2px;
 }
 html[data-low-height="true"] .minimap-panel .online-count-badge {
@@ -6989,11 +7130,6 @@ html[data-low-height="true"] .minimap-panel .online-count-badge {
   padding: 1px 5px;
   margin-bottom: 2px;
 }
-html[data-low-height="true"] .hud-party-frames {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 3px;
-}
-html[data-low-height="true"] .party-frames-header {
-  grid-column: 1 / -1;
+html[data-low-height="true"] .hud-settings-popover {
+  top: 72px;
 }

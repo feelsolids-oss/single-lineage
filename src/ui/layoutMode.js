@@ -80,6 +80,78 @@ export const HUD_SCALE_TOKENS_BY_MODE = Object.freeze({
   })
 });
 
+export const UI_SCALE_PRESETS = Object.freeze({
+  auto: Object.freeze({
+    id: 'auto',
+    scale: null,
+    label: '자동 (모바일 슬림 / PC 표준)',
+    shortLabel: '자동'
+  }),
+  xs: Object.freeze({
+    id: 'xs',
+    scale: 0.64,
+    label: '아주 작게 (64%)',
+    shortLabel: '64%'
+  }),
+  sm: Object.freeze({
+    id: 'sm',
+    scale: 0.74,
+    label: '작게 (74%)',
+    shortLabel: '74%'
+  }),
+  md: Object.freeze({
+    id: 'md',
+    scale: 0.85,
+    label: '보통 (85%)',
+    shortLabel: '85%'
+  }),
+  lg: Object.freeze({
+    id: 'lg',
+    scale: 1.0,
+    label: '크게 (100%)',
+    shortLabel: '100%'
+  })
+});
+
+export const UI_SCALE_PRESET_ORDER = Object.freeze(['auto', 'xs', 'sm', 'md', 'lg']);
+
+export function normalizeUiScalePreset(rawPreset = 'auto') {
+  const key = String(rawPreset || 'auto').trim().toLowerCase();
+  return Object.prototype.hasOwnProperty.call(UI_SCALE_PRESETS, key) ? key : 'auto';
+}
+
+export function cycleUiScalePreset(currentPreset = 'auto') {
+  const cur = normalizeUiScalePreset(currentPreset);
+  const idx = UI_SCALE_PRESET_ORDER.indexOf(cur);
+  return UI_SCALE_PRESET_ORDER[(idx + 1) % UI_SCALE_PRESET_ORDER.length];
+}
+
+/**
+ * 뷰포트 상태와 사용자 배율 프리셋을 결합해 실제 HUD 클러스터 스케일(0.64 ~ 1.0)을 산출한다.
+ * - 모바일 가로 저높이(<=500px): 기본 0.72 (화면 중앙 사냥터 시야 대폭 확보)
+ * - 모바일 세로(portrait): 기본 0.80
+ * - 소형 태블릿/폴더블(<=1024px): 기본 0.88
+ * - PC 데스크톱(>1024px): 기본 1.00
+ */
+export function resolveEffectiveUiClusterScale({
+  layoutState = null,
+  presetId = 'auto'
+} = {}) {
+  const norm = normalizeUiScalePreset(presetId);
+  const preset = UI_SCALE_PRESETS[norm];
+  if (preset && typeof preset.scale === 'number') {
+    return preset.scale;
+  }
+  const mode = layoutState?.mode || LAYOUT_MODES.LANDSCAPE;
+  const lowHeight = Boolean(layoutState?.lowHeight);
+  const width = Number(layoutState?.width) || 1280;
+
+  if (lowHeight) return 0.72;
+  if (mode === LAYOUT_MODES.PORTRAIT) return 0.8;
+  if (mode === LAYOUT_MODES.SQUARE || width <= 1024) return 0.88;
+  return 1;
+}
+
 export function resolveHudScaleTokens({ mode = LAYOUT_MODES.LANDSCAPE, lowHeight = false } = {}) {
   if (mode === LAYOUT_MODES.PORTRAIT) {
     return HUD_SCALE_TOKENS_BY_MODE.portrait;
@@ -159,7 +231,7 @@ export function resolveModalSplitContract({
 export function applyLayoutModeToRoot(
   rootEl,
   layoutState,
-  { hudEl = null, modalBoxEl = null, win = null } = {}
+  { hudEl = null, modalBoxEl = null, win = null, uiScalePreset = 'auto' } = {}
 ) {
   if (!layoutState) return { changed: false, state: null };
 
@@ -170,11 +242,17 @@ export function applyLayoutModeToRoot(
   const nextMode = String(layoutState.mode || LAYOUT_MODES.LANDSCAPE);
   const nextLow = layoutState.lowHeight ? 'true' : 'false';
   const nextModal = String(layoutState.modalLayout || 'stacked');
+  const normPreset = normalizeUiScalePreset(uiScalePreset);
+  const clusterScale = resolveEffectiveUiClusterScale({
+    layoutState,
+    presetId: normPreset
+  });
 
   if (rootEl && typeof rootEl.setAttribute === 'function') {
     rootEl.setAttribute('data-layout-mode', nextMode);
     rootEl.setAttribute('data-low-height', nextLow);
     rootEl.setAttribute('data-modal-layout', nextModal);
+    rootEl.setAttribute('data-ui-scale-preset', normPreset);
   }
   const tokens = layoutState.hudTokens || resolveHudScaleTokens({
     mode: nextMode,
@@ -184,6 +262,7 @@ export function applyLayoutModeToRoot(
     rootEl.style.setProperty('--orb-size', `${tokens.orbSizePx}px`);
     rootEl.style.setProperty('--minimap-size', `${tokens.minimapSizePx}px`);
     rootEl.style.setProperty('--hud-scale', String(tokens.hudScale));
+    rootEl.style.setProperty('--ui-cluster-scale', String(clusterScale));
     rootEl.style.setProperty('--log-visible-lines', String(tokens.logVisibleLines));
   }
   if (hudEl && typeof hudEl.setAttribute === 'function') {
