@@ -162,7 +162,10 @@ function assembleGameEngine() {
     summonActiveCompanion: { value: combat.summonActiveCompanion },
     getSanctuaryWarState: { value: combat.getSanctuaryWarState },
     flushSanctuaryScoreBatchNow: { value: combat.flushSanctuaryScoreBatchNow },
-    imprintSanctuary: { value: combat.imprintSanctuary }
+    imprintSanctuary: { value: combat.imprintSanctuary },
+    getTacticalFormState: { value: combat.getTacticalFormState },
+    setPreferredTacticalForm: { value: combat.setPreferredTacticalForm },
+    applyTacticalForm: { value: combat.applyTacticalForm }
   });
 }
 

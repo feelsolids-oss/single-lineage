@@ -815,6 +815,51 @@ export const SoundEngine = (() => {
     return true;
   }
 
+  // Phase C10: 전술 형상 각인 변신 중후한 공명 효과음
+  function playTacticalFormTransform(formId = '') {
+    if (!canPlaySfx('tactical_form_transform')) return false;
+    const ac = ensureContext();
+    if (!ac) return false;
+    const now = ac.currentTime || 0;
+    const isArchon = formId === 'form_valtra_archon';
+    const isAbyss = formId === 'form_abyss_reaper';
+
+    // 1) 중저역 성광/심연 공명 화음
+    const n = createNoise(ac, 0.38, 'bandpass', isAbyss ? 680 : 1120, 1.5, 0.22, 0, true);
+    if (n) {
+      n.filter.frequency.exponentialRampToValueAtTime(isArchon ? 2400 : 1680, now + 0.36);
+    }
+    playTone(ac, {
+      type: 'sawtooth',
+      freq: isAbyss ? 98 : 110,
+      endFreq: isAbyss ? 65.4 : 146.83,
+      duration: 0.46,
+      gainVal: 0.22,
+      filterType: 'lowpass',
+      filterFreq: 540
+    });
+    playTone(ac, {
+      type: 'triangle',
+      freq: isArchon ? 293.66 : 220,
+      endFreq: isArchon ? 587.33 : 329.63,
+      startOffset: 0.04,
+      duration: 0.42,
+      gainVal: 0.16
+    });
+    // 2) 갑주 결속 금속 공명 차임
+    [587.33, isArchon ? 1174.66 : 880].forEach((freq, idx) => {
+      playTone(ac, {
+        type: 'sine',
+        freq,
+        endFreq: freq * 1.02,
+        startOffset: 0.08 + idx * 0.06,
+        duration: 0.34,
+        gainVal: idx === 0 ? 0.14 : 0.1
+      });
+    });
+    return true;
+  }
+
   // BGM 절차적 합성 루프
   function stopActiveBgmNodes() {
     activeBgmNodes.forEach((node) => {
@@ -986,6 +1031,7 @@ export const SoundEngine = (() => {
     playBossAlert,
     playBossSpawn,
     playLevelUp,
+    playTacticalFormTransform,
     playBgm,
     stopBgm,
     getCurrentBgmTheme,

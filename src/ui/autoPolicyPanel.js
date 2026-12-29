@@ -5,6 +5,10 @@
    ========================================================================== */
 
 import { AUTO_SETTING_RANGES, sanitizeAutoSettings } from '../core/autoSettingsStore.js';
+import {
+  PREFERRED_FORM_AUTO_HIGHEST,
+  TACTICAL_FORMS
+} from '../core/tacticalForms.js';
 
 function checkRow(id, label, checked) {
   return `
@@ -18,6 +22,13 @@ export function buildAutoPolicyPanelHtml(cfg = {}) {
   const s = sanitizeAutoSettings(cfg);
   const rMp = AUTO_SETTING_RANGES.mpReservePct;
   const rRet = AUTO_SETTING_RANGES.autoReturnHpPct;
+  const formOptionsHtml = [
+    `<option value="${PREFERRED_FORM_AUTO_HIGHEST}" ${s.preferredFormId === PREFERRED_FORM_AUTO_HIGHEST ? 'selected' : ''}>최상위 해금 형상 자동 (권장)</option>`,
+    ...TACTICAL_FORMS.map(
+      (f) =>
+        `<option value="${f.id}" ${s.preferredFormId === f.id ? 'selected' : ''}>Lv.${f.unlockLevel} ${f.name} (공속 +${Math.round(f.atkSpeedBonus * 100)}% · 비선공 Lv.${f.nonAggroMaxLevel})</option>`
+    )
+  ].join('');
   return `
     <div class="auto-policy-panel" data-panel="auto-policy">
       <div class="ap-title">🔮 마나·스킬 자동 정책</div>
@@ -28,6 +39,17 @@ export function buildAutoPolicyPanelHtml(cfg = {}) {
       ${checkRow('chkAutoAttackSkill', '공격 스킬 자동 사용', s.autoAttackSkill)}
       ${checkRow('chkAutoSurvivalSkill', '생존·회복 스킬 자동 사용', s.autoSurvivalSkill)}
       ${checkRow('chkAutoUseHolyWater', '언데드 교전 시 정화의 성수 자동 사용', s.autoUseHolyWater)}
+
+      <div class="ap-title">⚡ 1·2단 가속 & 전술 형상 자동 도핑 정책</div>
+      ${checkRow('chkAutoHasteStage1', '1단 가속 [신속의 비약] 만료 시 자동 사용 (공용 300초)', s.autoHasteStage1)}
+      ${checkRow('chkAutoHasteStage2', '직업 전용 2단 가속 영약 만료 시 자동 사용 (300초)', s.autoHasteStage2)}
+      ${checkRow('chkAutoTacticalForm', '[형상 각인 서] 만료 시 전술 형상 자동 재변신 (600초)', s.autoTacticalForm)}
+      <div class="ap-row">
+        <span class="ap-label">선호 전술 형상 외형 지정</span>
+        <select id="selAutoPreferredFormId" class="social-select" aria-label="선호 전술 형상 선택">
+          ${formOptionsHtml}
+        </select>
+      </div>
 
       <div class="ap-title">🐾 사역마·원소 정령 동행 자동 정책</div>
       ${checkRow('chkAutoSummonCompanion', '사냥터 동행 자동 재소환 (만료 시 영혼 결속석 1개 자동 소모 · 안전지대 미소모)', s.autoSummonCompanion)}
@@ -70,6 +92,19 @@ export function bindAutoPolicyPanel(root, onChange) {
   const holy = root?.querySelector('#chkAutoUseHolyWater');
   if (holy) {
     holy.onchange = (e) => onChange({ autoUseHolyWater: Boolean(e.target.checked) });
+  }
+  const hs1 = root?.querySelector('#chkAutoHasteStage1');
+  if (hs1) hs1.onchange = (e) => onChange({ autoHasteStage1: Boolean(e.target.checked) });
+  const hs2 = root?.querySelector('#chkAutoHasteStage2');
+  if (hs2) hs2.onchange = (e) => onChange({ autoHasteStage2: Boolean(e.target.checked) });
+  const tfAuto = root?.querySelector('#chkAutoTacticalForm');
+  if (tfAuto) tfAuto.onchange = (e) => onChange({ autoTacticalForm: Boolean(e.target.checked) });
+  const selPrefForm = root?.querySelector('#selAutoPreferredFormId');
+  if (selPrefForm) {
+    selPrefForm.onchange = (e) => {
+      const v = sanitizeAutoSettings({ preferredFormId: String(e.target.value || '') }).preferredFormId;
+      onChange({ preferredFormId: v });
+    };
   }
   const compAuto = root?.querySelector('#chkAutoSummonCompanion');
   if (compAuto) {

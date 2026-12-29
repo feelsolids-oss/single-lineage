@@ -6938,7 +6938,7 @@ html[data-layout-mode="portrait"] .bottom-classic-hud .quickslot canvas {
 html[data-layout-mode="portrait"] .orb-metal-menu-dock {
   grid-column: 1 / -1;
   grid-row: 4;
-  grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-template-columns: repeat(9, minmax(0, 1fr));
   gap: 2px;
 }
 html[data-layout-mode="portrait"] .orb-dock-btn {
@@ -7132,4 +7132,145 @@ html[data-low-height="true"] .minimap-panel .online-count-badge {
 }
 html[data-low-height="true"] .hud-settings-popover {
   top: 72px;
+}
+
+/* ==========================================================================
+   Phase C10: 오브 액션바 상단 1·2단 가속 & 전술 형상(MM:SS) 배지 도크 + 도감 패널
+   ========================================================================== */
+.orb-tempo-buff-dock {
+  position: absolute;
+  top: -24px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  pointer-events: auto;
+  z-index: 34;
+  white-space: nowrap;
+}
+.orb-tempo-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 3px;
+  background: rgba(9, 11, 8, 0.92);
+  border: 1px solid #8c734b;
+  color: #fff7d6;
+  font-size: 10px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.85);
+}
+.orb-tempo-badge.stage1 {
+  border-color: #22c55e;
+  color: #e6dec8;
+}
+.orb-tempo-badge.stage2 {
+  border-color: #f2992e;
+  color: #f2c94c;
+}
+.orb-tempo-badge.form {
+  border-color: #f2c94c;
+  background: linear-gradient(180deg, #2a1d24 0%, #090b08 100%);
+  color: #fff7d6;
+  cursor: pointer;
+}
+.orb-tempo-badge.form:hover {
+  border-color: #fff7d6;
+}
+.orb-tempo-badge .otb-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+}
+.buff-pill.tactical-form {
+  background: rgba(42, 29, 36, 0.92);
+  border: 1px solid #f2c94c;
+  color: #fff7d6;
+  cursor: pointer;
+}
+.tf-pref-auto-bar {
+  margin-bottom: 6px;
+}
+.tf-rule-callout {
+  margin-top: 8px;
+  padding: 6px 8px;
+  background: rgba(9, 11, 8, 0.78);
+  border: 1px solid #535b63;
+  border-radius: 4px;
+  font-size: 11px;
+  color: #e6dec8;
+  line-height: 1.4;
+}
+.tf-rule-callout span {
+  display: block;
+  margin-top: 2px;
+  font-size: 10.5px;
+  color: #9aa6b5;
+}
+.tf-doping-section {
+  margin-top: 10px;
+  padding: 8px;
+  background: rgba(9, 11, 8, 0.85);
+  border: 1px solid #78492e;
+  border-radius: 4px;
+}
+.tf-doping-head {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #f2c94c;
+  margin-bottom: 6px;
+}
+.tf-doping-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 5px 0;
+  border-top: 1px solid rgba(120, 73, 46, 0.35);
+}
+.tf-doping-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 11px;
+  color: #fff7d6;
+}
+.tf-doping-meta span {
+  font-size: 10px;
+  color: #9aa6b5;
+}
+.tf-doping-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.tf-doping-btns .btn-classic {
+  padding: 3px 8px;
+  font-size: 10.5px;
+}
+.tf-auto-chk {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #e6dec8;
+  cursor: pointer;
+}
+html[data-low-height="true"] .orb-tempo-buff-dock {
+  top: -19px;
+  gap: 3px;
+}
+html[data-low-height="true"] .orb-tempo-badge {
+  height: 17px;
+  padding: 0 5px;
+  font-size: 9px;
 }

@@ -1678,6 +1678,118 @@
       "sprite": "contract_ember_spirit",
       "companionId": "hellfire_ember_spirit",
       "desc": "사용 시 [업화의 불꽃 정령] 동행 계약을 영구 해금합니다. 습득 전에는 비귀속 상태로 1:1 거래·우편·결의단 공용 창고 이동이 가능합니다."
+    },
+    {
+      "id": "swift_elixir",
+      "name": "신속의 비약",
+      "shortName": "신속비약",
+      "slot": "consumable",
+      "kind": "consumable",
+      "grade": "common",
+      "rarity": "uncommon",
+      "price": 180,
+      "sellPrice": 32,
+      "stackable": true,
+      "bound": false,
+      "weight": 1,
+      "duration": 300,
+      "sprite": "potion_swift_elixir",
+      "shopCategory": "consumables",
+      "classes": [
+        "knight",
+        "elf",
+        "wizard",
+        "dark"
+      ],
+      "desc": "전 직업 공용 1단 가속 비약. 300초(5분) 동안 이동속도 +10%, 공격·시전 모션 속도 배율 +0.12 효과를 부여합니다."
+    },
+    {
+      "id": "valor_draught",
+      "name": "투지의 영약",
+      "shortName": "투지영약",
+      "slot": "consumable",
+      "kind": "consumable",
+      "grade": "rare",
+      "rarity": "rare",
+      "price": 340,
+      "sellPrice": 60,
+      "stackable": true,
+      "bound": false,
+      "weight": 1,
+      "duration": 300,
+      "sprite": "potion_valor_draught",
+      "shopCategory": "consumables",
+      "classes": [
+        "knight",
+        "dark"
+      ],
+      "desc": "철갑기사·그림자 암살자 전용 2단 가속 영약. 300초(5분) 동안 이동속도 +8%, 공격 속도 배율 +0.15, 물리 공격력 +3 효과를 부여합니다."
+    },
+    {
+      "id": "gale_essence",
+      "name": "질풍의 정령수",
+      "shortName": "질풍정령수",
+      "slot": "consumable",
+      "kind": "consumable",
+      "grade": "rare",
+      "rarity": "rare",
+      "price": 340,
+      "sellPrice": 60,
+      "stackable": true,
+      "bound": false,
+      "weight": 1,
+      "duration": 300,
+      "sprite": "potion_gale_essence",
+      "shopCategory": "consumables",
+      "classes": [
+        "elf"
+      ],
+      "desc": "숲의 엘프 전용 2단 가속 정령수. 300초(5분) 동안 이동속도 +10%, 원거리 사격 속도 배율 +0.15, 명중률 +2%p 효과를 부여합니다."
+    },
+    {
+      "id": "arcane_focus_tonic",
+      "name": "비전 각성수",
+      "shortName": "비전각성수",
+      "slot": "consumable",
+      "kind": "consumable",
+      "grade": "rare",
+      "rarity": "rare",
+      "price": 340,
+      "sellPrice": 60,
+      "stackable": true,
+      "bound": false,
+      "weight": 1,
+      "duration": 300,
+      "sprite": "potion_arcane_tonic",
+      "shopCategory": "consumables",
+      "classes": [
+        "wizard"
+      ],
+      "desc": "흑마법사 전용 2단 가속 각성수. 300초(5분) 동안 이동속도 +6%, 시전·공격 속도 배율 +0.14, MP 자연 회복 +3 효과를 부여합니다."
+    },
+    {
+      "id": "form_imprint_scroll",
+      "name": "형상 각인 서",
+      "shortName": "형상각인서",
+      "slot": "consumable",
+      "kind": "consumable",
+      "grade": "rare",
+      "rarity": "rare",
+      "price": 420,
+      "sellPrice": 75,
+      "stackable": true,
+      "bound": false,
+      "weight": 1,
+      "duration": 600,
+      "sprite": "scroll_form_imprint",
+      "shopCategory": "consumables",
+      "classes": [
+        "knight",
+        "elf",
+        "wizard",
+        "dark"
+      ],
+      "desc": "전 직업 공용 전술 형상 변신 서판. 600초(10분) 동안 달성 레벨 구간 최상위(또는 선호 지정된 하위 해금) 전술 형상으로 변신하여 공속·이속과 하위 일반 몬스터 비선공 권위를 얻습니다."
     }
   ],
   "craftRecipes": [

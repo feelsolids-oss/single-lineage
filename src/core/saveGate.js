@@ -21,6 +21,18 @@ export function buildSaveSignature(patch) {
   const p = patch && typeof patch === 'object' ? patch : {};
   const prefs = p.client_prefs && typeof p.client_prefs === 'object' ? p.client_prefs : {};
   const poly = prefs.polymorph && typeof prefs.polymorph === 'object' ? prefs.polymorph : {};
+  const tb =
+    p.active_tempo_buffs && typeof p.active_tempo_buffs === 'object'
+      ? p.active_tempo_buffs
+      : null;
+  const tempoSig = tb
+    ? [
+        Number(tb.stage1UntilMs || 0) > 0 ? 1 : 0,
+        tb.stage2ItemId ?? null,
+        tb.activeFormId ?? null,
+        tb.preferredFormId ?? 'auto_highest'
+      ]
+    : null;
   return JSON.stringify([
     p.level,
     p.exp,
@@ -35,7 +47,8 @@ export function buildSaveSignature(patch) {
     prefs.stats,
     prefs.className,
     poly.activeId ?? null,
-    p.active_companion_id ?? null
+    p.active_companion_id ?? null,
+    tempoSig
   ]);
 }
 

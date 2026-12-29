@@ -4,6 +4,11 @@
    - DOM 의존 0건: 가로·세로 적응형 레이아웃 및 전용 스킬창에서도 그대로 재사용
    ========================================================================== */
 
+import {
+  PREFERRED_FORM_AUTO_HIGHEST,
+  normalizePreferredFormId
+} from './tacticalForms.js';
+
 export const AUTO_SETTINGS_SCHEMA_VERSION = 1;
 export const AUTO_SETTINGS_STORAGE_KEY = `valtra.autoSettings.v${AUTO_SETTINGS_SCHEMA_VERSION}`;
 
@@ -32,7 +37,10 @@ export const AUTO_SETTING_BOOL_DEFAULTS = Object.freeze({
   autoReturnEnabled: true,
   autoReturnRequireNoPotion: true,
   autoLeapOnDanger: false,
-  autoSummonCompanion: true
+  autoSummonCompanion: true,
+  autoHasteStage1: false,
+  autoHasteStage2: false,
+  autoTacticalForm: false
 });
 
 function clampNumber(raw, range) {
@@ -108,6 +116,11 @@ export function sanitizeAutoSettings(raw) {
   out.pvpDefensePolicy = PVP_DEFENSE_POLICIES.includes(rawPvpPolicy)
     ? rawPvpPolicy
     : DEFAULT_PVP_DEFENSE_POLICY;
+
+  // [Phase C10] 선호 전술 형상 (기본값: auto_highest)
+  out.preferredFormId = normalizePreferredFormId(
+    src.preferredFormId ?? PREFERRED_FORM_AUTO_HIGHEST
+  );
 
   // 레거시 필드 호환: 공격/생존 스킬 중 하나라도 켜져 있으면 autoUseSkill 유지
   out.autoUseSkill = out.autoAttackSkill || out.autoSurvivalSkill;

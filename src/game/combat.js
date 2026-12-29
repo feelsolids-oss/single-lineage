@@ -39,6 +39,7 @@ import {
   decideAutoActions,
   evaluateAutoCrisisEscape,
   evaluateAutoHolyWater,
+  evaluateAutoTempoBuffs,
   isSkillAutoEnabled,
   createAutoTickGate,
   isEngagedMonster
@@ -110,6 +111,7 @@ import {
   evaluateSkillTomeLearn,
   evaluateSkillUnlock,
   resolveAttackSpeedProfile,
+  resolveAttackMotionTiming,
   evaluateSkillCast,
   triggerMotionAction,
   resolveCounterStanceHit,
@@ -158,7 +160,29 @@ import {
   applySanctuaryHolderMaxHp,
   applySanctuaryHolderBossDamageReduction,
   evaluateSanctuaryImprintEligibility,
-  createSanctuaryScoreBatcher
+  createSanctuaryScoreBatcher,
+  HASTE_STAGE1_ITEM_ID,
+  FORM_IMPRINT_SCROLL_ID,
+  PREFERRED_FORM_AUTO_HIGHEST,
+  TACTICAL_FORM_DURATION_SEC,
+  MAX_TOTAL_MOVE_SPEED_MULTIPLIER,
+  HASTE_STAGE1_SPEC,
+  HASTE_STAGE2_SPECS,
+  TACTICAL_FORMS,
+  TACTICAL_FORMS_BY_ID,
+  isValidTacticalFormId,
+  getTacticalFormById,
+  normalizePreferredFormId,
+  resolveClassStage2HasteItemId,
+  getHasteItemSpec,
+  canUseHasteItem,
+  evaluateHasteItemUse,
+  resolveTacticalForm,
+  resolveHasteTier,
+  computeTempoModifiers,
+  applyTacticalFormTelegraphReduction,
+  normalizeActiveTempoBuffs,
+  buildActiveTempoBuffsPayload
 } from '../core/rules.js';
 
 const NEWBIE_PROTECT_LEVEL = 10;
@@ -652,6 +676,23 @@ export function createCombatDomain(ctx = {}) {
       }
     }
 
+    // [Phase C10] 1·2단 가속 도핑 + 레벨별 전술 형상 합산 속도·부가 스탯 반영 (미적용 시 변화 0)
+    const tempoModifiers = computeTempoModifiers({
+      player,
+      companionMoveBonus: companionAura.active ? companionAura.moveSpeedBonus : 0
+    });
+    if (tempoModifiers.active) {
+      atk += tempoModifiers.bonusAtk;
+      crit += tempoModifiers.critBonus;
+      atkSpeedMult *= tempoModifiers.speedMultiplier;
+      moveSpeedMult = Math.min(
+        MAX_TOTAL_MOVE_SPEED_MULTIPLIER,
+        moveSpeedMult * tempoModifiers.tempoMoveSpeedMultiplier
+      );
+    } else if (companionAura.active && companionAura.moveSpeedBonus > 0) {
+      moveSpeedMult = Math.min(MAX_TOTAL_MOVE_SPEED_MULTIPLIER, moveSpeedMult);
+    }
+
     // [Phase C7] 성소 수호 결의단 오라(성소 수호의 축복): 최대 HP +3%, 보스/예고 장판 피해 -4%
     const sanctuaryAura = computeSanctuaryHolderAura(Boolean(player.isSanctuaryHolder));
     if (sanctuaryAura.active) {
@@ -661,7 +702,11 @@ export function createCombatDomain(ctx = {}) {
     const companionHitBonus =
       companionAura.active && isRangedClass ? companionAura.rangedHitBonus : 0;
 
-    const totalHitBonus = (talentModifiers.hitBonus || 0) + galeHitBonus + companionHitBonus;
+    const totalHitBonus =
+      (talentModifiers.hitBonus || 0) +
+      galeHitBonus +
+      companionHitBonus +
+      (tempoModifiers.active ? tempoModifiers.hitBonus : 0);
     const hitRate =
       totalHitBonus > 0
         ? Math.min(0.99, cls.hitRate + totalHitBonus)
@@ -692,7 +737,8 @@ export function createCombatDomain(ctx = {}) {
       polymorphMult: activePoly?.atkSpeedMult || null,
       talentAtkSpeedBonus: talentModifiers.atkSpeedBonus,
       skillAtkSpeedBonus:
-        (1 + galeAtkSpeedBonus) * (1 + partyAtkSpeedBonus) * (1 + compAtkSpeedBonus) - 1
+        (1 + galeAtkSpeedBonus) * (1 + partyAtkSpeedBonus) * (1 + compAtkSpeedBonus) - 1,
+      tempoSpeedMult: tempoModifiers.speedMultiplier
     });
 
     state.derivedStats = {
@@ -704,6 +750,10 @@ export function createCombatDomain(ctx = {}) {
       critDamageBonus: abyssCritDamageBonus,
       hitRate,
       doubleHitChance,
+      evasionBonus: tempoModifiers.evasionBonus,
+      mpRegenBonus: tempoModifiers.mpRegenBonus,
+      bossTelegraphReduction: tempoModifiers.bossTelegraphReduction,
+      unbuffedAttackInterval: speedProfile.unbuffedIntervalSec,
       attackRange: speedProfile.attackRange,
       attackInterval: speedProfile.attackInterval,
       attackFrames: speedProfile.attackFrames,
@@ -719,7 +769,8 @@ export function createCombatDomain(ctx = {}) {
       talentModifiers,
       partySynergy: partySyn,
       companionAura,
-      sanctuaryAura
+      sanctuaryAura,
+      tempoModifiers
     };
 
     return state.derivedStats;
@@ -1089,6 +1140,64 @@ export function createCombatDomain(ctx = {}) {
         'info'
       );
     }
+
+    // [Phase C10] 1·2단 가속 소모품 도핑 및 전술 형상 자동 재변신 (기본값 false, 사냥터 AUTO/전투 중에만 발동)
+    if (autoHunt || inCombat) {
+      const tempoAuto = evaluateAutoTempoBuffs({
+        settings: player.autoSettings,
+        classId: player.classId,
+        level: player.level,
+        hp: player.hp,
+        inSafeZone: isMapSafeZone,
+        buffs: player.buffs,
+        stock: player.consumables || {}
+      });
+
+      if (tempoAuto.stage1.shouldConsume) {
+        state.autoBuffWaitLogged.swift_elixir = false;
+        useConsumableItem(HASTE_STAGE1_ITEM_ID, true);
+      } else if (tempoAuto.stage1.waitingForStock && !state.autoBuffWaitLogged.swift_elixir) {
+        state.autoBuffWaitLogged.swift_elixir = true;
+        actions.log?.(
+          '[자동 가속] 1단 가속 [신속의 비약]이 소진되어 재보충 시까지 대기합니다. (AUTO 유지)',
+          'info'
+        );
+      } else if (!tempoAuto.stage1.waitingForStock) {
+        state.autoBuffWaitLogged.swift_elixir = false;
+      }
+
+      if (tempoAuto.stage2.shouldConsume && tempoAuto.stage2.itemId) {
+        state.autoBuffWaitLogged.haste_stage2 = false;
+        useConsumableItem(tempoAuto.stage2.itemId, true);
+      } else if (tempoAuto.stage2.waitingForStock && !state.autoBuffWaitLogged.haste_stage2) {
+        state.autoBuffWaitLogged.haste_stage2 = true;
+        const s2Tpl = tempoAuto.stage2.itemId ? GameData.CONSUMABLES[tempoAuto.stage2.itemId] : null;
+        actions.log?.(
+          `[자동 가속] 2단 가속 [${s2Tpl?.name || '전용 영약'}]이 소진되어 재보충 시까지 대기합니다. (AUTO 유지)`,
+          'info'
+        );
+      } else if (!tempoAuto.stage2.waitingForStock) {
+        state.autoBuffWaitLogged.haste_stage2 = false;
+      }
+
+      if (tempoAuto.tacticalForm.shouldConsume) {
+        state.autoBuffWaitLogged.form_imprint_scroll = false;
+        useConsumableItem(FORM_IMPRINT_SCROLL_ID, true, {
+          preferredFormId: player.autoSettings?.preferredFormId
+        });
+      } else if (
+        tempoAuto.tacticalForm.waitingForStock &&
+        !state.autoBuffWaitLogged.form_imprint_scroll
+      ) {
+        state.autoBuffWaitLogged.form_imprint_scroll = true;
+        actions.log?.(
+          '[자동 전술 형상] [형상 각인 서]가 소진되어 재보충 시까지 본래 외형으로 교전을 지속합니다. (AUTO 유지)',
+          'info'
+        );
+      } else if (!tempoAuto.tacticalForm.waitingForStock) {
+        state.autoBuffWaitLogged.form_imprint_scroll = false;
+      }
+    }
   }
 
   // 시전·공격 거부 피드백: 상태·네트워크 변경 없이 로그 1줄만 출력하며, 동일 사유는 0.6초(월드 시간) 내 중복 억제
@@ -1201,6 +1310,7 @@ export function createCombatDomain(ctx = {}) {
 
     const plan = decideAutoActions({
       autoHunt: Boolean(actorState.autoHunt),
+      classId: player.classId,
       hp: player.hp,
       maxHp: derivedStats.maxHp,
       mp: player.mp,
@@ -1224,7 +1334,10 @@ export function createCombatDomain(ctx = {}) {
         manaShieldRemainSec: player.buffs?.manaShieldRemainSec || 0,
         ironwallRoarRemainSec: player.buffs?.ironwallRoarRemainSec || 0,
         abyssFangRemainSec: player.buffs?.abyssFangRemainSec || 0,
-        companionRemainSec: getPlayerSummonRemainingSec(player)
+        companionRemainSec: getPlayerSummonRemainingSec(player),
+        hasteStage1RemainSec: player.buffs?.hasteStage1RemainSec || 0,
+        hasteStage2RemainSec: player.buffs?.hasteStage2RemainSec || 0,
+        tacticalFormRemainSec: player.buffs?.tacticalFormRemainSec || 0
       },
       stock: player.consumables || {},
       primary: cls.primarySkill || null,
@@ -1298,7 +1411,20 @@ export function createCombatDomain(ctx = {}) {
     if ((actorState.castLockTimer || 0) > 0) return { ok: false, code: 'CAST_LOCKED' };
 
     actorState.attackCooldown = derivedStats.attackInterval;
-    const attackAnimDurSec = Math.min(0.32, derivedStats.attackInterval * 0.75);
+    const tempoSpeedMult = Math.max(1.0, Number(derivedStats.tempoModifiers?.speedMultiplier) || 1.0);
+    const baseSwingCapSec = Math.min(
+      0.32,
+      Number(derivedStats.unbuffedAttackInterval || derivedStats.attackInterval) * 0.75
+    );
+    const motionTiming = resolveAttackMotionTiming({
+      classId: player.classId,
+      baseDurationSec: baseSwingCapSec,
+      speedMultiplier: tempoSpeedMult
+    });
+    const attackAnimDurSec = Math.min(
+      motionTiming.totalDurationMs / 1000,
+      derivedStats.attackInterval * 0.75
+    );
     actorState.lastActionSkillId = null;
     actorState.lastAttackAnimDurSec = attackAnimDurSec;
     const nextPose = triggerMotionAction(actorState, MOTION_STATES.ATTACK, {
@@ -1886,20 +2012,32 @@ export function createCombatDomain(ctx = {}) {
     }
 
     const spec = castCheck.spec;
+    const tempoSpeedMult = Math.max(1.0, Number(derivedStats.tempoModifiers?.speedMultiplier) || 1.0);
+    const skillMotionTiming = resolveAttackMotionTiming({
+      classId: player.classId,
+      skillId: sk.id,
+      baseDurationSec: spec.animDurationSec,
+      speedMultiplier: tempoSpeedMult
+    });
+    const effSkillAnimSec = Number((skillMotionTiming.totalDurationMs / 1000).toFixed(4));
+    const effCancelLockSec =
+      tempoSpeedMult > 1.0
+        ? Number((spec.cancelLockSec / tempoSpeedMult).toFixed(4))
+        : spec.cancelLockSec;
     if (pickedNearest) actorState.targetMonster = validTarget;
     player.mp -= spec.mpCost;
     setSkillCooldownRemaining(cls, sk.id, spec.cooldownSec);
     actorState.lastActionSkillId = sk.id;
     if (spec.motionFamily === MOTION_STATES.CAST) {
-      actorState.lastCastAnimDurSec = spec.animDurationSec;
+      actorState.lastCastAnimDurSec = effSkillAnimSec;
       // 마법 시전 동작 중에는 평타 주기도 함께 점유되어 시전+평타 동시 타격(초과 DPS)을 차단
-      actorState.attackCooldown = Math.max(actorState.attackCooldown || 0, spec.animDurationSec);
+      actorState.attackCooldown = Math.max(actorState.attackCooldown || 0, effSkillAnimSec);
     } else {
-      actorState.lastAttackAnimDurSec = spec.animDurationSec;
+      actorState.lastAttackAnimDurSec = effSkillAnimSec;
     }
     const nextPose = triggerMotionAction(actorState, spec.motionFamily, {
-      durationSec: spec.animDurationSec,
-      lockSec: spec.cancelLockSec,
+      durationSec: effSkillAnimSec,
+      lockSec: effCancelLockSec,
       gcdSec: spec.gcdSec,
       interruptCast: spec.motionFamily === MOTION_STATES.ATTACK
     });
@@ -2690,18 +2828,31 @@ export function createCombatDomain(ctx = {}) {
       };
     }
 
+    const tempoSpeedMult = Math.max(1.0, Number(derivedStats.tempoModifiers?.speedMultiplier) || 1.0);
+    const skillMotionTiming = resolveAttackMotionTiming({
+      classId: player.classId,
+      skillId: sk.id,
+      baseDurationSec: spec.animDurationSec,
+      speedMultiplier: tempoSpeedMult
+    });
+    const effSkillAnimSec = Number((skillMotionTiming.totalDurationMs / 1000).toFixed(4));
+    const effCancelLockSec =
+      tempoSpeedMult > 1.0
+        ? Number((spec.cancelLockSec / tempoSpeedMult).toFixed(4))
+        : spec.cancelLockSec;
+
     player.mp = Math.max(0, player.mp - spec.mpCost);
     setSkillCooldownRemaining(cls, sk.id, spec.cooldownSec);
     actorState.lastActionSkillId = sk.id;
     if (spec.motionFamily === MOTION_STATES.CAST) {
-      actorState.lastCastAnimDurSec = spec.animDurationSec;
-      actorState.attackCooldown = Math.max(actorState.attackCooldown || 0, spec.animDurationSec);
+      actorState.lastCastAnimDurSec = effSkillAnimSec;
+      actorState.attackCooldown = Math.max(actorState.attackCooldown || 0, effSkillAnimSec);
     } else {
-      actorState.lastAttackAnimDurSec = spec.animDurationSec;
+      actorState.lastAttackAnimDurSec = effSkillAnimSec;
     }
     const nextPose = triggerMotionAction(actorState, spec.motionFamily, {
-      durationSec: spec.animDurationSec,
-      lockSec: spec.cancelLockSec,
+      durationSec: effSkillAnimSec,
+      lockSec: effCancelLockSec,
       gcdSec: spec.gcdSec,
       interruptCast: spec.motionFamily === MOTION_STATES.ATTACK
     });
@@ -3094,7 +3245,7 @@ export function createCombatDomain(ctx = {}) {
     const shadowEvadeActive = Boolean((player.buffs?.shadowEvasionRemainSec || 0) > 0);
     const darkSec = GameData.CLASSES.dark?.secondarySkill;
     const evadeChance = resolvePlayerEvasionChance({
-      baseEvasion: 0.08,
+      baseEvasion: 0.08 + Math.max(0, Number(derivedStats.evasionBonus) || 0),
       shadowEvasionActive: shadowEvadeActive,
       meleeEvasionBonus: Number(darkSec?.meleeEvasionBonus ?? 0.28),
       rangedEvasionBonus: Number(darkSec?.rangedEvasionBonus ?? 0.28),
@@ -3359,6 +3510,7 @@ export function createCombatDomain(ctx = {}) {
       isTelegraph: true
     });
     dmg = applyCompanionTelegraphReduction(dmg, derivedStats.companionAura);
+    dmg = applyTacticalFormTelegraphReduction(dmg, derivedStats.bossTelegraphReduction);
     dmg = applySanctuaryHolderBossDamageReduction(
       dmg,
       Boolean(derivedStats.sanctuaryAura?.active),
@@ -4275,6 +4427,68 @@ export function createCombatDomain(ctx = {}) {
       return Boolean(sumRes?.ok);
     }
 
+    if (itemId === HASTE_STAGE1_ITEM_ID || HASTE_STAGE2_SPECS[itemId]) {
+      const hasteEval = evaluateHasteItemUse({
+        classId: player.classId,
+        itemId,
+        stock: count,
+        isDead: player.hp <= 0
+      });
+      if (!hasteEval.ok) {
+        if (!isAuto) {
+          actions.log?.(`⚠ ${hasteEval.reason}`, 'warn');
+        }
+        return false;
+      }
+      if (!player.buffs || typeof player.buffs !== 'object') {
+        player.buffs = { hasteRemainSec: 0 };
+      }
+      player.consumables[itemId] = hasteEval.nextStock;
+      const dur = Math.max(1, Number(tpl.duration) || hasteEval.durationSec);
+      if (hasteEval.stage === 1) {
+        player.buffs.hasteStage1RemainSec = dur;
+      } else {
+        player.buffs.hasteStage2ItemId = itemId;
+        player.buffs.hasteStage2RemainSec = dur;
+      }
+      player.activeTempoBuffs = buildActiveTempoBuffsPayload(player);
+      recalcStats();
+      SoundEngine.playPotionDrink?.();
+      if (!isAuto) {
+        const fxColor =
+          hasteEval.stage === 1
+            ? VALTRA_PALETTE_BY_KEY.venom_emerald
+            : player.classId === 'elf'
+              ? VALTRA_PALETTE_BY_KEY.venom_emerald
+              : player.classId === 'wizard'
+                ? VALTRA_PALETTE_BY_KEY.arcane_azure
+                : VALTRA_PALETTE_BY_KEY.blood_scarlet;
+        actions.spawnBurstParticles?.(player.x, player.y, fxColor, 16);
+      }
+      actions.addFloatingText?.(
+        player.x,
+        player.y - 0.18,
+        hasteEval.stage === 1 ? '1단 가속!' : '2단 가속!',
+        'crit'
+      );
+      actions.log?.(
+        isAuto
+          ? `⚡ [자동 가속] [${tpl.name}]을(를) 자동 복용하여 ${hasteEval.stage}단 가속을 갱신했습니다! (${dur}초)`
+          : `⚡ [${tpl.name}] ${hasteEval.stage}단 가속 발동! (${dur}초 · 현재 공속 배율 ${state.derivedStats.tempoModifiers?.speedMultiplier?.toFixed(2) || '1.00'}x)`,
+        'drop'
+      );
+      state.saveGate?.markDirty?.('TEMPO_HASTE');
+      syncPresenceCompanionNow();
+      state.callbacks?.onInventoryChanged?.();
+      state.callbacks?.onHudUpdate?.();
+      return true;
+    }
+
+    if (itemId === FORM_IMPRINT_SCROLL_ID) {
+      const formRes = applyTacticalForm(extraOpts?.preferredFormId ?? null, { isAuto });
+      return Boolean(formRes?.ok);
+    }
+
     if (itemId === WHISPER_RETURN_SCROLL_ID) {
       const curMap = GameData.MAPS[player.mapId];
       const evalRes = evaluateWhisperReturnScroll({
@@ -4848,6 +5062,205 @@ export function createCombatDomain(ctx = {}) {
     return { ok: true };
   }
 
+  function getTacticalFormState() {
+    const player = state.player;
+    if (!player) return null;
+    const preferredFormId = normalizePreferredFormId(
+      player.autoSettings?.preferredFormId ??
+        player.activeTempoBuffs?.preferredFormId ??
+        PREFERRED_FORM_AUTO_HIGHEST
+    );
+    const remainSec = Math.max(0, Number(player.buffs?.tacticalFormRemainSec) || 0);
+    const rawActiveId = player.buffs?.tacticalFormId || null;
+    const activeForm =
+      remainSec > 0 && isValidTacticalFormId(rawActiveId)
+        ? getTacticalFormById(rawActiveId)
+        : null;
+    const resolvedTargetForm = resolveTacticalForm(player.level || 1, preferredFormId);
+    const scrollCount = Math.max(
+      0,
+      Math.floor(Number(player.consumables?.[FORM_IMPRINT_SCROLL_ID] || 0))
+    );
+    const stage1RemainSec = Math.max(0, Number(player.buffs?.hasteStage1RemainSec) || 0);
+    const stage2RemainSec = Math.max(0, Number(player.buffs?.hasteStage2RemainSec) || 0);
+    const stage2ItemId =
+      stage2RemainSec > 0 && player.buffs?.hasteStage2ItemId
+        ? player.buffs.hasteStage2ItemId
+        : null;
+    const classStage2Id = resolveClassStage2HasteItemId(player.classId);
+    const tempoModifiers =
+      state.derivedStats?.tempoModifiers ||
+      computeTempoModifiers({
+        player,
+        companionMoveBonus: state.derivedStats?.companionAura?.active
+          ? state.derivedStats.companionAura.moveSpeedBonus
+          : 0
+      });
+
+    return {
+      level: player.level || 1,
+      classId: player.classId || 'knight',
+      preferredFormId,
+      resolvedTargetForm,
+      activeFormId: activeForm ? activeForm.id : null,
+      activeForm,
+      remainSec,
+      isTransformed: Boolean(activeForm && remainSec > 0),
+      scrollCount,
+      stage1RemainSec,
+      stage1Stock: Math.max(0, Math.floor(Number(player.consumables?.[HASTE_STAGE1_ITEM_ID] || 0))),
+      stage2ItemId,
+      stage2RemainSec,
+      classStage2ItemId: classStage2Id,
+      classStage2Stock: classStage2Id
+        ? Math.max(0, Math.floor(Number(player.consumables?.[classStage2Id] || 0)))
+        : 0,
+      autoHasteStage1: Boolean(player.autoSettings?.autoHasteStage1),
+      autoHasteStage2: Boolean(player.autoSettings?.autoHasteStage2),
+      autoTacticalForm: Boolean(player.autoSettings?.autoTacticalForm),
+      tempoModifiers,
+      forms: TACTICAL_FORMS.map((f) => ({
+        ...f,
+        unlocked: (player.level || 1) >= f.unlockLevel,
+        isActive: Boolean(activeForm && activeForm.id === f.id),
+        isPreferred: preferredFormId === f.id,
+        isResolvedTarget: resolvedTargetForm?.id === f.id
+      }))
+    };
+  }
+
+  function setPreferredTacticalForm(preferredFormId) {
+    const player = state.player;
+    if (!player) return { ok: false, code: 'NO_PLAYER', msg: '접속 중인 캐릭터가 없습니다.' };
+    const cleanPref = normalizePreferredFormId(preferredFormId);
+    if (cleanPref !== PREFERRED_FORM_AUTO_HIGHEST) {
+      const form = getTacticalFormById(cleanPref);
+      if (!form) {
+        return { ok: false, code: 'INVALID_FORM', msg: '존재하지 않는 전술 형상입니다.' };
+      }
+      if ((player.level || 1) < form.unlockLevel) {
+        return {
+          ok: false,
+          code: 'LEVEL_LOCKED',
+          msg: `[${form.name}]은(는) Lv.${form.unlockLevel} 달성 시 해금됩니다.`
+        };
+      }
+    }
+    if (!player.autoSettings || typeof player.autoSettings !== 'object') {
+      player.autoSettings = normalizeAutoSettings(null);
+    }
+    player.autoSettings.preferredFormId = cleanPref;
+    saveStoredAutoSettings(player.autoSettings);
+    player.activeTempoBuffs = buildActiveTempoBuffsPayload(player);
+    state.saveGate?.markDirty?.('PREFERRED_FORM');
+    state.callbacks?.onHudUpdate?.();
+    return {
+      ok: true,
+      preferredFormId: cleanPref,
+      resolvedForm: resolveTacticalForm(player.level || 1, cleanPref)
+    };
+  }
+
+  function applyTacticalForm(preferredOverride = null, { isAuto = false } = {}) {
+    const player = state.player;
+    if (!player) return { ok: false, code: 'NO_PLAYER', msg: '접속 중인 캐릭터가 없습니다.' };
+    if (player.hp <= 0) {
+      return { ok: false, code: 'PLAYER_DEAD', msg: '사망 상태에서는 전술 형상을 각인할 수 없습니다.' };
+    }
+    const scrollTpl = GameData.CONSUMABLES?.[FORM_IMPRINT_SCROLL_ID] || null;
+    const stock = Math.max(
+      0,
+      Math.floor(Number(player.consumables?.[FORM_IMPRINT_SCROLL_ID] || 0))
+    );
+    if (stock <= 0) {
+      const msg = '[형상 각인 서] 수량이 부족합니다. 속삭임 섬 잡화 상점에서 구매할 수 있습니다.';
+      if (!isAuto) actions.log?.(`⚠ ${msg}`, 'warn');
+      return { ok: false, code: 'OUT_OF_STOCK', msg };
+    }
+
+    const effectivePref = normalizePreferredFormId(
+      preferredOverride ??
+        player.autoSettings?.preferredFormId ??
+        player.activeTempoBuffs?.preferredFormId ??
+        PREFERRED_FORM_AUTO_HIGHEST
+    );
+    const targetForm = resolveTacticalForm(player.level || 1, effectivePref);
+    const dur = Math.max(1, Number(scrollTpl?.duration) || TACTICAL_FORM_DURATION_SEC);
+
+    if (!player.buffs || typeof player.buffs !== 'object') {
+      player.buffs = { hasteRemainSec: 0 };
+    }
+    player.consumables[FORM_IMPRINT_SCROLL_ID] = stock - 1;
+    player.buffs.tacticalFormId = targetForm.id;
+    player.buffs.tacticalFormRemainSec = dur;
+    player.activeTempoBuffs = buildActiveTempoBuffsPayload(player);
+    recalcStats();
+
+    if (typeof SoundEngine.playTacticalFormTransform === 'function') {
+      SoundEngine.playTacticalFormTransform(targetForm.id);
+    } else {
+      SoundEngine.playTeleport?.();
+    }
+
+    const isHighForm = targetForm.unlockLevel >= 52;
+    const pillarColor =
+      targetForm.id === 'form_valtra_archon'
+        ? VALTRA_PALETTE_BY_KEY.gold_legend
+        : targetForm.id === 'form_abyss_reaper'
+          ? VALTRA_PALETTE_BY_KEY.arcane_violet
+          : targetForm.id === 'form_crimson_warden'
+            ? VALTRA_PALETTE_BY_KEY.blood_scarlet
+            : VALTRA_PALETTE_BY_KEY.arcane_azure;
+
+    if (!state.powerSaveActive && !PowerSaveManager.isPowerSaveActive()) {
+      state.groundEffects?.push({
+        type: 'tactical_form_pillar',
+        formId: targetForm.id,
+        x: player.x,
+        y: player.y,
+        radius: isHighForm ? 1.65 : 1.3,
+        life: 0.58,
+        maxLife: 0.58,
+        color: pillarColor,
+        coreColor:
+          targetForm.id === 'form_valtra_archon'
+            ? VALTRA_PALETTE_BY_KEY.holy_ivory
+            : VALTRA_PALETTE_BY_KEY.arcane_azure
+      });
+      actions.emitTacticalFormTransformVfx?.({
+        formId: targetForm.id,
+        wx: player.x,
+        wy: player.y
+      });
+      if (!isAuto) {
+        actions.triggerScreenFlash?.(pillarColor, 0.22);
+        actions.spawnBurstParticles?.(player.x, player.y, pillarColor, isHighForm ? 26 : 18);
+      }
+    }
+
+    actions.addFloatingText?.(player.x, player.y - 0.28, `✦ ${targetForm.name}!`, 'crit');
+    actions.log?.(
+      isAuto
+        ? `⚔ [자동 전술 형상] [${targetForm.name}] 형상을 자동 갱신했습니다! (${dur}초 · 비선공 Lv.${targetForm.nonAggroMaxLevel} 이하)`
+        : `⚔ [형상 각인 서] [${targetForm.name}] 강림! (${dur}초 · 공속 +${Math.round(targetForm.atkSpeedBonus * 100)}%, 이속 +${Math.round(targetForm.moveSpeedBonus * 100)}%, 일반 몬스터 Lv.${targetForm.nonAggroMaxLevel} 이하 비선공)`,
+      'enchant-ok'
+    );
+
+    state.saveGate?.markDirty?.('TACTICAL_FORM');
+    syncPresenceCompanionNow();
+    if (!isAuto) {
+      actions.saveCurrentCharacter?.(true);
+    }
+    state.callbacks?.onInventoryChanged?.();
+    state.callbacks?.onHudUpdate?.();
+    return {
+      ok: true,
+      formId: targetForm.id,
+      form: targetForm,
+      durationSec: dur
+    };
+  }
+
   function getSocialState() {
     const score = clampAlignment(state.player?.alignment ?? state.socialState.alignmentScore ?? 500);
     return {
@@ -4949,6 +5362,34 @@ export function createCombatDomain(ctx = {}) {
         player.unlockedCompanions,
         GameData.COMPANIONS_BY_ID
       );
+    }
+    if (c.active_tempo_buffs && typeof c.active_tempo_buffs === 'object') {
+      const normTempo = normalizeActiveTempoBuffs(c.active_tempo_buffs, {
+        nowMs: Date.now(),
+        classId: player.classId
+      });
+      player.activeTempoBuffs = normTempo;
+      if (!player.buffs || typeof player.buffs !== 'object') {
+        player.buffs = { hasteRemainSec: 0 };
+      }
+      player.buffs.hasteStage1RemainSec = Math.max(
+        Number(player.buffs.hasteStage1RemainSec || 0),
+        normTempo.stage1RemainSec
+      );
+      if (normTempo.stage2ItemId && normTempo.stage2RemainSec > 0) {
+        player.buffs.hasteStage2ItemId = normTempo.stage2ItemId;
+        player.buffs.hasteStage2RemainSec = Math.max(
+          Number(player.buffs.hasteStage2RemainSec || 0),
+          normTempo.stage2RemainSec
+        );
+      }
+      if (normTempo.activeFormId && normTempo.formRemainSec > 0) {
+        player.buffs.tacticalFormId = normTempo.activeFormId;
+        player.buffs.tacticalFormRemainSec = Math.max(
+          Number(player.buffs.tacticalFormRemainSec || 0),
+          normTempo.formRemainSec
+        );
+      }
     }
 
     const nextEquip = { weapon: null, helm: null, armor: null, sub: null };
@@ -6779,6 +7220,9 @@ export function createCombatDomain(ctx = {}) {
     equipItemFromBag,
     unequipSlot,
     applyPolymorph,
+    getTacticalFormState,
+    setPreferredTacticalForm,
+    applyTacticalForm,
     getSocialState,
     emitSocialStateEvent,
     reloadAuthoritativeCharacter,

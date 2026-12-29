@@ -229,7 +229,40 @@ import {
   applySanctuaryHolderMaxHp,
   applySanctuaryHolderBossDamageReduction,
   evaluateSanctuaryImprintEligibility,
-  createSanctuaryScoreBatcher
+  createSanctuaryScoreBatcher,
+  HASTE_STAGE1_ITEM_ID,
+  FORM_IMPRINT_SCROLL_ID,
+  PREFERRED_FORM_AUTO_HIGHEST,
+  HASTE_STAGE1_DURATION_SEC,
+  HASTE_STAGE2_DURATION_SEC,
+  TACTICAL_FORM_DURATION_SEC,
+  MIN_TEMPO_SPEED_MULTIPLIER,
+  MAX_TEMPO_SPEED_MULTIPLIER,
+  MAX_TOTAL_MOVE_SPEED_MULTIPLIER,
+  HASTE_STAGE1_SPEC,
+  HASTE_STAGE2_SPECS,
+  HASTE_STAGE2_ITEM_IDS,
+  CLASS_TO_STAGE2_HASTE_ITEM,
+  TACTICAL_FORMS,
+  TACTICAL_FORM_IDS,
+  TACTICAL_FORMS_BY_ID,
+  ZERO_TEMPO_MODIFIERS,
+  isValidTacticalFormId,
+  getTacticalFormById,
+  normalizePreferredFormId,
+  resolveClassStage2HasteItemId,
+  getHasteItemSpec,
+  canUseHasteItem,
+  evaluateHasteItemUse,
+  getUnlockedTacticalForms,
+  resolveTacticalForm,
+  resolveHasteTier,
+  normalizeHasteTier,
+  computeTempoModifiers,
+  shouldMonsterIgnoreAggro,
+  applyTacticalFormTelegraphReduction,
+  normalizeActiveTempoBuffs,
+  buildActiveTempoBuffsPayload
 } from '../core/rules.js';
 
 export const GameData = (() => {
@@ -470,6 +503,23 @@ export const GameData = (() => {
       }
     }
 
+    // [Phase C10] 1·2단 가속 도핑 및 6단계 레벨별 전술 형상 합산 속도·스탯 보정
+    const tempoModifiers = computeTempoModifiers({
+      player,
+      companionMoveBonus: companionAura.active ? companionAura.moveSpeedBonus : 0
+    });
+    if (tempoModifiers.active) {
+      atk += tempoModifiers.bonusAtk;
+      crit += tempoModifiers.critBonus;
+      atkSpeedMult *= tempoModifiers.speedMultiplier;
+      moveSpeedMult = Math.min(
+        MAX_TOTAL_MOVE_SPEED_MULTIPLIER,
+        moveSpeedMult * tempoModifiers.tempoMoveSpeedMultiplier
+      );
+    } else if (companionAura.active && companionAura.moveSpeedBonus > 0) {
+      moveSpeedMult = Math.min(MAX_TOTAL_MOVE_SPEED_MULTIPLIER, moveSpeedMult);
+    }
+
     // [Phase C7] 성소 수호 결의단 오라(성소 수호의 축복): 최대 HP +3%, 보스/예고 장판 피해 -4%
     const sanctuaryAura = computeSanctuaryHolderAura(Boolean(player?.isSanctuaryHolder));
     if (sanctuaryAura.active) {
@@ -479,7 +529,11 @@ export const GameData = (() => {
     const companionHitBonus =
       companionAura.active && isRangedClass ? companionAura.rangedHitBonus : 0;
 
-    const totalHitBonus = (talentModifiers.hitBonus || 0) + galeHitBonus + companionHitBonus;
+    const totalHitBonus =
+      (talentModifiers.hitBonus || 0) +
+      galeHitBonus +
+      companionHitBonus +
+      (tempoModifiers.active ? tempoModifiers.hitBonus : 0);
     const hitRate =
       totalHitBonus > 0
         ? Math.min(0.99, cls.hitRate + totalHitBonus)
@@ -505,7 +559,8 @@ export const GameData = (() => {
       polymorphMult: activePoly?.atkSpeedMult || null,
       talentAtkSpeedBonus: talentModifiers.atkSpeedBonus,
       skillAtkSpeedBonus:
-        (1 + galeAtkSpeedBonus) * (1 + (companionAura.active ? companionAura.atkSpeedBonus : 0)) - 1
+        (1 + galeAtkSpeedBonus) * (1 + (companionAura.active ? companionAura.atkSpeedBonus : 0)) - 1,
+      tempoSpeedMult: tempoModifiers.speedMultiplier
     });
 
     return {
@@ -517,6 +572,10 @@ export const GameData = (() => {
       critDamageBonus: abyssCritDamageBonus,
       hitRate,
       doubleHitChance,
+      evasionBonus: tempoModifiers.evasionBonus,
+      mpRegenBonus: tempoModifiers.mpRegenBonus,
+      bossTelegraphReduction: tempoModifiers.bossTelegraphReduction,
+      unbuffedAttackInterval: speedProfile.unbuffedIntervalSec,
       attackRange: speedProfile.attackRange,
       attackInterval: speedProfile.attackInterval,
       attackFrames: speedProfile.attackFrames,
@@ -531,7 +590,8 @@ export const GameData = (() => {
       activePoly,
       talentModifiers,
       companionAura,
-      sanctuaryAura
+      sanctuaryAura,
+      tempoModifiers
     };
   }
 
@@ -611,8 +671,14 @@ export const GameData = (() => {
         manaShieldRemainSec: 0,
         ironwallRoarRemainSec: 0,
         abyssFangRemainSec: 0,
-        companionRemainSec: 0
+        companionRemainSec: 0,
+        hasteStage1RemainSec: 0,
+        hasteStage2ItemId: null,
+        hasteStage2RemainSec: 0,
+        tacticalFormId: null,
+        tacticalFormRemainSec: 0
       },
+      activeTempoBuffs: buildActiveTempoBuffsPayload(null),
       unlockedSkills: [],
       unlockedCompanions: [],
       activeCompanionId: null,
@@ -849,7 +915,40 @@ export const GameData = (() => {
     applySanctuaryHolderMaxHp,
     applySanctuaryHolderBossDamageReduction,
     evaluateSanctuaryImprintEligibility,
-    createSanctuaryScoreBatcher
+    createSanctuaryScoreBatcher,
+    HASTE_STAGE1_ITEM_ID,
+    FORM_IMPRINT_SCROLL_ID,
+    PREFERRED_FORM_AUTO_HIGHEST,
+    HASTE_STAGE1_DURATION_SEC,
+    HASTE_STAGE2_DURATION_SEC,
+    TACTICAL_FORM_DURATION_SEC,
+    MIN_TEMPO_SPEED_MULTIPLIER,
+    MAX_TEMPO_SPEED_MULTIPLIER,
+    MAX_TOTAL_MOVE_SPEED_MULTIPLIER,
+    HASTE_STAGE1_SPEC,
+    HASTE_STAGE2_SPECS,
+    HASTE_STAGE2_ITEM_IDS,
+    CLASS_TO_STAGE2_HASTE_ITEM,
+    TACTICAL_FORMS,
+    TACTICAL_FORM_IDS,
+    TACTICAL_FORMS_BY_ID,
+    ZERO_TEMPO_MODIFIERS,
+    isValidTacticalFormId,
+    getTacticalFormById,
+    normalizePreferredFormId,
+    resolveClassStage2HasteItemId,
+    getHasteItemSpec,
+    canUseHasteItem,
+    evaluateHasteItemUse,
+    getUnlockedTacticalForms,
+    resolveTacticalForm,
+    resolveHasteTier,
+    normalizeHasteTier,
+    computeTempoModifiers,
+    shouldMonsterIgnoreAggro,
+    applyTacticalFormTelegraphReduction,
+    normalizeActiveTempoBuffs,
+    buildActiveTempoBuffsPayload
   };
 
   return {
@@ -864,6 +963,8 @@ export const GameData = (() => {
     COMPANION_CONTRACTS_BY_COMPANION_ID,
     COMPANIONS,
     COMPANIONS_BY_ID,
+    TACTICAL_FORMS,
+    TACTICAL_FORMS_BY_ID,
     CRAFT_RECIPES,
     CRAFT_RECIPES_BY_ID,
     EQUIP_TEMPLATES,

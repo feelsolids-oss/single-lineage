@@ -1,0 +1,328 @@
+# 발트라 연대기 (Valtra Chronicle) — 제미나이(Gemini) 학습용 마스터 지식베이스 (Phase C7 완결 · 운영 GOWON 동기화 기준)
+
+> **제미나이(Gemini Gems / Projects / NotebookLM / 채팅) 업로드 안내**
+> 이 문서를 제미나이에 업로드(또는 Gem 지침·지식 파일로 등록)한 뒤 **"이 지식베이스의 핵심 불변식 6원칙과 7대 검증 게이트를 준수해서 신규 기획 / 구현 프롬프트 / 밸런스 조정 / 버그 수정안을 작성해 줘"**라고 지시하면 프로젝트 전체 맥락과 운영 DB 제약을 정확히 이해하고 답변합니다.
+
+---
+
+## 0. 제미나이(AI 아키텍트·구현 보조) 필수 행동 지침 & 핵심 불변식 6원칙
+
+### 0.1 필수 아키텍처·작업 수칙 (2항)
+
+1. **기술 스택 · 무바이너리 고정**:
+   - **Vite 6 + 순수 ES Modules(Vanilla JS) + HTML5 Canvas 2D + Vitest 3 + 공유 Supabase(`@supabase/supabase-js`, Postgres RPC & Realtime)** 기반 모바일/데스크톱 반응형 PWA다.
+   - React / Vue / TypeScript / Tailwind 등 프레임워크 도입 제안 금지, 신규 npm 런타임 의존성 추가 금지.
+   - **외부 바이너리 이미지·음원 파일(`.png`, `.webp`, `.jpg`, `.svg`, `.mp3`, `.wav`, `.ogg`) 추가 금지**: 모든 캐릭터·몬스터·동행·아이콘 스프라이트, 참격 궤적·파티클 이펙트, UI 9-Slice, Web Audio BGM/SFX는 Canvas 2D API와 Web Audio API 코드로 100% 절차적 생성한다.
+2. **대용량 파일 증분 수정 원칙**:
+   - `uiController.js`, `combat.js`, `renderer.js`, `storage.js`, `style.css`, 최신 SQL 마이그레이션 등 대용량 파일은 전체 재작성을 금하고 **변경할 함수·블록만 정확한 증분(diff)으로 지시/수정**한다.
+   - `src/core/gameEngine.js`는 **200줄 이하 파사드** 계약을 유지한다.
+
+### 0.2 핵심 불변식 6원칙 (① ~ ⑥)
+
+1. **불변식 ① — 세계관·명칭 독립성 (`npm run check:names` 위반 0건)**:
+   - 코드, 주석, 데이터 JSON, UI 텍스트, SQL 마이그레이션, 커밋 메시지 어디에도 **타사 MMORPG 고유명사·상표·지명·몬스터명·재화명·은어**를 절대 사용하지 않는다. (유일한 예외: 배포 경로 호환용 저장소 폴더명 `single-lineage` 및 GitHub Pages URL)
+   - 공식 용어만 사용한다: **철갑기사**, **숲의 엘프**, **흑마법사**, **그림자 암살자**, **크로니아**(화폐), **결의단**(길드), **속삭임 섬**(안전지대 마을), **결의의 성소**(각인전 전장), **성소 각인전**, **성소 수호 결의단**, **성물 수호자 아르콘**, **각인의 제단**, **성소 수호의 축복**, **비전 각인서**, **영혼 결속석**, **동행 계약석**, **결속의 심연 결정**.
+2. **불변식 ② — 순수 규칙 SSOT (`src/core/*` & `data/*.json`)**:
+   - 전투·모션 타이밍·강화·레벨 곡선·파티 시너지·상점 단가·성향 5단계·제작·동행·월드 시계·성소 각인전 주기/기여도 등 모든 게임 규칙은 **DOM / Canvas / 네트워크 의존이 0건인 `src/core/*` 순수 모듈**과 `data/*.json`을 단일 진실 공급원(SSOT)으로 삼는다.
+   - Vitest는 `environment: 'node'`에서 실행되므로 브라우저 API 접근 코드는 반드시 `typeof window !== 'undefined'` 가드를 둔다.
+3. **불변식 ③ — 서버(`SECURITY DEFINER` RPC) vs 클라이언트 권위 분리 & 하위 호환**:
+   - 재화 차감/지급, 상점 구매(`api_shop_buy`), 아이템 제작(`api_craft_item`), 비전 각인서 습득(`api_learn_skill_tome`), 동행 계약 해금(`api_unlock_companion`), 성향 속죄(`api_atone_alignment`), PvP/현상금(`api_pvp_attack`), 성소 각인 점수/확정(`api_submit_sanctuary_score`, `api_imprint_sanctuary`), 전설 드롭 쿨다운, 거래·우편·결의단 창고 입출고는 모두 **서버 `SECURITY DEFINER` RPC (`FOR UPDATE` 행 잠금)** 권위를 가진다.
+   - **귀속 규칙 보호(`C1-B`)**: `bound: true` 아이템(특히 `bound_abyss_crystal`)은 개인 거래(`trade_items`), 우편(`mail_items`), 결의단 공용 창고(`guild_warehouse_items`) 입고가 DB CHECK 제약조건으로 차단된다. 결의단 창고 보급품은 반드시 **비귀속(`bound: false`) 아이템**만 지급한다.
+   - **기존 ID 및 컬럼 보존**: 이미 배포된 `items / monsters / maps / classes / companions / recipes`의 `id`는 절대 변경하지 않는다. `api_save_progress`, `api_shop_buy`, `api_social_snapshot`, `api_get_character` 수정 시 반드시 **최신 마이그레이션(`20261229130000_phase_c7_sanctuary_war_imprint.sql`)** 본문을 기반으로 증분 확장하여 `C1~C7` 품목·스킬·동행·성향·수호 결의단 로직이 유실되지 않게 한다.
+4. **불변식 ④ — 무증상 `localStorage` 폴백 금지**:
+   - 서버 권위 RPC 실패 시 로컬 상태만 임의로 성공 처리하거나 덮어쓰지 않으며, 반드시 `showSaveAlertBanner` 경고 배너 및 명시적 에러 피드백(`RPC_NOT_DEPLOYED`, `NETWORK_ERROR`, `INVALID_SESSION` 등)을 반환한다.
+5. **불변식 ⑤ — 공유 Supabase(`GOWON`) 불가침 및 테이블 상한 고정**:
+   - 운영 백엔드는 공유 Supabase 프로젝트 **`GOWON`(`jlxsngavjjsflsmuzryk`)** 이다. (별도 프로젝트인 **`GOWON사천성`(`jetqghsrndiwfblbjmpn`)** 은 완전히 분리된 다른 DB이며 절대 건드리지 않는다.)
+   - `GOWON` 내 타 앱 보호 테이블 8종(`gowon_accounts`, `gowon_rankings`, `gowon_lounge_chats`, `gowon_monthly_entries`, `gowon_monthly_claims`, `gowon_attendance_claims`, `user_coupons`, `eosa_players`)은 조회·수정·권한 변경을 절대 금지한다.
+   - 발트라 연대기 전용 **활성 코어 테이블 18개(레거시 매핑 포함 물리 19개 상한 고정)** 외에 **신규 테이블을 추가 생성하지 않는다**(필요 시 기존 테이블에 `ADD COLUMN IF NOT EXISTS`로 멱등 확장).
+   - 모든 SQL 마이그레이션은 `docs/sql-settings.md` 8대 멱등 규칙과 `SET search_path = public, extensions`, 명시적 `REVOKE ALL ... FROM PUBLIC; GRANT EXECUTE ... TO anon, authenticated; NOTIFY pgrst, 'reload schema';`를 준수한다.
+6. **불변식 ⑥ — 무료 티어 부하 예산 & Realtime 절감 패치(`5e9bfd5`) 보호**:
+   - 어떤 신규 맵/전장을 추가하더라도 클라이언트당 Realtime 채널은 **총 6채널(전역 2 + 현재 맵 4)** 을 초과하지 않는다.
+   - 백그라운드 추가 주기 폴링 `0건`: 전역 상태 요약은 기존 `0014`의 `api_social_snapshot`(기본 45초 주기) 응답 필드에 편승하고, 자동 저장은 `saveGate.js` dirty 게이트로만 호출한다.
+   - 솔로 무전송 게이트(주변 원격 유저 0명 시 이동·전투 브로드캐스트 생략), 평타 `sendFx` 무전송(원격 공격 모션·타격 이펙트는 12타일 가시 반경 내 로컬 합성), `trackPresence` 5초 트레일링 쓰로틀, 12타일 가시 반경 컬링, OLED 절전 시 캔버스 드로우·파티클·카메라 쉐이크·Web Audio 연산 생략을 훼손하지 않는다.
+
+---
+
+## 1. 프로젝트 개요 및 핵심 스펙
+
+| 항목 | 현재 운영 스펙 (Phase C7 완결 기준) |
+| --- | --- |
+| 정식 명칭 | **발트라 연대기 (Valtra Chronicle)** |
+| 배포 URL | `https://feelsolids-oss.github.io/single-lineage/` (`main` 브랜치 푸시 시 GitHub Actions 자동 배포) |
+| 운영 Supabase | 프로젝트 **`GOWON`** (`https://jlxsngavjjsflsmuzryk.supabase.co`, 클라이언트에는 공개 `anon` 키만 사용) |
+| 동시접속 정원 | 월드(방 코드)당 **최대 20인** (`0013_capacity_20_and_ranking`, 활성 세션 TTL 90초 / 하트비트 25초) |
+| 인증 방식 | 비밀코드 + 닉네임(2~10자) + 4자리 PIN (서버 SHA-256 해시 검증, 5회 실패 시 60초 잠금) |
+| 레벨 / 강화 상한 | 캐릭터 **Lv.60** (`levelCurve.js` 3구간 곡선) / 장비 강화 **최대 +30** (무기 +6·방어구 +4 안전, +7부터 `결속의 심연 결정` 촉매 지원) |
+| 그래픽 규격 (트랙 A) | **외부 이미지 0건**, **`VALTRA_PALETTE_32` 기본 픽셀 톤 유지** + **오프스크린 다층 파츠·접지 그림자 베이킹**(아틀라스 시트 40종, 9-Slice UI, 16×16 아이콘) + **동적 알파/발광(`lighter`) 이펙트 합성 허용** |
+| 반응형 뷰포트 | `layoutMode.js` 3모드(`portrait` 세로 / `square` 정사각·폴더블 / `landscape` 가로) + 저높이(`<= 500px`) 2단 분할 모달 |
+| 사운드 규격 | `soundEngine.js` 100% Web Audio 절차적 합성 (BGM `town/field/boss` 3테마, 4직업 공격/스킬/치명타 레이어링, 동시 8채널·50ms 스로틀·3계층 음소거) |
+| 콘텐츠 볼륨 | **4개 클래스(총 18개 스킬)** · **10개 맵** · **22종 몬스터(보스 4종)** · **73종 아이템(상점 31종)** · **13개 제작 레시피** · **4종 동행** |
+| 검증 현황 | SQL 마이그레이션 **25개**(**활성 코어 테이블 18개(레거시 매핑 포함 물리 19개 상한 고정)** / RPC **50개**), Vitest 단위 테스트 전원 PASS |
+
+---
+
+## 2. 디렉터리 및 모듈 아키텍처 맵
+
+```text
+single-lineage/
+├─ index.html                     # 로그인 오버레이 + 반응형 HUD + 모달 컨테이너 + 구버전 번들 404 자가복구 가드
+├─ vite.config.js / vitest.config.js
+├─ public/                        # sw.js (문서 no-cache 재검증), manifest.webmanifest, icons/
+├─ data/                          # 무코드 확장 월드 데이터 (schemaVersion: 1)
+│  ├─ classes.json                # 4직업 초기 스탯·성장치·시작 장비·스킬 목록
+│  ├─ items.json                  # 73종 아이템 + enhanceRules + craftRecipes(13종) + companions 메타
+│  ├─ monsters.json               # 22종 몬스터 (종족·원소 tags, AI 아키타입, 보스 여부)
+│  ├─ drops.json                  # 22개 드롭 테이블 (drops_<monster_id>)
+│  ├─ maps.json                   # 10개 맵 (크기, 포탈, 스폰존, warZone, 성소 제단 좌표)
+│  └─ talents.json                # 직업별 3티어 6노드 특성 트리 (최대 15포인트)
+├─ src/
+│  ├─ main.js                     # 앱 부트스트랩, SW 업데이트 감지, preloadError 복구
+│  ├─ core/                       # [순수 규칙 SSOT — DOM/Canvas/네트워크 의존 0건]
+│  │  ├─ gameEngine.js            # <= 200줄 엔진 조립 파사드 (window.GameEngine 노출, 시그니처 불변)
+│  │  ├─ rules.js                 # 전투 데미지·명중·회피·강화·종족/원소 상성·수호 결의단 오라 통합 수식
+│  │  ├─ levelCurve.js            # Lv.1~60 3구간 필요 경험치 및 고레벨 스탯 스케일링
+│  │  ├─ combatContract.js        # 공격 모션 FSM(windup/strike/recovery)·다단 히트·피격 리액션 계약
+│  │  ├─ talents.js               # 특성 포인트 계산 및 스탯 보너스 집계
+│  │  ├─ skillBook.js             # 18종 스킬 카탈로그, 슬롯 매핑, 비전 각인서 해금 검증
+│  │  ├─ partySynergy.js          # 혼합 클래스 시너지(+3~9% ATK) 및 철갑기사 탱커 기여도 하한
+│  │  ├─ expBatcher.js            # 파티 경험치(100/130/155/180%) 배치 누적 및 정산 큐
+│  │  ├─ shopPurchase.js          # 상점 대량 구매(1~999) + 혼돈 할증(+20/+35%) + 수호 결의단 감면(-5%)
+│  │  ├─ crafting.js              # 대장장이 철루 제작 레시피 평가·최대 제작 가능 수량·비전 각인서 검증
+│  │  ├─ itemSources.js           # 아이템별 몬스터 드롭/상점/제작/성소 보급 획득처 역추적 SSOT
+│  │  ├─ movementScrolls.js       # 속삭임 귀환 서·무작위 도약 서 판정 및 안전 타일 탐색
+│  │  ├─ worldClock.js            # 패킷 0건 UTC 결정론적 day/dusk/night(및 dawn) 시간대 위상 산출 SSOT
+│  │  ├─ alignment.js             # 성향 5단계·PvP 변동치·혼돈 현상금(20% 소각)·성소 속박·속죄 비용·각인전 면책
+│  │  ├─ companions.js            # 사역마·원소 정령 4종 오라·협동 타격·600초 소환 타이머·자동 재소환 규칙
+│  │  ├─ sanctuaryWar.js          # 패킷 0건 4시간 주기 성소 각인전 위상(standby/active/cooldown) 및 기여도 산식
+│  │  ├─ autoPolicy.js            # 스마트 오토 우선순위(위기 귀환 > 회복 > 버프/동행 > 스킬 > 타깃 탐색)
+│  │  ├─ autoSettingsStore.js     # 오토 세부 정책 로컬 저장·하위 호환 마이그레이션
+│  │  ├─ pollPolicy.js            # 탭 가시성·절전·활동 상태 기반 적응형 폴링 주기 계산
+│  │  ├─ saveGate.js              # 의미 있는 변경(dirty) 발생 시에만 지터 주기로 저장 허용
+│  │  └─ powerSave.js             # OLED 절전 오버레이 상태 및 누적 세션 보상 집계
+│  ├─ game/                       # [런타임 게임 도메인 — 공용 ctx = { state, actions } 공유]
+│  │  ├─ renderer.js              # 타일맵·제단 문양·접지 그림자·몬스터·원격 유저·동행·휘장·장판·VFX 렌더링
+│  │  ├─ entities.js              # 플레이어·몬스터 엔티티 생성·스탯 재계산·리스폰·Presence 프로필
+│  │  ├─ combat.js                # 근접/원거리/스킬/동행 협동 타격·보스 장판·드롭·각인전 기여도 적립
+│  │  ├─ input.js                 # 터치 조이스틱·키보드·캔버스 클릭 타깃팅·포탈 진입
+│  │  ├─ loop.js                  # 고정 델타 메인 루프·월드 시계·동행/각인전 20초 배치 플러시·Presence 메타
+│  │  ├─ remotePlayers.js         # 원격 캐릭터 보간·12타일 컬링·무패킷 공격 이펙트 로컬 합성·휘장 동기화
+│  │  └─ viewportCamera.js        # 3모드 카메라 추적·줌/클램프·마이크로 쉐이크 오프셋
+│  ├─ ai/                         # monsterAI.js, bossPattern.js(원형·직선 예고 장판), behaviors/{melee,ranged,flee,summoner}.js
+│  ├─ data/                       # loader.js, registry.js, schema.js, gameData.js
+│  ├─ net/                        # [네트워크 & 공유 오픈필드 동기화]
+│  │  ├─ netConfig.js             # SUPABASE_URL (jlxsngavjjsflsmuzryk) + 공개 ANON KEY
+│  │  ├─ storage.js               # 모든 서버 권위 RPC 래퍼 + 세션 복구 + 경고 배너 (무증상 로컬 폴백 금지)
+│  │  ├─ realtime.js              # 6채널 관리(전역 2 + 현재 맵 4) + 솔로 무전송 게이트 + 브로드캐스트 쓰로틀
+│  │  ├─ presence.js              # 맵별 접속자 추적 + 5초 트레일링 쓰로틀 + 성향/동행/수호 휘장 경량 메타
+│  │  ├─ openFieldHost.js         # 맵 내 최저 characterId 기반 결정론적 호스트 선출 및 무중단 자동 승계
+│  │  ├─ openFieldCombat.js       # 공통 몬스터 HP·어그로·4직업 협공·막타 단일 보상 정산·원격 타격 메타
+│  │  ├─ monsterSnapshot.js       # 오픈필드 몬스터 상태 스냅샷 직렬화/보간
+│  │  ├─ social.js                # 파티·거래·우편·결의단·공용 창고·성소 각인전 스냅샷(0014 45s) 연동
+│  │  ├─ chat.js / session.js / interp.js
+│  ├─ gfx/                        # atlasManifest.js(40종 시트), combatFx.js(시그니처 VFX·플로터 풀), motionRenderer.js, uiAtlas.js
+│  ├─ render/                     # spriteBank.js (정적 오프스크린 파츠·접지 그림자 베이킹 캐시)
+│  ├─ audio/                      # soundEngine.js
+│  ├─ ui/                         # uiController.js, craftingPanel.js, companionPanel.js, skillBookPanel.js,
+│  │                              # talentPanel.js, enhanceView.js, autoPolicyPanel.js, chatPanel.js,
+│  │                              # layoutMode.js, palette.js(VALTRA_PALETTE_32), *Sprites.js, style.css
+│  └─ world/                      # mapGen.js (절차적 지형·충돌 타일·제단 영역 생성)
+├─ scripts/                       # 7대 검증 및 운영 백업 스크립트 (하단 6장 참조)
+├─ supabase/migrations/           # 0001 ~ 20261229130000 총 25개 멱등 SQL 마이그레이션
+└─ tests/unit/                    # Vitest 단위·회귀 테스트 스위트
+```
+
+---
+
+## 3. 월드 & 콘텐츠 마스터 카탈로그 (`data/*.json`)
+
+### 3.1 4개 클래스 및 비전 각인서 해금 스킬 (`data/classes.json`, `src/core/skillBook.js`)
+
+| 클래스 (`id`) | 역할 / 무기 | 기본·성장 스킬 | 비전 각인서 해금 궁극 스킬 (`C4`) |
+| --- | --- | --- | --- |
+| **철갑기사** (`knight`) | 전열 탱커 / 대검·방패 | `shock_stun`(충격 스턴), `counter_stance`(반격 태세) | **`ironwall_roar` (철벽의 포효)** ← `tome_ironwall_roar` |
+| **숲의 엘프** (`elf`) | 원거리 명사수 / 장궁 | `triple_arrow`(삼연사), `soul_convert`, `gale_bow`, `bind_arrow` | **`spirit_pierce_arrow` (정령의 관통살)** ← `tome_spirit_pierce_arrow` |
+| **흑마법사** (`wizard`) | 광역 마도·치유 / 지팡이 | `meteor_strike`(유성 낙하), `mass_heal`, `mana_bolt`, `single_heal`, `mana_shield`, `mana_drain` | **`holy_light_judgment` (성광 심판)** ← `tome_holy_light_judgment` |
+| **그림자 암살자** (`dark`) | 초근접 폭딜 / 쌍검 | `shadow_strike`(그림자 강타), `shadow_evasion`(그림자 회피) | **`abyss_fang` (심연 송곳니)** ← `tome_abyss_fang` |
+
+### 3.2 전체 맵 10종 및 포탈 연결망 (`data/maps.json`)
+
+| 맵 ID | 공식 명칭 | 유형 | 크기 | 권장 레벨 / 특징 | 연결 포탈 |
+| --- | --- | --- | --- | --- | --- |
+| `whisper_isle` | **속삭임 섬** | `town` | 26×26 | 안전지대 마을 (상점·철루 제작/강화·개인/결의단 창고·성소 속죄 제단) | `dawn_meadow`, `ash_forest`, `waveend_isle`, `sanctuary_citadel` |
+| `dawn_meadow` | **새벽 수련 평원** | `field` | 32×32 | Lv.1~8 초보자 안전 파밍 (보스 없음) | `whisper_isle`, `ash_forest` |
+| `ash_forest` | **잿빛 숲** | `field` | 44×44 | 초중반 수인·언데드 사냥터 (필드 보스 강림) | `whisper_isle`, `scale_valley` |
+| `waveend_isle` | **파도끝 섬** | `field` | 34×34 | 해안 중급 사냥터 | `whisper_isle`, `ash_forest` |
+| `scale_valley` | **비늘 골짜기** | `field` | 38×38 | 중고급 골렘·반마족 협곡 | `ash_forest`, `hellfire_plain` |
+| `hellfire_plain` | **업화 벌판** | `field` | 40×40 | 상급 화염·강령 사냥터 (지하 던전 입구 보유) | `scale_valley`, `whisper_isle`, `forgotten_crypt_b1` |
+| `forgotten_crypt_b1` | **망각의 지하 묘지 1층** | `dungeon` | 36×36 | Lv.37~44 언데드·도굴꾼 던전 (`C1-Lite`) | `hellfire_plain`, `forgotten_crypt_b2` |
+| `forgotten_crypt_b2` | **망각의 지하 묘지 2층** | `dungeon` | 40×40 | Lv.45~52 중층 던전 · 보스 **납골당 수문장 모르가(Lv.49)** | `forgotten_crypt_b1`, `abyss_altar_b3` |
+| `abyss_altar_b3` | **심연의 제단 3층** | `dungeon` | 42×42 | Lv.53~60 심층 엔드 던전 · 보스 **심연의 패왕 발카르(Lv.60)** | `forgotten_crypt_b2` |
+| `sanctuary_citadel` | **결의의 성소** | `field` (`warZone: true`) | 38×38 | Lv.48~60 결의단 각인전 전장 · 중앙 **각인의 제단(반경 3.5타일)** · 보스 **성물 수호자 아르콘(Lv.58)** | `whisper_isle` |
+
+### 3.3 몬스터 22종 및 종족·원소 태그 (`data/monsters.json`)
+
+- **일반 필드 (11종)**:
+  - `meadow_hound`(들판 들개, Lv.1, `beast`), `reed_boar`(갈대밭 멧돼지, Lv.2, `beast`), `orc_warrior`(오크 전사, Lv.2, `humanoid`), `skeleton_archer`(해골 병사 궁수, Lv.5, `undead`), `wolf_kin`(이리수인, Lv.9, `beast`), `bear_kin`(곰수인, Lv.13, `beast`), `hoof_archer`(반마족 궁수, Lv.17, `demon`), `stone_golem`(돌 골렘, Lv.22, `construct`), `flame_imp`(불꽃 임프, Lv.27, `fire`), `ash_necromancer`(잿빛 강령술사, Lv.36, `undead`)
+  - **[필드 보스]** `ember_tomb_lord` (**잿불왕 무덤군주**, Lv.35, HP 27,500, `undead`+`fire`)
+- **지하 미궁 3개 층 (`C1-Lite`, 8종)**:
+  - 1층: `crypt_pike_skeleton`(무덤 해골 창병, Lv.39, `undead`), `decayed_arbalist`(부패한 석궁병, Lv.43, `undead`), `abyss_grave_robber`(심연 도굴꾼, Lv.46, `humanoid`)
+  - 2층: `bloodstone_executor`(혈석 집행자, Lv.50, `demon`), **[2층 보스]** `ossuary_warden_morga` (**납골당 수문장 모르가**, Lv.49, HP 58,000, `undead`+`construct`)
+  - 3층: `void_necromancer`(공허의 강령 사제, Lv.54, `undead`), `abyss_iron_guard`(심연 철갑 수호병, Lv.58, `construct`), **[3층 최종 보스]** `abyss_lord_valkar` (**심연의 패왕 발카르**, Lv.60, HP 96,000, `demon`+`undead`)
+- **결의의 성소 전장 (`C7`, 3종)**:
+  - `sanctuary_sentinel`(성소 철갑 파수병, Lv.52, `melee`, `construct`), `sanctuary_arc_priest`(성소 비전 사제, Lv.55, `ranged`, `humanoid`)
+  - **[성소 중심 보스]** `sanctuary_relic_warden` (**성물 수호자 아르콘**, Lv.58, HP 88,000, 원형+직선 2종 예고 장판, `construct`)
+
+---
+
+## 4. 클래식 업데이트 핵심 시스템 명세 (`#0` & `Phase C1 ~ C7`)
+
+### 4.1 성장 · 강화(+30) · 귀속 촉매 (`P-G2`, `0016`, `Phase C1-B`)
+- **레벨 곡선 (`levelCurve.js`)**: Lv.1~40 완만 성장, Lv.41~52 중반 정체 완화, Lv.53~60 엔드게임 3구간 곡선. Lv.60 도달 시 필요 경험치 0 고정.
+- **강화 & 귀속 촉매**: 무기 +6 / 방어구 +4 안전 강화, 최대 **+30**. +7 이상 고강화 구간에서 귀속 재료 **`bound_abyss_crystal` (결속의 심연 결정, `bound: true`)** 을 촉매로 투입해 성공률을 보정할 수 있다.
+- **귀속 아이템 격리**: `bound_abyss_crystal` 및 `bound: true` 아이템은 개인 창고 보관은 가능하나 **1:1 거래, 우편 첨부, 결의단 공용 창고 입고가 클라이언트와 DB 양쪽에서 엄격히 차단**된다.
+
+### 4.2 파티 시너지 · 배치 경험치 · 오픈필드 협공 (`P-G3`, `#0`)
+- **혼합 클래스 시너지 (`partySynergy.js`)**: 서로 다른 직업이 파티를 구성할수록 공격력 **+3% ~ +9%** 및 직업별 고유 파티 오라 발동. 전열에서 피격·어그로를 전담하는 `철갑기사`(`knight`)를 위해 기여도 하한 보장 수식이 내장되어 있다.
+- **파티 경험치 배율 (`expBatcher.js`)**: 1인 `100%` / 2인 `130%` / 3인 `155%` / 4인 풀파티 **`180%`** 총량 보너스(만렙 혼합 파티 정산 가드 포함, 배치 RPC로 DB 부하 최소화).
+- **오픈필드 공유 전투 (`openFieldHost.js`, `openFieldCombat.js`)**: 같은 맵 접속자 중 결정론적 선출 호스트가 공통 몬스터 AI·HP를 조율하고 이탈 시 즉시 무중단 승계된다. 타격마다 DB RPC를 호출하지 않고 막타 단일 정산으로 스틸 및 중복 보상을 차단한다.
+
+### 4.3 이동 주문서 & 스마트 오토 위기 탈출 (`Phase C2`)
+- 신규 상점·드롭 주문서 2종 (`movementScrolls.js`):
+  - `whisper_return_scroll` (**속삭임 귀환 서**, 150 크로니아): 즉시 `속삭임 섬` 안전 좌표로 귀환(모션 FSM 초기화·보간 즉시 스냅).
+  - `random_leap_scroll` (**무작위 도약 서**, 115 크로니아): 현재 맵 내 비충돌 안전 타일로 즉시 도약(솔로 무전송 게이트 우회 방지 적용).
+- **스마트 오토 위기 귀환 (`autoPolicy.js`)**: HP 임계치 위기 또는 회복약 고갈 시 자동 귀환 정책이 최우선 발동해 캐릭터 사망을 방지한다(성소 속박 상태에서는 귀환/도약 차단).
+
+### 4.4 종족·원소 상성 & 정화의 성수 & 결정론적 시계 (`Phase C3`)
+- **종족·원소 태그**: 무기·스킬·버프의 대 언데드/마족/구조체/인간형 추가 피해 태그가 `rules.js` 데미지 공식에 반영된다.
+- **`holy_water` (정화의 성수, 260 크로니아)**: 일정 시간 언데드(`undead`) 및 마족(`demon`) 대상 추가 성속성 피해를 부여하는 소모품(상점 판매 + 오토 자동 유지 지원).
+- **결정론적 월드 시계 (`worldClock.js`)**: 서버 패킷 0건으로 UTC 타임스탬프(`nowMs`) 모듈러 연산만 이용해 전 클라이언트가 동일한 **`day / dusk / night`**(새벽 `dawn` 전이 포함) 시간대 위상을 산출하는 SSOT다. 화면 색온도·등불 조명 계수(`ambientDarkness`, `lanternIntensity`) 및 야간 언데드 각성·향후 야간 몬스터 기믹 확장의 단일 기준점으로 사용한다(인자 생략 시 테스트 결정론 보호를 위해 기본값 `'day'` 반환).
+
+### 4.5 대장장이 철루 제작 공방 & 비전 각인서 & 재료 획득처 (`Phase C4`)
+- **제작 공방 (`crafting.js`, `craftingPanel.js`, `api_craft_item`)**:
+  - 총 **13개 레시피** (`weapon` 영웅 무기 4종 `craft_sword_ashforged / craft_bow_ironwood / craft_staff_ashbone / craft_dual_fangblade`, `armor` 영웅 방어구·보조장비 4종 `craft_helm_ashguard / craft_armor_hellforged / craft_sub_boneward / craft_sub_ember_talisman`, `arcane` 비전 각인서 4종 합성 + `별철 고순도 정련`).
+  - **재료 획득처 역추적 (`itemSources.js`)**: 제작 공방 UI에서 투입 재료 행을 클릭하면 `▼ 획득처` 패널이 펼쳐지며 해당 재료를 드롭하는 몬스터(레벨·확률 순), 출현 사냥터, 상점/제작 경로를 즉시 안내한다.
+- **비전 각인서 영구 습득 (`api_learn_skill_tome`)**: 클래스·최소 레벨 검증 후 `characters.unlocked_skills`(JSONB 배열)에 서버 권위로 영구 기록되며, `api_save_progress`는 이 컬럼을 절대 덮어쓰지 않고 보존한다.
+
+### 4.6 성향 5단계 · 상점 혼돈 할증 · 혼돈 현상금 · 성소 속죄 (`Phase C5`)
+- **성향치(`0 ~ 1000`) 5단계 (`alignment.js`)**:
+  1. `deep_chaos` (**심연의 혼돈**, `0 ~ 149`): PvP 대인 피해 `+10%`, 상점 구매 **`+35%` 할증**, 사망 경험치 손실 `8.0%`, 사망 시 **성소 속박 `25초`**
+  2. `chaos` (**혼돈**, `150 ~ 299`): PvP 대인 피해 `+6%`, 상점 구매 **`+20%` 할증**, 사망 경험치 손실 `6.5%`, 사망 시 **성소 속박 `15초`**
+  3. `neutral` (**중립**, `300 ~ 699`): 기본 단가(`1.00x`), 사망 경험치 손실 `5.0%`
+  4. `order` (**질서**, `700 ~ 849`): 방어/생존 보너스, 사망 경험치 손실 `3.5%`
+  5. `deep_order` (**고결한 질서**, `850 ~ 1000`): 상위 방어 보너스, 사망 경험치 손실 `2.0%`
+  *(Lv.1~10 초보자 및 Lv.60 만렙은 사망 경험치 손실 0%)*
+- **무인플레이션 혼돈 현상금 (`api_pvp_attack`)**: 혼돈/심연의 혼돈 캐릭터 처치 시 피해자 보유 크로니아의 `3%(상한 3,000)` / `5%(상한 6,000)`를 징수해 **20%는 세금으로 영구 소각**하고 **80%만 처치자에게 지급**한다(동일 대상 10분 내 반복 처치 어뷰징 차단).
+- **성소 속죄 기원 (`api_atone_alignment`)**: `속삭임 섬`에서 크로니아를 소각해 혼돈 성향을 중립 하한(`300점`)까지만 단계별(`1~12단계`)로 회복할 수 있다.
+
+### 4.7 사역마 · 원소 정령 동행 시스템 (`Phase C6`)
+- **동행 4종 (`companions.js`, `companionPanel.js`, `api_unlock_companion`)**:
+  1. `ash_wolf_familiar` (**잿빛 이리 사역마**, 물리 근접, `contract_ash_wolf`): 이속 `+4%`, 공속 `+3%`, 2.5초 주기 협동 타격
+  2. `abyss_bone_sentinel` (**심연 해골 파수꾼**, 암흑 근접, `contract_bone_sentinel`): 방어력 `+4`, 보스 예고 장판 피해 `-8%`, 2.8초 주기 협동 타격
+  3. `verdant_wind_spirit` (**신록의 바람 정령**, 바람 원거리, `contract_wind_spirit`): MP 회복 `+2`, 원거리 명중 `+3%p`, 2.4초 주기 협동 타격
+  4. `hellfire_ember_spirit` (**업화의 불꽃 정령**, 화염 원거리, `contract_ember_spirit`): 치명타 확률 `+3%p`, 2.6초 주기 협동 타격
+- **소환 및 동기화**: 동행 계약석으로 `characters.unlocked_companions`에 영구 해금 후, 상점 소모품 **`soul_bond_stone` (영혼 결속석, 320 크로니아)** 1개를 소모해 **600초(10분)** 동안 소환한다(오토 자동 재소환 지원). 현재 소환된 동행 ID는 `presence.js` 경량 메타데이터에 포함되어 타 유저 화면에서도 캐릭터 곁을 따라다니며 렌더링된다.
+
+### 4.8 결의단 성소 각인전 (`Phase C7` 엔드 콘텐츠)
+- **패킷 0건 결정론적 스케줄러 (`sanctuaryWar.js`, DB `get_sanctuary_war_state`)**:
+  - **4시간(`14,400초`) 주기**로 회차(`cycle_id`: `sw_<index>`)가 자동 전환된다.
+  - 매 주기 첫 **20분(`1,200초`) `active`(각인전 진행)** → 직후 **10분(`600초`) `cooldown`(정산 직후)** → 나머지 **3시간 30분 `standby`(대기)**.
+- **기여도 산식 & 20초 배치 정산 (`computeSanctuaryContribution`, `api_submit_sanctuary_score`)**:
+  - `active` 위상 중 결의단 소속 캐릭터가 `결의의 성소`(`sanctuary_citadel`)에서 ① 성소 몬스터·`성물 수호자 아르콘` 타격/처치, ② 중앙 `각인의 제단`(반경 `3.5`타일) 점유 유지, ③ 타 결의단원 제압, ④ `철갑기사` 전열 피격/방어 기여 시 점수를 획득한다.
+  - 타격마다 RPC를 호출하지 않고 **20초 주기 배치**(또는 보스 처치/각인 확정 직전)로만 제출하며, 서버는 단일 배치 상한(`600점`) 캡과 `p_batch_key` 중복 방지(`audit_log` 검증) 후 `guilds.sanctuary_score`에 원자 누적한다.
+- **성소 각인 확정 & 비귀속 공용 창고 보급 (`api_imprint_sanctuary`)**:
+  - 최소 요구 점수(`150점`) 이상을 달성한 현재 회차 **1위 결의단의 결의단장(`leader`) 또는 부단장(`officer`)** 이 중앙 `각인의 제단`(반경 3.5타일 이내)에서 호출한다.
+  - 승리 결의단의 `sanctuary_holder_until`을 다음 각인전 종료 시점까지 갱신하고, 회차당 1회(`sanctuary_reward_cycle`) **`guild_warehouse_items`에 100% 비귀속(`bound: false`) 보급품 패키지**(축복의 강화 서, 영혼 결속석, 정화의 성수, 속삭임 귀환 서, 농축 회복약)를 멱등 입고하며 전역 공지(`notices`)를 발행한다.
+- **공식 교전 성향 면책**: `sanctuary_citadel` 내부에서 각인전 `active` 위상 중 **서로 다른 결의단 소속 캐릭터 간 발생한 PvP 처치**는 공식 성소 교전으로 판정하여 **혼돈 성향 하락 페널티(`0`), 현상금 징수(`0`), 사망 성소 속박(`0초`)을 모두 면제**한다.
+- **성소 수호 결의단 혜택 (`성소 수호의 축복`)**:
+  1. **상점 5% 감면 (`0.95x`, `9500 bps`)**: 수호 결의단원이 **비혼돈(`중립 / 질서 / 고결한 질서`)** 성향일 때 상점 전 품목(31종, 1~999개 대량 구매 포함) 단가 `5%` 감면 및 `[성소 수호 감면 -5%]` 배지 표시. *(주의: `혼돈 / 심연의 혼돈` 성향일 때는 감면 없이 기존 `+20% / +35%` 혼돈 할증이 우선 적용됨!)*
+  2. **전투 수호 오라**: 수호 결의단원에게 **최대 HP `+3%`** 및 **보스·예고 장판 피해 `-4%`** 부여(`sim-balance.mjs` 기본 캐릭터는 `isSanctuaryHolder = false`이므로 기존 밸런스 밴드 무결성 유지).
+  3. **황금 성소 휘장**: `presence` 경량 `isSanctuaryHolder` 플래그를 통해 수호 결의단원 이름표 옆에 32색 팔레트 내 황금빛 픽셀 성소 휘장을 렌더링한다(OLED 절전 시 생략).
+
+---
+
+## 5. 공유 Supabase (`GOWON`) 데이터베이스 & RPC 레퍼런스
+
+### 5.1 프로젝트 분리 및 타 앱 보호 테이블 (절대 불가침)
+- **발트라 연대기 연결 프로젝트**: `GOWON` (`project_id: jlxsngavjjsflsmuzryk`)
+- **별도 격리 프로젝트**: `GOWON사천성` (`project_id: jetqghsrndiwfblbjmpn` — 완결된 별도 게임 프로젝트이므로 절대 접근·변경 금지)
+- **`GOWON` 내부 타 앱 보호 테이블 8종 (`scripts/verify-sql-settings.mjs` 자동 감사)**:
+  `gowon_accounts`, `gowon_rankings`, `gowon_lounge_chats`, `gowon_monthly_entries`, `gowon_monthly_claims`, `gowon_attendance_claims`, `user_coupons`, `eosa_players`
+
+### 5.2 발트라 연대기 전용 코어 테이블 — 활성 코어 테이블 18개(레거시 매핑 포함 물리 19개 상한 고정)
+> **신규 테이블 추가 생성 금지**: 활성 코어 테이블 **18개**(`accounts`, `sessions`, `characters`, `character_items`, `alignments`, `chat_logs`, `notices`, `legendary_drop_claims`, `audit_log`, `parties`, `party_members`, `trades`, `trade_items`, `mails`, `mail_items`, `guilds`, `guild_members`, `guild_warehouse_items`)와 레거시 매핑 테이블 1개를 합산한 **물리 19개 상한 고정** 원칙을 엄수한다.
+
+- **`public.characters` 주요 확장 컬럼**:
+  - `unlocked_skills jsonb NOT NULL DEFAULT '[]'::jsonb` (`C4`, 서버 전용 권위)
+  - `unlocked_companions jsonb NOT NULL DEFAULT '[]'::jsonb` (`C6`, 서버 전용 권위)
+  - `active_companion_id text DEFAULT NULL` (`C6`, 해금 목록 포함 여부 검증)
+- **`public.guilds` 주요 확장 컬럼**:
+  - `sanctuary_cycle_id text DEFAULT NULL`, `sanctuary_score bigint NOT NULL DEFAULT 0`, `sanctuary_holder_until timestamptz DEFAULT NULL`, `sanctuary_reward_cycle text DEFAULT NULL` (`C7`)
+
+### 5.3 핵심 서버 권위 RPC 목록 (총 50개 RPC 중 주요 엔드포인트)
+
+| 분류 | RPC 함수명 | 핵심 역할 및 잠금/검증 규칙 |
+| --- | --- | --- |
+| 헬스/인증 | `api_health()`, `api_auth_character(p_room, p_name, p_pin)` | 스키마 버전(`20261229130000_phase_c7_sanctuary_war_imprint`), 20인 정원 및 PIN 잠금 검증 |
+| 로드/저장 | `api_get_character(p_token)`, `api_save_progress(p_token, p_patch)` | 10개 맵 화이트리스트, `bound_abyss_crystal` 귀속 강제, `unlocked_skills`/`unlocked_companions` 덮어쓰기 차단, 수호 결의단 HP `+3%` 반영 |
+| 상점/제작 | `api_shop_buy(p_token, p_item_id, p_qty)`, `api_craft_item(p_session_token, p_recipe_id, p_qty)` | 상점 31종 1:1 카탈로그, 혼돈 할증(`+20/+35%`) 우선 및 비혼돈 수호 결의단 `-5%` 감면, 13종 제작 원자 차감/지급 |
+| 스킬/동행 | `api_learn_skill_tome(p_session_token, p_tome_item_id)`, `api_unlock_companion(p_session_token, p_contract_item_id)` | 비전 각인서 4종 / 동행 계약석 4종 소모 및 영구 해금 |
+| 성향/PvP | `api_alignment_get`, `api_alignment_recover`, `api_atone_alignment`, `api_pvp_attack` | `character_id` 오름차순 교착 방지 잠금, 20% 소각 현상금, 성소 속박, 각인전 `active` 결의단 교전 면책 |
+| 소셜/스냅샷 | `api_social_snapshot(p_session_token, p_mail_limit)` | 45초 단일 폴링으로 성향·파티·거래·우편·결의단·`sanctuary_war`(수호 결의단 & 상위 점수) 일괄 반환 |
+| 성소 각인전 | `api_submit_sanctuary_score`, `api_imprint_sanctuary`, `get_sanctuary_war_state` | 20초 배치 점수 누적(배치 캡 600, `p_batch_key` 멱등), 제단 반경 3.5타일 검증 및 비귀속 창고 보급 입고 |
+| 파티/경제 | `api_party_*`, `api_trade_*`, `api_mail_*`, `api_guild_*`, `api_claim_legendary_drop` | 귀속 아이템(`bound = true`) 거래·우편·결의단 창고 입고 차단, 전설 드롭 쿨다운 원자 보장 |
+
+---
+
+## 6. 7대 필수 검증 게이트 (코드/데이터/SQL 변경 시 순서대로 실행)
+
+모든 작업 완료 시 아래 **7대 검증 명령어**가 단 1건의 실패도 없이 모두 `PASS` 해야만 커밋·배포할 수 있다.
+
+```bash
+# 1) 타 IP 고유명사·금지어 정적 검사 (위반 0건)
+npm run check:names
+
+# 2) data/*.json 스키마·중복 ID·교차 참조·포탈 좌표 무결성 검증
+node scripts/validate-content.mjs
+
+# 3) SQL 마이그레이션 8대 멱등 규칙·search_path·타 앱 8개 보호 테이블 불가침 감사
+node scripts/verify-sql-settings.mjs --check --json
+
+# 4) 전체 Vitest 단위·통합·회귀 테스트
+npm run test
+
+# 5) Lv.60 4클래스 밸런스 밴드 & 결정론적 전투/경제 시뮬레이션 게이트
+node scripts/sim-balance.mjs --check
+
+# 6) 20인 동시접속(5x4 풀파티·12타일 컬링·Realtime 예산) 부하 시뮬레이션 게이트
+node scripts/sim-load-20p.mjs --check
+
+# 7) 프로덕션 번들 빌드 검증
+npm run build
+```
+
+---
+
+## 7. 제미나이(Gemini) 실전 프롬프트 요청 템플릿
+
+제미나이에 작업을 지시할 때 아래 템플릿을 복사해 붙여넣으면 가장 정교한 설계안이나 구현 프롬프트를 얻을 수 있습니다.
+
+### 템플릿 A — 코딩 에이전트(Antigravity) 전달용 구현 프롬프트 작성 요청
+> 업로드한 `발트라 연대기 마스터 지식베이스(Phase C7 기준)`의 **핵심 불변식 6원칙**을 100% 준수하여, `[원하는 신규 기능/개선 주제]`를 구현하기 위한 **코딩 에이전트 지시용 마스터 프롬프트**를 작성해 줘.
+> - Step 0(사전 스캔 파일 목록) → Step 1~4(데이터·순수 규칙 `src/core/*`·서버 `SECURITY DEFINER` RPC·32색 팔레트 UI 증분 설계) → Step 5(신규 Vitest 테스트 항목 및 7대 검증 게이트) 구조로 작성할 것.
+> - 20번째 신규 DB 테이블 생성 금지, 추가 백그라운드 폴링 금지, Realtime 6채널 및 솔로 무전송 게이트 유지, 귀속 아이템 창고 차단(`C1-B`) 및 `C1~C7` 기존 RPC 호환성 보호 조건을 반드시 명시해 줘.
+
+### 템플릿 B — 무코드 콘텐츠(신규 사냥터 / 몬스터 / 제작 레시피) 확장 기획
+> 이 지식베이스 3장·4장 규격에 맞춰 `data/monsters.json`, `data/drops.json`, `data/items.json`(필요 시 `data/maps.json`, `src/gfx/atlasManifest.js`)만 증분 확장하는 기획안과 JSON 패치를 작성해 줘.
+> - 기존 ID는 절대 변경하지 말고 `/^[a-z0-9_]+$/` 규칙을 지킬 것.
+> - 타사 게임 고유명사가 0건인지 자체 점검하고, `sim-balance.mjs --check`의 기존 밸런스 밴드를 깨뜨리지 않는 수치 근거를 표로 함께 제시해 줘.
+
+### 템플릿 C — Supabase(`GOWON`) 멱등 SQL 마이그레이션 작성
+> 이 지식베이스 5장과 `20261229130000_phase_c7_sanctuary_war_imprint.sql` 최신 스키마를 기준으로 `[원하는 DB 변경]`용 100% 멱등 SQL 마이그레이션을 작성해 줘.
+> - 신규 테이블 생성 금지(**활성 코어 테이블 18개(레거시 매핑 포함 물리 19개 상한 고정)** 내 `ADD COLUMN IF NOT EXISTS`만 허용), 타 앱 보호 테이블 8종 접근 금지.
+> - 모든 함수에 `SECURITY DEFINER`와 `SET search_path = public, extensions`를 명시하고, `character_id` 오름차순 `FOR UPDATE` 잠금, 파일 말미 `REVOKE ALL ... FROM PUBLIC; GRANT EXECUTE ... TO anon, authenticated; NOTIFY pgrst, 'reload schema';`를 빠짐없이 포함해 줘.
+
+### 템플릿 D — 버그 원인 분석 및 최소 범위 수정안 도출
+> 현재 발트라 연대기에서 `[증상 설명]` 문제가 발생했어. 지식베이스의 모듈 아키텍처(2장)와 서버/클라이언트 권위 분리 원칙(0장)을 바탕으로:
+> 1) 유력한 원인 가설 2~3가지(클라이언트 상태/UI vs 네트워크/RPC vs DB 제약조건),
+> 2) 확인해야 할 파일과 함수명,
+> 3) 기존 기능을 깨뜨리지 않는 최소 증분(diff) 수정안과 회귀 테스트 케이스를 제시해 줘.

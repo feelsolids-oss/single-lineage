@@ -21,7 +21,8 @@ import {
   resolvePresenceCompanionId,
   resolveSanctuaryWarClock,
   normalizeSanctuaryAltar,
-  isWithinSanctuaryAltar
+  isWithinSanctuaryAltar,
+  isValidTacticalFormId
 } from '../core/rules.js';
 import { PowerSaveManager } from '../core/powerSave.js';
 import {
@@ -1260,6 +1261,42 @@ export function createRendererDomain(ctx = {}) {
           gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.holy_ivory;
           gCtx.fillRect(Math.round(sx) - 2, Math.round(sy) - Math.round(10 + t * 14), 4, 4);
         }
+      } else if (ef.type === 'tactical_form_pillar') {
+        const fade = Math.max(0, 1 - t);
+        const snapPillarX = Math.round(sx);
+        const snapPillarY = Math.round(sy);
+        const pxR = Math.max(10, Math.round((Number(ef.radius) || 1.45) * (TILE_W * 0.5) * (0.35 + t * 0.85)));
+        const pillarCol = ef.color || VALTRA_PALETTE_BY_KEY.arcane_azure;
+        const coreCol = ef.coreColor || VALTRA_PALETTE_BY_KEY.holy_ivory;
+
+        // 바닥 파동 이중 링
+        gCtx.globalAlpha = fade;
+        gCtx.strokeStyle = pillarCol;
+        gCtx.lineWidth = 3;
+        if (typeof gCtx.ellipse === 'function') {
+          gCtx.beginPath();
+          gCtx.ellipse(snapPillarX, snapPillarY, pxR, Math.round(pxR * 0.5), 0, 0, Math.PI * 2);
+          gCtx.stroke();
+          const innerR = Math.max(5, Math.round(pxR * 0.56));
+          gCtx.strokeStyle = coreCol;
+          gCtx.lineWidth = 2;
+          gCtx.beginPath();
+          gCtx.ellipse(snapPillarX, snapPillarY, innerR, Math.round(innerR * 0.5), 0, 0, Math.PI * 2);
+          gCtx.stroke();
+        }
+
+        // 수직 성광/심연 기둥
+        if (typeof gCtx.fillRect === 'function') {
+          const beamW = Math.max(6, Math.round(26 * (1 - t * 0.65)));
+          const beamH = Math.round(108 + t * 28);
+          gCtx.globalAlpha = Number((0.42 * fade).toFixed(3));
+          gCtx.fillStyle = pillarCol;
+          gCtx.fillRect(Math.round(snapPillarX - beamW * 0.5), snapPillarY - beamH, beamW, beamH);
+          const coreW = Math.max(2, Math.round(beamW * 0.42));
+          gCtx.globalAlpha = Number((0.78 * fade).toFixed(3));
+          gCtx.fillStyle = coreCol;
+          gCtx.fillRect(Math.round(snapPillarX - coreW * 0.5), snapPillarY - beamH, coreW, beamH);
+        }
       } else if (ef.type === 'meteor_ring' || ef.type === 'stun_wave') {
         const pxR = ef.radius * (TILE_W * 0.5) * (0.4 + t * 0.65);
         gCtx.strokeStyle = ef.type === 'stun_wave' ? '#fde047' : (ef.color || '#f97316');
@@ -1931,10 +1968,17 @@ export function createRendererDomain(ctx = {}) {
 
     drawShadowEllipse(snapX, snapY, meta.shadowRx, meta.shadowRy, 0.52);
 
-    if (player.buffs?.hasteRemainSec > 0) {
+    const hasStage2Haste = Number(player.buffs?.hasteStage2RemainSec) > 0;
+    const hasAnyHaste =
+      hasStage2Haste ||
+      Number(player.buffs?.hasteStage1RemainSec) > 0 ||
+      Number(player.buffs?.hasteRemainSec) > 0;
+    if (hasAnyHaste) {
       gCtx.save();
-      gCtx.strokeStyle = 'rgba(74, 222, 128, 0.45)';
-      gCtx.lineWidth = 1.8;
+      gCtx.strokeStyle = hasStage2Haste
+        ? 'rgba(242, 201, 76, 0.52)'
+        : 'rgba(74, 222, 128, 0.45)';
+      gCtx.lineWidth = hasStage2Haste ? 2.1 : 1.8;
       gCtx.beginPath();
       gCtx.ellipse(snapX, snapY, meta.shadowRx + 2, meta.shadowRy + 1.5, 0, 0, Math.PI * 2);
       gCtx.stroke();
@@ -1997,11 +2041,25 @@ export function createRendererDomain(ctx = {}) {
       registry: SpriteAtlas
     });
 
+    const prevTrail = Array.isArray(prevPlayerRenderTrack.trail) ? prevPlayerRenderTrack.trail : [];
+    const lastTrailSampleAt = Number(prevPlayerRenderTrack.lastTrailSampleAt) || 0;
+    const curWorldSec = Number(state.worldTime) || 0;
+    let nextTrail = prevPlayerRenderTrack.mapId === currentMapId ? prevTrail : [];
+    if (
+      prevPos &&
+      Math.hypot(Number(player.x) - prevPos.x, Number(player.y) - prevPos.y) > 0.002 &&
+      curWorldSec - lastTrailSampleAt >= 0.045
+    ) {
+      nextTrail = [{ x: prevPos.x, y: prevPos.y }, ...(nextTrail.slice(0, 1))];
+    }
+
     prevPlayerRenderTrack = {
       mapId: currentMapId,
       x: Number(player.x),
       y: Number(player.y),
-      facing: visual.direction
+      facing: visual.direction,
+      trail: nextTrail,
+      lastTrailSampleAt: nextTrail !== prevTrail ? curWorldSec : lastTrailSampleAt
     };
 
     const snapX = Math.round(Number(sx) || 0);
@@ -2084,8 +2142,68 @@ export function createRendererDomain(ctx = {}) {
       drawMotionCueOverlay(gCtx, motionDesc, snapX, snapY, meta);
     }
 
-    // 2) Stage 11 외부 PNG 아틀라스(12조합·변신) 우선 → 미존재 시 절차적 픽셀 스프라이트 즉시 폴백
+    // 1-c) Phase C10: 1·2단 가속 발밑 바람 티끌 · 2프레임 반투명 잔상 · 무기 끝 광채 (절전 시 생략)
+    const isPowerSaveNow = Boolean(state.powerSaveActive || PowerSaveManager.isPowerSaveActive());
+    const localHasteTier =
+      Number(player.buffs?.hasteStage2RemainSec) > 0
+        ? 2
+        : Number(player.buffs?.hasteStage1RemainSec) > 0 || Number(player.buffs?.hasteRemainSec) > 0
+          ? 1
+          : 0;
+    const activeTacticalFormId =
+      Number(player.buffs?.tacticalFormRemainSec) > 0 &&
+      isValidTacticalFormId(player.buffs?.tacticalFormId)
+        ? player.buffs.tacticalFormId
+        : null;
+
+    if (!isPowerSaveNow && localHasteTier > 0 && typeof SpriteBank.drawHasteVisualEffects === 'function') {
+      const trailScreenPoints = (prevPlayerRenderTrack.trail || []).map((pt) => worldToScreen(pt.x, pt.y));
+      SpriteBank.drawHasteVisualEffects(gCtx, {
+        drawX,
+        drawY,
+        snapX,
+        snapY,
+        facing: visual.facing,
+        classId: player.classId,
+        hasteTier: localHasteTier,
+        isMoving: motionDesc.actionKey === 'move',
+        trailScreenPoints,
+        worldTime: Number(state.worldTime) || 0,
+        powerSave: isPowerSaveNow,
+        formId: activeTacticalFormId
+      });
+    }
+
+    // 2) Phase C10 전술 형상 실루엣 스탬프 우선 -> Stage 11 외부 아틀라스 -> 절차적 픽셀 스프라이트 폴백
     applyCrispPixelContext(gCtx);
+    const activeSpriteState = motionDesc.spriteState || visual.state;
+    const syncedFrameIdx =
+      motionDesc.actionKey === 'attack' || motionDesc.actionKey === 'cast'
+        ? Math.min(3, Math.max(0, Math.floor(motionDesc.progress * 4)))
+        : visual.frameIndex;
+
+    const drawnByTacticalForm =
+      activeTacticalFormId && typeof SpriteBank.drawTacticalFormActor === 'function'
+        ? SpriteBank.drawTacticalFormActor(
+            gCtx,
+            activeTacticalFormId,
+            activeSpriteState,
+            syncedFrameIdx,
+            drawX,
+            drawY,
+            {
+              direction: visual.direction,
+              facing: visual.facing,
+              worldTime: Number(state.worldTime) || 0,
+              powerSave: isPowerSaveNow,
+              flashAlpha: visual.hitFlashing || hitVisual.active
+                ? (hitVisual.active ? hitVisual.flashAlpha : 0.68)
+                : 0,
+              tintColor: hitVisual.tintColor || VALTRA_PALETTE_BY_KEY.holy_ivory
+            }
+          )
+        : false;
+
     const playerAtlasKey = resolveActorAtlasKey({
       classId: player.classId,
       polymorph: player.polymorph,
@@ -2100,22 +2218,19 @@ export function createRendererDomain(ctx = {}) {
       nowSec: Number(state.worldTime) || 0,
       derived: derivedStats
     });
-    const playerDraw = drawActorAtlasFrame(
-      gCtx,
-      AtlasLoader,
-      playerAtlasKey,
-      playerFrameReq,
-      { direction: visual.direction, dx: drawX, dy: drawY },
-      { powerSave: Boolean(state.powerSaveActive || PowerSaveManager.isPowerSaveActive()) }
-    );
+    const playerDraw = !drawnByTacticalForm
+      ? drawActorAtlasFrame(
+          gCtx,
+          AtlasLoader,
+          playerAtlasKey,
+          playerFrameReq,
+          { direction: visual.direction, dx: drawX, dy: drawY },
+          { powerSave: isPowerSaveNow }
+        )
+      : { drawn: false };
     const drawnByExternal = playerDraw.drawn;
-    const activeSpriteState = motionDesc.spriteState || visual.state;
-    const syncedFrameIdx =
-      motionDesc.actionKey === 'attack' || motionDesc.actionKey === 'cast'
-        ? Math.min(3, Math.max(0, Math.floor(motionDesc.progress * 4)))
-        : visual.frameIndex;
     const drawnByProceduralAtlas =
-      !drawnByExternal && visual.sheetId
+      !drawnByTacticalForm && !drawnByExternal && visual.sheetId
         ? drawAtlasSprite(
             visual.sheetId,
             activeSpriteState,
@@ -2127,7 +2242,7 @@ export function createRendererDomain(ctx = {}) {
             }
           )
         : false;
-    const drawnByAtlas = drawnByExternal || drawnByProceduralAtlas;
+    const drawnByAtlas = drawnByTacticalForm || drawnByExternal || drawnByProceduralAtlas;
 
     let legacySpr = null;
     let legacyFrameIdx = 0;
@@ -2230,7 +2345,7 @@ export function createRendererDomain(ctx = {}) {
       gCtx.restore();
     }
 
-    if (visual.hitFlashing || hitVisual.active) {
+    if (!drawnByTacticalForm && (visual.hitFlashing || hitVisual.active)) {
       const flashAlpha = hitVisual.active ? hitVisual.flashAlpha : 0.68;
       if (drawnByExternal) {
         AtlasLoader.drawReadyEntityFrame(gCtx, playerAtlasKey, {
@@ -3123,6 +3238,7 @@ export function createRendererDomain(ctx = {}) {
     triggerMicroShake,
     triggerScreenFlash,
     emitSignatureVfx,
+    emitTacticalFormTransformVfx: (payload = {}) => combatFx.spawnTacticalFormVfx?.(payload) || 0,
     applyViewportLayout,
     syncViewportNow,
     getCameraFovPreset,

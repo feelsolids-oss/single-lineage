@@ -10,6 +10,12 @@ import {
   encodeAlignmentPresenceCode,
   decodeAlignmentPresenceGrade
 } from '../core/alignment.js';
+import {
+  isValidTacticalFormId,
+  normalizeHasteTier
+} from '../core/tacticalForms.js';
+
+export const PRESENCE_TRACK_MIN_INTERVAL_MS = 5000;
 
 export function createPresenceManager(rtClient = RealtimeClient) {
   const changeListeners = new Set();
@@ -27,7 +33,6 @@ export function createPresenceManager(rtClient = RealtimeClient) {
   let unsubscribers = [];
   let pageHideHandler = null;
   let lastPresenceTrackAt = 0;
-  const PRESENCE_TRACK_MIN_INTERVAL_MS = 5000;
 
   function clearTrailingTrackTimer() {
     if (trailingTrackTimer) {
@@ -59,6 +64,8 @@ export function createPresenceManager(rtClient = RealtimeClient) {
     const rawComp = typeof raw?.companionId === 'string' ? raw.companionId.trim() : '';
     const companionId = rawComp && /^[a-z0-9_]+$/.test(rawComp) ? rawComp : null;
     const isSanctuaryHolder = Boolean(raw?.isSanctuaryHolder ?? raw?.sanctuaryHolder);
+    const formId = isValidTacticalFormId(raw?.formId) ? raw.formId.trim() : null;
+    const hasteTier = normalizeHasteTier(raw?.hasteTier);
     return {
       character_id: cid,
       name: String(raw?.name ?? ''),
@@ -70,6 +77,8 @@ export function createPresenceManager(rtClient = RealtimeClient) {
       dir: raw?.dir ?? 1,
       anim: String(raw?.anim ?? 'idle'),
       polyId: raw?.polyId ?? null,
+      formId,
+      hasteTier,
       align: alignCode,
       companionId,
       isSanctuaryHolder,
@@ -141,6 +150,8 @@ export function createPresenceManager(rtClient = RealtimeClient) {
           cur.level !== merged.level ||
           cur.map !== merged.map ||
           cur.polyId !== merged.polyId ||
+          cur.formId !== merged.formId ||
+          cur.hasteTier !== merged.hasteTier ||
           cur.align !== merged.align ||
           cur.companionId !== merged.companionId ||
           cur.isSanctuaryHolder !== merged.isSanctuaryHolder ||
@@ -194,6 +205,16 @@ export function createPresenceManager(rtClient = RealtimeClient) {
       dir: patch.dir ?? existing?.dir ?? 1,
       anim: String(patch.anim ?? existing?.anim ?? 'idle'),
       polyId: patch.polyId !== undefined ? patch.polyId : (existing?.polyId ?? null),
+      formId:
+        patch.formId !== undefined
+          ? isValidTacticalFormId(patch.formId)
+            ? patch.formId.trim()
+            : null
+          : (existing?.formId ?? null),
+      hasteTier:
+        patch.hasteTier !== undefined
+          ? normalizeHasteTier(patch.hasteTier)
+          : normalizeHasteTier(existing?.hasteTier),
       align:
         patch.align !== undefined || patch.alignment !== undefined
           ? encodeAlignmentPresenceCode(
@@ -233,6 +254,8 @@ export function createPresenceManager(rtClient = RealtimeClient) {
       existing.map !== next.map ||
       existing.level !== next.level ||
       existing.polyId !== next.polyId ||
+      existing.formId !== next.formId ||
+      existing.hasteTier !== next.hasteTier ||
       existing.align !== next.align ||
       existing.companionId !== next.companionId ||
       existing.isSanctuaryHolder !== next.isSanctuaryHolder ||

@@ -21,6 +21,7 @@ import {
   tickBossPatternCooldowns,
   stepBossPatternState
 } from './bossPattern.js';
+import { shouldMonsterIgnoreAggro } from '../core/tacticalForms.js';
 
 export const MONSTER_STATES = Object.freeze({
   IDLE: 'idle',
@@ -195,12 +196,30 @@ export function updateMonsterAI(mob, ctx = {}, dt = 0.016) {
     };
   }
 
-  // 3. 평화 상태에서 어그로 포착 시 chase 전이
+  // 3. 평화 상태에서 어그로 포착 시 chase 전이 (Phase C10: 전술 형상 하위 일반 몬스터 비선공 판정 연동)
+  const resolvedFormId =
+    ctx.targetFormId !== undefined
+      ? ctx.targetFormId
+      : (target?.buffs?.tacticalFormRemainSec || 0) > 0
+        ? target?.buffs?.tacticalFormId || null
+        : target?.formId || null;
+  const ignoreAggro =
+    !mob.provoked &&
+    Boolean(resolvedFormId) &&
+    shouldMonsterIgnoreAggro({
+      monster: mob,
+      playerLevel: ctx.targetLevel ?? target?.level,
+      activeFormId: resolvedFormId,
+      mapWarZone: Boolean(ctx.mapWarZone),
+      isProvoked: Boolean(mob.provoked || ctx.isProvoked)
+    });
+
   if (
     mob.aiState !== MONSTER_STATES.CHASE &&
     mob.aiState !== MONSTER_STATES.ATTACK &&
     targetValid &&
-    (distToTarget <= aggroRange || (mob.provoked && distFromHome <= leashRange * 0.9))
+    ((!ignoreAggro && distToTarget <= aggroRange) ||
+      (mob.provoked && distFromHome <= leashRange * 0.9))
   ) {
     mob.aiState = MONSTER_STATES.CHASE;
     mob.patrolDir = null;

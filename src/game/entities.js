@@ -36,7 +36,9 @@ import {
 import {
   HIT_REACTION_CONTRACT,
   triggerMotionAction,
-  resolveEntityMotionPose
+  resolveEntityMotionPose,
+  isValidTacticalFormId,
+  resolveHasteTier
 } from '../core/rules.js';
 
 export const PLAYER_COLLISION_RADIUS = 0.34;
@@ -1930,6 +1932,12 @@ export function createEntitiesDomain(ctx = {}) {
     );
 
     const selfActorId = String(state.activeCharacterId || player?.id || player?.nickname || 'self');
+    const selfFormId =
+      (player?.buffs?.tacticalFormRemainSec || 0) > 0 &&
+      isValidTacticalFormId(player?.buffs?.tacticalFormId)
+        ? player.buffs.tacticalFormId
+        : null;
+    const mapWarZone = Boolean(map.warZone);
     const sharedCandidates = [];
     if (player && player.hp > 0) {
       sharedCandidates.push({
@@ -1937,6 +1945,9 @@ export function createEntitiesDomain(ctx = {}) {
         x: player.x,
         y: player.y,
         hp: player.hp,
+        level: player.level || 1,
+        formId: selfFormId,
+        mapWarZone,
         inSafe: targetInSafe,
         isRemote: false,
         entity: player
@@ -1948,30 +1959,33 @@ export function createEntitiesDomain(ctx = {}) {
         const pid = String(p?.id ?? p?.character_id ?? '').trim();
         if (!pid || pid === selfActorId) continue;
         if (!Number.isFinite(Number(p.x)) || !Number.isFinite(Number(p.y))) continue;
+        const peerFormId = isValidTacticalFormId(p.formId) ? p.formId : null;
+        const peerLevel = Math.max(1, Math.floor(Number(p.level) || 1));
         sharedCandidates.push({
           actorId: pid,
           x: Number(p.x),
           y: Number(p.y),
           hp: 100,
+          level: peerLevel,
+          formId: peerFormId,
+          mapWarZone,
           inSafe: isPointInSafePad(map, Number(p.x), Number(p.y)),
           isRemote: true,
-          entity: { x: Number(p.x), y: Number(p.y), hp: 100 }
+          entity: {
+            x: Number(p.x),
+            y: Number(p.y),
+            hp: 100,
+            level: peerLevel,
+            formId: peerFormId
+          }
         });
       }
     }
 
     function selectMonsterTargetActor(mob) {
-      if (roleInfo.mode !== 'shared' && sharedCandidates.length === 1) {
-        const only = sharedCandidates[0];
-        return {
-          actorId: only.actorId,
-          entity: only.entity,
-          inSafe: only.inSafe,
-          isRemote: only.isRemote
-        };
-      }
       return selectAuthoritativeAggroTarget(mob, sharedCandidates, {
-        nowMs: state.lastWallTickAt || Date.now()
+        nowMs: state.lastWallTickAt || Date.now(),
+        mapWarZone
       });
     }
 
@@ -1990,6 +2004,9 @@ export function createEntitiesDomain(ctx = {}) {
 
     const aiCtx = {
       target: player && player.hp > 0 ? player : null,
+      targetFormId: selfFormId,
+      targetLevel: player?.level || 1,
+      mapWarZone,
       isTargetInSafeZone: targetInSafe,
       inSafeZone: Boolean(map.isSafeZone || map.safe),
       worldPhase: state.worldClock?.phaseId || 'day',
@@ -2061,6 +2078,8 @@ export function createEntitiesDomain(ctx = {}) {
       if (mob.hp <= 0) continue;
       activeTargetSelection = selectMonsterTargetActor(mob);
       aiCtx.target = activeTargetSelection.entity;
+      aiCtx.targetFormId = activeTargetSelection.formId ?? null;
+      aiCtx.targetLevel = activeTargetSelection.level ?? player?.level ?? 1;
       aiCtx.isTargetInSafeZone = activeTargetSelection.inSafe;
       const aiRes = updateMonsterAI(mob, aiCtx, dt);
       if (aiRes?.returnedHome) {

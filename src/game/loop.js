@@ -53,7 +53,14 @@ import {
   normalizeActiveCompanionId,
   getPlayerSummonRemainingSec,
   resolvePresenceCompanionId,
-  tickCompanionSummonTimer
+  tickCompanionSummonTimer,
+  isValidTacticalFormId,
+  getTacticalFormById,
+  getHasteItemSpec,
+  resolveHasteTier,
+  normalizeHasteTier,
+  normalizeActiveTempoBuffs,
+  buildActiveTempoBuffsPayload
 } from '../core/rules.js';
 
 export const MAX_FRAME_DT = 0.05;
@@ -172,11 +179,31 @@ export function createLoopDomain(ctx = {}) {
       base.isSanctuaryHolder !== undefined
         ? Boolean(base.isSanctuaryHolder)
         : Boolean(state.player?.isSanctuaryHolder);
+    const formId =
+      base.formId !== undefined
+        ? isValidTacticalFormId(base.formId)
+          ? base.formId
+          : null
+        : (state.player?.buffs?.tacticalFormRemainSec || 0) > 0 &&
+            isValidTacticalFormId(state.player?.buffs?.tacticalFormId)
+          ? state.player.buffs.tacticalFormId
+          : null;
+    const hasteTier =
+      base.hasteTier !== undefined
+        ? normalizeHasteTier(base.hasteTier)
+        : resolveHasteTier({
+            stage1Active: (state.player?.buffs?.hasteStage1RemainSec || 0) > 0,
+            stage2Active:
+              (state.player?.buffs?.hasteStage2RemainSec || 0) > 0 &&
+              Boolean(state.player?.buffs?.hasteStage2ItemId)
+          });
     return {
       ...base,
       align: alignCode,
       companionId,
       isSanctuaryHolder,
+      formId,
+      hasteTier,
       visibilityState: activity.visibilityState,
       powerSave: activity.powerSave,
       ...(state.mapEnteredAt ? { joinedAt: state.mapEnteredAt } : {})
@@ -584,18 +611,64 @@ export function createLoopDomain(ctx = {}) {
       }
     }
 
+    let tempoPresenceChanged = false;
+    if ((player.buffs.hasteStage1RemainSec || 0) > 0) {
+      player.buffs.hasteStage1RemainSec = Math.max(0, player.buffs.hasteStage1RemainSec - dt);
+      if (player.buffs.hasteStage1RemainSec === 0) {
+        actions.log?.('[신속의 비약] 1단 가속 효과가 종료되었습니다.', 'info');
+        buffExpired = true;
+        tempoPresenceChanged = true;
+      }
+    }
+    if ((player.buffs.hasteStage2RemainSec || 0) > 0) {
+      player.buffs.hasteStage2RemainSec = Math.max(0, player.buffs.hasteStage2RemainSec - dt);
+      if (player.buffs.hasteStage2RemainSec === 0) {
+        const prevS2Spec = getHasteItemSpec(player.buffs.hasteStage2ItemId);
+        player.buffs.hasteStage2ItemId = null;
+        actions.log?.(`[${prevS2Spec?.name || '2단 가속'}] 가속 효과가 종료되었습니다.`, 'info');
+        buffExpired = true;
+        tempoPresenceChanged = true;
+      }
+    }
+    if ((player.buffs.tacticalFormRemainSec || 0) > 0) {
+      player.buffs.tacticalFormRemainSec = Math.max(0, player.buffs.tacticalFormRemainSec - dt);
+      if (player.buffs.tacticalFormRemainSec === 0) {
+        const prevForm = getTacticalFormById(player.buffs.tacticalFormId);
+        player.buffs.tacticalFormId = null;
+        actions.log?.(
+          `[${prevForm?.name || '전술 형상'}] 각인 지속시간이 종료되어 본래 외형으로 복귀했습니다.`,
+          'info'
+        );
+        buffExpired = true;
+        tempoPresenceChanged = true;
+      }
+    }
+    if (tempoPresenceChanged) {
+      player.activeTempoBuffs = buildActiveTempoBuffsPayload(player);
+      state.saveGate?.markDirty?.('TEMPO_EXPIRED');
+      if (
+        state.activeCharacterId &&
+        (!isLiveRealtimeQuotaGateActive() || hasOtherPeersOnMap(player.mapId))
+      ) {
+        getPresence()?.updateState?.(buildPresenceTrackMeta());
+      }
+    }
+
     if (buffExpired) actions.recalcStats?.();
 
     const map = GameData.MAPS[player.mapId];
     const hpRegen = map.isSafeZone ? state.derivedStats.maxHp * 0.10 : state.derivedStats.maxHp * 0.008;
     const companionMpRegen = Number(state.derivedStats.companionAura?.mpRegenBonus || 0);
+    const tempoMpRegen = Number(state.derivedStats.mpRegenBonus || 0);
     const mpRegen =
       calcMpRegenPerSec({
         classId: player.classId,
         maxMp: state.derivedStats.maxMp,
         inSafeZone: Boolean(map.isSafeZone),
         inCombat: Boolean(actions.isPlayerInActualCombat?.() || state.actorState?.autoHunt)
-      }) + companionMpRegen;
+      }) +
+      companionMpRegen +
+      tempoMpRegen;
 
     player.hp = Math.min(state.derivedStats.maxHp, player.hp + hpRegen * dt);
     player.mp = Math.min(state.derivedStats.maxMp, player.mp + mpRegen * dt);
@@ -1491,6 +1564,19 @@ export function createLoopDomain(ctx = {}) {
     } else if (!player.polymorph.activeId) {
       player.polymorph.remainSec = 0;
     }
+    const restoredTempo = normalizeActiveTempoBuffs(
+      player.activeTempoBuffs ?? player.active_tempo_buffs,
+      { nowMs: Date.now(), classId: player.classId }
+    );
+    player.activeTempoBuffs = restoredTempo;
+    if (
+      restoredTempo.preferredFormId &&
+      restoredTempo.preferredFormId !== 'auto_highest' &&
+      !player.autoSettings?.preferredFormId
+    ) {
+      player.autoSettings.preferredFormId = restoredTempo.preferredFormId;
+    }
+
     if (!player.buffs || typeof player.buffs !== 'object') {
       player.buffs = {
         hasteRemainSec: 0,
@@ -1501,7 +1587,12 @@ export function createLoopDomain(ctx = {}) {
         manaShieldRemainSec: 0,
         ironwallRoarRemainSec: 0,
         abyssFangRemainSec: 0,
-        companionRemainSec: player.companionSummonRemainingSec || 0
+        companionRemainSec: player.companionSummonRemainingSec || 0,
+        hasteStage1RemainSec: restoredTempo.stage1RemainSec || 0,
+        hasteStage2ItemId: restoredTempo.stage2ItemId || null,
+        hasteStage2RemainSec: restoredTempo.stage2RemainSec || 0,
+        tacticalFormId: restoredTempo.activeFormId || null,
+        tacticalFormRemainSec: restoredTempo.formRemainSec || 0
       };
     } else {
       player.buffs.hasteRemainSec = Math.max(0, Number(player.buffs.hasteRemainSec) || 0);
@@ -1531,6 +1622,26 @@ export function createLoopDomain(ctx = {}) {
         Number(player.buffs.abyssFangRemainSec) || 0
       );
       player.buffs.companionRemainSec = player.companionSummonRemainingSec || 0;
+      player.buffs.hasteStage1RemainSec = Math.max(
+        0,
+        Number(player.buffs.hasteStage1RemainSec) || restoredTempo.stage1RemainSec || 0
+      );
+      player.buffs.hasteStage2RemainSec = Math.max(
+        0,
+        Number(player.buffs.hasteStage2RemainSec) || restoredTempo.stage2RemainSec || 0
+      );
+      player.buffs.hasteStage2ItemId =
+        player.buffs.hasteStage2RemainSec > 0
+          ? player.buffs.hasteStage2ItemId || restoredTempo.stage2ItemId || null
+          : null;
+      player.buffs.tacticalFormRemainSec = Math.max(
+        0,
+        Number(player.buffs.tacticalFormRemainSec) || restoredTempo.formRemainSec || 0
+      );
+      player.buffs.tacticalFormId =
+        player.buffs.tacticalFormRemainSec > 0
+          ? player.buffs.tacticalFormId || restoredTempo.activeFormId || null
+          : null;
     }
     if (state.actorState) {
       state.actorState.skillCooldowns = {};
@@ -1543,6 +1654,9 @@ export function createLoopDomain(ctx = {}) {
       state.autoBuffWaitLogged.poly_scroll = false;
       state.autoBuffWaitLogged.holy_water = false;
       state.autoBuffWaitLogged.soul_bond_stone = false;
+      state.autoBuffWaitLogged.swift_elixir = false;
+      state.autoBuffWaitLogged.haste_stage2 = false;
+      state.autoBuffWaitLogged.form_imprint_scroll = false;
     }
 
     state.groundDropsByMap?.clear?.();
@@ -1688,7 +1802,8 @@ export function createLoopDomain(ctx = {}) {
       partySynergy: actions.getPartySynergyState ? actions.getPartySynergyState() : null,
       talents: actions.getTalentState ? actions.getTalentState() : null,
       companion: actions.getCompanionState ? actions.getCompanionState() : null,
-      sanctuaryWar: actions.getSanctuaryWarState ? actions.getSanctuaryWarState() : null
+      sanctuaryWar: actions.getSanctuaryWarState ? actions.getSanctuaryWarState() : null,
+      tacticalForms: actions.getTacticalFormState ? actions.getTacticalFormState() : null
     };
   }
 

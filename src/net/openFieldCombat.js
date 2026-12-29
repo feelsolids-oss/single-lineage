@@ -8,6 +8,8 @@
      4) 비호스트 몬스터 프레임 간 선형 보간(Linear Interpolation) 및 20인 보스 점사 플로팅 텍스트 축약/생략 정책
    ========================================================================== */
 
+import { shouldMonsterIgnoreAggro } from '../core/tacticalForms.js';
+
 export const MIN_REGULAR_RESPAWN_SEC = 1.6;
 export const MAX_CHANNEL_PLAYERS = 20;
 export const STUN_TAUNT_DURATION_MS = 3200;
@@ -155,7 +157,7 @@ export function clearMonsterThreat(mob) {
 export function selectAuthoritativeAggroTarget(
   mob,
   candidates = [],
-  { nowMs = Date.now() } = {}
+  { nowMs = Date.now(), mapWarZone = false } = {}
 ) {
   if (!mob || !Array.isArray(candidates) || candidates.length === 0) {
     return { actorId: null, entity: null, inSafe: true, isRemote: false };
@@ -236,26 +238,52 @@ export function selectAuthoritativeAggroTarget(
       return {
         actorId: bestCandidate.actorId,
         entity: bestCandidate.entity,
+        formId: bestCandidate.formId ?? null,
+        level: bestCandidate.level,
         inSafe: false,
         isRemote: Boolean(bestCandidate.isRemote)
       };
     }
   }
 
-  // 비전투 상태 또는 모든 위협자 이탈 후: 기존 sticky 타겟 또는 최단거리 유저 탐색
+  const isCandidateNonAggro = (cand) => {
+    if (!cand || mob.provoked) return false;
+    const candFormId =
+      cand.formId ??
+      cand.activeFormId ??
+      ((cand.entity?.buffs?.tacticalFormRemainSec || 0) > 0
+        ? cand.entity?.buffs?.tacticalFormId
+        : cand.entity?.formId) ??
+      null;
+    if (!candFormId) return false;
+    return shouldMonsterIgnoreAggro({
+      monster: mob,
+      playerLevel: cand.level ?? cand.entity?.level,
+      activeFormId: candFormId,
+      mapWarZone: Boolean(mapWarZone || cand.mapWarZone),
+      isProvoked: Boolean(mob.provoked)
+    });
+  };
+
+  // 비전투 상태 또는 모든 위협자 이탈 후: 기존 sticky 타겟 또는 최단거리 유저 탐색 (비선공 대상 제외)
   if (mob.targetActorId && validById.has(mob.targetActorId)) {
     const sticky = validById.get(mob.targetActorId);
-    return {
-      actorId: sticky.actorId,
-      entity: sticky.entity,
-      inSafe: false,
-      isRemote: Boolean(sticky.isRemote)
-    };
+    if (!isCandidateNonAggro(sticky)) {
+      return {
+        actorId: sticky.actorId,
+        entity: sticky.entity,
+        formId: sticky.formId ?? null,
+        level: sticky.level,
+        inSafe: false,
+        isRemote: Boolean(sticky.isRemote)
+      };
+    }
   }
 
   let nearest = null;
   let bestDist = Infinity;
   for (const cand of validById.values()) {
+    if (isCandidateNonAggro(cand)) continue;
     const d = Math.hypot(Number(cand.x) - Number(mob.x), Number(cand.y) - Number(mob.y));
     if (d < bestDist || (Math.abs(d - bestDist) < 1e-6 && !cand.isRemote)) {
       bestDist = d;
@@ -263,9 +291,22 @@ export function selectAuthoritativeAggroTarget(
     }
   }
 
+  if (!nearest) {
+    return {
+      actorId: null,
+      entity: null,
+      formId: null,
+      inSafe: true,
+      isRemote: false,
+      ignoredByTacticalForm: true
+    };
+  }
+
   return {
     actorId: nearest.actorId,
     entity: nearest.entity,
+    formId: nearest.formId ?? null,
+    level: nearest.level,
     inSafe: false,
     isRemote: Boolean(nearest.isRemote)
   };

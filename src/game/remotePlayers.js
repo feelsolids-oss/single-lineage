@@ -19,6 +19,10 @@ import {
   decodeAlignmentPresenceGrade,
   getAlignmentSpec
 } from '../core/alignment.js';
+import {
+  isValidTacticalFormId,
+  normalizeHasteTier
+} from '../core/tacticalForms.js';
 import { SpriteAtlas } from '../ui/spriteAtlas.js';
 import { drawProceduralCompanion } from '../ui/companionSprites.js';
 import { resolveCharacterSpriteState } from '../ui/classSprites.js';
@@ -151,7 +155,9 @@ export function createRemotePlayersTracker(interpOptions = {}) {
       level: peer.level,
       align: peer.align || 'NE',
       companionId: peer.companionId ?? null,
-      isSanctuaryHolder: Boolean(peer.isSanctuaryHolder)
+      isSanctuaryHolder: Boolean(peer.isSanctuaryHolder),
+      formId: isValidTacticalFormId(peer.formId) ? peer.formId : null,
+      hasteTier: normalizeHasteTier(peer.hasteTier)
     };
     if (peer.hp !== undefined) snap.hp = peer.hp;
     if (peer.maxHp !== undefined) snap.maxHp = peer.maxHp;
@@ -319,6 +325,8 @@ export function createRemotePlayersTracker(interpOptions = {}) {
           align: entry.align || 'NE',
           companionId: entry.companionId ?? null,
           isSanctuaryHolder: Boolean(entry.isSanctuaryHolder ?? entry.sanctuaryHolder),
+          formId: isValidTacticalFormId(entry.formId) ? entry.formId : null,
+          hasteTier: normalizeHasteTier(entry.hasteTier),
           map: entryMap,
           x: hasCoords ? Number(entry.x) : NaN,
           y: hasCoords ? Number(entry.y) : NaN,
@@ -342,6 +350,8 @@ export function createRemotePlayersTracker(interpOptions = {}) {
         const prevMap = peer.map;
         const prevCompanionId = peer.companionId ?? null;
         const prevHolder = Boolean(peer.isSanctuaryHolder);
+        const prevFormId = peer.formId ?? null;
+        const prevHasteTier = normalizeHasteTier(peer.hasteTier);
         peer.name = String(entry.name || peer.name || '영웅');
         peer.classId = String(entry.classId || entry.class_id || peer.classId || 'knight');
         peer.polyId = entry.polyId !== undefined ? entry.polyId : peer.polyId;
@@ -352,6 +362,12 @@ export function createRemotePlayersTracker(interpOptions = {}) {
         }
         if (entry.isSanctuaryHolder !== undefined || entry.sanctuaryHolder !== undefined) {
           peer.isSanctuaryHolder = Boolean(entry.isSanctuaryHolder ?? entry.sanctuaryHolder);
+        }
+        if (entry.formId !== undefined) {
+          peer.formId = isValidTacticalFormId(entry.formId) ? entry.formId : null;
+        }
+        if (entry.hasteTier !== undefined) {
+          peer.hasteTier = normalizeHasteTier(entry.hasteTier);
         }
         peer.map = entryMap || peer.map;
         if (entry.dir !== undefined) peer.dir = entry.dir;
@@ -378,9 +394,16 @@ export function createRemotePlayersTracker(interpOptions = {}) {
           const mapSwitched = peer.map !== prevMap;
           const companionChanged = (peer.companionId ?? null) !== prevCompanionId;
           const holderChanged = Boolean(peer.isSanctuaryHolder) !== prevHolder;
+          const formChanged = (peer.formId ?? null) !== prevFormId;
+          const hasteChanged = normalizeHasteTier(peer.hasteTier) !== prevHasteTier;
           syncPeerAoiState(peer, aoiOrigin, aoiRadiusTiles, now, {
             pushIfAlreadyIn:
-              mapSwitched || companionChanged || holderChanged || !interp.sample(id, now)
+              mapSwitched ||
+              companionChanged ||
+              holderChanged ||
+              formChanged ||
+              hasteChanged ||
+              !interp.sample(id, now)
           });
         }
       }
@@ -418,6 +441,8 @@ export function createRemotePlayersTracker(interpOptions = {}) {
         align: pkt.align || 'NE',
         companionId: pkt.companionId ?? null,
         isSanctuaryHolder: Boolean(pkt.isSanctuaryHolder ?? pkt.sanctuaryHolder),
+        formId: isValidTacticalFormId(pkt.formId) ? pkt.formId : null,
+        hasteTier: normalizeHasteTier(pkt.hasteTier),
         map: mapId,
         x: hasCoords ? Number(pkt.x) : NaN,
         y: hasCoords ? Number(pkt.y) : NaN,
@@ -443,6 +468,12 @@ export function createRemotePlayersTracker(interpOptions = {}) {
       if (pkt.companionId !== undefined) peer.companionId = pkt.companionId || null;
       if (pkt.isSanctuaryHolder !== undefined || pkt.sanctuaryHolder !== undefined) {
         peer.isSanctuaryHolder = Boolean(pkt.isSanctuaryHolder ?? pkt.sanctuaryHolder);
+      }
+      if (pkt.formId !== undefined) {
+        peer.formId = isValidTacticalFormId(pkt.formId) ? pkt.formId : null;
+      }
+      if (pkt.hasteTier !== undefined) {
+        peer.hasteTier = normalizeHasteTier(pkt.hasteTier);
       }
       if (pkt.hp !== undefined) peer.hp = Number(pkt.hp);
       if (pkt.maxHp !== undefined) peer.maxHp = Number(pkt.maxHp);
@@ -477,7 +508,9 @@ export function createRemotePlayersTracker(interpOptions = {}) {
         level: peer.level,
         align: peer.align || 'NE',
         companionId: peer.companionId ?? null,
-        isSanctuaryHolder: Boolean(peer.isSanctuaryHolder)
+        isSanctuaryHolder: Boolean(peer.isSanctuaryHolder),
+        formId: isValidTacticalFormId(peer.formId) ? peer.formId : null,
+        hasteTier: normalizeHasteTier(peer.hasteTier)
       };
       if (peer.hp !== undefined) packetSnap.hp = peer.hp;
       if (peer.maxHp !== undefined) packetSnap.maxHp = peer.maxHp;
@@ -673,6 +706,64 @@ export function createRemotePlayersTracker(interpOptions = {}) {
       drawMotionCueOverlay(ctx, motionDesc, snapX, snapY, meta);
     }
 
+    const remoteFormId = isValidTacticalFormId(sample.formId ?? peer.formId)
+      ? (sample.formId ?? peer.formId)
+      : null;
+    const remoteHasteTier = normalizeHasteTier(sample.hasteTier ?? peer.hasteTier);
+
+    if (motionDesc.actionKey === 'move') {
+      const prevScreen = peer.lastScreenSample;
+      if (!prevScreen || Math.hypot(snapX - prevScreen.sx, snapY - prevScreen.sy) >= 5) {
+        peer.trailScreenPoints = prevScreen
+          ? [prevScreen, ...(Array.isArray(peer.trailScreenPoints) ? peer.trailScreenPoints.slice(0, 1) : [])]
+          : [];
+        peer.lastScreenSample = { sx: snapX, sy: snapY };
+      }
+    } else {
+      peer.trailScreenPoints = [];
+      peer.lastScreenSample = { sx: snapX, sy: snapY };
+    }
+
+    if (remoteHasteTier > 0 && typeof SpriteBank.drawHasteVisualEffects === 'function') {
+      SpriteBank.drawHasteVisualEffects(ctx, {
+        drawX,
+        drawY,
+        snapX,
+        snapY,
+        facing: visual.facing,
+        classId,
+        hasteTier: remoteHasteTier,
+        isMoving: motionDesc.actionKey === 'move',
+        trailScreenPoints: peer.trailScreenPoints || [],
+        worldTime: peer.animTimer || 0,
+        powerSave: false,
+        formId: remoteFormId
+      });
+    }
+
+    const peerSyncedFrameIdx =
+      motionDesc.actionKey === 'attack' || motionDesc.actionKey === 'cast'
+        ? Math.min(3, Math.max(0, Math.floor(motionDesc.progress * 4)))
+        : visual.frameIndex;
+
+    const drawnByTacticalForm =
+      remoteFormId && typeof SpriteBank.drawTacticalFormActor === 'function'
+        ? SpriteBank.drawTacticalFormActor(
+            ctx,
+            remoteFormId,
+            motionDesc.spriteState || visual.state,
+            peerSyncedFrameIdx,
+            drawX,
+            drawY,
+            {
+              direction: visual.direction,
+              facing: visual.facing,
+              worldTime: peer.animTimer || 0,
+              powerSave: false
+            }
+          )
+        : false;
+
     // Stage 11 외부 PNG 아틀라스(12조합·변신) 우선 → 미존재 시 16비트 절차적 아틀라스 즉시 폴백
     const peerAtlasKey = resolveActorAtlasKey({
       classId,
@@ -687,19 +778,18 @@ export function createRemotePlayersTracker(interpOptions = {}) {
       entityId: peer.id,
       nowSec: Date.now() / 1000
     });
-    const drawnByExternal = drawActorAtlasFrame(
-      ctx,
-      AtlasLoader,
-      peerAtlasKey,
-      peerFrameReq,
-      { direction: visual.direction, dx: drawX, dy: drawY },
-      { culled: peer.inAoi === false }
-    ).drawn;
-    const peerSyncedFrameIdx =
-      motionDesc.actionKey === 'attack' || motionDesc.actionKey === 'cast'
-        ? Math.min(3, Math.max(0, Math.floor(motionDesc.progress * 4)))
-        : visual.frameIndex;
+    const drawnByExternal = !drawnByTacticalForm
+      ? drawActorAtlasFrame(
+          ctx,
+          AtlasLoader,
+          peerAtlasKey,
+          peerFrameReq,
+          { direction: visual.direction, dx: drawX, dy: drawY },
+          { culled: peer.inAoi === false }
+        ).drawn
+      : false;
     const drawnByAtlas =
+      drawnByTacticalForm ||
       drawnByExternal ||
       (visual.sheetId
         ? SpriteAtlas.drawSpriteFrame(
@@ -995,6 +1085,8 @@ export function createRemotePlayersTracker(interpOptions = {}) {
       align: peer.align || 'NE',
       companionId: peer.companionId ?? null,
       isSanctuaryHolder: Boolean(peer.isSanctuaryHolder),
+      formId: isValidTacticalFormId(peer.formId) ? peer.formId : null,
+      hasteTier: normalizeHasteTier(peer.hasteTier),
       map: peer.map,
       x: peer.x,
       y: peer.y,
@@ -1035,6 +1127,8 @@ export function createRemotePlayersTracker(interpOptions = {}) {
         classId: peer.classId,
         level: peer.level,
         align: peer.align || 'NE',
+        formId: isValidTacticalFormId(peer.formId) ? peer.formId : null,
+        hasteTier: normalizeHasteTier(peer.hasteTier),
         map: peer.map,
         x: peer.x,
         y: peer.y,

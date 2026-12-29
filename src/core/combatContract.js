@@ -225,7 +225,8 @@ export function resolveAttackSpeedProfile({
   polymorphId = null,
   polymorphMult = null,
   talentAtkSpeedBonus = 0,
-  skillAtkSpeedBonus = 0
+  skillAtkSpeedBonus = 0,
+  tempoSpeedMult = 1.0
 } = {}) {
   const normClassId = CLASS_COMBAT_BASELINES[classId] ? classId : 'knight';
   const clsBase = CLASS_COMBAT_BASELINES[normClassId];
@@ -282,7 +283,13 @@ export function resolveAttackSpeedProfile({
 
   const effTalentMult = 1 + Math.max(0, Number(talentAtkSpeedBonus) || 0);
   const effSkillMult = 1 + Math.max(0, Number(skillAtkSpeedBonus) || 0);
-  const totalSpeedMult = Number((effHasteMult * effPolyMult * effTalentMult * effSkillMult).toFixed(6));
+  const effTempoMult =
+    Number.isFinite(Number(tempoSpeedMult)) && Number(tempoSpeedMult) > 1
+      ? Math.min(1.65, Number(tempoSpeedMult))
+      : 1.0;
+  const totalSpeedMult = Number(
+    (effHasteMult * effPolyMult * effTalentMult * effSkillMult * effTempoMult).toFixed(6)
+  );
 
   const rawIntervalSec = unbuffedIntervalSec / Math.max(0.1, totalSpeedMult);
   const clampedByFloor = rawIntervalSec < MIN_ATTACK_INTERVAL_SEC;

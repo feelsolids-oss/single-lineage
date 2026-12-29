@@ -24,6 +24,8 @@ import {
   sanitizeUnlockedCompanions,
   normalizeActiveCompanionId,
   getPlayerSummonRemainingSec,
+  normalizeActiveTempoBuffs,
+  buildActiveTempoBuffsPayload,
   isBoundItem
 } from '../core/rules.js';
 
@@ -332,6 +334,7 @@ export const StorageService = (() => {
       last_x: clampInt(d.x ?? d.last_x ?? 13, 0, 200),
       last_y: clampInt(d.y ?? d.last_y ?? 15, 0, 200),
       active_companion_id: cleanActiveCompanionId,
+      active_tempo_buffs: buildActiveTempoBuffsPayload(d),
       client_prefs: {
         x: typeof d.x === 'number' ? Number(d.x.toFixed(3)) : 13,
         y: typeof d.y === 'number' ? Number(d.y.toFixed(3)) : 15,
@@ -447,6 +450,16 @@ export const StorageService = (() => {
     const companionSummonRemainingSec = activeCompanionId
       ? Math.max(0, Number(prefs.buffs?.companionRemainSec) || 0)
       : 0;
+    const activeTempoBuffs = normalizeActiveTempoBuffs(c.active_tempo_buffs, {
+      nowMs: Date.now(),
+      classId
+    });
+    const hydratedAutoSettings = normalizeAutoSettings({
+      ...(prefs.autoSettings && typeof prefs.autoSettings === 'object' ? prefs.autoSettings : {}),
+      ...(c.active_tempo_buffs?.preferredFormId
+        ? { preferredFormId: activeTempoBuffs.preferredFormId }
+        : {})
+    });
 
     return {
       id: c.id,
@@ -475,7 +488,7 @@ export const StorageService = (() => {
         cur: whCurVal,
         equips: warehouseEquips
       },
-      autoSettings: normalizeAutoSettings(prefs.autoSettings),
+      autoSettings: hydratedAutoSettings,
       polymorph: prefs.polymorph || {
         activeId: null,
         remainSec: 0
@@ -484,6 +497,11 @@ export const StorageService = (() => {
         hasteRemainSec: Math.max(0, Number(prefs.buffs?.hasteRemainSec) || 0),
         holyWaterRemainSec: Math.max(0, Number(prefs.buffs?.holyWaterRemainSec) || 0),
         companionRemainSec: companionSummonRemainingSec,
+        hasteStage1RemainSec: activeTempoBuffs.stage1RemainSec,
+        hasteStage2ItemId: activeTempoBuffs.stage2ItemId,
+        hasteStage2RemainSec: activeTempoBuffs.stage2RemainSec,
+        tacticalFormId: activeTempoBuffs.activeFormId,
+        tacticalFormRemainSec: activeTempoBuffs.formRemainSec,
         counterStanceRemainSec: 0,
         shadowEvasionRemainSec: 0,
         galeBowRemainSec: 0,
@@ -491,6 +509,7 @@ export const StorageService = (() => {
         ironwallRoarRemainSec: 0,
         abyssFangRemainSec: 0
       },
+      activeTempoBuffs,
       unlockedSkills: sanitizeUnlockedSkills(c.unlocked_skills),
       unlockedCompanions,
       activeCompanionId,

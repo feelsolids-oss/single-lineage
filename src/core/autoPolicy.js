@@ -18,8 +18,106 @@ import {
   SOUL_BOND_STONE_ID,
   evaluateAutoCompanionSummon
 } from './companions.js';
+import {
+  HASTE_STAGE1_ITEM_ID,
+  FORM_IMPRINT_SCROLL_ID,
+  PREFERRED_FORM_AUTO_HIGHEST,
+  resolveClassStage2HasteItemId,
+  canUseHasteItem,
+  resolveTacticalForm,
+  normalizePreferredFormId
+} from './tacticalForms.js';
 
 export { evaluateAutoCompanionSummon };
+
+export function evaluateAutoTempoBuffs({
+  settings = {},
+  classId = 'knight',
+  level = 1,
+  hp = 1,
+  inSafeZone = false,
+  buffs = {},
+  stock = {}
+} = {}) {
+  const src = settings && typeof settings === 'object' ? settings : {};
+  const bag = stock && typeof stock === 'object' ? stock : {};
+  const bf = buffs && typeof buffs === 'object' ? buffs : {};
+  const actions = [];
+
+  if (!(Number(hp) > 0) || inSafeZone) {
+    return {
+      actions,
+      stage1: { shouldConsume: false, waitingForStock: false, itemId: HASTE_STAGE1_ITEM_ID },
+      stage2: { shouldConsume: false, waitingForStock: false, itemId: resolveClassStage2HasteItemId(classId) },
+      tacticalForm: { shouldConsume: false, waitingForStock: false, itemId: FORM_IMPRINT_SCROLL_ID, targetFormId: null }
+    };
+  }
+
+  const s1On = src.autoHasteStage1 === true;
+  const s1Rem = Number(bf.hasteStage1RemainSec || 0);
+  const s1Stock = Math.max(0, Math.floor(Number(bag[HASTE_STAGE1_ITEM_ID] || 0)));
+  const s1Consume = Boolean(s1On && s1Rem <= 0 && s1Stock >= 1);
+  if (s1Consume) {
+    actions.push({
+      id: HASTE_STAGE1_ITEM_ID,
+      priority: 3,
+      category: 'haste_stage1'
+    });
+  }
+
+  const s2On = src.autoHasteStage2 === true;
+  const s2ItemId = resolveClassStage2HasteItemId(classId);
+  const s2Rem = Number(bf.hasteStage2RemainSec || 0);
+  const s2Stock = s2ItemId ? Math.max(0, Math.floor(Number(bag[s2ItemId] || 0))) : 0;
+  const s2Consume = Boolean(
+    s2On && s2ItemId && canUseHasteItem(classId, s2ItemId) && s2Rem <= 0 && s2Stock >= 1
+  );
+  if (s2Consume) {
+    actions.push({
+      id: s2ItemId,
+      priority: 3,
+      category: 'haste_stage2'
+    });
+  }
+
+  const formOn = src.autoTacticalForm === true;
+  const formRem = Number(bf.tacticalFormRemainSec || 0);
+  const formStock = Math.max(0, Math.floor(Number(bag[FORM_IMPRINT_SCROLL_ID] || 0)));
+  const preferredFormId = normalizePreferredFormId(
+    src.preferredFormId ?? PREFERRED_FORM_AUTO_HIGHEST
+  );
+  const targetForm = resolveTacticalForm(level, preferredFormId);
+  const formConsume = Boolean(formOn && formRem <= 0 && formStock >= 1 && targetForm);
+  if (formConsume) {
+    actions.push({
+      id: FORM_IMPRINT_SCROLL_ID,
+      priority: 3,
+      category: 'tactical_form',
+      formId: targetForm.id,
+      preferredFormId
+    });
+  }
+
+  return {
+    actions,
+    stage1: {
+      shouldConsume: s1Consume,
+      waitingForStock: Boolean(s1On && s1Rem <= 0 && s1Stock <= 0),
+      itemId: HASTE_STAGE1_ITEM_ID
+    },
+    stage2: {
+      shouldConsume: s2Consume,
+      waitingForStock: Boolean(s2On && s2ItemId && s2Rem <= 0 && s2Stock <= 0),
+      itemId: s2ItemId
+    },
+    tacticalForm: {
+      shouldConsume: formConsume,
+      waitingForStock: Boolean(formOn && formRem <= 0 && formStock <= 0),
+      itemId: FORM_IMPRINT_SCROLL_ID,
+      targetFormId: targetForm?.id || null
+    }
+  };
+}
 
 // ---------------------------------------------------------------------------
 // 1. 마나 순환 계약
@@ -896,6 +994,20 @@ export function decideAutoActions(snap = {}) {
     (stock.poly_scroll || 0) >= 1
   ) {
     consumables.push({ id: 'poly_scroll', priority: 3 });
+  }
+
+  // [Phase C10] 1·2단 가속 비약 및 전술 형상 자동 도핑/재변신 (기본값 모두 false, 위기 귀환·물약보다 항상 후순위)
+  const tempoAutoCheck = evaluateAutoTempoBuffs({
+    settings,
+    classId: snap.classId || primary?.classId || secondary?.classId || 'knight',
+    level: snap.level || 1,
+    hp,
+    inSafeZone,
+    buffs,
+    stock
+  });
+  for (const act of tempoAutoCheck.actions) {
+    consumables.push(act);
   }
 
   const resolvedTargetTags = Array.isArray(snap.targetTags)

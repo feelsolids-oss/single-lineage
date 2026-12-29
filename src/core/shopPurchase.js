@@ -23,6 +23,80 @@ export const SHOP_TOTAL_ITEM_ROWS_MAX = 150;
 
 export const SHOP_QUICK_DELTAS = Object.freeze([10, 50, 100]);
 
+/**
+ * 도라의 잡화 상점 서버 권위 카탈로그 36종(소모품 18종 + 장비 18종) 기본 단가표 (data/items.json & api_shop_buy 1:1 동기화)
+ */
+export const CANONICAL_SHOP_CATALOG_PRICES = Object.freeze({
+  // 중첩 가능 소모품 (18종: 기본 13종 + Phase C10 가속·전술 형상 5종)
+  red_potion: 45,
+  conc_potion: 140,
+  teleport_scroll: 105,
+  return_scroll: 145,
+  whisper_return_scroll: 150,
+  random_leap_scroll: 115,
+  weapon_scroll: 2600,
+  armor_scroll: 2000,
+  haste_potion: 320,
+  holy_water: 260,
+  blessed_scroll: 13500,
+  poly_scroll: 540,
+  soul_bond_stone: 320,
+  swift_elixir: 180,
+  valor_draught: 340,
+  gale_essence: 340,
+  arcane_focus_tonic: 340,
+  form_imprint_scroll: 420,
+  // 비중첩 장비 (18종)
+  wp_knight_1: 650,
+  wp_elf_1: 650,
+  wp_wiz_1: 650,
+  wp_dark_1: 650,
+  wp_knight_2: 5000,
+  wp_elf_2: 5000,
+  wp_wiz_2: 5000,
+  wp_dark_2: 5000,
+  ar_helm_1: 420,
+  helm_warden: 3600,
+  ar_chain_1: 700,
+  ar_tunic_1: 700,
+  ar_robe_1: 700,
+  ar_leather_1: 700,
+  armor_warden: 4600,
+  ar_shield_1: 500,
+  ar_cloak_1: 500,
+  cloak_ward: 3400
+});
+
+export function resolveShopCatalogBasePrice(itemOrId) {
+  if (typeof itemOrId === 'string') {
+    const clean = itemOrId.trim();
+    return Object.prototype.hasOwnProperty.call(CANONICAL_SHOP_CATALOG_PRICES, clean)
+      ? CANONICAL_SHOP_CATALOG_PRICES[clean]
+      : 0;
+  }
+  if (itemOrId && typeof itemOrId === 'object') {
+    if (Number.isFinite(Number(itemOrId.price)) && Number(itemOrId.price) >= 0) {
+      return Math.floor(Number(itemOrId.price));
+    }
+    const id = String(itemOrId.id || itemOrId.templateId || '').trim();
+    return id && Object.prototype.hasOwnProperty.call(CANONICAL_SHOP_CATALOG_PRICES, id)
+      ? CANONICAL_SHOP_CATALOG_PRICES[id]
+      : 0;
+  }
+  return 0;
+}
+
+export function resolveShopCatalogUnitPrice(
+  itemOrId,
+  { alignmentScore = ALIGNMENT_DEFAULT, isSanctuaryHolder = false } = {}
+) {
+  const basePrice = resolveShopCatalogBasePrice(itemOrId);
+  if (basePrice <= 0) return 0;
+  return calcShopEffectiveUnitPrice(basePrice, alignmentScore, {
+    isSanctuaryHolder: Boolean(isSanctuaryHolder)
+  });
+}
+
 function toNonNegInt(val, fallback = 0) {
   const n = Math.floor(Number(val));
   return Number.isFinite(n) && n >= 0 ? n : fallback;
@@ -158,7 +232,7 @@ export function computeShopPurchaseBounds({
   totalRowCap = SHOP_TOTAL_ITEM_ROWS_MAX
 } = {}) {
   const stackable = isShopItemStackable(item);
-  const baseUnitPrice = Math.max(0, toNonNegInt(item?.price, 0));
+  const baseUnitPrice = resolveShopCatalogBasePrice(item);
   const resolvedAlignScore = clampAlignment(
     alignmentScore !== undefined ? alignmentScore : (player?.alignment ?? ALIGNMENT_DEFAULT)
   );

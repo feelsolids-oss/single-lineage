@@ -58,6 +58,10 @@ import { createTalentPanelController, syncTalentHudBadge } from './talentPanel.j
 import { createSkillBookPanelController } from './skillBookPanel.js';
 import { createCraftingPanelController, resolveCraftModalSplit } from './craftingPanel.js';
 import { createCompanionPanelController, resolveCompanionModalSplit } from './companionPanel.js';
+import {
+  createTacticalFormPanelController,
+  formatTempoDurationMmSs
+} from './tacticalFormPanel.js';
 import { buildEnhanceAttemptViewModel } from './enhanceView.js';
 import { evaluateCraftRecipe } from '../core/crafting.js';
 import {
@@ -200,6 +204,7 @@ export function initUI() {
   let lastSkillBookModalSignature = '';
   let lastCraftModalSignature = '';
   let lastCompanionModalSignature = '';
+  let lastTacticalFormModalSignature = '';
   let lastQuickslotsSignature = '';
 
   const talentPanel = createTalentPanelController({
@@ -272,6 +277,33 @@ export function initUI() {
     drawIconToCanvas: (cvs, iconKey) => drawUiIconToCanvas(cvs, iconKey),
     onAfterMutate: () => {
       lastCompanionModalSignature = companionPanel.getLiveSignature();
+      updateHud();
+    }
+  });
+
+  const tacticalFormPanel = createTacticalFormPanelController({
+    getState: () => GameEngine.getState(),
+    getLayoutState: () => currentLayoutState,
+    getTacticalFormState: () => GameEngine.getTacticalFormState?.(),
+    setPreferredTacticalForm: (prefId) => GameEngine.setPreferredTacticalForm?.(prefId),
+    applyTacticalForm: (formId) => GameEngine.applyTacticalForm?.(formId),
+    useConsumableItem: (itemId) => GameEngine.useConsumableItem?.(itemId),
+    onChangeAutoToggle: (key, enabled) => {
+      const liveSt = GameEngine.getState();
+      if (!liveSt?.player) return;
+      const merged = sanitizeAutoSettings({
+        ...(liveSt.player.autoSettings || {}),
+        [key]: Boolean(enabled)
+      });
+      liveSt.player.autoSettings = {
+        ...(liveSt.player.autoSettings || {}),
+        ...merged
+      };
+      saveStoredAutoSettings(liveSt.player.autoSettings);
+      GameEngine.saveCurrentCharacter?.(true);
+    },
+    onAfterMutate: () => {
+      lastTacticalFormModalSignature = tacticalFormPanel.getLiveSignature();
       updateHud();
     }
   });
@@ -419,6 +451,17 @@ export function initUI() {
     orbHpVessel: document.getElementById('orbHpVessel'),
     orbMpVessel: document.getElementById('orbMpVessel'),
     orbHeroIdentity: document.getElementById('orbHeroIdentity'),
+    orbTempoBuffDock: document.getElementById('orbTempoBuffDock'),
+    orbBuffStage1Badge: document.getElementById('orbBuffStage1Badge'),
+    orbBuffStage1Icon: document.getElementById('orbBuffStage1Icon'),
+    orbBuffStage1Text: document.getElementById('orbBuffStage1Text'),
+    orbBuffStage2Badge: document.getElementById('orbBuffStage2Badge'),
+    orbBuffStage2Icon: document.getElementById('orbBuffStage2Icon'),
+    orbBuffStage2Text: document.getElementById('orbBuffStage2Text'),
+    orbBuffFormBadge: document.getElementById('orbBuffFormBadge'),
+    orbBuffFormIcon: document.getElementById('orbBuffFormIcon'),
+    orbBuffFormText: document.getElementById('orbBuffFormText'),
+    hudTacticalFormBadge: document.getElementById('hudTacticalFormBadge'),
     orbHpFill: document.getElementById('orbHpFill'),
     orbMpFill: document.getElementById('orbMpFill'),
     hudHpBarFill: document.getElementById('hudHpBarFill'),
@@ -724,6 +767,7 @@ export function initUI() {
       talent: 'ui_talent',
       skills: 'ui_skill',
       companion: 'ui_companion',
+      tacticalform: 'ui_tactical_form',
       shop: 'ui_shop',
       worldmap: 'ui_worldmap',
       polymorph: 'ui_polymorph',
@@ -778,6 +822,10 @@ export function initUI() {
 
     const pickupIco = els.btnPickupAction?.querySelector('.ac-icon');
     if (pickupIco) mountPixelIconInElement(pickupIco, 'ui_pickup', 15);
+
+    if (els.orbBuffStage1Icon) mountPixelIconInElement(els.orbBuffStage1Icon, 'ui_haste_s1', 12);
+    if (els.orbBuffStage2Icon) mountPixelIconInElement(els.orbBuffStage2Icon, 'ui_haste_s2', 12);
+    if (els.orbBuffFormIcon) mountPixelIconInElement(els.orbBuffFormIcon, 'ui_tactical_form', 12);
 
     if (els.btnCloseModal) {
       mountPixelIconInElement(els.btnCloseModal, 'ui_close', 14);
@@ -1886,6 +1934,12 @@ export function initUI() {
         renderActiveModal();
       }
     }
+    if (activeModalType === 'tacticalform') {
+      const liveTfSig = tacticalFormPanel.getLiveSignature();
+      if (liveTfSig && liveTfSig !== lastTacticalFormModalSignature) {
+        renderActiveModal();
+      }
+    }
 
     const p = st.player;
     const d = st.derivedStats;
@@ -2023,6 +2077,50 @@ export function initUI() {
       els.hudHasteBadge.textContent = `가속 ${Math.ceil(p.buffs.hasteRemainSec)}s`;
     } else {
       els.hudHasteBadge.classList.add('hidden');
+    }
+
+    // Phase C10: 1단 가속 · 2단 가속 · 전술 형상(MM:SS) 하단 오브 액션바 도크 & 좌상단 배지 동기화
+    const s1RemSec = Math.max(0, Number(p.buffs?.hasteStage1RemainSec) || 0);
+    const s2RemSec = Math.max(0, Number(p.buffs?.hasteStage2RemainSec) || 0);
+    const tfRemSec = Math.max(0, Number(p.buffs?.tacticalFormRemainSec) || 0);
+    const activeTfSpec = d.activeTacticalForm || null;
+    if (els.orbBuffStage1Badge && els.orbBuffStage1Text) {
+      if (s1RemSec > 0) {
+        els.orbBuffStage1Badge.classList.remove('hidden');
+        els.orbBuffStage1Text.textContent = `1단 가속 ${formatTempoDurationMmSs(s1RemSec)}`;
+      } else {
+        els.orbBuffStage1Badge.classList.add('hidden');
+      }
+    }
+    if (els.orbBuffStage2Badge && els.orbBuffStage2Text) {
+      if (s2RemSec > 0) {
+        const s2Tpl = GameData.ITEMS?.[p.buffs?.hasteStage2ItemId] || null;
+        els.orbBuffStage2Badge.classList.remove('hidden');
+        els.orbBuffStage2Badge.title = s2Tpl ? `${s2Tpl.name} (${s2Tpl.desc})` : '클래스 전용 2단 가속';
+        els.orbBuffStage2Text.textContent = `2단 가속 ${formatTempoDurationMmSs(s2RemSec)}`;
+      } else {
+        els.orbBuffStage2Badge.classList.add('hidden');
+      }
+    }
+    if (els.orbBuffFormBadge && els.orbBuffFormText) {
+      if (tfRemSec > 0 && activeTfSpec) {
+        els.orbBuffFormBadge.classList.remove('hidden');
+        els.orbBuffFormText.textContent = `${activeTfSpec.name} ${formatTempoDurationMmSs(tfRemSec)}`;
+      } else {
+        els.orbBuffFormBadge.classList.add('hidden');
+      }
+    }
+    if (els.orbTempoBuffDock) {
+      const anyTempoBuff = s1RemSec > 0 || s2RemSec > 0 || (tfRemSec > 0 && Boolean(activeTfSpec));
+      els.orbTempoBuffDock.classList.toggle('hidden', !anyTempoBuff);
+    }
+    if (els.hudTacticalFormBadge) {
+      if (tfRemSec > 0 && activeTfSpec) {
+        els.hudTacticalFormBadge.classList.remove('hidden');
+        els.hudTacticalFormBadge.textContent = `⚜ ${activeTfSpec.name} ${formatTempoDurationMmSs(tfRemSec)}`;
+      } else {
+        els.hudTacticalFormBadge.classList.add('hidden');
+      }
     }
 
     if (els.hudHolyWaterBadge) {
@@ -2473,10 +2571,12 @@ export function initUI() {
     skillBookPanel.close();
     craftingPanel.close();
     companionPanel.close();
+    tacticalFormPanel.close();
     lastTalentModalSignature = '';
     lastSkillBookModalSignature = '';
     lastCraftModalSignature = '';
     lastCompanionModalSignature = '';
+    lastTacticalFormModalSignature = '';
     if (socialModalPollTimer) {
       clearInterval(socialModalPollTimer);
       socialModalPollTimer = null;
@@ -2513,6 +2613,7 @@ export function initUI() {
     'autosetting',
     'skills',
     'companion',
+    'tacticalform',
     'atonement'
   ]);
 
@@ -2631,6 +2732,14 @@ export function initUI() {
         els.modalTitleText.textContent = `🐾 사역마 · 원소 정령 동행 (${unlockedCnt}/4 계약)`;
         companionPanel.render(els.modalBodyContent);
         lastCompanionModalSignature = companionPanel.getLiveSignature();
+        break;
+      }
+      case 'tacticalform': {
+        const tfSt = GameEngine.getTacticalFormState?.();
+        const unlockedForms = (tfSt?.forms || []).filter((f) => f.unlocked).length;
+        els.modalTitleText.textContent = `⚜ 전술 형상 도감 · 가속 도핑 (${unlockedForms}/6 해금)`;
+        tacticalFormPanel.render(els.modalBodyContent);
+        lastTacticalFormModalSignature = tacticalFormPanel.getLiveSignature();
         break;
       }
       case 'shop':
@@ -5823,6 +5932,20 @@ export function initUI() {
       });
     }
 
+    if (els.orbBuffFormBadge) {
+      els.orbBuffFormBadge.addEventListener('click', () => {
+        SoundEngine.unlock();
+        openModal('tacticalform');
+      });
+    }
+
+    if (els.hudTacticalFormBadge) {
+      els.hudTacticalFormBadge.addEventListener('click', () => {
+        SoundEngine.unlock();
+        openModal('tacticalform');
+      });
+    }
+
     els.btnCloseModal.addEventListener('click', closeModal);
     let backdropTouchStarted = false;
     els.modalBackdrop.addEventListener('touchstart', (e) => {
@@ -5892,6 +6015,18 @@ export function initUI() {
         } else if (activeModalType === 'companion') {
           const lower = String(e.key || '').toLowerCase();
           if (e.key === 'Escape' || (lower === 'y' && !e.ctrlKey && !e.metaKey && !e.altKey)) {
+            e.preventDefault();
+            e.stopPropagation();
+            e.stopImmediatePropagation();
+            closeModal();
+            return;
+          }
+          if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+            e.stopPropagation();
+          }
+        } else if (activeModalType === 'tacticalform') {
+          const lower = String(e.key || '').toLowerCase();
+          if (e.key === 'Escape' || (lower === 'v' && !e.ctrlKey && !e.metaKey && !e.altKey)) {
             e.preventDefault();
             e.stopPropagation();
             e.stopImmediatePropagation();
@@ -6207,6 +6342,7 @@ export function initUI() {
       if (
         activeModalType === 'inventory' ||
         activeModalType === 'equipment' ||
+        activeModalType === 'tacticalform' ||
         (activeModalType === 'companion' && !companionPanel.isBusy()) ||
         (activeModalType === 'forge' && forgeModeTab === 'craft' && !craftingPanel.isBusy())
       ) {

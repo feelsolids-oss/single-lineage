@@ -226,9 +226,18 @@ export function normalizeAutoSettings(raw) {
     'autoReturnRequireNoPotion',
     'autoLeapOnDanger',
     'autoUseHolyWater',
-    'autoSummonCompanion'
+    'autoSummonCompanion',
+    'autoHasteStage1',
+    'autoHasteStage2',
+    'autoTacticalForm'
   ]) {
     if (typeof src[key] === 'boolean') normalized[key] = src[key];
+  }
+  if (typeof src.preferredFormId === 'string' && src.preferredFormId.trim().length > 0) {
+    const cleanPref = src.preferredFormId.trim();
+    if (cleanPref === 'auto_highest' || /^form_[a-z0-9_]+$/.test(cleanPref)) {
+      normalized.preferredFormId = cleanPref;
+    }
   }
   if (src.autoReturnHpPct !== undefined && typeof src.autoReturnHpPct !== 'boolean') {
     const rawHpPct = Number(src.autoReturnHpPct);
@@ -1922,3 +1931,39 @@ export {
   evaluateSanctuaryImprintEligibility,
   createSanctuaryScoreBatcher
 } from './sanctuaryWar.js';
+
+export {
+  HASTE_STAGE1_ITEM_ID,
+  FORM_IMPRINT_SCROLL_ID,
+  PREFERRED_FORM_AUTO_HIGHEST,
+  HASTE_STAGE1_DURATION_SEC,
+  HASTE_STAGE2_DURATION_SEC,
+  TACTICAL_FORM_DURATION_SEC,
+  MIN_TEMPO_SPEED_MULTIPLIER,
+  MAX_TEMPO_SPEED_MULTIPLIER,
+  MAX_TOTAL_MOVE_SPEED_MULTIPLIER,
+  HASTE_STAGE1_SPEC,
+  HASTE_STAGE2_SPECS,
+  HASTE_STAGE2_ITEM_IDS,
+  CLASS_TO_STAGE2_HASTE_ITEM,
+  TACTICAL_FORMS,
+  TACTICAL_FORM_IDS,
+  TACTICAL_FORMS_BY_ID,
+  ZERO_TEMPO_MODIFIERS,
+  isValidTacticalFormId,
+  getTacticalFormById,
+  normalizePreferredFormId,
+  resolveClassStage2HasteItemId,
+  getHasteItemSpec,
+  canUseHasteItem,
+  evaluateHasteItemUse,
+  getUnlockedTacticalForms,
+  resolveTacticalForm,
+  resolveHasteTier,
+  normalizeHasteTier,
+  computeTempoModifiers,
+  shouldMonsterIgnoreAggro,
+  applyTacticalFormTelegraphReduction,
+  normalizeActiveTempoBuffs,
+  buildActiveTempoBuffsPayload
+} from './tacticalForms.js';

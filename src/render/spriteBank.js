@@ -10,6 +10,7 @@ export const SpriteBank = (() => {
   const decorPropSprites = {}; // key -> array of prebaked ground decor stamps
   const cliffSprites = {}; // key -> prebaked 2.5D cliff stamp
   const classPortraitSprites = {}; // classId -> 48x48 procedural bust portrait canvas
+  const tacticalFormSprites = {}; // formId -> { frames, white, crimson, portrait, w, h, scale, hudOffsetY }
   const tileSprites = {}; // type_variant -> canvas
   const contactShadowSprites = {}; // tier -> prebaked contact shadow stamp canvas
   const iconCache = {};   // iconType -> canvas
@@ -1430,16 +1431,19 @@ export const SpriteBank = (() => {
 
     if (key.startsWith('potion_')) {
       const col =
-        key === 'potion_red' ? ['#dc2626', '#f87171'] :
-        key === 'potion_orange' ? ['#ea580c', '#fdba74'] :
-        ['#16a34a', '#86efac'];
-      px(ctx, 9, 3, 6, 3, '#a16207'); // 코르크 마개
-      px(ctx, 8, 6, 8, 2, '#cbd5e1'); // 유리병 목
-      px(ctx, 5, 8, 14, 12, '#1e293b');
+        key === 'potion_red' || key === 'potion_valor_draught' ? ['#c9302c', '#f2992e'] :
+        key === 'potion_orange' ? ['#d95b16', '#f2c94c'] :
+        key === 'potion_arcane_tonic' ? ['#7c3aed', '#3b82f6'] :
+        key === 'potion_holy' ? ['#f2c94c', '#fff7d6'] :
+        ['#22c55e', '#fff7d6'];
+      px(ctx, 9, 3, 6, 3, '#b8861b'); // 마개
+      px(ctx, 8, 6, 8, 2, '#cfd8e3'); // 유리병 목
+      px(ctx, 5, 8, 14, 12, '#090b08');
       px(ctx, 6, 9, 12, 10, col[0]);
       px(ctx, 8, 10, 4, 5, col[1]); // 광택
     } else if (key.startsWith('scroll_')) {
       const seal =
+        key === 'scroll_form_imprint' ? '#f2c94c' :
         key === 'scroll_weapon' ? '#ef4444' :
         key === 'scroll_armor' ? '#3b82f6' :
         key === 'scroll_blessed' ? '#eab308' :
@@ -1680,6 +1684,565 @@ export const SpriteBank = (() => {
     ctx.drawImage(frame, 0, 0, canvasEl.width, canvasEl.height);
   }
 
+  // ==========================================================================
+  // 5. Phase C10: 6단계 레벨별 전술 형상(Tactical Forms) 오프스크린 베이킹 & 가속 잔상 연출
+  // ==========================================================================
+  const TACTICAL_FORM_VISUAL_SPECS = {
+    form_vanguard_recruit: {
+      scale: 1.95,
+      hudOffsetY: 70,
+      outline: '#090b08',
+      armorDark: '#353a3f',
+      armorMain: '#6e7885',
+      armorLight: '#9aa6b5',
+      trim: '#a66d46',
+      eye: '#fff7d6',
+      cape: '#2d3554',
+      weapon: '#cfd8e3',
+      aura: '#9aa6b5',
+      bgTop: '#1f2428',
+      bgBot: '#090b08'
+    },
+    form_iron_hound: {
+      scale: 1.95,
+      hudOffsetY: 66,
+      outline: '#090b08',
+      armorDark: '#1f2428',
+      armorMain: '#535b63',
+      armorLight: '#9aa6b5',
+      trim: '#d95b16',
+      eye: '#f2992e',
+      cape: '#241b14',
+      weapon: '#cfd8e3',
+      aura: '#f2992e',
+      bgTop: '#241b14',
+      bgBot: '#090b08'
+    },
+    form_ashen_stalker: {
+      scale: 2.0,
+      hudOffsetY: 72,
+      outline: '#090b08',
+      armorDark: '#1f2428',
+      armorMain: '#353a3f',
+      armorLight: '#535b63',
+      trim: '#3b82f6',
+      eye: '#3b82f6',
+      cape: '#535b63',
+      weapon: '#cfd8e3',
+      aura: '#3b82f6',
+      bgTop: '#1f2428',
+      bgBot: '#090b08'
+    },
+    form_crimson_warden: {
+      scale: 2.05,
+      hudOffsetY: 76,
+      outline: '#090b08',
+      armorDark: '#2a1d24',
+      armorMain: '#7a1c1c',
+      armorLight: '#c9302c',
+      trim: '#f2c94c',
+      eye: '#fff7d6',
+      cape: '#7a1c1c',
+      weapon: '#cfd8e3',
+      aura: '#c9302c',
+      bgTop: '#2a1d24',
+      bgBot: '#090b08'
+    },
+    form_abyss_reaper: {
+      scale: 2.12,
+      hudOffsetY: 82,
+      outline: '#090b08',
+      armorDark: '#090b08',
+      armorMain: '#141816',
+      armorLight: '#2d3554',
+      trim: '#7c3aed',
+      eye: '#3b82f6',
+      cape: '#2a1d24',
+      weapon: '#3b82f6',
+      aura: '#7c3aed',
+      bgTop: '#2a1d24',
+      bgBot: '#090b08'
+    },
+    form_valtra_archon: {
+      scale: 2.16,
+      hudOffsetY: 84,
+      outline: '#090b08',
+      armorDark: '#b8861b',
+      armorMain: '#e6dec8',
+      armorLight: '#fff7d6',
+      trim: '#f2c94c',
+      eye: '#3b82f6',
+      cape: '#2d3554',
+      weapon: '#fff7d6',
+      aura: '#f2c94c',
+      bgTop: '#3b2d20',
+      bgBot: '#141816'
+    }
+  };
+
+  function canBakeDomCanvas() {
+    if (typeof document === 'undefined' || typeof document?.createElement !== 'function') {
+      return false;
+    }
+    try {
+      const probe = document.createElement('canvas');
+      const pCtx = probe && typeof probe.getContext === 'function' ? probe.getContext('2d') : null;
+      return Boolean(pCtx && typeof pCtx.fillRect === 'function');
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function paintTacticalFormFrame(ctx, formId, sp, pose, stepIdx) {
+    const cx = 21;
+    const baseY = 42;
+    let legL = 0;
+    let legR = 0;
+    let bobY = 0;
+    if (pose === 'walk') {
+      const cycle = [
+        { l: -2, r: 2, b: -1 },
+        { l: 0, r: 0, b: 0 },
+        { l: 2, r: -2, b: -1 },
+        { l: 0, r: 0, b: 0 }
+      ][stepIdx % 4];
+      legL = cycle.l;
+      legR = cycle.r;
+      bobY = cycle.b;
+    } else if (pose === 'idle') {
+      bobY = stepIdx % 2 === 1 ? -1 : 0;
+    } else if (pose === 'attack' || pose === 'cast') {
+      legL = -1;
+      legR = 2;
+      bobY = stepIdx === 1 ? 1 : 0;
+    }
+
+    const crouch = formId === 'form_iron_hound' ? 3 : 0;
+    const ty = baseY - 21 + bobY + crouch;
+
+    // 1) 등 뒤 날개 후광(Lv.60 집행관 화신) 또는 전술 망토 자락
+    if (formId === 'form_valtra_archon') {
+      const spread = pose === 'attack' || pose === 'cast' ? 2 : stepIdx % 2;
+      px(ctx, cx - 15 - spread, ty - 7, 7, 2, '#f2c94c');
+      px(ctx, cx - 17 - spread, ty - 4, 9, 2, '#fff7d6');
+      px(ctx, cx - 14 - spread, ty - 1, 7, 2, '#3b82f6');
+      px(ctx, cx + 9 + spread, ty - 7, 7, 2, '#f2c94c');
+      px(ctx, cx + 9 + spread, ty - 4, 9, 2, '#fff7d6');
+      px(ctx, cx + 8 + spread, ty - 1, 7, 2, '#3b82f6');
+    }
+
+    if (formId !== 'form_iron_hound') {
+      const capeShift = pose === 'walk' ? (stepIdx % 2 === 0 ? -2 : -1) : -1;
+      ctx.globalAlpha = formId === 'form_ashen_stalker' ? 0.68 : 1;
+      px(ctx, cx - 8 + capeShift, ty, 10, 15, sp.outline);
+      px(ctx, cx - 7 + capeShift, ty + 1, 8, 13, sp.cape);
+      ctx.globalAlpha = 1;
+    }
+
+    // 2) 하체·각반 (잿빛 망령 추적자는 하단 망령 테이퍼)
+    if (formId === 'form_ashen_stalker') {
+      ctx.globalAlpha = 0.78;
+      px(ctx, cx - 5, baseY - 10 + bobY, 11, 7, sp.armorDark);
+      px(ctx, cx - 3 + legL, baseY - 4 + bobY, 3, 3, sp.armorMain);
+      px(ctx, cx + 1 + legR, baseY - 4 + bobY, 3, 3, sp.armorMain);
+      ctx.globalAlpha = 1;
+    } else {
+      px(ctx, cx - 5 + legL, baseY - 9, 4, 9, sp.outline);
+      px(ctx, cx + 1 + legR, baseY - 9, 4, 9, sp.outline);
+      px(ctx, cx - 4 + legL, baseY - 8, 3, 6, sp.armorDark);
+      px(ctx, cx + 2 + legR, baseY - 8, 3, 6, sp.armorDark);
+      px(ctx, cx - 4 + legL, baseY - 3, 3, 2, sp.armorLight);
+      px(ctx, cx + 2 + legR, baseY - 3, 3, 2, sp.armorLight);
+    }
+
+    // 3) 흉갑 & 중갑 견갑
+    px(ctx, cx - 6, ty - 1, 13, 14, sp.outline);
+    px(ctx, cx - 5, ty, 11, 12, sp.armorDark);
+    px(ctx, cx - 4, ty + 1, 9, 9, sp.armorMain);
+    px(ctx, cx - 3, ty + 2, 7, 3, sp.armorLight);
+    px(ctx, cx - 2, ty + 5, 5, 2, sp.trim);
+
+    // 견갑 실루엣 (티어별 차별화)
+    if (formId === 'form_abyss_reaper' || formId === 'form_valtra_archon' || formId === 'form_crimson_warden') {
+      px(ctx, cx - 9, ty - 2, 5, 6, sp.outline);
+      px(ctx, cx + 5, ty - 2, 5, 6, sp.outline);
+      px(ctx, cx - 8, ty - 1, 3, 4, sp.armorLight);
+      px(ctx, cx + 6, ty - 1, 3, 4, sp.armorLight);
+      px(ctx, cx - 8, ty - 3, 2, 2, sp.trim);
+      px(ctx, cx + 7, ty - 3, 2, 2, sp.trim);
+    } else {
+      px(ctx, cx - 8, ty, 4, 4, sp.outline);
+      px(ctx, cx + 5, ty, 4, 4, sp.outline);
+      px(ctx, cx - 7, ty + 1, 2, 2, sp.armorLight);
+      px(ctx, cx + 6, ty + 1, 2, 2, sp.armorLight);
+    }
+
+    // 4) 투구 · 안광 실루엣 (6단계 고유 식별)
+    const hy = ty - 10;
+    if (formId === 'form_vanguard_recruit') {
+      // 경량 철제 파수병 반투구
+      px(ctx, cx - 5, hy, 11, 10, sp.outline);
+      px(ctx, cx - 4, hy + 1, 9, 7, sp.armorMain);
+      px(ctx, cx - 3, hy + 1, 7, 3, sp.armorLight);
+      px(ctx, cx - 3, hy + 5, 7, 2, '#141816');
+      px(ctx, cx + 1, hy + 5, 2, 2, sp.eye);
+    } else if (formId === 'form_iron_hound') {
+      // 낮고 날렵한 강철 야수(사냥개) 투구 + 전방 주둥이 바이저
+      px(ctx, cx - 5, hy + 1, 13, 9, sp.outline);
+      px(ctx, cx - 4, hy - 2, 3, 3, sp.armorDark);
+      px(ctx, cx + 1, hy - 2, 3, 3, sp.armorDark);
+      px(ctx, cx - 4, hy + 2, 10, 7, sp.armorMain);
+      px(ctx, cx + 3, hy + 4, 5, 4, sp.armorLight);
+      px(ctx, cx + 1, hy + 4, 3, 2, sp.eye);
+    } else if (formId === 'form_ashen_stalker') {
+      // 잿빛 망령 깊은 후드 + 청색 안광
+      px(ctx, cx - 5, hy - 1, 11, 11, sp.outline);
+      px(ctx, cx - 4, hy, 9, 9, sp.armorLight);
+      px(ctx, cx - 3, hy + 3, 7, 6, '#090b08');
+      px(ctx, cx - 1, hy + 5, 2, 2, '#3b82f6');
+      px(ctx, cx + 2, hy + 5, 2, 2, '#fff7d6');
+    } else if (formId === 'form_crimson_warden') {
+      // 진홍 깃 장식 중갑 투구 + 붉은 투기 테두리
+      px(ctx, cx - 2, hy - 5, 6, 5, '#7a1c1c');
+      px(ctx, cx - 1, hy - 6, 4, 4, '#c9302c');
+      px(ctx, cx - 5, hy, 11, 10, sp.outline);
+      px(ctx, cx - 4, hy + 1, 9, 8, sp.armorMain);
+      px(ctx, cx - 3, hy + 2, 7, 3, sp.armorLight);
+      px(ctx, cx - 3, hy + 5, 7, 2, '#090b08');
+      px(ctx, cx - 2, hy + 5, 2, 2, '#f2c94c');
+      px(ctx, cx + 2, hy + 5, 2, 2, '#fff7d6');
+      // 진홍 방패
+      px(ctx, cx - 10, ty + 1, 5, 10, sp.outline);
+      px(ctx, cx - 9, ty + 2, 3, 8, '#c9302c');
+      px(ctx, cx - 8, ty + 4, 2, 4, '#f2c94c');
+    } else if (formId === 'form_abyss_reaper') {
+      // Lv.52 상징: 칠흑 판금 뿔 투구 + 강렬한 청백색·자색 안광
+      px(ctx, cx - 8, hy - 5, 3, 6, '#090b08');
+      px(ctx, cx - 7, hy - 4, 2, 4, '#6e7885');
+      px(ctx, cx + 6, hy - 5, 3, 6, '#090b08');
+      px(ctx, cx + 6, hy - 4, 2, 4, '#9aa6b5');
+      px(ctx, cx - 5, hy, 11, 10, '#090b08');
+      px(ctx, cx - 4, hy + 1, 9, 8, '#141816');
+      px(ctx, cx - 3, hy + 2, 7, 2, '#2d3554');
+      // 청백색 코어 + 비전 자색 안광 트레일
+      px(ctx, cx - 3, hy + 5, 3, 2, '#7c3aed');
+      px(ctx, cx + 1, hy + 5, 4, 2, '#3b82f6');
+      px(ctx, cx - 2, hy + 5, 2, 1, '#fff7d6');
+      px(ctx, cx + 2, hy + 5, 2, 1, '#fff7d6');
+    } else {
+      // Lv.60 상징: 발트라 집행관 화신 — 백금·황금 성광 왕관 투구
+      px(ctx, cx - 5, hy - 4, 11, 4, '#b8861b');
+      px(ctx, cx - 5, hy - 5, 2, 3, '#f2c94c');
+      px(ctx, cx - 1, hy - 7, 3, 5, '#fff7d6');
+      px(ctx, cx + 4, hy - 5, 2, 3, '#f2c94c');
+      px(ctx, cx - 5, hy, 11, 10, sp.outline);
+      px(ctx, cx - 4, hy + 1, 9, 8, '#fff7d6');
+      px(ctx, cx - 3, hy + 3, 7, 5, '#f2c94c');
+      px(ctx, cx - 3, hy + 5, 7, 2, '#141816');
+      px(ctx, cx - 2, hy + 5, 2, 2, '#3b82f6');
+      px(ctx, cx + 2, hy + 5, 2, 2, '#fff7d6');
+    }
+
+    // 5) 티어별 무장 & 고속 타격 궤적
+    const isStrike = (pose === 'attack' || pose === 'cast') && (stepIdx === 1 || stepIdx === 2);
+    if (formId === 'form_iron_hound') {
+      // 강철 전투 장갑 클로
+      const reach = isStrike ? 6 : 0;
+      px(ctx, cx + 5 + reach, ty + 3, 6, 3, '#9aa6b5');
+      px(ctx, cx + 9 + reach, ty + 2, 4, 1, '#fff7d6');
+      px(ctx, cx + 9 + reach, ty + 5, 4, 1, '#f2992e');
+    } else if (formId === 'form_ashen_stalker') {
+      // 망령 쌍단검
+      const reach = isStrike ? 6 : 0;
+      px(ctx, cx + 5 + reach, ty + 2, 8, 2, '#cfd8e3');
+      px(ctx, cx + 6 + reach, ty + 5, 7, 2, '#3b82f6');
+    } else {
+      // 파수검 / 수호대검 / 심연 사신대검 / 집행관 성광대검
+      const bladeLen =
+        formId === 'form_abyss_reaper' || formId === 'form_valtra_archon'
+          ? 14
+          : formId === 'form_crimson_warden'
+            ? 12
+            : 9;
+      if (!isStrike) {
+        px(ctx, cx + 5, ty + 5, 4, 2, '#f2c94c');
+        for (let i = 0; i < bladeLen; i += 1) {
+          const bx = cx + 7 + Math.floor(i * 0.45);
+          const by = ty + 4 - i;
+          px(ctx, bx, by, 3, 2, sp.weapon);
+          if (formId === 'form_abyss_reaper' && i % 2 === 0) {
+            px(ctx, bx - 1, by, 2, 2, '#7c3aed');
+          } else if (formId === 'form_valtra_archon' && i % 2 === 0) {
+            px(ctx, bx - 1, by, 2, 2, '#f2c94c');
+          }
+        }
+      } else {
+        px(ctx, cx + 5, ty + 4, 4, 4, '#f2c94c');
+        px(ctx, cx + 7, ty + 4, bladeLen + 2, 3, sp.weapon);
+        px(ctx, cx + 11, ty - 3, 5, 11, sp.aura);
+        px(ctx, cx + 14, ty - 1, 3, 7, '#fff7d6');
+      }
+    }
+  }
+
+  function bakeSingleTacticalForm(formId) {
+    const sp = TACTICAL_FORM_VISUAL_SPECS[formId] || TACTICAL_FORM_VISUAL_SPECS.form_vanguard_recruit;
+    const W = 44;
+    const H = 48;
+    const frames = { idle: [], walk: [], attack: [], cast: [], hit: [] };
+    const white = { idle: [], walk: [], attack: [], cast: [], hit: [] };
+    const crimson = { idle: [], walk: [], attack: [], cast: [], hit: [] };
+
+    const buildPose = (poseKey, count, paintPose = poseKey) => {
+      for (let i = 0; i < count; i += 1) {
+        const { c, ctx } = makeCanvas(W, H);
+        paintTacticalFormFrame(ctx, formId, sp, paintPose, i);
+        frames[poseKey].push(c);
+        white[poseKey].push(makeTintedSilhouette(c, '#fff7d6'));
+        crimson[poseKey].push(makeTintedSilhouette(c, '#c9302c'));
+      }
+    };
+
+    buildPose('idle', 2, 'idle');
+    buildPose('walk', 4, 'walk');
+    buildPose('attack', 4, 'attack');
+    buildPose('cast', 4, 'cast');
+    buildPose('hit', 2, 'idle');
+
+    // 48x48 도감용 다크 판타지 프리뷰 스탬프
+    const { c: pCanvas, ctx: pCtx } = makeCanvas(48, 48);
+    px(pCtx, 0, 0, 48, 48, '#090b08');
+    px(pCtx, 1, 1, 46, 23, sp.bgTop);
+    px(pCtx, 1, 24, 46, 23, sp.bgBot);
+    pCtx.drawImage(frames.idle[0], 2, 2, 44, 44);
+    px(pCtx, 0, 0, 48, 1, sp.trim);
+    px(pCtx, 0, 47, 48, 1, '#4a2c1d');
+    px(pCtx, 0, 0, 1, 48, sp.trim);
+    px(pCtx, 47, 0, 1, 48, '#4a2c1d');
+
+    return {
+      formId,
+      frames,
+      white,
+      crimson,
+      portrait: pCanvas,
+      w: W,
+      h: H,
+      scale: sp.scale,
+      hudOffsetY: sp.hudOffsetY,
+      spec: sp
+    };
+  }
+
+  function getTacticalFormSprite(formId) {
+    const key = TACTICAL_FORM_VISUAL_SPECS[formId] ? formId : 'form_vanguard_recruit';
+    if (!canBakeDomCanvas()) {
+      const sp = TACTICAL_FORM_VISUAL_SPECS[key];
+      return {
+        formId: key,
+        frames: null,
+        portrait: null,
+        w: 44,
+        h: 48,
+        scale: sp.scale,
+        hudOffsetY: sp.hudOffsetY,
+        spec: sp
+      };
+    }
+    if (!tacticalFormSprites[key]) {
+      tacticalFormSprites[key] = bakeSingleTacticalForm(key);
+    }
+    return tacticalFormSprites[key];
+  }
+
+  function drawTacticalFormActor(ctx, formId, stateName = 'idle', frameIdx = 0, drawX = 0, drawY = 0, opts = {}) {
+    if (!ctx) return false;
+    const key = TACTICAL_FORM_VISUAL_SPECS[formId] ? formId : null;
+    if (!key) return false;
+
+    const spr = getTacticalFormSprite(key);
+    const sp = spr.spec;
+    const snapX = Math.round(Number(drawX) || 0);
+    const snapY = Math.round(Number(drawY) || 0);
+    const facingSign = opts.direction === 'left' || Number(opts.facing) < 0 ? -1 : 1;
+    const powerSave = Boolean(opts.powerSave);
+    const worldTime = Number(opts.worldTime) || 0;
+
+    // 티어별 오라·아지랑이·성광 후광 (절전 모드 시 생략)
+    if (!powerSave && typeof ctx.fillRect === 'function') {
+      if (key === 'form_crimson_warden') {
+        ctx.save?.();
+        ctx.globalAlpha = 0.24;
+        px(ctx, snapX - 18, snapY - 52, 36, 48, '#c9302c');
+        ctx.restore?.();
+      } else if (key === 'form_abyss_reaper') {
+        ctx.save?.();
+        for (let m = 0; m < 4; m += 1) {
+          const phase = worldTime * 3.4 + m * 1.57;
+          const mx = snapX + Math.round(Math.sin(phase) * 16);
+          const my = snapY - 12 - Math.round(((phase * 9) % 46));
+          ctx.globalAlpha = 0.62;
+          px(ctx, mx - 1, my - 1, 3, 3, m % 2 === 0 ? '#7c3aed' : '#3b82f6');
+          px(ctx, mx, my, 1, 1, '#fff7d6');
+        }
+        ctx.restore?.();
+      } else if (key === 'form_valtra_archon') {
+        ctx.save?.();
+        const pulse = Math.round(Math.sin(worldTime * 4.2) * 3);
+        ctx.globalAlpha = 0.32;
+        px(ctx, snapX - 24 - pulse, snapY - 56, 10, 22, '#f2c94c');
+        px(ctx, snapX + 14 + pulse, snapY - 56, 10, 22, '#f2c94c');
+        ctx.globalAlpha = 0.55;
+        px(ctx, snapX - 6, snapY - 72 - pulse, 12, 3, '#fff7d6');
+        ctx.restore?.();
+      }
+    }
+
+    const normPose =
+      stateName === 'move' || stateName === 'walk'
+        ? 'walk'
+        : stateName === 'attack'
+          ? 'attack'
+          : stateName === 'cast'
+            ? 'cast'
+            : stateName === 'hit' || stateName === 'hurt'
+              ? 'hit'
+              : 'idle';
+
+    if (spr.frames && typeof ctx.drawImage === 'function') {
+      const list = spr.frames[normPose] || spr.frames.idle;
+      const idx = Math.abs(Number(frameIdx) | 0) % list.length;
+      const img = list[idx];
+      const w = Math.round(spr.w * spr.scale);
+      const h = Math.round(spr.h * spr.scale);
+
+      ctx.save?.();
+      ctx.imageSmoothingEnabled = false;
+      ctx.translate(snapX, snapY + 10);
+      if (facingSign < 0) ctx.scale(-1, 1);
+      ctx.drawImage(img, Math.round(-w * 0.5), -h, w, h);
+
+      const flashAlpha = Number(opts.flashAlpha) || 0;
+      if (flashAlpha > 0.01) {
+        const maskSet = opts.tintColor === '#c9302c' ? spr.crimson : spr.white;
+        const maskImg = maskSet?.[normPose]?.[idx] || spr.white.idle[0];
+        ctx.globalAlpha = Math.min(0.92, flashAlpha);
+        ctx.drawImage(maskImg, Math.round(-w * 0.5), -h, w, h);
+      }
+      ctx.restore?.();
+      return true;
+    }
+
+    if (typeof ctx.fillRect === 'function') {
+      const boxW = 24;
+      const boxH = key === 'form_iron_hound' ? 46 : 56;
+      ctx.fillStyle = '#090b08';
+      ctx.fillRect(snapX - 13, snapY - boxH - 1, boxW + 2, boxH + 2);
+      ctx.fillStyle = sp.armorMain;
+      ctx.fillRect(snapX - 12, snapY - boxH, boxW, boxH);
+      ctx.fillStyle = sp.eye;
+      ctx.fillRect(snapX + facingSign * 4 - 2, snapY - boxH + 8, 4, 3);
+      return true;
+    }
+    return false;
+  }
+
+  function drawTacticalFormPortrait(canvasEl, formId) {
+    if (!canvasEl || typeof canvasEl.getContext !== 'function') return false;
+    const spr = getTacticalFormSprite(formId);
+    const ctx = canvasEl.getContext('2d');
+    if (!ctx) return false;
+    ctx.imageSmoothingEnabled = false;
+    if (typeof ctx.clearRect === 'function') {
+      ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
+    }
+    if (spr.portrait && typeof ctx.drawImage === 'function') {
+      ctx.drawImage(spr.portrait, 0, 0, canvasEl.width, canvasEl.height);
+      return true;
+    }
+    if (typeof ctx.fillRect === 'function') {
+      ctx.fillStyle = spr.spec.bgTop;
+      ctx.fillRect(0, 0, canvasEl.width, canvasEl.height);
+      ctx.fillStyle = spr.spec.armorMain;
+      ctx.fillRect(12, 10, 24, 30);
+      ctx.fillStyle = spr.spec.eye;
+      ctx.fillRect(20, 16, 8, 3);
+      return true;
+    }
+    return false;
+  }
+
+  function drawHasteVisualEffects(ctx, opts = {}) {
+    if (!ctx || opts.powerSave) return false;
+    const hasteTier = Number(opts.hasteTier) || 0;
+    if (hasteTier <= 0) return false;
+    if (typeof ctx.fillRect !== 'function') return false;
+
+    const drawX = Math.round(Number(opts.drawX) || 0);
+    const drawY = Math.round(Number(opts.drawY) || 0);
+    const snapX = Math.round(Number(opts.snapX ?? drawX) || 0);
+    const snapY = Math.round(Number(opts.snapY ?? drawY) || 0);
+    const facing = Number(opts.facing) < 0 ? -1 : 1;
+    const isMoving = Boolean(opts.isMoving);
+    const worldTime = Number(opts.worldTime) || 0;
+    const classId = String(opts.classId || 'knight');
+
+    ctx.save?.();
+    ctx.imageSmoothingEnabled = false;
+
+    // 1) hasteTier === 2: 이동 중 짧은 2프레임 반투명 잔상(Afterimage Echo)
+    if (hasteTier >= 2 && isMoving && Array.isArray(opts.trailScreenPoints)) {
+      const echoTint =
+        classId === 'elf'
+          ? '#22c55e'
+          : classId === 'wizard'
+            ? '#3b82f6'
+            : '#c9302c';
+      for (let i = 0; i < Math.min(2, opts.trailScreenPoints.length); i += 1) {
+        const pt = opts.trailScreenPoints[i];
+        if (!pt || !Number.isFinite(pt.sx) || !Number.isFinite(pt.sy)) continue;
+        const ex = Math.round(pt.sx);
+        const ey = Math.round(pt.sy);
+        if (Math.hypot(ex - snapX, ey - snapY) < 3) continue;
+        ctx.globalAlpha = i === 0 ? 0.28 : 0.16;
+        px(ctx, ex - 9, ey - 46, 18, 42, echoTint);
+        px(ctx, ex - 6, ey - 52, 12, 8, '#fff7d6');
+      }
+    }
+
+    // 2) hasteTier >= 1: 이동 시 발밑 바람 파동 티끌 연출
+    if (isMoving) {
+      for (let d = 0; d < 3; d += 1) {
+        const cycle = (worldTime * 8 + d * 0.37) % 1;
+        const dx = snapX - facing * Math.round(6 + cycle * 16) + (d - 1) * 4;
+        const dy = snapY + 2 - Math.round(cycle * 7) + (d % 2) * 2;
+        ctx.globalAlpha = Number(((1 - cycle) * 0.65).toFixed(2));
+        px(ctx, dx, dy, 3, 2, d === 0 ? '#fff7d6' : '#22c55e');
+      }
+    }
+
+    // 3) hasteTier === 2: 무기 끝 클래스별 가속 광채 (근접 진홍 / 엘프 에메랄드 / 마법사 비전 청색)
+    if (hasteTier >= 2) {
+      const glowOuter =
+        classId === 'elf'
+          ? '#22c55e'
+          : classId === 'wizard'
+            ? '#3b82f6'
+            : '#c9302c';
+      const bob = Math.round(Math.sin(worldTime * 9.5) * 2);
+      const wx = drawX + facing * 16;
+      const wy = drawY - 32 + bob;
+      ctx.globalAlpha = 0.72;
+      px(ctx, wx - 3, wy - 1, 7, 3, glowOuter);
+      px(ctx, wx - 1, wy - 3, 3, 7, glowOuter);
+      ctx.globalAlpha = 0.95;
+      px(ctx, wx - 1, wy - 1, 3, 3, '#fff7d6');
+    }
+
+    ctx.restore?.();
+    return true;
+  }
+
   return {
     init,
     getActorSprite,
@@ -1689,6 +2252,10 @@ export const SpriteBank = (() => {
     getTileSprite,
     getClassPortraitCanvas,
     drawClassPortrait,
+    getTacticalFormSprite,
+    drawTacticalFormActor,
+    drawTacticalFormPortrait,
+    drawHasteVisualEffects,
     getContactShadowSprite,
     getIconCanvas,
     drawIconToCanvas,

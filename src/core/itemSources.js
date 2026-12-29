@@ -3,6 +3,27 @@
    - 제작 재료 클릭 시 '어디서 얻는지' 안내 문구 생성에 사용
    ========================================================================== */
 
+const SHOP_CONSUMABLE_PRICE_FALLBACK = Object.freeze({
+  red_potion: 45,
+  conc_potion: 140,
+  teleport_scroll: 105,
+  return_scroll: 145,
+  whisper_return_scroll: 150,
+  random_leap_scroll: 115,
+  weapon_scroll: 2600,
+  armor_scroll: 2000,
+  haste_potion: 320,
+  holy_water: 260,
+  blessed_scroll: 13500,
+  poly_scroll: 540,
+  soul_bond_stone: 320,
+  swift_elixir: 180,
+  valor_draught: 340,
+  gale_essence: 340,
+  arcane_focus_tonic: 340,
+  form_imprint_scroll: 420
+});
+
 function pct(chance) {
   const v = Number(chance) || 0;
   const p = v * 100;
@@ -51,10 +72,18 @@ export function resolveItemSources(
   }
   out.drops.sort((a, b) => b.chance - a.chance || a.level - b.level);
 
+  const itemDef = items[id] || null;
   const cons = shopCatalog?.consumables || [];
-  if (cons.includes(id) || (shopCatalog?.equipment || []).includes(id)) {
+  const equips = shopCatalog?.equipment || [];
+  const inExplicitCatalog = cons.includes(id) || equips.includes(id);
+  const inImplicitShop =
+    !shopCatalog &&
+    (itemDef?.shopCategory === 'consumables' ||
+      itemDef?.shopCategory === 'equipment' ||
+      Object.prototype.hasOwnProperty.call(SHOP_CONSUMABLE_PRICE_FALLBACK, id));
+  if (inExplicitCatalog || inImplicitShop) {
     out.shop = true;
-    out.shopPrice = Number(items[id]?.price) || null;
+    out.shopPrice = Number(itemDef?.price ?? SHOP_CONSUMABLE_PRICE_FALLBACK[id]) || null;
   }
 
   for (const r of craftRecipes || []) {

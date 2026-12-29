@@ -2761,6 +2761,58 @@ export function createCombatFxManager(options = {}) {
     spawnParticles,
     spawnFxPrimitive,
     spawnClassSignatureVfx,
+    spawnTacticalFormVfx: (payload = {}) => {
+      const wx = Number(payload.wx);
+      const wy = Number(payload.wy);
+      if (!Number.isFinite(wx) || !Number.isFinite(wy)) return 0;
+      const formId = String(payload.formId || '');
+      const isArchon = formId === 'form_valtra_archon';
+      const isAbyss = formId === 'form_abyss_reaper';
+      const primaryColor = isArchon
+        ? VALTRA_PALETTE_BY_KEY.gold_legend
+        : isAbyss
+          ? VALTRA_PALETTE_BY_KEY.arcane_violet
+          : VALTRA_PALETTE_BY_KEY.arcane_azure;
+      const secondaryColor = VALTRA_PALETTE_BY_KEY.holy_ivory;
+      let count = 0;
+      if (
+        spawnFxPrimitive({
+          kind: 'shockwave_ring',
+          layer: 'ground',
+          wx,
+          wy,
+          radiusPx: 14,
+          endRadiusPx: 54,
+          duration: 0.42,
+          primaryColor,
+          secondaryColor
+        })
+      ) {
+        count += 1;
+      }
+      if (
+        spawnFxPrimitive({
+          kind: 'crit_center_flash',
+          layer: 'glow',
+          wx,
+          wy,
+          offsetY: -34,
+          radiusPx: 22,
+          duration: 0.34,
+          primaryColor: secondaryColor,
+          secondaryColor: primaryColor
+        })
+      ) {
+        count += 1;
+      }
+      count += spawnParticles({
+        wx,
+        wy,
+        kind: isArchon ? 'crit' : 'skill',
+        count: 10
+      });
+      return count;
+    },
     spawnDeathBurst: (wx, wy, isBoss = false, aoiOpts = null) =>
       spawnParticles({ wx, wy, kind: 'death', count: isBoss ? 22 : 12, ...(aoiOpts || {}) }),
     ingestExternalParticle,
