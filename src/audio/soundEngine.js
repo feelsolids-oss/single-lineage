@@ -16,10 +16,25 @@ const DEFAULT_MASTER_GAIN = 0.72;
 const MAX_ACTIVE_SFX = 8;
 const SFX_THROTTLE_MS = 50;
 
-const VALID_BGM_THEMES = new Set(['town', 'field', 'boss']);
+const VALID_BGM_THEMES = new Set(['title', 'town', 'field', 'boss']);
 const VALID_CLASSES = new Set(['knight', 'elf', 'wizard', 'dark']);
 
 const BGM_PATTERNS = {
+  title: {
+    stepMs: 520,
+    wave: 'triangle',
+    bassWave: 'triangle',
+    gain: 0.052,
+    bassGain: 0.055,
+    melody: [
+      293.66, 220.0, 349.23, 329.63, 293.66, 261.63, 233.08, 220.0,
+      196.0, 233.08, 293.66, 349.23, 329.63, 293.66, 277.18, 220.0
+    ],
+    bass: [
+      73.42, 73.42, 73.42, 73.42, 116.54, 116.54, 110.0, 110.0,
+      98.0, 98.0, 116.54, 116.54, 110.0, 110.0, 110.0, 73.42
+    ]
+  },
   town: {
     stepMs: 620,
     wave: 'triangle',
@@ -1089,6 +1104,55 @@ export const SoundEngine = (() => {
     return true;
   }
 
+  // 성문 석판 버튼·영웅 혈통 석실 선택 클릭음 (묵직한 석재 걸쇠 찰칵음)
+  function playGateStoneClick() {
+    if (!canPlaySfx('gate_stone_click')) return false;
+    const ac = ensureContext();
+    if (!ac) return false;
+    playTone(ac, {
+      type: 'triangle',
+      freq: 175,
+      endFreq: 82,
+      duration: 0.075,
+      gainVal: 0.16,
+      trackChannel: true,
+      filterType: 'lowpass',
+      filterFreq: 680
+    });
+    createNoise(ac, 0.045, 'bandpass', 1250, 2.2, 0.11, 0);
+    return true;
+  }
+
+  // 성문 개방·월드 입장 중저음 석문 울림 & 엄숙한 5도 뿔피리 화음
+  function playGateOpenHorn() {
+    if (!canPlaySfx('gate_open_horn')) return false;
+    const ac = ensureContext();
+    if (!ac) return false;
+    playTone(ac, {
+      type: 'sawtooth',
+      freq: 146.83,
+      endFreq: 146.83,
+      startOffset: 0.02,
+      duration: 0.52,
+      gainVal: 0.17,
+      trackChannel: true,
+      filterType: 'lowpass',
+      filterFreq: 640
+    });
+    playTone(ac, {
+      type: 'triangle',
+      freq: 220.0,
+      endFreq: 220.0,
+      startOffset: 0.05,
+      duration: 0.48,
+      gainVal: 0.14,
+      filterType: 'lowpass',
+      filterFreq: 880
+    });
+    createNoise(ac, 0.32, 'lowpass', 320, 1.2, 0.2, 0);
+    return true;
+  }
+
   // BGM 절차적 합성 루프
   function stopActiveBgmNodes() {
     activeBgmNodes.forEach((node) => {
@@ -1131,7 +1195,10 @@ export const SoundEngine = (() => {
     leadOsc.type = pat.wave;
     leadOsc.frequency.setValueAtTime(pat.melody[idx], now);
     leadFilter.type = 'lowpass';
-    leadFilter.frequency.setValueAtTime(theme === 'town' ? 1200 : theme === 'boss' ? 950 : 820, now);
+    leadFilter.frequency.setValueAtTime(
+      theme === 'town' ? 1200 : theme === 'title' ? 1040 : theme === 'boss' ? 950 : 820,
+      now
+    );
     leadGain.gain.setValueAtTime(pat.gain, now);
     leadGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
 
@@ -1265,6 +1332,8 @@ export const SoundEngine = (() => {
     playUltimateSkill,
     playLevelUp,
     playTacticalFormTransform,
+    playGateStoneClick,
+    playGateOpenHorn,
     playBgm,
     stopBgm,
     getCurrentBgmTheme,

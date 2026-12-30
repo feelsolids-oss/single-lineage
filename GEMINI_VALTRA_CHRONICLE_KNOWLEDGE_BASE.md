@@ -53,11 +53,11 @@
 | 동시접속 정원 | 월드(방 코드)당 **최대 20인** (`0013_capacity_20_and_ranking`, 활성 세션 TTL 90초 / 하트비트 25초) |
 | 인증 방식 | 비밀코드 + 닉네임(2~10자) + 4자리 PIN (서버 SHA-256 해시 검증, 5회 실패 시 60초 잠금) |
 | 레벨 / 강화 상한 | 캐릭터 **Lv.60** (`levelCurve.js` 3구간 곡선) / 장비 강화 **최대 +30** (일반 무기 +6·방어구 +4 안전, 불안정 고대 무구 +1/+0 안전, +7부터 `결속의 심연 결정` 촉매 및 `+2 도약` `비전 도약 강화 서` 지원) |
-| 그래픽 규격 (트랙 B 하이브리드) | **엔티티 아틀라스 58종 중 43종 + 통합 아이템 아이콘 148종(`512×320`) + 10바이옴 월드 지형·2.5D 절벽(`1344×1140`) & 환경 프롭(`960×640`) 고디테일 PNG 완비**(전술 형상 6종 `768×512` 전 단계 2관절 교차 보행 리깅 + 보스 6종 `960×640` + 일반 몬스터 22종 `672×448` + 동행 4종 `480×320` + 마을 NPC 3종 `672×448` + 포탈·성소 제단 2종 + `item_icons_atlas.png` + `world_terrain_tiles_atlas.png` + `world_env_props_atlas.png`, 미로드/오프라인 시 절차적 폴백) · **영웅/전설 드롭 다층 빛기둥 & +7~+30 5단계 직업별 무기 검기 오라** · **궁극기 4종·18종 스킬 & 6보스 예고 장판/폭발 다크 판타지 VFX** · **`VALTRA_PALETTE_32` 다크 판타지 톤** · 9-Slice UI·오브 HUD |
-| 반응형 뷰포트 | `layoutMode.js` 3모드(`portrait` 세로 / `square` 정사각·폴더블 / `landscape` 가로) + 저높이(`<= 500px`) 2단 분할 모달 |
-| 사운드 규격 | `soundEngine.js` 100% Web Audio 절차적 합성 (BGM `town/field/boss` 3테마, 4직업 공격/스킬/궁극기 4종/치명타·도약 강화·고룡 포효/화염 브레스 합성음, 동시 8채널·50ms 스로틀·3계층 음소거) |
+| 그래픽 규격 (트랙 B 하이브리드) | **고전 성채 타이틀 표지(`640×360` + 실시간 쌍횃불·불씨·검문장) + 엔티티 아틀라스 58종 중 43종 + 통합 아이템 아이콘 148종(`512×320`) + 10바이옴 월드 지형·2.5D 절벽(`1344×1140`) & 환경 프롭(`960×640`) 고디테일 PNG 완비**(전술 형상 6종 `768×512` 전 단계 2관절 교차 보행 리깅 + 보스 6종 `960×640` + 일반 몬스터 22종 `672×448` + 동행 4종 `480×320` + 마을 NPC 3종 `672×448` + 포탈·성소 제단 2종 + `item_icons_atlas.png` + `world_terrain_tiles_atlas.png` + `world_env_props_atlas.png` + `title_citadel_cover.png`, 미로드/오프라인 시 절차적 폴백) · **영웅/전설 드롭 다층 빛기둥 & +7~+30 5단계 직업별 무기 검기 오라** · **궁극기 4종·18종 스킬 & 6보스 예고 장판/폭발 다크 판타지 VFX** · **`VALTRA_PALETTE_32` 다크 판타지 톤** · 석판·청동 리벳 로그인 성문·9-Slice UI·오브 HUD |
+| 반응형 뷰포트 | `layoutMode.js` 3모드(`portrait` 세로 / `square` 정사각·폴더블 / `landscape` 가로) + 저높이(`<= 500px`) 2단 분할 성문·모달 |
+| 사운드 규격 | `soundEngine.js` 100% Web Audio 절차적 합성 (BGM `title/town/field/boss` 4테마, 성문 석판 걸쇠·석문 개방 뿔피리·4직업 공격/스킬/궁극기 4종/치명타·도약 강화·고룡 포효/화염 브레스 합성음, 동시 8채널·50ms 스로틀·3계층 음소거) |
 | 콘텐츠 볼륨 | **4개 클래스(총 18개 스킬)** · **12개 맵** · **28종 몬스터(보스 6종)** · **91종 아이템(상점 36종)** · **23개 제작 레시피** · **4종 동행** · **6단계 전술 형상** |
-| 검증 현황 | SQL 마이그레이션 **28개**(**활성 코어 테이블 18개(레거시 매핑 포함 물리 19개 상한 고정)** / RPC **50개**), Vitest 단위 테스트 **63개 파일 · 379개 케이스** 전원 PASS |
+| 검증 현황 | SQL 마이그레이션 **28개**(**활성 코어 테이블 18개(레거시 매핑 포함 물리 19개 상한 고정)** / RPC **50개**), Vitest 단위 테스트 **64개 파일 · 383개 케이스** 전원 PASS |
 
 ---
 
@@ -123,9 +123,9 @@ single-lineage/
 │  ├─ gfx/                        # atlasManifest.js(58종 시트), itemIconAtlas.js(148종 32x32 통합 아이콘), worldTerrainAtlas.js(10바이옴 지형·2.5D 절벽·환경 프롭), lootAndAuraFx.js(빛기둥·검기), skillAndBossVfx.js(18스킬·6보스 장판 VFX), combatFx.js, motionRenderer.js, uiAtlas.js
 │  ├─ render/                     # spriteBank.js (정적 오프스크린 파츠·2.5D 절벽·협곡/화산 타일·고룡 대형 실루엣·접지 그림자 베이킹 캐시)
 │  ├─ audio/                      # soundEngine.js
-│  ├─ ui/                         # uiController.js, craftingPanel.js, companionPanel.js, skillBookPanel.js,
-│  │                              # talentPanel.js, enhanceView.js, autoPolicyPanel.js, chatPanel.js,
-│  │                              # layoutMode.js, palette.js(VALTRA_PALETTE_32), *Sprites.js, style.css
+│  ├─ ui/                         # uiController.js, titleGateScene.js(고전 성채 오프닝 표지·쌍횃불/불씨·검문장), craftingPanel.js,
+│  │                              # companionPanel.js, skillBookPanel.js, talentPanel.js, enhanceView.js, autoPolicyPanel.js,
+│  │                              # chatPanel.js, layoutMode.js, palette.js(VALTRA_PALETTE_32), *Sprites.js, style.css
 │  └─ world/                      # mapGen.js (절차적 지형·충돌 타일·2.5D 절벽 비트마스크·테마 데코 프롭·제단 영역 생성)
 ├─ scripts/                       # 7대 검증 및 운영 백업 스크립트 (하단 6장 참조)
 ├─ supabase/migrations/           # 0001 ~ 20261229160000 총 28개 멱등 SQL 마이그레이션

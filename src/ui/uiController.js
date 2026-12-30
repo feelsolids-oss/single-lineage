@@ -58,6 +58,7 @@ import { createTalentPanelController, syncTalentHudBadge } from './talentPanel.j
 import { createSkillBookPanelController } from './skillBookPanel.js';
 import { createCraftingPanelController, resolveCraftModalSplit } from './craftingPanel.js';
 import { createCompanionPanelController, resolveCompanionModalSplit } from './companionPanel.js';
+import { buildClassHeritageSummaryModel, createTitleGateAnimator } from './titleGateScene.js';
 import {
   createTacticalFormPanelController,
   formatTempoDurationMmSs
@@ -334,6 +335,9 @@ export function initUI() {
   const els = {
     saveAlertBanner: document.getElementById('saveAlertBanner'),
     loginOverlay: document.getElementById('loginOverlay'),
+    titleBackdropCanvas: document.getElementById('titleBackdropCanvas'),
+    gateCrestCanvas: document.getElementById('gateCrestCanvas'),
+    btnTitleAudioToggle: document.getElementById('btnTitleAudioToggle'),
     inputSecretCode: document.getElementById('inputSecretCode'),
     inputNickname: document.getElementById('inputNickname'),
     inputPin: document.getElementById('inputPin'),
@@ -490,18 +494,32 @@ export function initUI() {
   // ==========================================================================
   // 1. 로그인 성문 및 직업 선택 카드 초기화
   // ==========================================================================
-  function drawAtlasPortraitOrFallback(canvasEl, atlasSheetId, fallbackKey) {
+  const classCardCanvases = new Map();
+  let heroPreviewAttackTicks = 0;
+  let heroPreviewIdleStep = 0;
+  let titleGateAnimator = null;
+
+  function drawAtlasPortraitOrFallback(
+    canvasEl,
+    atlasSheetId,
+    fallbackKey,
+    animState = 'idle',
+    frameIdx = 0
+  ) {
     const pCtx = canvasEl?.getContext?.('2d');
     if (pCtx && SpriteAtlas.hasSpriteSheet(atlasSheetId)) {
       pCtx.clearRect(0, 0, canvasEl.width, canvasEl.height);
       pCtx.imageSmoothingEnabled = false;
+      // 석실 받침대 접지 그림자
+      pCtx.fillStyle = 'rgba(9, 11, 8, 0.55)';
+      pCtx.fillRect(Math.round(canvasEl.width * 0.5) - 16, canvasEl.height - 6, 32, 3);
       const ok = SpriteAtlas.drawSpriteFrame(
         pCtx,
         atlasSheetId,
-        'idle',
-        0,
+        animState,
+        frameIdx,
         Math.round(canvasEl.width * 0.5),
-        canvasEl.height - 1,
+        canvasEl.height - 4,
         { scale: 1 }
       );
       if (ok) return;
@@ -509,10 +527,85 @@ export function initUI() {
     SpriteBank.drawActorPortrait(canvasEl, fallbackKey);
   }
 
+  function syncTitleAudioButtonLabel() {
+    if (!els.btnTitleAudioToggle) return;
+    const muted = SoundEngine.isMuted();
+    els.btnTitleAudioToggle.classList.toggle('muted', muted);
+    els.btnTitleAudioToggle.textContent = muted ? '♪ 성문 선율 OFF' : '♪ 성문 선율 ON';
+  }
+
+  function ensureTitleAmbienceStarted() {
+    SoundEngine.unlock();
+    if (!SoundEngine.isMuted() && !els.loginOverlay?.classList.contains('hidden')) {
+      if (!SoundEngine.getCurrentBgmTheme()) {
+        SoundEngine.playBgm('title');
+      }
+    }
+    syncTitleAudioButtonLabel();
+  }
+
+  function tickHeroShowcaseAnimation() {
+    const activeCanvas = classCardCanvases.get(selectedClassId);
+    if (!activeCanvas) return;
+    if (heroPreviewAttackTicks > 0) {
+      const total = 3;
+      const frame = Math.min(total - 1, total - heroPreviewAttackTicks);
+      heroPreviewAttackTicks -= 1;
+      drawAtlasPortraitOrFallback(activeCanvas, selectedClassId, selectedClassId, 'attack', frame);
+      return;
+    }
+    heroPreviewIdleStep = (heroPreviewIdleStep + 1) % 6;
+    const idleFrame = heroPreviewIdleStep >= 3 ? 1 : 0;
+    drawAtlasPortraitOrFallback(activeCanvas, selectedClassId, selectedClassId, 'idle', idleFrame);
+  }
+
   function initLoginScreen() {
     SpriteBank.init();
+    SpriteAtlas.prebakeAll();
     renderClassSelectionCards();
     refreshRoomCountBadge();
+    syncTitleAudioButtonLabel();
+
+    titleGateAnimator = createTitleGateAnimator({
+      overlayEl: els.loginOverlay,
+      backdropCanvas: els.titleBackdropCanvas,
+      crestCanvas: els.gateCrestCanvas,
+      onFrameTick: () => tickHeroShowcaseAnimation()
+    });
+    titleGateAnimator.start();
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          titleGateAnimator?.stop();
+        } else if (!els.loginOverlay?.classList.contains('hidden')) {
+          titleGateAnimator?.start();
+        }
+      });
+    }
+
+    if (els.loginOverlay) {
+      els.loginOverlay.addEventListener(
+        'pointerdown',
+        () => {
+          ensureTitleAmbienceStarted();
+        },
+        { once: true }
+      );
+    }
+
+    if (els.btnTitleAudioToggle) {
+      els.btnTitleAudioToggle.addEventListener('click', (e) => {
+        e.stopPropagation();
+        SoundEngine.unlock();
+        const nowMuted = SoundEngine.toggleMute();
+        SoundEngine.playGateStoneClick?.();
+        if (!nowMuted && !els.loginOverlay?.classList.contains('hidden')) {
+          SoundEngine.playBgm('title');
+        }
+        syncTitleAudioButtonLabel();
+      });
+    }
 
     els.inputSecretCode.addEventListener('input', () => {
       hideRoomFullBanner();
@@ -574,7 +667,12 @@ export function initUI() {
     const localActive = StorageService.getActiveCount
       ? StorageService.getActiveCount(code)
       : StorageService.getRegisteredCount(code);
-    els.roomCapacityBadge.innerHTML = `접속 코드 [${escapeHtml(code)}] 동시접속: <span id="registeredCountText">${localActive}</span> / ${WORLD_MAX_CAPACITY}명`;
+    const renderLamp = (active, max) => {
+      const full = Number(active) >= Number(max);
+      const col = full ? '#f2992e' : '#22c55e';
+      return `<span class="server-lamp-dot" style="background:${col};box-shadow:0 0 6px ${col}" aria-hidden="true"></span>`;
+    };
+    els.roomCapacityBadge.innerHTML = `${renderLamp(localActive, WORLD_MAX_CAPACITY)}접속 코드 [${escapeHtml(code)}] 동시접속: <span id="registeredCountText">${localActive}</span> / ${WORLD_MAX_CAPACITY}명`;
     const capInfo = StorageService.getRoomCapacityAsync
       ? await StorageService.getRoomCapacityAsync(code)
       : {
@@ -584,11 +682,12 @@ export function initUI() {
         };
     if ((els.inputSecretCode.value.trim() || '1234') === code) {
       const maxP = Number(capInfo.maxPlayers || WORLD_MAX_CAPACITY);
+      const actCount = Number(capInfo.activeCount || 0);
       const regSuffix =
         Number(capInfo.registeredCount || 0) > 0
           ? ` · 등록 ${Number(capInfo.registeredCount)}명`
           : '';
-      els.roomCapacityBadge.innerHTML = `접속 코드 [${escapeHtml(code)}] 동시접속: <span id="registeredCountText">${Number(capInfo.activeCount || 0)}</span> / ${maxP}명${regSuffix}`;
+      els.roomCapacityBadge.innerHTML = `${renderLamp(actCount, maxP)}접속 코드 [${escapeHtml(code)}] 동시접속: <span id="registeredCountText">${actCount}</span> / ${maxP}명${regSuffix}`;
     }
   }
 
@@ -615,14 +714,18 @@ export function initUI() {
 
   function renderClassSelectionCards() {
     els.classCardsContainer.innerHTML = '';
+    classCardCanvases.clear();
     Object.values(GameData.CLASSES).forEach((cls) => {
+      const isSelected = cls.id === selectedClassId;
       const card = document.createElement('div');
-      card.className = `class-card ${cls.id === selectedClassId ? 'selected' : ''}`;
+      card.className = `class-card ${isSelected ? 'selected' : ''}`;
+      card.setAttribute('data-class-id', cls.id);
 
       const cvs = document.createElement('canvas');
-      cvs.width = 38;
-      cvs.height = 40;
-      drawAtlasPortraitOrFallback(cvs, cls.id, cls.id);
+      cvs.width = 72;
+      cvs.height = 52;
+      classCardCanvases.set(cls.id, cvs);
+      drawAtlasPortraitOrFallback(cvs, cls.id, cls.id, 'idle', 0);
 
       const title = document.createElement('div');
       title.className = 'cc-name';
@@ -637,15 +740,28 @@ export function initUI() {
       card.appendChild(role);
 
       card.addEventListener('click', () => {
+        ensureTitleAmbienceStarted();
+        SoundEngine.playGateStoneClick?.();
         selectedClassId = cls.id;
+        heroPreviewAttackTicks = 3;
         renderClassSelectionCards();
+        tickHeroShowcaseAnimation();
       });
 
       els.classCardsContainer.appendChild(card);
     });
 
     const cur = GameData.CLASSES[selectedClassId];
-    els.selectedClassDesc.innerHTML = `<strong>[${cur.name} (${cur.subTitle})]</strong> ${cur.desc}`;
+    const spec = buildClassHeritageSummaryModel(cur);
+    els.selectedClassDesc.innerHTML =
+      `<div class="heritage-stat-strip">` +
+      `<span class="heritage-epithet-badge">${escapeHtml(spec.weaponEpithet)}</span>` +
+      `<span class="heritage-stat-chip">체력 <b>${spec.baseHp}</b></span>` +
+      `<span class="heritage-stat-chip">마력 <b>${spec.baseMp}</b></span>` +
+      `<span class="heritage-stat-chip">공격 <b>${spec.baseAtk}</b></span>` +
+      `<span class="heritage-stat-chip">방어 <b>${spec.baseDef}</b></span>` +
+      `</div>` +
+      `<div><strong>[${escapeHtml(spec.name)} (${escapeHtml(spec.subTitle)})]</strong> ${spec.descHtml}</div>`;
   }
 
   function formatHms(totalSeconds) {
@@ -1243,6 +1359,8 @@ export function initUI() {
   function bootIntoWorld(code, nickname, pin, charData) {
     if (activeModalType) closeModal();
     talentPanel.close();
+    titleGateAnimator?.stop();
+    SoundEngine.playGateOpenHorn?.();
     els.loginOverlay.classList.add('hidden');
     els.hudLayer.classList.remove('hidden');
     scheduleHudLayoutSync();

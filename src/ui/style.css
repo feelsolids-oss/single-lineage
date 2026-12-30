@@ -174,100 +174,246 @@ html, body {
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding: max(12px, env(safe-area-inset-top, 0px)) 14px max(12px, env(safe-area-inset-bottom, 0px));
-  background:
-    radial-gradient(circle at 50% 38%, rgba(45, 32, 18, 0.65) 0%, rgba(10, 9, 8, 0.94) 68%),
-    repeating-linear-gradient(
-      90deg,
-      #13110e 0px,
-      #13110e 36px,
-      #0c0a08 36px,
-      #0c0a08 39px
-    );
-  backdrop-filter: blur(4px);
+  padding: max(10px, env(safe-area-inset-top, 0px)) 12px max(10px, env(safe-area-inset-bottom, 0px));
+  background: #090b08;
   overflow-y: auto;
 }
 
-/* 성문 양옆 횃불 불빛 애니메이션 */
+.title-backdrop-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  pointer-events: none;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+/* 성문 양옆 횃불 보조 불빛 */
 .torch-glow {
   position: fixed;
-  top: 24%;
+  top: 26%;
   width: 240px;
   height: 240px;
+  z-index: 1;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(255, 136, 32, 0.28) 0%, rgba(210, 68, 12, 0.08) 45%, transparent 72%);
+  background: radial-gradient(circle, rgba(242, 153, 46, 0.2) 0%, rgba(217, 91, 22, 0.06) 48%, transparent 72%);
   pointer-events: none;
   animation: torchFlicker 2.2s infinite alternate ease-in-out;
 }
-.torch-left { left: calc(50% - 360px); }
-.torch-right { right: calc(50% - 360px); animation-delay: 0.7s; }
+.torch-left { left: calc(50% - 390px); }
+.torch-right { right: calc(50% - 390px); animation-delay: 0.7s; }
 
 @keyframes torchFlicker {
-  0% { transform: scale(0.94); opacity: 0.72; }
-  45% { transform: scale(1.05); opacity: 0.95; }
-  100% { transform: scale(0.98); opacity: 0.8; }
+  0% { transform: scale(0.94); opacity: 0.65; }
+  45% { transform: scale(1.06); opacity: 0.92; }
+  100% { transform: scale(0.98); opacity: 0.75; }
 }
 
+/* 90년대 말 고전 다크 판타지 화강암·청동 리벳 석판 */
 .login-gate-card {
   position: relative;
+  z-index: 2;
   margin: auto;
   width: 100%;
-  max-width: 530px;
-  padding: clamp(14px, 3vw, 22px) clamp(14px, 3.6vw, 24px) clamp(12px, 2.6vw, 18px);
+  max-width: 556px;
+  padding: clamp(12px, 2.4vw, 18px) clamp(13px, 3vw, 22px) clamp(11px, 2vw, 16px);
   background:
-    radial-gradient(ellipse at top, rgba(164, 120, 52, 0.17), transparent 60%),
-    linear-gradient(180deg, #231e19 0%, #14110e 100%);
-  border: 2px solid var(--bronze-bright);
+    radial-gradient(ellipse at 50% 0%, rgba(184, 134, 27, 0.16) 0%, transparent 56%),
+    repeating-linear-gradient(
+      0deg,
+      rgba(20, 24, 22, 0.94) 0px,
+      rgba(20, 24, 22, 0.94) 2px,
+      rgba(15, 17, 16, 0.96) 2px,
+      rgba(15, 17, 16, 0.96) 4px
+    ),
+    linear-gradient(180deg, #1d1a16 0%, #110f0c 100%);
+  border-top: 2px solid #c9a86a;
+  border-left: 2px solid #9e7d47;
+  border-right: 2px solid #594322;
+  border-bottom: 2px solid #3d2c14;
   box-shadow:
-    0 0 0 4px #0c0a08,
-    0 0 0 6px var(--bronze-dark),
-    0 24px 64px rgba(0, 0, 0, 0.92);
-  border-radius: 6px;
+    inset 0 0 0 2px #090b08,
+    inset 0 0 0 3px #4b3a22,
+    inset 0 18px 36px rgba(0, 0, 0, 0.65),
+    0 0 0 3px #090b08,
+    0 0 0 5px #534024,
+    0 26px 68px rgba(0, 0, 0, 0.95);
+  border-radius: 2px;
   text-align: center;
 }
 
-.gate-crest {
-  width: 48px;
-  height: 48px;
-  margin: 0 auto 6px;
-  border-radius: 50%;
-  background: radial-gradient(circle, #3a2b17, #16110b);
-  border: 2px solid var(--bronze-bright);
+/* 석판 네 모서리 단조 무쇠 리벳 징 */
+.gate-corner-rivet {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  background: radial-gradient(circle at 35% 35%, #cfd8e3 0%, #6e7885 48%, #1f2428 100%);
+  border: 1px solid #090b08;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  pointer-events: none;
+}
+.gate-corner-rivet.tl { top: 6px; left: 6px; }
+.gate-corner-rivet.tr { top: 6px; right: 6px; }
+.gate-corner-rivet.bl { bottom: 6px; left: 6px; }
+.gate-corner-rivet.br { bottom: 6px; right: 6px; }
+
+.gate-title-plaque {
+  padding-bottom: 9px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid #4a3a22;
+  box-shadow: 0 1px 0 #090b08;
+}
+
+.gate-crest-wrap {
   display: flex;
-  align-items: center;
   justify-content: center;
-  font-size: 23px;
-  color: var(--gold-glow);
-  box-shadow: 0 0 18px rgba(255, 190, 72, 0.3);
+  margin: -2px auto 2px;
+}
+
+.gate-crest-canvas {
+  width: 224px;
+  height: 48px;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.92));
+}
+
+.gate-epigraph {
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 2.8px;
+  color: #a68a56;
+  text-shadow: 0 1px 2px #000;
+  margin-bottom: 1px;
 }
 
 .gate-title {
-  font-size: 26px;
-  letter-spacing: 3px;
-  color: var(--gold-glow);
-  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.9), 0 0 14px rgba(207, 168, 99, 0.35);
-  margin-bottom: 4px;
+  font-family: Georgia, 'Times New Roman', 'Batang', 'Gungsuh', serif;
+  font-size: clamp(24px, 5vw, 31px);
+  font-weight: 900;
+  letter-spacing: 5px;
+  background: linear-gradient(180deg, #fff7d6 0%, #f2c94c 46%, #b8861b 84%, #78492e 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: #f2c94c;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 2px 0 #090b08) drop-shadow(0 4px 10px rgba(0, 0, 0, 0.95));
+  margin-bottom: 3px;
 }
 
 .gate-subtitle {
-  font-size: 13px;
-  color: var(--text-muted);
-  margin-bottom: 12px;
+  font-size: 12px;
+  letter-spacing: 0.8px;
+  color: #b7a587;
+  text-shadow: 0 1px 2px #000;
+  margin-bottom: 9px;
+}
+
+.gate-server-strip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .room-capacity-badge {
-  display: inline-block;
-  padding: 5px 14px;
-  margin-bottom: 14px;
-  background: rgba(12, 10, 8, 0.85);
-  border: 1px solid var(--bronze-mid);
-  border-radius: 20px;
-  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  background: #0b0d0b;
+  border-top: 1px solid #050605;
+  border-left: 1px solid #050605;
+  border-right: 1px solid #4c3d25;
+  border-bottom: 1px solid #5c492c;
+  box-shadow: inset 1px 1px 3px rgba(0, 0, 0, 0.9);
+  border-radius: 1px;
+  font-size: 11.5px;
   color: #d6c39d;
 }
 .room-capacity-badge span {
   color: var(--gold-glow);
+  font-weight: 800;
+}
+
+.server-lamp-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  background: #22c55e;
+  border: 1px solid #090b08;
+  box-shadow: 0 0 6px #22c55e;
+}
+
+.btn-title-audio {
+  padding: 4px 9px;
+  background: linear-gradient(180deg, #2b241c 0%, #17130e 100%);
+  border-top: 1px solid #8a6d3b;
+  border-left: 1px solid #755b30;
+  border-right: 1px solid #332613;
+  border-bottom: 1px solid #261b0c;
+  border-radius: 1px;
+  color: #e6dec8;
+  font-size: 11px;
   font-weight: 700;
+  cursor: pointer;
+  text-shadow: 0 1px 2px #000;
+}
+.btn-title-audio:hover {
+  border-color: #f2c94c;
+  color: #fff7d6;
+}
+.btn-title-audio.muted {
+  color: #857a68;
+  background: #12100d;
+}
+
+.gate-body-columns {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* 음각 석판 계정 서약서 패널 */
+.gate-ledger-panel {
+  text-align: left;
+  padding: 10px 12px 8px;
+  background: linear-gradient(180deg, rgba(13, 15, 14, 0.92) 0%, rgba(18, 15, 12, 0.92) 100%);
+  border-top: 1px solid #070807;
+  border-left: 1px solid #070807;
+  border-right: 1px solid #4a3b24;
+  border-bottom: 1px solid #57452a;
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.85);
+  border-radius: 2px;
+}
+
+.ledger-section-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 6px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid rgba(140, 108, 56, 0.32);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.8px;
+  color: #f2c94c;
+  text-shadow: 0 1px 2px #000;
+}
+.ledger-ornament {
+  color: #d95b16;
+  font-size: 12px;
+}
+.ledger-sub {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  color: #8e7f68;
 }
 
 .login-form {
@@ -275,51 +421,65 @@ html, body {
 }
 
 .form-row {
-  margin-bottom: 11px;
+  margin-bottom: 9px;
 }
 .form-row.two-col {
   display: grid;
-  grid-template-columns: 1.35fr 1fr;
-  gap: 10px;
+  grid-template-columns: 1.32fr 1fr;
+  gap: 9px;
 }
 
 .login-form label {
   display: block;
-  font-size: 12px;
-  color: #ccb995;
-  margin-bottom: 4px;
-  font-weight: 600;
+  font-size: 11.5px;
+  letter-spacing: 0.3px;
+  color: #d2bf9a;
+  margin-bottom: 3px;
+  font-weight: 700;
+  text-shadow: 0 1px 1px #000;
 }
 
+/* 고전 RPG 음각 흑요석 입력 슬롯 */
 .login-form input {
   width: 100%;
-  padding: 9px 11px;
-  background: #0f0d0b;
-  border: 1px solid var(--bronze-mid);
-  border-radius: 4px;
-  color: #fff6e3;
-  font-size: 14px;
+  padding: 8px 10px;
+  background: #090b08;
+  border-top: 1px solid #040504;
+  border-left: 1px solid #040504;
+  border-right: 1px solid #534329;
+  border-bottom: 1px solid #695332;
+  box-shadow: inset 2px 2px 4px rgba(0, 0, 0, 0.95);
+  border-radius: 1px;
+  color: #fff7d6;
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
   outline: none;
-  transition: border-color 0.15s, box-shadow 0.15s;
+  transition: border-color 0.14s, box-shadow 0.14s;
   user-select: text;
   -webkit-user-select: text;
 }
+.login-form input::placeholder {
+  color: #5c5346;
+  font-weight: 500;
+}
 .login-form input:focus {
-  border-color: var(--gold-glow);
-  box-shadow: 0 0 8px rgba(255, 216, 107, 0.25);
+  border-color: #f2c94c;
+  background: #0e110d;
+  box-shadow: inset 2px 2px 4px rgba(0, 0, 0, 0.95), 0 0 8px rgba(242, 201, 76, 0.25);
 }
 
+/* 고딕 석실 아치 4대 혈통 쇼케이스 */
 .class-select-section {
-  margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px solid rgba(143, 111, 59, 0.35);
-}
-
-.section-caption {
-  font-size: 11.5px;
-  color: var(--text-muted);
-  margin-bottom: 8px;
-  text-align: center;
+  padding: 9px 11px 10px;
+  background: linear-gradient(180deg, rgba(16, 18, 17, 0.92) 0%, rgba(12, 11, 9, 0.95) 100%);
+  border-top: 1px solid #070807;
+  border-left: 1px solid #070807;
+  border-right: 1px solid #4a3b24;
+  border-bottom: 1px solid #57452a;
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.85);
+  border-radius: 2px;
+  text-align: left;
 }
 
 .class-cards {
@@ -329,53 +489,109 @@ html, body {
 }
 
 .class-card {
-  background: linear-gradient(180deg, #1e1a15, #12100d);
-  border: 1px solid #4c3d27;
-  border-radius: 5px;
-  padding: 8px 4px 7px;
+  position: relative;
+  background:
+    radial-gradient(circle at 50% 34%, rgba(53, 58, 63, 0.28) 0%, transparent 66%),
+    linear-gradient(180deg, #171a1c 0%, #0b0d0b 75%, #1c1813 100%);
+  border-top: 2px solid #535b63;
+  border-left: 1px solid #353a3f;
+  border-right: 1px solid #1f2428;
+  border-bottom: 2px solid #3b2d20;
+  border-radius: 22px 22px 2px 2px;
+  padding: 8px 4px 6px;
   text-align: center;
   cursor: pointer;
-  transition: transform 0.12s, border-color 0.15s, box-shadow 0.15s;
+  box-shadow: inset 0 -8px 0 rgba(36, 27, 20, 0.55), inset 0 3px 8px rgba(0, 0, 0, 0.85);
+  transition: border-color 0.14s, box-shadow 0.14s, transform 0.12s;
 }
 .class-card:hover {
-  border-color: var(--bronze-bright);
+  border-top-color: #c9a86a;
+  border-left-color: #9e7d47;
 }
 .class-card.selected {
-  border-color: var(--gold-glow);
-  background: linear-gradient(180deg, #332717, #19130c);
-  box-shadow: 0 0 12px rgba(255, 208, 92, 0.28);
-  transform: translateY(-2px);
+  border-top-color: #fff7d6;
+  border-left-color: #f2c94c;
+  border-right-color: #b8861b;
+  border-bottom-color: #f2c94c;
+  background:
+    radial-gradient(ellipse at 50% 32%, rgba(242, 153, 46, 0.34) 0%, rgba(184, 134, 27, 0.08) 54%, transparent 75%),
+    linear-gradient(180deg, #281f13 0%, #110e0a 74%, #2d2113 100%);
+  box-shadow:
+    inset 0 -8px 0 rgba(92, 70, 50, 0.65),
+    0 0 14px rgba(242, 201, 76, 0.28);
+  transform: translateY(-1px);
 }
 .class-card canvas {
-  width: 76px;
-  height: 80px;
+  width: 86px;
+  height: 62px;
   image-rendering: pixelated;
+  image-rendering: crisp-edges;
   display: block;
-  margin: 0 auto 4px;
+  margin: 0 auto 3px;
 }
 .class-card .cc-name {
   font-size: 12px;
-  font-weight: 700;
-  color: #f4e6c8;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  color: #e6dec8;
+  text-shadow: 0 1px 2px #000;
+}
+.class-card.selected .cc-name {
+  color: #fff7d6;
 }
 .class-card .cc-role {
   font-size: 10px;
-  color: #ad9c7e;
-  margin-top: 2px;
+  color: #9c8c72;
+  margin-top: 1px;
+}
+.class-card.selected .cc-role {
+  color: #f2c94c;
 }
 
+/* 선택 혈통 고대 석판 명세 & 초기 능력치 바 */
 .selected-class-desc {
   margin-top: 8px;
-  padding: 8px 10px;
-  background: rgba(10, 9, 7, 0.72);
-  border: 1px solid rgba(143, 111, 59, 0.4);
-  border-radius: 4px;
-  font-size: 12px;
+  padding: 7px 10px;
+  background: #0b0c0a;
+  border-top: 1px solid #040504;
+  border-left: 1px solid #040504;
+  border-right: 1px solid #4a3b24;
+  border-bottom: 1px solid #5c482b;
+  border-radius: 1px;
+  font-size: 11.5px;
   line-height: 1.45;
   color: #dfd3bd;
 }
 .selected-class-desc strong {
   color: var(--gold-glow);
+}
+.heritage-stat-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 5px;
+  padding-bottom: 5px;
+  border-bottom: 1px dashed rgba(143, 111, 59, 0.35);
+}
+.heritage-epithet-badge {
+  padding: 1px 6px;
+  background: #231912;
+  border: 1px solid #8a6934;
+  color: #f2c94c;
+  font-size: 10.5px;
+  font-weight: 800;
+}
+.heritage-stat-chip {
+  padding: 1px 6px;
+  background: #141816;
+  border: 1px solid #353a3f;
+  color: #e6dec8;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+.heritage-stat-chip b {
+  color: #fff7d6;
 }
 
 .room-full-banner {
@@ -383,11 +599,11 @@ html, body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin: 8px 0 6px;
-  padding: 8px 10px;
-  background: rgba(42, 29, 36, 0.92);
-  border: 1px solid #d14b3c;
-  border-radius: 5px;
+  margin: 6px 0 4px;
+  padding: 7px 9px;
+  background: rgba(42, 29, 36, 0.95);
+  border: 1px solid #c9302c;
+  border-radius: 1px;
   font-size: 11.5px;
   color: #fff6dc;
 }
@@ -403,7 +619,7 @@ html, body {
   padding: 5px 10px;
   background: #3b2d20;
   border: 1px solid #cfa863;
-  border-radius: 4px;
+  border-radius: 1px;
   color: #fde047;
   font-size: 11.5px;
   font-weight: 700;
@@ -414,41 +630,81 @@ html, body {
 }
 
 .login-error-msg {
-  min-height: 18px;
-  margin: 7px 0 4px;
-  font-size: 12px;
+  min-height: 16px;
+  margin: 4px 0 0;
+  font-size: 11.5px;
   color: #ff6b6b;
   text-align: center;
-  font-weight: 600;
+  font-weight: 700;
 }
 
+.gate-action-footer {
+  margin-top: 10px;
+}
+
+/* 3D 입체 단조 청동·진홍 성문 개방 버튼 */
 .btn-gate-enter {
   width: 100%;
-  padding: 12px;
-  margin-top: 4px;
-  background: linear-gradient(180deg, #9b7334 0%, #634419 52%, #472f0f 100%);
-  border: 2px solid var(--gold-glow);
-  border-radius: 5px;
-  color: #fff6dc;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 11px 14px;
+  background: linear-gradient(180deg, #8b261d 0%, #5c1612 52%, #380c0a 100%);
+  border-top: 2px solid #fff7d6;
+  border-left: 2px solid #f2c94c;
+  border-right: 2px solid #78492e;
+  border-bottom: 2px solid #4a2c1d;
+  border-radius: 2px;
+  color: #fff7d6;
+  font-family: Georgia, 'Times New Roman', 'Batang', serif;
   font-size: 16px;
-  font-weight: 800;
-  letter-spacing: 1.5px;
+  font-weight: 900;
+  letter-spacing: 2.5px;
   cursor: pointer;
-  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.85);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.7), inset 0 1px 1px rgba(255, 240, 195, 0.45);
-  transition: filter 0.15s, transform 0.1s;
+  text-shadow: 0 2px 3px #000;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 247, 214, 0.45),
+    inset 0 -3px 0 rgba(9, 11, 8, 0.7),
+    0 0 0 2px #090b08,
+    0 6px 18px rgba(0, 0, 0, 0.85);
+  transition: filter 0.14s, transform 0.08s;
 }
 .btn-gate-enter:hover {
-  filter: brightness(1.14);
+  filter: brightness(1.16);
 }
 .btn-gate-enter:active {
-  transform: translateY(1px);
+  transform: translateY(2px);
+}
+.gate-btn-ornament {
+  color: #f2c94c;
+  font-size: 14px;
 }
 
 .gate-footer-tip {
-  margin-top: 10px;
+  margin-top: 8px;
   font-size: 11px;
-  color: #8c806d;
+  color: #968873;
+  text-shadow: 0 1px 1px #000;
+}
+
+/* 가로 모바일 저높이(<=500px) 뷰포트에서 스크롤 최소화 2단 성문 석판 배치 */
+html[data-low-height="true"] .login-gate-card {
+  max-width: 780px;
+  padding: 9px 14px 9px;
+}
+html[data-low-height="true"] .gate-crest-canvas {
+  width: 170px;
+  height: 36px;
+}
+html[data-low-height="true"] .gate-title {
+  font-size: 21px;
+}
+html[data-low-height="true"] .gate-body-columns {
+  display: grid;
+  grid-template-columns: 0.95fr 1.15fr;
+  gap: 10px;
+  align-items: stretch;
 }
 
 /* ==========================================================================

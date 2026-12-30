@@ -26,57 +26,91 @@
   <!-- 메인 풀스크린 2.5D 쿼터뷰 사냥터 캔버스 -->
   <canvas id="gameCanvas"></canvas>
 
-  <!-- 로그인 / 비공개 20인 성문 입장 모달 -->
+  <!-- 로그인 / 비공개 20인 클래식 다크 판타지 성문 타이틀 -->
   <div id="loginOverlay" class="castle-gate-overlay">
+    <canvas id="titleBackdropCanvas" class="title-backdrop-canvas" width="640" height="360" aria-hidden="true"></canvas>
     <div class="torch-glow torch-left"></div>
     <div class="torch-glow torch-right"></div>
+
     <div class="login-gate-card">
-      <div class="gate-crest">⚔</div>
-      <h1 class="gate-title">결의단의 성문</h1>
-      <p class="gate-subtitle">비공개 20인 클래식 다크 판타지 월드</p>
+      <span class="gate-corner-rivet tl" aria-hidden="true"></span>
+      <span class="gate-corner-rivet tr" aria-hidden="true"></span>
+      <span class="gate-corner-rivet bl" aria-hidden="true"></span>
+      <span class="gate-corner-rivet br" aria-hidden="true"></span>
 
-      <div class="room-capacity-badge" id="roomCapacityBadge">
-        접속 코드 [1234] 동시접속: <span id="registeredCountText">0</span> / 20명
-      </div>
-
-      <div class="login-form">
-        <div class="form-row">
-          <label for="inputSecretCode">비밀코드 (최대 20인 서버 코드)</label>
-          <input type="text" id="inputSecretCode" value="1234" maxlength="16" placeholder="기본값: 1234" autocomplete="off" />
+      <header class="gate-title-plaque">
+        <div class="gate-crest-wrap">
+          <canvas id="gateCrestCanvas" class="gate-crest-canvas" width="240" height="52" aria-hidden="true"></canvas>
         </div>
-        <div class="form-row two-col">
-          <div>
-            <label for="inputNickname">캐릭터 닉네임</label>
-            <input type="text" id="inputNickname" maxlength="10" placeholder="2~10자 입력" autocomplete="off" />
+        <div class="gate-epigraph">CHRONICLE OF VALTRA &middot; DARK FANTASY</div>
+        <h1 class="gate-title">발트라 연대기</h1>
+        <p class="gate-subtitle">결의단의 성문 &mdash; 비공개 20인 클래식 오픈필드</p>
+
+        <div class="gate-server-strip">
+          <div class="room-capacity-badge" id="roomCapacityBadge">
+            <span class="server-lamp-dot" aria-hidden="true"></span>
+            접속 코드 [1234] 동시접속: <span id="registeredCountText">0</span> / 20명
           </div>
-          <div>
-            <label for="inputPin">4자리 PIN</label>
-            <input type="password" id="inputPin" maxlength="4" inputmode="numeric" placeholder="숫자 4자리" autocomplete="off" />
+          <button type="button" id="btnTitleAudioToggle" class="btn-title-audio" title="성문 타이틀 배경음 켜기/끄기">
+            ♪ 성문 선율
+          </button>
+        </div>
+      </header>
+
+      <div class="gate-body-columns">
+        <div class="login-form gate-ledger-panel">
+          <div class="ledger-section-head">
+            <span class="ledger-ornament">❖</span>
+            <span>계정 서약서</span>
+            <span class="ledger-sub">ACCOUNT SEAL</span>
           </div>
+
+          <div class="form-row">
+            <label for="inputSecretCode">월드 비밀코드 (최대 20인 성채 코드)</label>
+            <input type="text" id="inputSecretCode" value="1234" maxlength="16" placeholder="기본값: 1234" autocomplete="off" />
+          </div>
+          <div class="form-row two-col">
+            <div>
+              <label for="inputNickname">캐릭터 이름 (계정명)</label>
+              <input type="text" id="inputNickname" maxlength="10" placeholder="2~10자 입력" autocomplete="off" />
+            </div>
+            <div>
+              <label for="inputPin">비밀 인장 (4자리 PIN)</label>
+              <input type="password" id="inputPin" maxlength="4" inputmode="numeric" placeholder="숫자 4자리" autocomplete="off" />
+            </div>
+          </div>
+
+          <div id="roomFullBanner" class="room-full-banner hidden" role="alert">
+            <span id="roomFullBannerText" class="room-full-banner-text">⚠ 월드 동시접속 정원(20/20명)이 가득 찼습니다.</span>
+            <button type="button" id="btnRetryEnterWorld" class="btn-room-full-retry">다시 시도</button>
+          </div>
+
+          <div id="loginErrorMsg" class="login-error-msg"></div>
         </div>
 
         <div class="class-select-section" id="classSelectSection">
-          <div class="section-caption">신규 캐릭터 생성 시 직업을 선택하세요 (기존 캐릭터는 자동 불러오기)</div>
+          <div class="ledger-section-head">
+            <span class="ledger-ornament">⚜</span>
+            <span>영웅의 혈통 선택</span>
+            <span class="ledger-sub">신규 생성 시 적용 · 기존 계정 자동 복원</span>
+          </div>
           <div class="class-cards" id="classCardsContainer">
-            <!-- JS에서 4종 직업 카드 및 픽셀 프리뷰 렌더링 -->
+            <!-- JS에서 고딕 석실 아치 4종 직업 카드 및 실시간 모션 프리뷰 렌더링 -->
           </div>
           <div class="selected-class-desc" id="selectedClassDesc"></div>
         </div>
-
-        <div id="roomFullBanner" class="room-full-banner hidden" role="alert">
-          <span id="roomFullBannerText" class="room-full-banner-text">⚠ 월드 동시접속 정원(20/20명)이 가득 찼습니다.</span>
-          <button type="button" id="btnRetryEnterWorld" class="btn-room-full-retry">다시 시도</button>
-        </div>
-
-        <div id="loginErrorMsg" class="login-error-msg"></div>
-
-        <button type="button" id="btnEnterWorld" class="btn-gate-enter">
-          <span>월드 입장하기</span>
-        </button>
       </div>
 
-      <div class="gate-footer-tip">
-        기존 닉네임 + PIN 입력 시 저장된 장비·인챈트·레벨을 즉시 불러옵니다.
+      <div class="gate-action-footer">
+        <button type="button" id="btnEnterWorld" class="btn-gate-enter">
+          <span class="gate-btn-ornament" aria-hidden="true">⚔</span>
+          <span>성문 개방 &mdash; 월드 입장</span>
+          <span class="gate-btn-ornament" aria-hidden="true">⚔</span>
+        </button>
+
+        <div class="gate-footer-tip">
+          기존 이름 + 4자리 PIN 입력 시 서버에 각인된 장비·인챈트·성향·전술 형상을 즉시 불러옵니다.
+        </div>
       </div>
     </div>
   </div>
