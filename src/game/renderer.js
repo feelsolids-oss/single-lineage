@@ -27,6 +27,7 @@ import {
 } from '../core/rules.js';
 import { PowerSaveManager } from '../core/powerSave.js';
 import {
+  drawCompanionSmart,
   drawProceduralCompanion,
   drawCompanionAssistEffect
 } from '../ui/companionSprites.js';
@@ -1149,7 +1150,18 @@ export function createRendererDomain(ctx = {}) {
       gCtx.stroke();
     }
 
-    // 2) 8방위 비전·성광 픽셀 룬 마커 및 중심 성물 문양 (정수 픽셀 스냅)
+    // 2) 8방위 비전·성광 픽셀 룬 마커 및 중심 고디테일 성소 제단(트랙 B 외부 PNG 우선 -> 절차적 폴백)
+    AtlasLoader.ensureLoaded?.('structure_sanctuary_altar');
+    const altarAction = isActive ? 'cast' : isCooldown ? 'move' : 'idle';
+    const altarRawMs = Math.max(0, (Number(state.worldTime) || 0) * 1000);
+    const drawnAltarExt = AtlasLoader.drawReadyEntityFrame(gCtx, 'structure_sanctuary_altar', {
+      action: altarAction,
+      elapsedMs: altarAction === 'cast' ? altarRawMs % 400 : altarRawMs,
+      direction: 'right',
+      dx: snapX,
+      dy: snapY + 8
+    });
+
     if (typeof gCtx.fillRect === 'function') {
       const runeOuterCol = isActive
         ? VALTRA_PALETTE_BY_KEY.gold_legend
@@ -1172,23 +1184,25 @@ export function createRendererDomain(ctx = {}) {
         gCtx.fillRect(px - 1, py - 1, 2, 2);
       }
 
-      // 제단 중심 16비트 성광 십자·마름모 인장
-      gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.abyss_void;
-      gCtx.fillRect(snapX - 11, snapY - 7, 22, 14);
-      gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.stone_slate;
-      gCtx.fillRect(snapX - 9, snapY - 5, 18, 10);
-      gCtx.fillStyle = runeOuterCol;
-      gCtx.fillRect(snapX - 7, snapY - 1, 14, 2);
-      gCtx.fillRect(snapX - 2, snapY - 4, 4, 8);
-      gCtx.fillStyle = runeCoreCol;
-      gCtx.fillRect(snapX - 2, snapY - 2, 4, 4);
+      if (!drawnAltarExt) {
+        // 제단 중심 16비트 성광 십자·마름모 인장 (외부 시트 미로드/오프라인 폴백)
+        gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.abyss_void;
+        gCtx.fillRect(snapX - 11, snapY - 7, 22, 14);
+        gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.stone_slate;
+        gCtx.fillRect(snapX - 9, snapY - 5, 18, 10);
+        gCtx.fillStyle = runeOuterCol;
+        gCtx.fillRect(snapX - 7, snapY - 1, 14, 2);
+        gCtx.fillRect(snapX - 2, snapY - 4, 4, 8);
+        gCtx.fillStyle = runeCoreCol;
+        gCtx.fillRect(snapX - 2, snapY - 2, 4, 4);
 
-      if (isActive || playerOnAltar) {
-        const lift = Math.round(pulse * 6);
-        gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.holy_ivory;
-        gCtx.fillRect(snapX - 1, snapY - 14 - lift, 2, 6);
-        gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.gold_legend;
-        gCtx.fillRect(snapX - 3, snapY - 12 - lift, 6, 2);
+        if (isActive || playerOnAltar) {
+          const lift = Math.round(pulse * 6);
+          gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.holy_ivory;
+          gCtx.fillRect(snapX - 1, snapY - 14 - lift, 2, 6);
+          gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.gold_legend;
+          gCtx.fillRect(snapX - 3, snapY - 12 - lift, 6, 2);
+        }
       }
     }
 
@@ -1206,7 +1220,8 @@ export function createRendererDomain(ctx = {}) {
       : isCooldown
         ? VALTRA_PALETTE_BY_KEY.arcane_azure
         : VALTRA_PALETTE_BY_KEY.bone_parchment;
-    drawNameTag(snapX, snapY - innerRy - 8, `⚜ ${altar.name}`, tagCol, phaseSub, true);
+    const altarTagY = drawnAltarExt ? snapY - 104 : snapY - innerRy - 8;
+    drawNameTag(snapX, altarTagY, `⚜ ${altar.name}`, tagCol, phaseSub, true);
   }
 
   function renderGroundIndicators() {
@@ -1484,23 +1499,49 @@ export function createRendererDomain(ctx = {}) {
     const gCtx = state.ctx;
     const snapX = Math.round(sx);
     const snapY = Math.round(sy);
-    const pulse = Math.sin(state.worldTime * 4) * 3;
-    gCtx.save();
-    gCtx.strokeStyle = '#60a5fa';
-    gCtx.lineWidth = 2.5;
-    gCtx.beginPath();
-    gCtx.ellipse(snapX, snapY, 28 + pulse, 14 + pulse * 0.5, 0, 0, Math.PI * 2);
-    gCtx.stroke();
+    const isPowerSaveNow = Boolean(state.powerSaveActive || PowerSaveManager.isPowerSaveActive());
+    if (!isPowerSaveNow) {
+      AtlasLoader.ensureLoaded?.('structure_portal_gate');
+    }
+    const nearPortal =
+      state.player &&
+      Number.isFinite(Number(state.player.x)) &&
+      Number.isFinite(Number(state.player.y)) &&
+      Math.hypot(Number(state.player.x) - Number(portal.x), Number(state.player.y) - Number(portal.y)) < 2.8;
 
-    const grad = gCtx.createLinearGradient(snapX, snapY, snapX, snapY - 76);
-    grad.addColorStop(0, 'rgba(59, 130, 246, 0.52)');
-    grad.addColorStop(0.5, 'rgba(168, 85, 247, 0.26)');
-    grad.addColorStop(1, 'rgba(59, 130, 246, 0)');
-    gCtx.fillStyle = grad;
-    gCtx.fillRect(snapX - 22, snapY - 76, 44, 76);
-    gCtx.restore();
+    let drawnPortalExt = false;
+    if (!isPowerSaveNow) {
+      drawShadowEllipse(snapX, snapY + 4, 38, 17, 0.46);
+      const portalAction = nearPortal ? 'cast' : 'idle';
+      const portalRawMs = Math.max(0, (Number(state.worldTime) || 0) * 1000);
+      drawnPortalExt = AtlasLoader.drawReadyEntityFrame(gCtx, 'structure_portal_gate', {
+        action: portalAction,
+        elapsedMs: portalAction === 'cast' ? portalRawMs % 400 : portalRawMs,
+        direction: 'right',
+        dx: snapX,
+        dy: snapY + 6
+      });
+    }
 
-    const portalTagY = snapY - 72;
+    if (!drawnPortalExt) {
+      const pulse = Math.sin(state.worldTime * 4) * 3;
+      gCtx.save();
+      gCtx.strokeStyle = '#60a5fa';
+      gCtx.lineWidth = 2.5;
+      gCtx.beginPath();
+      gCtx.ellipse(snapX, snapY, 28 + pulse, 14 + pulse * 0.5, 0, 0, Math.PI * 2);
+      gCtx.stroke();
+
+      const grad = gCtx.createLinearGradient(snapX, snapY, snapX, snapY - 76);
+      grad.addColorStop(0, 'rgba(59, 130, 246, 0.52)');
+      grad.addColorStop(0.5, 'rgba(168, 85, 247, 0.26)');
+      grad.addColorStop(1, 'rgba(59, 130, 246, 0)');
+      gCtx.fillStyle = grad;
+      gCtx.fillRect(snapX - 22, snapY - 76, 44, 76);
+      gCtx.restore();
+    }
+
+    const portalTagY = drawnPortalExt ? snapY - 108 : snapY - 72;
     const renderPortalTag = (shiftY = 0) =>
       drawNameTag(snapX, portalTagY + shiftY, `🌀 ${portal.name}`, '#93c5fd', portal.subLabel);
     if (Array.isArray(hudQueue)) {
@@ -1607,16 +1648,22 @@ export function createRendererDomain(ctx = {}) {
       drawShadowEllipse(snapX, snapY, 17, 8, 0.48);
     }
     applyCrispPixelContext(gCtx);
+    const isPowerSaveNow = Boolean(state.powerSaveActive || PowerSaveManager.isPowerSaveActive());
     const npcAtlasKey = resolveEntityAtlasKey(npc);
-    const drawnByExternal = AtlasLoader.drawReadyEntityFrame(gCtx, npcAtlasKey, {
-      action: 'idle',
-      elapsedMs: Math.max(0, (Number(state.worldTime) || 0) * 1000),
-      direction: 'right',
-      dx: snapX,
-      dy: snapY
-    });
+    if (!isPowerSaveNow) {
+      AtlasLoader.ensureLoaded?.(npcAtlasKey);
+    }
+    const drawnByExternal = !isPowerSaveNow
+      ? AtlasLoader.drawReadyEntityFrame(gCtx, npcAtlasKey, {
+          action: 'idle',
+          elapsedMs: Math.max(0, (Number(state.worldTime) || 0) * 1000),
+          direction: 'right',
+          dx: snapX,
+          dy: snapY
+        })
+      : false;
 
-    let tagBaseY = snapY - 78;
+    let tagBaseY = snapY - 84;
     if (!drawnByExternal) {
       if (canUseOffscreenDomCanvas()) {
         const spr = SpriteBank.getActorSprite(npc.spriteId);
@@ -2461,13 +2508,15 @@ export function createRendererDomain(ctx = {}) {
         canUseOffscreenDomCanvas() && typeof SpriteBank.getContactShadowSprite === 'function'
           ? SpriteBank.getContactShadowSprite(8)
           : null;
-      drawProceduralCompanion(gCtx, activeCompanionId, drawX, drawY, {
+      drawCompanionSmart(gCtx, activeCompanionId, drawX, drawY, {
+        atlasLoader: AtlasLoader,
         facing: visual.facing,
+        ownerMoving: motionDesc.actionKey === 'move',
         worldTime: Number(state.worldTime) || 0,
         attackAnimTimer: Number(actorState.companionAttackAnimTimer) || 0,
         scale: 2,
         contactShadowStamp: companionShadow,
-        powerSave: Boolean(state.powerSaveActive || PowerSaveManager.isPowerSaveActive())
+        powerSave: isPowerSaveNow
       });
     }
 

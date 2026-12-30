@@ -10,6 +10,14 @@ import {
   VALTRA_PALETTE_BY_KEY,
   VALTRA_PALETTE_INDEX
 } from './palette.js';
+import { resolveCompanionAtlasKey } from '../gfx/atlasManifest.js';
+
+const COMPANION_PORTRAIT_THEMES = Object.freeze({
+  ash_wolf_familiar: Object.freeze({ top: '#242c34', bot: '#0c1014', trim: '#c7b28a' }),
+  abyss_bone_sentinel: Object.freeze({ top: '#261a38', bot: '#090812', trim: '#9333ea' }),
+  verdant_wind_spirit: Object.freeze({ top: '#143229', bot: '#07120e', trim: '#34d399' }),
+  hellfire_ember_spirit: Object.freeze({ top: '#3a1a14', bot: '#120807', trim: '#f59e0b' })
+});
 
 // 14x14 2프레임(idle_0, idle_1) 절차적 도트 매트릭스 (DEFAULT_GLYPH_TO_INDEX 문자만 사용)
 export const COMPANION_SPRITE_SPECS = Object.freeze({
@@ -454,4 +462,151 @@ export function drawCompanionPortraitToCanvas(canvas, companionId, { worldTime =
     centered: true
   });
   return res.drawn;
+}
+
+/**
+ * [Track B] 외부 고디테일 동행 아틀라스(80x80 셀) 우선 렌더링 + 미로드/오프라인 시 32색 절차적 폴백
+ */
+export function drawCompanionSmart(
+  ctx,
+  companionId,
+  ownerSx,
+  ownerSy,
+  {
+    atlasLoader = null,
+    facing = 1,
+    ownerMoving = false,
+    worldTime = 0,
+    attackAnimTimer = 0,
+    scale = 2,
+    contactShadowStamp = null,
+    powerSave = false
+  } = {}
+) {
+  if (!ctx || powerSave) {
+    return { drawn: false, mode: 'skipped' };
+  }
+  const atlasKey = resolveCompanionAtlasKey(companionId);
+  if (atlasLoader && atlasKey) {
+    atlasLoader.ensureLoaded?.(atlasKey);
+    const ready = atlasLoader.getReadySurface?.(atlasKey);
+    if (ready?.surface && typeof ctx.drawImage === 'function') {
+      const faceSign = Number(facing) < 0 ? -1 : 1;
+      const t = Number.isFinite(Number(worldTime)) ? Math.abs(Number(worldTime)) : 0;
+      const spec = COMPANION_SPRITE_SPECS[companionId] || COMPANION_SPRITE_SPECS.ash_wolf_familiar;
+      const isSpirit = spec.archetype === 'spirit';
+
+      // 고디테일 80x80 셀 기준 자연스러운 측면 호위 간격
+      const follow = computeCompanionFollowScreenOffset({
+        companionId,
+        ownerFacing: faceSign,
+        worldTime: t,
+        attackAnimTimer
+      });
+      const extraSideX = -faceSign * (isSpirit ? 8 : 11);
+      const anchorX = Math.round((Number(ownerSx) || 0) + follow.offsetX + extraSideX);
+      const groundY = Math.round((Number(ownerSy) || 0) + follow.groundOffsetY + 2);
+      const hoverLift = isSpirit ? Math.round(follow.offsetY * 0.42) : Math.round(follow.offsetY * 0.35);
+      const drawY = groundY + hoverLift;
+
+      // 접지 그림자 타원
+      if (contactShadowStamp && contactShadowStamp.width > 0) {
+        const dw = isSpirit ? 22 : 28;
+        const dh = isSpirit ? 10 : 12;
+        ctx.save?.();
+        if ('globalAlpha' in ctx) ctx.globalAlpha = isSpirit ? 0.34 : 0.46;
+        ctx.drawImage(
+          contactShadowStamp,
+          0,
+          0,
+          contactShadowStamp.width,
+          contactShadowStamp.height,
+          Math.round(anchorX - dw * 0.5),
+          Math.round(groundY - dh * 0.5),
+          dw,
+          dh
+        );
+        ctx.restore?.();
+      } else if (typeof ctx.ellipse === 'function') {
+        ctx.save?.();
+        if ('globalAlpha' in ctx) ctx.globalAlpha = isSpirit ? 0.32 : 0.45;
+        ctx.fillStyle = VALTRA_PALETTE_BY_KEY.abyss_void;
+        ctx.beginPath();
+        ctx.ellipse(anchorX, groundY, isSpirit ? 11 : 14, isSpirit ? 5 : 6, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore?.();
+      }
+
+      const atkRem = Math.max(0, Number(attackAnimTimer) || 0);
+      const action = atkRem > 0 ? 'attack' : ownerMoving ? 'move' : 'idle';
+      const progress =
+        atkRem > 0 ? Math.max(0, Math.min(0.999, 1 - atkRem / 0.32)) : null;
+      const drawnExt = atlasLoader.drawReadyEntityFrame?.(ctx, atlasKey, {
+        action,
+        elapsedMs: Math.round(t * 1000),
+        progress,
+        direction: faceSign < 0 ? 'left' : 'right',
+        dx: anchorX,
+        dy: drawY
+      });
+      if (drawnExt) {
+        return { drawn: true, mode: 'external', anchorX, anchorY: drawY };
+      }
+    }
+  }
+
+  const fallbackRes = drawProceduralCompanion(ctx, companionId, ownerSx, ownerSy, {
+    facing,
+    worldTime,
+    attackAnimTimer,
+    scale,
+    contactShadowStamp,
+    powerSave
+  });
+  return { ...fallbackRes, mode: fallbackRes.drawn ? 'procedural' : 'skipped' };
+}
+
+/**
+ * [Track B] 동행 패널 초상화 스마트 렌더러 (외부 PNG idle[0] 고디테일 초상화 우선 -> 32색 절차적 폴백)
+ */
+export function drawCompanionPortraitSmart(
+  canvas,
+  companionId,
+  { atlasLoader = null, worldTime = 0 } = {}
+) {
+  if (!canvas || typeof canvas.getContext !== 'function') return false;
+  const atlasKey = resolveCompanionAtlasKey(companionId);
+  const ready = atlasLoader && atlasKey ? atlasLoader.getReadySurface?.(atlasKey) : null;
+  if (ready?.surface && ready?.entry) {
+    const ctx = canvas.getContext('2d');
+    if (!ctx || typeof ctx.drawImage !== 'function') return false;
+    const w = Number(canvas.width) || 44;
+    const h = Number(canvas.height) || 44;
+    const theme =
+      COMPANION_PORTRAIT_THEMES[companionId] || COMPANION_PORTRAIT_THEMES.ash_wolf_familiar;
+    ctx.clearRect?.(0, 0, w, h);
+    if (typeof ctx.createLinearGradient === 'function') {
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, theme.top);
+      grad.addColorStop(1, theme.bot);
+      ctx.fillStyle = grad;
+    } else {
+      ctx.fillStyle = theme.bot;
+    }
+    ctx.fillRect?.(0, 0, w, h);
+
+    ctx.imageSmoothingEnabled = true;
+    if ('imageSmoothingQuality' in ctx) {
+      ctx.imageSmoothingQuality = 'high';
+    }
+    const cw = ready.entry.cellWidth || 80;
+    const ch = ready.entry.cellHeight || 80;
+    ctx.drawImage(ready.surface, 4, 4, cw - 8, ch - 8, 2, 2, w - 4, h - 4);
+
+    ctx.strokeStyle = theme.trim;
+    ctx.lineWidth = 1;
+    ctx.strokeRect?.(0.5, 0.5, w - 1, h - 1);
+    return true;
+  }
+  return drawCompanionPortraitToCanvas(canvas, companionId, { worldTime });
 }

@@ -24,7 +24,7 @@ import {
   normalizeHasteTier
 } from '../core/tacticalForms.js';
 import { SpriteAtlas } from '../ui/spriteAtlas.js';
-import { drawProceduralCompanion } from '../ui/companionSprites.js';
+import { drawCompanionSmart } from '../ui/companionSprites.js';
 import { resolveCharacterSpriteState } from '../ui/classSprites.js';
 import {
   toActionRenderKey,
@@ -854,8 +854,10 @@ export function createRemotePlayersTracker(interpOptions = {}) {
         canUseDomOffscreenCanvas() && typeof SpriteBank.getContactShadowSprite === 'function'
           ? SpriteBank.getContactShadowSprite(8)
           : null;
-      drawProceduralCompanion(ctx, remoteCompanionId, drawX, drawY, {
+      drawCompanionSmart(ctx, remoteCompanionId, drawX, drawY, {
+        atlasLoader: AtlasLoader,
         facing: visual.facing,
+        ownerMoving: motionDesc.actionKey === 'move',
         worldTime: peer.animTimer || 0,
         scale: 2,
         contactShadowStamp: compShadow,

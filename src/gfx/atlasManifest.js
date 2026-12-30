@@ -15,7 +15,9 @@ export const ATLAS_CATEGORIES = Object.freeze({
   CHARACTER: 'characters',
   POLYMORPH: 'polymorphs',
   MONSTER: 'monsters',
-  NPC: 'npcs'
+  NPC: 'npcs',
+  COMPANION: 'companions',
+  STRUCTURE: 'structures'
 });
 
 export const ATLAS_CLASS_IDS = Object.freeze(['knight', 'elf', 'wizard', 'dark']);
@@ -144,6 +146,54 @@ export const ATLAS_CELL_PRESETS = Object.freeze({
     sheetWidth: 112 * STANDARD_SHEET_COLUMNS,
     sheetHeight: 112 * STANDARD_SHEET_ROWS,
     mirrorLeft: true
+  }),
+  npcEntity: Object.freeze({
+    cellWidth: 112,
+    cellHeight: 112,
+    anchorX: 56,
+    anchorY: 102,
+    renderScale: 1,
+    columns: STANDARD_SHEET_COLUMNS,
+    rows: STANDARD_SHEET_ROWS,
+    sheetWidth: 112 * STANDARD_SHEET_COLUMNS,
+    sheetHeight: 112 * STANDARD_SHEET_ROWS,
+    mirrorLeft: true
+  }),
+  companionEntity: Object.freeze({
+    cellWidth: 80,
+    cellHeight: 80,
+    anchorX: 40,
+    anchorY: 72,
+    renderScale: 1,
+    columns: STANDARD_SHEET_COLUMNS,
+    rows: STANDARD_SHEET_ROWS,
+    sheetWidth: 80 * STANDARD_SHEET_COLUMNS,
+    sheetHeight: 80 * STANDARD_SHEET_ROWS,
+    mirrorLeft: true
+  }),
+  portalStructure: Object.freeze({
+    cellWidth: 128,
+    cellHeight: 144,
+    anchorX: 64,
+    anchorY: 126,
+    renderScale: 1,
+    columns: STANDARD_SHEET_COLUMNS,
+    rows: STANDARD_SHEET_ROWS,
+    sheetWidth: 128 * STANDARD_SHEET_COLUMNS,
+    sheetHeight: 144 * STANDARD_SHEET_ROWS,
+    mirrorLeft: false
+  }),
+  altarStructure: Object.freeze({
+    cellWidth: 160,
+    cellHeight: 160,
+    anchorX: 80,
+    anchorY: 128,
+    renderScale: 1,
+    columns: STANDARD_SHEET_COLUMNS,
+    rows: STANDARD_SHEET_ROWS,
+    sheetWidth: 160 * STANDARD_SHEET_COLUMNS,
+    sheetHeight: 160 * STANDARD_SHEET_ROWS,
+    mirrorLeft: false
   }),
   bossEntity: Object.freeze({
     cellWidth: 160,
@@ -302,6 +352,8 @@ function createSheetManifestEntry({
   polymorphId = null,
   monsterId = null,
   npcId = null,
+  companionId = null,
+  structureId = null,
   isBoss = false,
   fallback
 }) {
@@ -316,6 +368,8 @@ function createSheetManifestEntry({
     polymorphId,
     monsterId,
     npcId,
+    companionId,
+    structureId,
     isBoss: Boolean(isBoss),
     relativePath,
     cellWidth: preset.cellWidth,
@@ -454,7 +508,7 @@ function buildAllManifestSheets() {
     });
   }
 
-  // 4) 거점 마을 NPC 3종 (data/maps.json 3종 전수 매핑)
+  // 4) 거점 마을 NPC 3종 (data/maps.json 3종 전수 매핑 · 트랙 B 112x112 고디테일 시트)
   const npcSpecs = [
     { npcId: 'npc_dora', label: '잡화상인 도라' },
     { npcId: 'npc_blacksmith', label: '대장장이 철루' },
@@ -466,11 +520,63 @@ function buildAllManifestSheets() {
       category: ATLAS_CATEGORIES.NPC,
       entityKind: 'npc',
       label: n.label,
-      preset: ATLAS_CELL_PRESETS.normalEntity,
+      preset: ATLAS_CELL_PRESETS.npcEntity,
       npcId: n.npcId,
       fallback: {
         renderer: 'procedural_sprite_bank',
         spriteBankId: n.npcId
+      }
+    });
+  }
+
+  // 5) 동행 4종 (사역마 2종 · 원소 정령 2종 · 트랙 B 80x80 고디테일 시트)
+  const companionSpecs = [
+    { atlasKey: 'companion_ash_wolf', companionId: 'ash_wolf_familiar', label: '동행 · 잿빛 이리 사역마' },
+    { atlasKey: 'companion_bone_sentinel', companionId: 'abyss_bone_sentinel', label: '동행 · 심연 해골 파수꾼' },
+    { atlasKey: 'companion_wind_spirit', companionId: 'verdant_wind_spirit', label: '동행 · 신록의 바람 정령' },
+    { atlasKey: 'companion_ember_spirit', companionId: 'hellfire_ember_spirit', label: '동행 · 업화의 불꽃 정령' }
+  ];
+  for (const c of companionSpecs) {
+    map[c.atlasKey] = createSheetManifestEntry({
+      atlasKey: c.atlasKey,
+      category: ATLAS_CATEGORIES.COMPANION,
+      entityKind: 'companion',
+      label: c.label,
+      preset: ATLAS_CELL_PRESETS.companionEntity,
+      companionId: c.companionId,
+      fallback: {
+        renderer: 'procedural_companion',
+        companionId: c.companionId
+      }
+    });
+  }
+
+  // 6) 핵심 월드 성물·차원문 구조물 2종 (포탈 기둥 & 결의의 성소 각인의 제단)
+  const structureSpecs = [
+    {
+      atlasKey: 'structure_portal_gate',
+      structureId: 'portal_gate',
+      label: '차원 비전 포탈 기둥',
+      preset: ATLAS_CELL_PRESETS.portalStructure
+    },
+    {
+      atlasKey: 'structure_sanctuary_altar',
+      structureId: 'sanctuary_altar',
+      label: '결의의 성소 각인의 제단',
+      preset: ATLAS_CELL_PRESETS.altarStructure
+    }
+  ];
+  for (const st of structureSpecs) {
+    map[st.atlasKey] = createSheetManifestEntry({
+      atlasKey: st.atlasKey,
+      category: ATLAS_CATEGORIES.STRUCTURE,
+      entityKind: 'structure',
+      label: st.label,
+      preset: st.preset,
+      structureId: st.structureId,
+      fallback: {
+        renderer: 'procedural_structure',
+        structureId: st.structureId
       }
     });
   }
@@ -510,11 +616,25 @@ export const NPC_ATLAS_KEYS = Object.freeze(
   Object.keys(ALL_SHEETS).filter((k) => ALL_SHEETS[k].entityKind === 'npc')
 );
 
+export const COMPANION_ATLAS_KEYS = Object.freeze(
+  Object.keys(ALL_SHEETS).filter((k) => ALL_SHEETS[k].entityKind === 'companion')
+);
+
+export const STRUCTURE_ATLAS_KEYS = Object.freeze(
+  Object.keys(ALL_SHEETS).filter((k) => ALL_SHEETS[k].entityKind === 'structure')
+);
+
 export const ALL_ATLAS_KEYS = Object.freeze(Object.keys(ALL_SHEETS));
 
 export const MONSTER_ID_TO_ATLAS_KEY = Object.freeze(
   Object.fromEntries(
     MONSTER_ATLAS_KEYS.map((k) => [ALL_SHEETS[k].monsterId, k])
+  )
+);
+
+export const COMPANION_ID_TO_ATLAS_KEY = Object.freeze(
+  Object.fromEntries(
+    COMPANION_ATLAS_KEYS.map((k) => [ALL_SHEETS[k].companionId, k])
   )
 );
 
@@ -530,6 +650,8 @@ export const ATLAS_MANIFEST = Object.freeze({
   monsterKeys: MONSTER_ATLAS_KEYS,
   bossKeys: BOSS_ATLAS_KEYS,
   npcKeys: NPC_ATLAS_KEYS,
+  companionKeys: COMPANION_ATLAS_KEYS,
+  structureKeys: STRUCTURE_ATLAS_KEYS,
   allKeys: ALL_ATLAS_KEYS,
   sheets: ALL_SHEETS
 });
@@ -719,11 +841,47 @@ export function resolveTacticalFormAtlasKey(input) {
   return ALL_SHEETS[clean]?.entityKind === 'tactical_form' ? clean : null;
 }
 
+export function resolveCompanionAtlasKey(input) {
+  if (!input) return null;
+  const raw =
+    typeof input === 'string'
+      ? input
+      : String(input.companionId || input.spriteKey || input.id || '');
+  const clean = raw.trim().toLowerCase();
+  if (!clean) return null;
+  if (ALL_SHEETS[clean]?.entityKind === 'companion') return clean;
+  if (COMPANION_ID_TO_ATLAS_KEY[clean]) return COMPANION_ID_TO_ATLAS_KEY[clean];
+  return null;
+}
+
+export function resolveStructureAtlasKey(input) {
+  if (!input) return null;
+  const raw =
+    typeof input === 'string'
+      ? input
+      : String(input.structureId || input.atlasKey || input.id || '');
+  const clean = raw.trim().toLowerCase();
+  if (!clean) return null;
+  if (ALL_SHEETS[clean]?.entityKind === 'structure') return clean;
+  if (clean.includes('portal')) return 'structure_portal_gate';
+  if (clean.includes('altar')) return 'structure_sanctuary_altar';
+  return null;
+}
+
 export function resolveEntityAtlasKey(entity, options = {}) {
   if (!entity) return 'char_knight_base';
   if (typeof entity === 'string') {
     const trimmed = entity.trim();
     if (ALL_SHEETS[trimmed]) return trimmed;
+    if (COMPANION_ID_TO_ATLAS_KEY[trimmed]) return COMPANION_ID_TO_ATLAS_KEY[trimmed];
+    if (trimmed.startsWith('companion_')) {
+      const ck = resolveCompanionAtlasKey(trimmed);
+      if (ck) return ck;
+    }
+    if (trimmed.startsWith('structure_')) {
+      const sk = resolveStructureAtlasKey(trimmed);
+      if (sk) return sk;
+    }
     if (trimmed.startsWith('npc_')) return resolveNpcAtlasKey(trimmed);
     if (trimmed.startsWith('form_')) {
       const tfKey = resolveTacticalFormAtlasKey(trimmed);
@@ -739,6 +897,14 @@ export function resolveEntityAtlasKey(entity, options = {}) {
   }
 
   const kind = String(entity.entityKind || entity.kind || '').trim().toLowerCase();
+  if (kind === 'companion' || (entity.companionId && !entity.classId && !entity.monsterId)) {
+    const ck = resolveCompanionAtlasKey(entity);
+    if (ck) return ck;
+  }
+  if (kind === 'structure' || entity.structureId) {
+    const sk = resolveStructureAtlasKey(entity);
+    if (sk) return sk;
+  }
   if (
     kind === 'npc' ||
     String(entity.spriteId || '').trim().toLowerCase().startsWith('npc_') ||
@@ -941,7 +1107,7 @@ export function validateAtlasManifest(manifest = ATLAS_MANIFEST) {
   };
 }
 
-const ATLAS_PATH_RULE = /^sprites\/(characters|polymorphs|monsters|npcs)\/[a-z0-9_]+\.png$/;
+const ATLAS_PATH_RULE = /^sprites\/(characters|polymorphs|monsters|npcs|companions|structures)\/[a-z0-9_]+\.png$/;
 
 /**
  * P11-3 정적 감사: 12조합 키 누락, 4액션 프레임/타일 유효성(0 이하·음수 좌표), 경로 규칙, 시트 픽셀 크기 정합.

@@ -13,7 +13,12 @@ import {
   SOUL_BOND_STONE_ID
 } from '../core/companions.js';
 import { createSplitModalContainer } from './layoutMode.js';
-import { drawCompanionPortraitToCanvas } from './companionSprites.js';
+import {
+  drawCompanionPortraitSmart,
+  drawCompanionPortraitToCanvas
+} from './companionSprites.js';
+import { AtlasLoader } from '../gfx/atlasLoader.js';
+import { COMPANION_ATLAS_KEYS } from '../gfx/atlasManifest.js';
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -233,7 +238,7 @@ export function createCompanionPanelController({
             class="comp-row-btn ${isSelected ? 'is-selected' : ''} ${c.unlocked ? 'is-unlocked' : 'is-locked'}"
             data-companion-select="${escapeHtml(c.id)}"
           >
-            <canvas class="comp-row-canvas" data-companion-canvas="${escapeHtml(c.id)}" width="36" height="36"></canvas>
+            <canvas class="comp-row-canvas tf-hd-portrait" data-companion-canvas="${escapeHtml(c.id)}" width="44" height="44"></canvas>
             <div class="comp-row-main">
               <div class="comp-row-top">
                 <strong class="comp-row-name">${escapeHtml(c.name)}</strong>
@@ -337,7 +342,7 @@ export function createCompanionPanelController({
       rightPane.innerHTML = `
         <div class="comp-detail-panel">
           <div class="sb-detail-head">
-            <canvas class="comp-detail-canvas" id="compSelectedPortraitCanvas" width="42" height="42"></canvas>
+            <canvas class="comp-detail-canvas tf-hd-portrait" id="compSelectedPortraitCanvas" width="68" height="68"></canvas>
             <div class="sb-detail-title-wrap">
               <div class="sb-detail-title-row">
                 <strong>${escapeHtml(selected.name)}</strong>
@@ -395,14 +400,33 @@ export function createCompanionPanelController({
       `;
     }
 
-    // 32색 절차적 동행 초상화 및 16x16 아이콘 캔버스 드로잉
-    hostEl.querySelectorAll('[data-companion-canvas]').forEach((cvs) => {
-      const cid = cvs.getAttribute('data-companion-canvas');
-      if (cid) drawCompanionPortraitToCanvas(cvs, cid, { worldTime });
-    });
-    const detailPortrait = hostEl.querySelector('#compSelectedPortraitCanvas');
-    if (detailPortrait && selected) {
-      drawCompanionPortraitToCanvas(detailPortrait, selected.id, { worldTime });
+    // 트랙 B 고디테일 외부 아틀라스 동행 초상화 우선 -> 미로드 시 32색 절차적 동행 초상화 폴백
+    const repaintCompanionPortraits = () => {
+      hostEl.querySelectorAll('[data-companion-canvas]').forEach((cvs) => {
+        const cid = cvs.getAttribute('data-companion-canvas');
+        if (cid) {
+          drawCompanionPortraitSmart(cvs, cid, { atlasLoader: AtlasLoader, worldTime });
+        }
+      });
+      const detailPortrait = hostEl.querySelector('#compSelectedPortraitCanvas');
+      if (detailPortrait && selected) {
+        drawCompanionPortraitSmart(detailPortrait, selected.id, {
+          atlasLoader: AtlasLoader,
+          worldTime
+        });
+      }
+    };
+    repaintCompanionPortraits();
+
+    const hasUnloadedComp = COMPANION_ATLAS_KEYS.some(
+      (k) => AtlasLoader.getSheetStatus?.(k)?.state === 'UNLOADED'
+    );
+    if (hasUnloadedComp && typeof AtlasLoader.preloadSheets === 'function') {
+      AtlasLoader.preloadSheets(COMPANION_ATLAS_KEYS).then((res) => {
+        if (res?.readyCount > 0 && hostEl.isConnected !== false) {
+          repaintCompanionPortraits();
+        }
+      });
     }
     const fuelIconCvs = hostEl.querySelector('#compFuelIconCanvas');
     if (fuelIconCvs && typeof drawIconToCanvas === 'function') {
