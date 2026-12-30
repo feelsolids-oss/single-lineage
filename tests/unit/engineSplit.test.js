@@ -171,7 +171,9 @@ describe('[PH-2] gameEngine.js 5모듈 분할 및 런타임 동등성 검증', (
     // (이전 BASELINE_C5: { kills: 111, totalExp: 17368, totalGold: 17369 } -> runA === runB 결정론·사망 0회 안전 귀환·밸런스 밴드 전수 유지 검증)
     // [Phase C11] 잿빛 강령술사·잿불왕 무덤군주 심연 골편·비전 도약 강화 서 드롭 테이블 확장(PRNG 스트림 갱신) 반영 재기준화
     // (이전 BASELINE_C6: { kills: 47, totalExp: 9900, totalGold: 11361 } -> runA === runB 결정론·사망 0회·밸런스 밴드 전수 유지 검증)
-    const BASELINE_P5_2 = { kills: 41, totalExp: 9506, totalGold: 11137 };
+    // [Phase C13-B] 10-슬롯 신규 장비(장갑·부츠·반지·목걸이) 드랍 전용 전환에 따른 초·중반 드롭 테이블 확장(PRNG 스트림 갱신) 반영 재기준화
+    // (이전 BASELINE_C11: { kills: 41, totalExp: 9506, totalGold: 11137 } -> runA === runB 결정론·밸런스 밴드 전수 유지 검증)
+    const BASELINE_P5_2 = { kills: 34, totalExp: 7128, totalGold: 4418 };
     const runTenMinHunt = async (seed) => {
       const randSpy = vi.spyOn(Math, 'random').mockImplementation(createSeededRng(seed));
       let simClockMs = 1_700_000_000_000;

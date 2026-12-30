@@ -28,7 +28,7 @@
 3. **불변식 ③ — 서버(`SECURITY DEFINER` RPC) vs 클라이언트 권위 분리 & 하위 호환**:
    - 재화 차감/지급, 상점 구매(`api_shop_buy`), 아이템 제작(`api_craft_item`), 비전 각인서 습득(`api_learn_skill_tome`), 동행 계약 해금(`api_unlock_companion`), 성향 속죄(`api_atone_alignment`), PvP/현상금(`api_pvp_attack`), 성소 각인 점수/확정(`api_submit_sanctuary_score`, `api_imprint_sanctuary`), 전설 드롭 쿨다운, 거래·우편·결의단 창고 입출고는 모두 **서버 `SECURITY DEFINER` RPC (`FOR UPDATE` 행 잠금)** 권위를 가진다.
    - **귀속 규칙 보호(`C1-B`)**: `bound: true` 아이템(특히 `bound_abyss_crystal`)은 개인 거래(`trade_items`), 우편(`mail_items`), 결의단 공용 창고(`guild_warehouse_items`) 입고가 DB CHECK 제약조건으로 차단된다. 결의단 창고 보급품은 반드시 **비귀속(`bound: false`) 아이템**만 지급한다.
-   - **기존 ID 및 컬럼 보존**: 이미 배포된 `items / monsters / maps / classes / companions / recipes`의 `id`는 절대 변경하지 않는다. `api_save_progress`, `api_shop_buy`, `api_craft_item`, `api_social_snapshot`, `api_get_character` 수정 시 반드시 **최신 마이그레이션(`20261230180000_phase_c13_10slot_equipment_paperdoll.sql`)** 본문을 기반으로 증분 확장하여 `C1~C13` 품목·제작·스킬·동행·성향·수호 결의단·가속/전술 형상·불안정 무구·고룡 레어·10슬롯 장비 로직이 유실되지 않게 한다.
+   - **기존 ID 및 컬럼 보존**: 이미 배포된 `items / monsters / maps / classes / companions / recipes`의 `id`는 절대 변경하지 않는다. `api_save_progress`, `api_shop_buy`, `api_craft_item`, `api_social_snapshot`, `api_get_character` 수정 시 반드시 **최신 마이그레이션(`20261231090000_phase_c13b_drop_only_10slot_gear.sql` / `20261230180000_phase_c13_10slot_equipment_paperdoll.sql`)** 본문을 기반으로 증분 확장하여 `C1~C13` 품목·제작·스킬·동행·성향·수호 결의단·가속/전술 형상·불안정 무구·고룡 레어·10슬롯 장비 로직이 유실되지 않게 한다.
 4. **불변식 ④ — 무증상 `localStorage` 폴백 금지**:
    - 서버 권위 RPC 실패 시 로컬 상태만 임의로 성공 처리하거나 덮어쓰지 않으며, 반드시 `showSaveAlertBanner` 경고 배너 및 명시적 에러 피드백(`RPC_NOT_DEPLOYED`, `NETWORK_ERROR`, `INVALID_SESSION` 등)을 반환한다.
 5. **불변식 ⑤ — 공유 Supabase(`GOWON`) 불가침 및 테이블 상한 고정**:
@@ -56,8 +56,8 @@
 | 그래픽 규격 (트랙 B 하이브리드) | **고전 성채 타이틀 표지(`640×360` + 실시간 쌍횃불·불씨·검문장) + 엔티티 아틀라스 58종 중 43종 + 통합 아이템 아이콘 155종(`512×320`) + 10바이옴 월드 지형·2.5D 절벽(`1344×1140`) & 환경 프롭(`960×640`) 고디테일 PNG 완비**(전술 형상 6종 `768×512` 전 단계 2관절 교차 보행 리깅 + 보스 6종 `960×640` + 일반 몬스터 22종 `672×448` + 동행 4종 `480×320` + 마을 NPC 3종 `672×448` + 포탈·성소 제단 2종 + `item_icons_atlas.png` + `world_terrain_tiles_atlas.png` + `world_env_props_atlas.png` + `title_citadel_cover.png`, 미로드/오프라인 시 절차적 폴백) · **영웅/전설 드롭 다층 빛기둥 & +7~+30 5단계 직업별 무기 검기 오라** · **궁극기 4종·18종 스킬 & 6보스 예고 장판/폭발 다크 판타지 VFX** · **`VALTRA_PALETTE_32` 다크 판타지 톤** · 석판·청동 리벳 로그인 성문·10슬롯 캐릭터 페이퍼돌 장비창·9-Slice UI·오브 HUD |
 | 반응형 뷰포트 | `layoutMode.js` 3모드(`portrait` 세로 / `square` 정사각·폴더블 / `landscape` 가로) + 저높이(`<= 500px`) 2단 분할 성문·모달 |
 | 사운드 규격 | `soundEngine.js` 100% Web Audio 절차적 합성 (BGM `title/town/field/boss` 4테마, 성문 석판 걸쇠·석문 개방 뿔피리·4직업 공격/스킬/궁극기 4종/치명타·도약 강화·고룡 포효/화염 브레스 합성음, 동시 8채널·50ms 스로틀·3계층 음소거) |
-| 콘텐츠 볼륨 | **4개 클래스(총 18개 스킬)** · **10개 장비 슬롯(무기·보조·투구·갑옷·망토·장갑·부츠·반지1·반지2·목걸이)** · **12개 맵** · **28종 몬스터(보스 6종)** · **103종 아이템(상점 44종)** · **23개 제작 레시피** · **4종 동행** · **6단계 전술 형상** |
-| 검증 현황 | SQL 마이그레이션 **29개**(**활성 코어 테이블 18개(레거시 매핑 포함 물리 19개 상한 고정)** / RPC **50개**), Vitest 단위 테스트 **65개 파일 · 388개 케이스** 전원 PASS |
+| 콘텐츠 볼륨 | **4개 클래스(총 18개 스킬)** · **10개 장비 슬롯(무기·보조·투구·갑옷·망토·장갑·부츠·반지1·반지2·목걸이)** · **12개 맵** · **28종 몬스터(보스 6종)** · **103종 아이템(상점 36종 · 신규 장갑/부츠/반지/목걸이 드랍 전용)** · **23개 제작 레시피** · **4종 동행** · **6단계 전술 형상** |
+| 검증 현황 | SQL 마이그레이션 **30개**(**활성 코어 테이블 18개(레거시 매핑 포함 물리 19개 상한 고정)** / RPC **50개**), Vitest 단위 테스트 **65개 파일 · 388개 케이스** 전원 PASS |
 
 ---
 
@@ -267,7 +267,7 @@ single-lineage/
 - **고룡 재료·최상위 제작 방어구/수호부 5종 (`items` 91종 / 제작 23종)**: 비귀속·비상점 재료 `black_wyrm_scale`, `archwyrm_flame_heart`와 철루 제작 전설 방어구·수호부 3종(`wyrmscale_crest_helm` Lv.55+, `wyrmscale_plate_armor` Lv.56+ 보스 장판 피해 `-6%`, `archwyrm_heart_aegis` Lv.57+)을 추가하고 `api_craft_item`(23종)·`api_save_progress`(12개 맵 화이트리스트)를 멱등 동기화했다.
 
 ### 4.14 10-슬롯 장비 확장 · 인벤토리 스크롤 고정 · 캐릭터 페이퍼돌 장비창 (`Phase C13`)
-- **10-슬롯 장비 체계 (`equipmentSlots.js`, `items.json` 103종 / 상점 44종)**: 기존 4슬롯에서 **무기·보조·투구·갑옷·망토·장갑·부츠·반지1·반지2·목걸이** 10슬롯으로 확장하고 기존 망토(`ar_cloak_1`, `ar_mcloak_1`, `cloak_ward` → `cloak`) 및 부츠(`ar_boots_1` → `boots`)를 멱등 이관했다. 신규 장비 12종(상점 7종 + 고위 던전/보스 드롭 5종)과 32×32 신규 아이콘 7종(아틀라스 총 155셀)을 추가하고, 반지(`slot: 'ring'`)는 `ring1`/`ring2` 스마트 자동 배정 및 지정 교체를 지원한다.
+- **10-슬롯 장비 체계 (`equipmentSlots.js`, `items.json` 103종 / 상점 36종 유지 · 신규 부위 드랍 전용)**: 기존 4슬롯에서 **무기·보조·투구·갑옷·망토·장갑·부츠·반지1·반지2·목걸이** 10슬롯으로 확장하고 기존 망토(`ar_cloak_1`, `ar_mcloak_1`, `cloak_ward` → `cloak`) 및 부츠(`ar_boots_1` → `boots`)를 멱등 이관했다. 신규 장비 12종과 기존 부츠(`ar_boots_1`)는 모두 상점 미판매·몬스터/보스 드랍 전용(초반 일반~중반 파수꾼/잿불~최상위 영웅/전설 전 구간 사냥터 배치)으로 설계하고 32×32 신규 아이콘 7종(아틀라스 총 155셀)을 추가했다. 반지(`slot: 'ring'`)는 `ring1`/`ring2` 스마트 자동 배정 및 지정 교체를 지원한다.
 - **인벤토리 1~2초 스크롤 리셋 수정 (`inventoryScrollGuard.js`, `uiController.js`)**: 자동사냥 중 크로니아 획득·전투 틱으로 `onInventoryChanged`가 발화할 때 구조 시그니처(`computeInventoryDomSignature`)가 불변이면 보유 크로니아 텍스트만 인플레이스 패치(`tryPatchInventoryCurrencyOnly`)해 DOM 재구축을 원천 차단하고, 실제 아이템 증감·선택 재렌더 시에도 `#modalBodyContent` 및 `.modal-split-pane`의 `scrollTop`을 캡처·복원해 스크롤 위치를 고정한다.
 - **캐릭터 모형(페이퍼돌) 장비창 (`paperDollView.js`, `style.css`)**: 중앙 석실 아치 대좌 위의 영웅 픽셀 모형(`128×168` 2x 정수 배율 + 장비 합산 공명 오라) 좌·우에 10개 리벳 사각 슬롯(좌: 투구·목걸이·무기·장갑·반지1 / 우: 망토·갑옷·보조·부츠·반지2)과 SVG 신체 부위 연결선, 선택 부위 인스펙터 및 가방 1클릭 장착·교체 패널을 배치했다.
 
@@ -296,9 +296,9 @@ single-lineage/
 
 | 분류 | RPC 함수명 | 핵심 역할 및 잠금/검증 규칙 |
 | --- | --- | --- |
-| 헬스/인증 | `api_health()`, `api_auth_character(p_room, p_name, p_pin)` | 스키마 버전(`20261230180000_phase_c13_10slot_equipment_paperdoll`), `equip_slot_count = 10`, 20인 정원 및 PIN 잠금 검증 |
+| 헬스/인증 | `api_health()`, `api_auth_character(p_room, p_name, p_pin)` | 스키마 버전(`20261231090000_phase_c13b_drop_only_10slot_gear`), `equip_slot_count = 10`, `shop_catalog_count = 36`, 20인 정원 및 PIN 잠금 검증 |
 | 로드/저장 | `api_get_character(p_token)`, `api_save_progress(p_token, p_patch)` | 12개 정규 맵 화이트리스트, 10-슬롯 `equip_slot` 검증(장착 시 `ring1`/`ring2` 분리 강제), `bound_abyss_crystal` 귀속 강제, `unlocked_skills`/`unlocked_companions` 덮어쓰기 차단, `active_tempo_buffs`·고룡/고대/10슬롯 장비 요구 레벨 검증, 수호 결의단 HP `+3%` 반영 |
-| 상점/제작 | `api_shop_buy(p_token, p_item_id, p_qty)`, `api_craft_item(p_session_token, p_recipe_id, p_qty)` | 상점 44종 1:1 카탈로그, 혼돈 할증(`+20/+35%`) 우선 및 비혼돈 수호 결의단 `-5%` 감면, 23종 제작 원자 차감/지급 |
+| 상점/제작 | `api_shop_buy(p_token, p_item_id, p_qty)`, `api_craft_item(p_session_token, p_recipe_id, p_qty)` | 상점 36종 1:1 카탈로그(신규 장갑/부츠/반지/목걸이 드랍 전용), 혼돈 할증(`+20/+35%`) 우선 및 비혼돈 수호 결의단 `-5%` 감면, 23종 제작 원자 차감/지급 |
 | 스킬/동행 | `api_learn_skill_tome(p_session_token, p_tome_item_id)`, `api_unlock_companion(p_session_token, p_contract_item_id)` | 비전 각인서 4종 / 동행 계약석 4종 소모 및 영구 해금 |
 | 성향/PvP | `api_alignment_get`, `api_alignment_recover`, `api_atone_alignment`, `api_pvp_attack` | `character_id` 오름차순 교착 방지 잠금, 20% 소각 현상금, 성소 속박, 각인전 `active` 결의단 교전 면책 |
 | 소셜/스냅샷 | `api_social_snapshot(p_session_token, p_mail_limit)` | 45초 단일 폴링으로 성향·파티·거래·우편·결의단·`sanctuary_war`(수호 결의단 & 상위 점수) 일괄 반환 |

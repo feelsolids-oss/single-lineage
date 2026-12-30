@@ -1164,7 +1164,6 @@
       "atk": 1,
       "def": 3,
       "critBonus": 0.02,
-      "shopCategory": "equipment",
       "desc": "발소리를 흡수하는 가볍고 단단한 전투 부츠입니다."
     },
     {
@@ -2153,7 +2152,6 @@
       "def": 2,
       "bonusHp": 15,
       "hitBonus": 0.02,
-      "shopCategory": "equipment",
       "desc": "손목을 단단히 감싸 무기의 반동을 줄이고 명중률을 보강하는 기본 전투 장갑입니다."
     },
     {
@@ -2174,7 +2172,6 @@
       "def": 7,
       "bonusHp": 50,
       "hitBonus": 0.03,
-      "shopCategory": "equipment",
       "desc": "발트라 수비대 정예병들이 착용하던 단조 강철 건틀릿입니다."
     },
     {
@@ -2217,7 +2214,6 @@
       "def": 7,
       "bonusHp": 48,
       "critBonus": 0.02,
-      "shopCategory": "equipment",
       "desc": "험준한 협곡과 지하 석실에서도 균형을 잡아주는 강철 보강 전투화입니다."
     },
     {
@@ -2258,7 +2254,6 @@
       "atk": 2,
       "def": 2,
       "bonusHp": 25,
-      "shopCategory": "equipment",
       "desc": "결의단 서약 문양이 새겨진 기본 무쇠 반지입니다. 반지 슬롯 2곳에 모두 착용할 수 있습니다."
     },
     {
@@ -2279,7 +2274,6 @@
       "def": 4,
       "bonusHp": 55,
       "critBonus": 0.02,
-      "shopCategory": "equipment",
       "desc": "타오르는 잿불 루비를 세공해 공격력과 치명타를 보강하는 반지입니다."
     },
     {
@@ -2322,7 +2316,6 @@
       "def": 3,
       "bonusHp": 35,
       "bonusMp": 20,
-      "shopCategory": "equipment",
       "desc": "속삭임 섬 성소의 기도가 깃든 기본 수호 목걸이입니다."
     },
     {
@@ -2343,7 +2336,6 @@
       "def": 6,
       "bonusHp": 85,
       "bonusMp": 45,
-      "shopCategory": "equipment",
       "desc": "황금 성광석이 박혀 체력과 마력을 크게 끌어올려 주는 목걸이입니다."
     },
     {

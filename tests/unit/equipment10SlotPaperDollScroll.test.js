@@ -263,13 +263,19 @@ describe('[Phase C13] 10-슬롯 장비 확장 · 인벤토리 스크롤 고정 �
     expect(neckCand[0].blockReason).toContain('Lv.54');
   });
 
-  it('5) Phase C13 SQL 마이그레이션이 10-슬롯 CHECK 제약·레거시 이관·상점 44종·save_progress 10-슬롯 검증을 멱등하게 포함해야 한다', () => {
+  it('5) Phase C13/C13-B SQL 마이그레이션 및 드랍 전용 10-슬롯 신규 장비(상점 미판매·몬스터 드롭 테이블 배치)가 완전 정합해야 한다', () => {
     const sqlPath = path.join(
       REPO_ROOT,
       'supabase/migrations/20261230180000_phase_c13_10slot_equipment_paperdoll.sql'
     );
+    const sqlBPath = path.join(
+      REPO_ROOT,
+      'supabase/migrations/20261231090000_phase_c13b_drop_only_10slot_gear.sql'
+    );
     expect(fs.existsSync(sqlPath)).toBe(true);
+    expect(fs.existsSync(sqlBPath)).toBe(true);
     const sql = fs.readFileSync(sqlPath, 'utf8');
+    const sqlB = fs.readFileSync(sqlBPath, 'utf8');
 
     expect(sql).toMatch(/drop constraint if exists character_items_equip_slot_check/i);
     expect(sql).toMatch(/add constraint character_items_equip_slot_check/i);
@@ -277,9 +283,37 @@ describe('[Phase C13] 10-슬롯 장비 확장 · 인벤토리 스크롤 고정 �
     expect(sql).toMatch(/add constraint guild_warehouse_items_equip_slot_check/i);
     expect(sql).toContain("'cloak', 'gloves', 'boots'");
     expect(sql).toContain("'ring', 'ring1', 'ring2', 'necklace'");
-    expect(sql).toContain("'equip_slot_count', 10");
-    expect(sql).toContain("'shop_catalog_count', 44");
     expect(sql).toContain("v_item_equip_slot = 'ring'");
-    expect(sql).toMatch(/notify pgrst,\s*'reload schema'/i);
+
+    // Phase C13-B: 신규 장갑·부츠·반지·목걸이·영웅망토 전수 드랍 전용(상점 미판매) 검증
+    expect(sqlB).toContain("'equip_slot_count', 10");
+    expect(sqlB).toContain("'shop_catalog_count', 36");
+    expect(sqlB).toMatch(/notify pgrst,\s*'reload schema'/i);
+
+    const dropOnlyIds = [
+      'cloak_abyss_veil',
+      'ar_gloves_1',
+      'gloves_warden',
+      'gloves_wyrm_grip',
+      'ar_boots_1',
+      'boots_warden',
+      'boots_ash_strider',
+      'ring_iron_oath',
+      'ring_ember_ruby',
+      'ring_abyss_seal',
+      'neck_whisper_charm',
+      'neck_warden_pendant',
+      'neck_archwyrm_fang'
+    ];
+    const shopEquipSet = new Set(GameData.SHOP_CATALOG.equipment);
+    const allDroppedIds = new Set(
+      Object.values(GameData.DROP_TABLES)
+        .flat()
+        .map((e) => e.itemId)
+    );
+    for (const id of dropOnlyIds) {
+      expect(shopEquipSet.has(id), `${id} should be drop-only, not in shop`).toBe(false);
+      expect(allDroppedIds.has(id), `${id} must exist in at least one drop table`).toBe(true);
+    }
   });
 });

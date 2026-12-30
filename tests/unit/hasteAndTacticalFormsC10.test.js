@@ -315,7 +315,7 @@ describe('[Phase C10] 1·2단 가속 소모품 도핑 & 6단계 레벨별 전술
       { id: FORM_IMPRINT_SCROLL_ID, price: 420 }
     ];
 
-    expect(Object.keys(CANONICAL_SHOP_CATALOG_PRICES)).toHaveLength(44);
+    expect(Object.keys(CANONICAL_SHOP_CATALOG_PRICES)).toHaveLength(36);
     for (const spec of expectedNewItems) {
       const itemDef = GameData.ITEMS[spec.id];
       expect(itemDef).toBeTruthy();

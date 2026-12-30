@@ -3756,7 +3756,7 @@ export function initUI() {
               .join('')}
           </div>
         `
-        : `<div class="pd-bag-empty-hint">가방에 착용 가능한 ${escapeHtml(activeSlotEntry.label)} 장비가 없습니다. (도라 상점·사냥·제작 공방에서 획득)</div>`;
+        : `<div class="pd-bag-empty-hint">가방에 착용 가능한 ${escapeHtml(activeSlotEntry.label)} 장비가 없습니다. (몬스터 사냥·보스 드롭으로 획득)</div>`;
 
     const alignScore = clampAlignment(p.alignment ?? st.social?.alignmentScore ?? 500);
     const alignSummary = getAlignmentEffectSummary(alignScore, safeModalLv);
