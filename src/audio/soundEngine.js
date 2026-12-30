@@ -970,6 +970,125 @@ export const SoundEngine = (() => {
     return true;
   }
 
+  // 비전 각인서 궁극기 4종 전용 다크 판타지 합성 효과음 (외부 음원 0건, 8채널 예산 엄수)
+  function playUltimateSkill(skillId = '') {
+    const clean = String(skillId || '').trim().toLowerCase();
+    if (!canPlaySfx(`ult_${clean || 'skill'}`)) return false;
+    const ac = ensureContext();
+    if (!ac || !masterGain) return false;
+    const now = ac.currentTime || 0;
+
+    if (clean === 'ironwall_roar') {
+      // 철벽의 포효: 전장 호른 저음 포효 + 성채 방패 금속 공명
+      playTone(ac, {
+        type: 'sawtooth',
+        freq: 146.83,
+        endFreq: 73.42,
+        duration: 0.52,
+        gainVal: 0.24,
+        trackChannel: true,
+        filterType: 'lowpass',
+        filterFreq: 680
+      });
+      playTone(ac, {
+        type: 'triangle',
+        freq: 293.66,
+        endFreq: 220,
+        startOffset: 0.03,
+        duration: 0.42,
+        gainVal: 0.17
+      });
+      createNoise(ac, 0.26, 'bandpass', 1180, 2.0, 0.18, 0.01);
+      playTone(ac, {
+        type: 'sine',
+        freq: 880,
+        endFreq: 587.33,
+        startOffset: 0.06,
+        duration: 0.28,
+        gainVal: 0.11
+      });
+      return true;
+    }
+
+    if (clean === 'spirit_pierce_arrow') {
+      // 정령의 관통살: 고장력 정령 시위 공명 + 초음속 바람 소닉붐 스윕
+      playTone(ac, {
+        type: 'triangle',
+        freq: 523.25,
+        endFreq: 1046.5,
+        duration: 0.22,
+        gainVal: 0.19,
+        trackChannel: true
+      });
+      playTone(ac, {
+        type: 'sine',
+        freq: 1318.5,
+        endFreq: 659.25,
+        startOffset: 0.04,
+        duration: 0.24,
+        gainVal: 0.13
+      });
+      const wind = createNoise(ac, 0.28, 'bandpass', 2850, 2.6, 0.2, 0.015);
+      if (wind?.filter?.frequency?.exponentialRampToValueAtTime) {
+        wind.filter.frequency.exponentialRampToValueAtTime(1120, now + 0.28);
+      }
+      return true;
+    }
+
+    if (clean === 'holy_light_judgment') {
+      // 성광 심판: 성당 파이프 차임 화음 + 천상 성광 폭발
+      [587.33, 880, 1174.66].forEach((freq, idx) => {
+        playTone(ac, {
+          type: idx === 0 ? 'triangle' : 'sine',
+          freq,
+          endFreq: freq * 0.99,
+          startOffset: idx * 0.025,
+          duration: 0.46,
+          gainVal: idx === 0 ? 0.19 : 0.12,
+          trackChannel: idx === 0
+        });
+      });
+      playTone(ac, {
+        type: 'sawtooth',
+        freq: 146.83,
+        endFreq: 48,
+        startOffset: 0.04,
+        duration: 0.44,
+        gainVal: 0.21,
+        filterType: 'lowpass',
+        filterFreq: 620
+      });
+      createNoise(ac, 0.34, 'bandpass', 1650, 1.6, 0.2, 0.03);
+      return true;
+    }
+
+    // abyss_fang (심연 송곳니): 심연 저역 맥동 + 쌍검 발도 예리한 파열음
+    playTone(ac, {
+      type: 'sawtooth',
+      freq: 110,
+      endFreq: 55,
+      duration: 0.4,
+      gainVal: 0.22,
+      trackChannel: true,
+      filterType: 'lowpass',
+      filterFreq: 540
+    });
+    [1760, 2349.32].forEach((freq, idx) => {
+      playTone(ac, {
+        type: 'square',
+        freq,
+        endFreq: freq * 0.42,
+        startOffset: 0.02 + idx * 0.045,
+        duration: 0.12,
+        gainVal: 0.11,
+        filterType: 'bandpass',
+        filterFreq: 1850
+      });
+    });
+    createNoise(ac, 0.18, 'highpass', 2800, 2.2, 0.18, 0.02);
+    return true;
+  }
+
   // BGM 절차적 합성 루프
   function stopActiveBgmNodes() {
     activeBgmNodes.forEach((node) => {
@@ -1143,6 +1262,7 @@ export const SoundEngine = (() => {
     playBossAlert,
     playBossSpawn,
     playWyrmBreathRoar,
+    playUltimateSkill,
     playLevelUp,
     playTacticalFormTransform,
     playBgm,

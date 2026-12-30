@@ -2187,7 +2187,7 @@ export function createEntitiesDomain(ctx = {}) {
   }
 
   function spawnProjectile(p) {
-    state.projectiles.push({ ...p, life: 2.2 });
+    state.projectiles.push({ originX: p?.x, originY: p?.y, ...p, life: 2.2 });
   }
 
   function isPowerSaveActive() {
@@ -2240,6 +2240,32 @@ export function createEntitiesDomain(ctx = {}) {
           if (isMiniFireball) {
             actions.resolveMiniFireballImpact?.(p, tx, ty);
           } else {
+            if (!isPowerSaveActive()) {
+              if (p.kind === 'spirit_pierce_arrow') {
+                state.groundEffects?.push({
+                  type: 'skill_vfx',
+                  skillId: 'spirit_pierce_arrow',
+                  fromX: Number.isFinite(Number(p.originX)) ? Number(p.originX) : player.x,
+                  fromY: Number.isFinite(Number(p.originY)) ? Number(p.originY) : player.y,
+                  x: tx,
+                  y: ty,
+                  radius: 1.6,
+                  life: 0.48,
+                  maxLife: 0.48
+                });
+                actions.triggerMicroShake?.({ isUltimate: true });
+              } else if (p.kind === 'bind_arrow') {
+                state.groundEffects?.push({
+                  type: 'skill_vfx',
+                  skillId: 'bind_arrow',
+                  x: tx,
+                  y: ty,
+                  radius: 1.35,
+                  life: 0.54,
+                  maxLife: 0.54
+                });
+              }
+            }
             actions.resolvePlayerHitOnMonster?.(p.target, p.damageMult, {
               guaranteedHit: p.guaranteedHit,
               isSkill: Boolean(p.isSkill),

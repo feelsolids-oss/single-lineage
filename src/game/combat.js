@@ -2093,12 +2093,13 @@ export function createCombatDomain(ctx = {}) {
     if (sk.id === 'shock_stun') {
       SoundEngine.playStunSlam();
       state.groundEffects?.push({
-        type: 'stun_wave',
+        type: 'skill_vfx',
+        skillId: 'shock_stun',
         x: target.x,
         y: target.y,
         radius: 1.5,
-        life: 0.45,
-        maxLife: 0.45
+        life: 0.48,
+        maxLife: 0.48
       });
       resolvePlayerHitOnMonster(target, skillMult, {
         isSkill: true,
@@ -2197,12 +2198,13 @@ export function createCombatDomain(ctx = {}) {
         actions.triggerMicroShake?.({ isUltimate: true });
         actions.triggerScreenFlash?.('rgba(251, 146, 60, 1)', 0.24);
         state.groundEffects?.push({
-          type: 'meteor_ring',
+          type: 'skill_vfx',
+          skillId: 'meteor_strike',
           x: tx,
           y: ty,
           radius: sk.aoeRadius,
-          life: 0.55,
-          maxLife: 0.55,
+          life: 0.64,
+          maxLife: 0.64,
           color: '#f97316'
         });
         actions.spawnBurstParticles?.(tx, ty, '#f97316', 32);
@@ -2250,11 +2252,15 @@ export function createCombatDomain(ctx = {}) {
         facing: actorState.facing
       });
       state.groundEffects?.push({
-        type: 'cross_slash',
+        type: 'skill_vfx',
+        skillId: 'shadow_strike',
+        fromX: startX,
+        fromY: startY,
         x: target.x,
         y: target.y,
-        life: 0.35,
-        maxLife: 0.35
+        radius: 1.4,
+        life: 0.44,
+        maxLife: 0.44
       });
       resolvePlayerHitOnMonster(target, skillMult, {
         isSkill: true,
@@ -2373,12 +2379,13 @@ export function createCombatDomain(ctx = {}) {
       player.buffs.counterStanceRemainSec = dur;
       SoundEngine.playStunSlam?.();
       state.groundEffects?.push({
-        type: 'stun_wave',
+        type: 'skill_vfx',
+        skillId: 'counter_stance',
         x: player.x,
         y: player.y,
-        radius: 1.35,
-        life: 0.38,
-        maxLife: 0.38
+        radius: 1.45,
+        life: 0.46,
+        maxLife: 0.46
       });
       actions.spawnBurstParticles?.(player.x, player.y, '#fbbf24', 14);
       actions.addFloatingText?.(player.x, player.y, '반격 태세!', 'crit');
@@ -2410,6 +2417,15 @@ export function createCombatDomain(ctx = {}) {
       player.hp = conv.hpAfter;
       player.mp = conv.mpAfter;
       SoundEngine.playHeal?.();
+      state.groundEffects?.push({
+        type: 'skill_vfx',
+        skillId: 'soul_convert',
+        x: player.x,
+        y: player.y,
+        radius: 1.35,
+        life: 0.54,
+        maxLife: 0.54
+      });
       actions.spawnBurstParticles?.(player.x, player.y, '#38bdf8', 16);
       actions.addFloatingText?.(
         player.x,
@@ -2435,6 +2451,15 @@ export function createCombatDomain(ctx = {}) {
       const dur = Math.max(1, Number(sk.duration) || 7);
       player.buffs.shadowEvasionRemainSec = dur;
       SoundEngine.playTeleport?.();
+      state.groundEffects?.push({
+        type: 'skill_vfx',
+        skillId: 'shadow_evasion',
+        x: player.x,
+        y: player.y,
+        radius: 1.45,
+        life: 0.48,
+        maxLife: 0.48
+      });
       actions.spawnBurstParticles?.(player.x, player.y, '#c084fc', 14);
       actions.addFloatingText?.(player.x, player.y, '그림자 회피!', 'crit');
       actions.log?.(
@@ -2494,12 +2519,13 @@ export function createCombatDomain(ctx = {}) {
 
       SoundEngine.playHeal?.();
       state.groundEffects?.push({
-        type: 'meteor_ring',
+        type: 'skill_vfx',
+        skillId: 'mass_heal',
         x: player.x,
         y: player.y,
-        radius: massRes.radiusTiles,
-        life: 0.42,
-        maxLife: 0.42,
+        radius: Math.min(3.4, massRes.radiusTiles * 0.55),
+        life: 0.62,
+        maxLife: 0.62,
         color: '#4ade80'
       });
       actions.spawnBurstParticles?.(player.x, player.y, '#4ade80', 18);
@@ -2915,6 +2941,15 @@ export function createCombatDomain(ctx = {}) {
       player.buffs.galeBowRemainSec = dur;
       recalcStats();
       SoundEngine.playPotionDrink?.();
+      state.groundEffects?.push({
+        type: 'skill_vfx',
+        skillId: 'gale_bow',
+        x: player.x,
+        y: player.y,
+        radius: 1.45,
+        life: 0.48,
+        maxLife: 0.48
+      });
       actions.spawnBurstParticles?.(player.x, player.y, '#4ade80', 14);
       actions.addFloatingText?.(player.x, player.y, '질풍의 활!', 'crit');
       actions.log?.(
@@ -2991,6 +3026,15 @@ export function createCombatDomain(ctx = {}) {
         }
       }
       SoundEngine.playHeal?.();
+      state.groundEffects?.push({
+        type: 'skill_vfx',
+        skillId: 'single_heal',
+        x: player.x,
+        y: player.y,
+        radius: 1.25,
+        life: 0.5,
+        maxLife: 0.5
+      });
       actions.spawnBurstParticles?.(player.x, player.y, '#86efac', 12);
       actions.addFloatingText?.(player.x, player.y, `+${healRes.healAmount}`, 'heal');
       const targetNote = healRes.isSelf ? '자신' : healRes.targetName;
@@ -3014,12 +3058,13 @@ export function createCombatDomain(ctx = {}) {
       player.buffs.manaShieldRemainSec = dur;
       SoundEngine.playHeal?.();
       state.groundEffects?.push({
-        type: 'meteor_ring',
+        type: 'skill_vfx',
+        skillId: 'mana_shield',
         x: player.x,
         y: player.y,
-        radius: 1.25,
-        life: 0.36,
-        maxLife: 0.36,
+        radius: 1.4,
+        life: 0.5,
+        maxLife: 0.5,
         color: '#38bdf8'
       });
       actions.spawnBurstParticles?.(player.x, player.y, '#38bdf8', 14);
@@ -3050,6 +3095,17 @@ export function createCombatDomain(ctx = {}) {
         costAlreadyPaid: true
       });
       player.mp = drainRes.mpAfter;
+      state.groundEffects?.push({
+        type: 'skill_vfx',
+        skillId: 'mana_drain',
+        fromX: validTarget.x,
+        fromY: validTarget.y,
+        x: player.x,
+        y: player.y,
+        radius: 1.3,
+        life: 0.52,
+        maxLife: 0.52
+      });
       actions.spawnBurstParticles?.(player.x, player.y, '#38bdf8', 12);
       actions.addFloatingText?.(player.x, player.y, `+${drainRes.mpRecovered}MP`, 'heal');
       actions.log?.(
@@ -3098,17 +3154,24 @@ export function createCombatDomain(ctx = {}) {
           }
         }
       }
-      SoundEngine.playSwordSlash?.(true);
+      if (typeof SoundEngine.playUltimateSkill === 'function') {
+        SoundEngine.playUltimateSkill('ironwall_roar');
+      } else {
+        SoundEngine.playSwordSlash?.(true);
+      }
+      actions.triggerMicroShake?.({ isUltimate: true });
+      actions.triggerScreenFlash?.('rgba(242, 201, 76, 1)', 0.16);
       state.groundEffects?.push({
-        type: 'meteor_ring',
+        type: 'skill_vfx',
+        skillId: 'ironwall_roar',
         x: player.x,
         y: player.y,
-        radius: Math.min(2.4, radius * 0.42),
-        life: 0.42,
-        maxLife: 0.42,
+        radius: Math.min(3.4, radius * 0.62),
+        life: 0.72,
+        maxLife: 0.72,
         color: VALTRA_PALETTE_BY_KEY.gold_legend
       });
-      actions.spawnBurstParticles?.(player.x, player.y, VALTRA_PALETTE_BY_KEY.gold_legend, 16);
+      actions.spawnBurstParticles?.(player.x, player.y, VALTRA_PALETTE_BY_KEY.gold_legend, 22);
       actions.addFloatingText?.(player.x, player.y, '철벽의 포효!', 'crit');
       actions.log?.(
         `[${sk.name}] 전장의 포효로 주변 적(${provokedCount}기)의 위협을 집중시키고 ${dur}초간 받는 피해를 ${Math.round((Number(sk.damageReduction) || 0.2) * 100)}% 추가 감쇄합니다!`,
@@ -3125,8 +3188,14 @@ export function createCombatDomain(ctx = {}) {
     }
 
     if (sk.id === 'spirit_pierce_arrow') {
-      SoundEngine.playTripleArrow ? SoundEngine.playTripleArrow() : SoundEngine.playBowShoot?.();
-      actions.spawnBurstParticles?.(player.x, player.y, VALTRA_PALETTE_BY_KEY.venom_emerald, 10);
+      if (typeof SoundEngine.playUltimateSkill === 'function') {
+        SoundEngine.playUltimateSkill('spirit_pierce_arrow');
+      } else if (SoundEngine.playTripleArrow) {
+        SoundEngine.playTripleArrow();
+      } else {
+        SoundEngine.playBowShoot?.();
+      }
+      actions.spawnBurstParticles?.(player.x, player.y, VALTRA_PALETTE_BY_KEY.venom_emerald, 14);
       actions.spawnProjectile?.({
         fromPlayer: true,
         kind: 'spirit_pierce_arrow',
@@ -3152,19 +3221,25 @@ export function createCombatDomain(ctx = {}) {
       const tx = validTarget.x;
       const ty = validTarget.y;
       const radius = Math.max(1.0, Number(sk.aoeRadius) || 2.6);
-      SoundEngine.playMagicExplosion?.();
+      if (typeof SoundEngine.playUltimateSkill === 'function') {
+        SoundEngine.playUltimateSkill('holy_light_judgment');
+      } else {
+        SoundEngine.playMagicExplosion?.();
+      }
       actions.triggerShake?.(8.5, 0.26);
       actions.triggerMicroShake?.({ isUltimate: true });
+      actions.triggerScreenFlash?.('rgba(255, 247, 214, 1)', 0.22);
       state.groundEffects?.push({
-        type: 'meteor_ring',
+        type: 'skill_vfx',
+        skillId: 'holy_light_judgment',
         x: tx,
         y: ty,
         radius,
-        life: 0.48,
-        maxLife: 0.48,
+        life: 0.76,
+        maxLife: 0.76,
         color: VALTRA_PALETTE_BY_KEY.gold_legend
       });
-      actions.spawnBurstParticles?.(tx, ty, VALTRA_PALETTE_BY_KEY.holy_ivory, 24);
+      actions.spawnBurstParticles?.(tx, ty, VALTRA_PALETTE_BY_KEY.holy_ivory, 28);
       const victims = monsters.filter(
         (m) => m && m.hp > 0 && Math.hypot(m.x - tx, m.y - ty) <= radius
       );
@@ -3201,8 +3276,23 @@ export function createCombatDomain(ctx = {}) {
       const dur = Math.max(1, Number(sk.duration) || 9);
       player.buffs.abyssFangRemainSec = dur;
       recalcStats();
-      SoundEngine.playPotionDrink?.();
-      actions.spawnBurstParticles?.(player.x, player.y, VALTRA_PALETTE_BY_KEY.blood_scarlet, 16);
+      if (typeof SoundEngine.playUltimateSkill === 'function') {
+        SoundEngine.playUltimateSkill('abyss_fang');
+      } else {
+        SoundEngine.playPotionDrink?.();
+      }
+      actions.triggerMicroShake?.({ isUltimate: true });
+      actions.triggerScreenFlash?.('rgba(201, 48, 44, 1)', 0.16);
+      state.groundEffects?.push({
+        type: 'skill_vfx',
+        skillId: 'abyss_fang',
+        x: player.x,
+        y: player.y,
+        radius: 1.85,
+        life: 0.7,
+        maxLife: 0.7
+      });
+      actions.spawnBurstParticles?.(player.x, player.y, VALTRA_PALETTE_BY_KEY.blood_scarlet, 22);
       actions.addFloatingText?.(player.x, player.y, '심연 송곳니!', 'crit');
       actions.log?.(
         `[${sk.name}] ${dur}초간 치명타 확률 +${Math.round((Number(sk.critBonus) || 0.14) * 100)}%p, 치명타 피해 +${Math.round((Number(sk.critDamageBonus) || 0.25) * 100)}%p, 이중타격 +${Math.round((Number(sk.doubleHitBonus) || 0.16) * 100)}%p 각성합니다!`,
@@ -3425,6 +3515,15 @@ export function createCombatDomain(ctx = {}) {
         attacker.hitFlashTimer = 0.11;
         attacker.provoked = true;
         SoundEngine.playSwordSlash?.(false);
+        state.groundEffects?.push({
+          type: 'skill_vfx',
+          skillId: 'counter_stance',
+          x: attacker.x,
+          y: attacker.y,
+          radius: 1.15,
+          life: 0.34,
+          maxLife: 0.34
+        });
         actions.spawnBurstParticles?.(attacker.x, attacker.y, '#fbbf24', 8);
         actions.addFloatingText?.(
           attacker.x,
@@ -3464,6 +3563,15 @@ export function createCombatDomain(ctx = {}) {
           });
         }
         SoundEngine.playSwordSlash?.(false);
+        state.groundEffects?.push({
+          type: 'skill_vfx',
+          skillId: 'counter_stance',
+          x: attacker.x,
+          y: attacker.y,
+          radius: 1.15,
+          life: 0.34,
+          maxLife: 0.34
+        });
         actions.spawnBurstParticles?.(attacker.x, attacker.y, '#fbbf24', 8);
         actions.addFloatingText?.(
           attacker.x,
@@ -3498,6 +3606,8 @@ export function createCombatDomain(ctx = {}) {
       const zones = Array.isArray(telegraph.zones) ? telegraph.zones : null;
       state.groundEffects?.push({
         type: 'boss_pattern_burst',
+        patternId: telegraph.patternId || pattern?.id || null,
+        bossId: boss?.monsterId || boss?.tpl?.id || null,
         shape: telegraph.shape,
         x: telegraph.x,
         y: telegraph.y,
@@ -3510,8 +3620,8 @@ export function createCombatDomain(ctx = {}) {
         width: telegraph.width,
         length: telegraph.length,
         angleDeg: telegraph.angleDeg,
-        life: fxStyle ? 0.44 : 0.34,
-        maxLife: fxStyle ? 0.44 : 0.34,
+        life: fxStyle ? 0.52 : 0.44,
+        maxLife: fxStyle ? 0.52 : 0.44,
         color: fxStyle === 'flame_breath' || fxStyle === 'volcanic_eruption' ? '#f97316' : '#ef4444'
       });
 

@@ -55,6 +55,14 @@ import {
   drawLootPillarEffect,
   drawWeaponBladeAura
 } from '../gfx/lootAndAuraFx.js';
+import {
+  drawBossTelegraphDarkFantasy,
+  drawBossPatternBurstDarkFantasy,
+  drawSkillGroundAndPillarEffect,
+  drawMeteorFallDarkFantasy,
+  drawSkillProjectileDarkFantasy,
+  drawActiveSkillBuffAuras
+} from '../gfx/skillAndBossVfx.js';
 import { resolveEntityAtlasKey } from '../gfx/atlasManifest.js';
 import {
   resolveActorAtlasKey,
@@ -959,129 +967,22 @@ export function createRendererDomain(ctx = {}) {
     const telegraphs = state.activeTelegraphs;
     if (!gCtx || !Array.isArray(telegraphs) || telegraphs.length === 0) return;
 
+    const telegraphHelpers = {
+      worldToScreen,
+      traceWorldPolygon,
+      buildLinePolygon,
+      buildConePolygon,
+      tileW: TILE_W,
+      tileH: TILE_H
+    };
+
     for (let i = 0; i < telegraphs.length; i++) {
       const tg = telegraphs[i];
       if (!tg) continue;
-      const progress = Math.max(0, Math.min(1, Number(tg.progress) || 0));
-      const imminent = progress >= 0.82;
-      const borderColor = imminent
-        ? 'rgba(254, 240, 138, 0.96)'
-        : 'rgba(248, 113, 113, 0.86)';
-      const borderWidth = imminent ? 2.6 : 2.1;
-      const chargeFillAlpha = (0.18 + progress * 0.30).toFixed(3);
-      const chargeRingAlpha = (0.38 + progress * 0.48).toFixed(3);
-
-      gCtx.save();
-      if (tg.shape === 'line') {
-        const ux = Number(tg.dirX ?? 1);
-        const uy = Number(tg.dirY ?? 0);
-        const halfW = Math.max(0.2, Number(tg.width || 1.6) * 0.5);
-        const len = Math.max(0.4, Number(tg.length || 4.0));
-        const isFlameBreath = tg.fxStyle === 'flame_breath';
-
-        traceWorldPolygon(gCtx, buildLinePolygon(tg.x, tg.y, ux, uy, halfW, len));
-        gCtx.fillStyle = isFlameBreath ? 'rgba(217, 91, 22, 0.18)' : 'rgba(220, 38, 38, 0.14)';
-        gCtx.fill();
-
-        if (progress > 0.01) {
-          traceWorldPolygon(
-            gCtx,
-            buildLinePolygon(tg.x, tg.y, ux, uy, halfW, Math.max(0.08, len * progress))
-          );
-          gCtx.fillStyle = isFlameBreath
-            ? `rgba(242, 153, 46, ${chargeFillAlpha})`
-            : `rgba(239, 68, 68, ${chargeFillAlpha})`;
-          gCtx.fill();
-          gCtx.strokeStyle = `rgba(253, 224, 71, ${chargeRingAlpha})`;
-          gCtx.lineWidth = isFlameBreath ? 1.8 : 1.4;
-          gCtx.stroke();
-        }
-
-        traceWorldPolygon(gCtx, buildLinePolygon(tg.x, tg.y, ux, uy, halfW, len));
-        gCtx.strokeStyle = isFlameBreath && imminent ? 'rgba(255, 247, 214, 0.96)' : borderColor;
-        gCtx.lineWidth = isFlameBreath ? borderWidth + 0.5 : borderWidth;
-        gCtx.stroke();
-      } else if (tg.shape === 'cone') {
-        const baseAng = Number.isFinite(tg.angleRad)
-          ? tg.angleRad
-          : Math.atan2(Number(tg.dirY || 0), Number(tg.dirX ?? 1));
-        const radius = Math.max(0.4, Number(tg.radius ?? tg.length ?? 4.0));
-        const angleDeg = Math.max(10, Math.min(360, Number(tg.angleDeg ?? 75)));
-        const halfRad = (angleDeg * Math.PI) / 360;
-
-        traceWorldPolygon(gCtx, buildConePolygon(tg.x, tg.y, baseAng, halfRad, radius));
-        gCtx.fillStyle = 'rgba(220, 38, 38, 0.14)';
-        gCtx.fill();
-
-        if (progress > 0.01) {
-          traceWorldPolygon(
-            gCtx,
-            buildConePolygon(
-              tg.x,
-              tg.y,
-              baseAng,
-              halfRad,
-              Math.max(0.08, radius * progress)
-            )
-          );
-          gCtx.fillStyle = `rgba(239, 68, 68, ${chargeFillAlpha})`;
-          gCtx.fill();
-          gCtx.strokeStyle = `rgba(253, 224, 71, ${chargeRingAlpha})`;
-          gCtx.lineWidth = 1.4;
-          gCtx.stroke();
-        }
-
-        traceWorldPolygon(gCtx, buildConePolygon(tg.x, tg.y, baseAng, halfRad, radius));
-        gCtx.strokeStyle = borderColor;
-        gCtx.lineWidth = borderWidth;
-        gCtx.stroke();
-      } else {
-        const circleZones =
-          Array.isArray(tg.zones) && tg.zones.length > 0
-            ? tg.zones
-            : [{ x: tg.x, y: tg.y, radius: tg.radius }];
-        const isEruption = tg.fxStyle === 'volcanic_eruption';
-
-        for (let zi = 0; zi < circleZones.length; zi += 1) {
-          const z = circleZones[zi];
-          const { sx, sy } = worldToScreen(Number(z.x ?? tg.x), Number(z.y ?? tg.y));
-          const rTiles = Math.max(0.4, Number(z.radius ?? tg.radius ?? 2.5));
-          const rx = rTiles * (TILE_W * 0.5) * Math.SQRT2;
-          const ry = rTiles * (TILE_H * 0.5) * Math.SQRT2;
-
-          gCtx.fillStyle = isEruption ? 'rgba(217, 91, 22, 0.18)' : 'rgba(220, 38, 38, 0.14)';
-          gCtx.beginPath();
-          gCtx.ellipse(sx, sy, rx, ry, 0, 0, Math.PI * 2);
-          gCtx.fill();
-
-          if (progress > 0.01) {
-            gCtx.fillStyle = isEruption
-              ? `rgba(242, 153, 46, ${chargeFillAlpha})`
-              : `rgba(239, 68, 68, ${chargeFillAlpha})`;
-            gCtx.strokeStyle = `rgba(253, 224, 71, ${chargeRingAlpha})`;
-            gCtx.lineWidth = 1.4;
-            gCtx.beginPath();
-            gCtx.ellipse(
-              sx,
-              sy,
-              Math.max(2, rx * progress),
-              Math.max(1, ry * progress),
-              0,
-              0,
-              Math.PI * 2
-            );
-            gCtx.fill();
-            gCtx.stroke();
-          }
-
-          gCtx.strokeStyle = borderColor;
-          gCtx.lineWidth = borderWidth;
-          gCtx.beginPath();
-          gCtx.ellipse(sx, sy, rx, ry, 0, 0, Math.PI * 2);
-          gCtx.stroke();
-        }
-      }
-      gCtx.restore();
+      drawBossTelegraphDarkFantasy(gCtx, tg, telegraphHelpers, {
+        worldTime: Number(state.worldTime) || 0,
+        powerSave: false
+      });
     }
   }
 
@@ -1345,6 +1246,11 @@ export function createRendererDomain(ctx = {}) {
         }
       } else if (ef.type === 'loot_drop_pillar') {
         drawLootDropBurstGroundEffect(gCtx, ef, sx, sy);
+      } else if (ef.type === 'skill_vfx') {
+        drawSkillGroundAndPillarEffect(gCtx, ef, worldToScreen, {
+          tileW: TILE_W,
+          powerSave: Boolean(state.powerSaveActive || PowerSaveManager.isPowerSaveActive())
+        });
       } else if (ef.type === 'meteor_ring' || ef.type === 'stun_wave') {
         const pxR = ef.radius * (TILE_W * 0.5) * (0.4 + t * 0.65);
         gCtx.strokeStyle = ef.type === 'stun_wave' ? '#fde047' : (ef.color || '#f97316');
@@ -1354,52 +1260,22 @@ export function createRendererDomain(ctx = {}) {
         gCtx.ellipse(sx, sy, pxR, pxR * 0.5, 0, 0, Math.PI * 2);
         gCtx.stroke();
       } else if (ef.type === 'boss_pattern_burst') {
-        const fade = Math.max(0, 1 - t);
-        const isFlameStyle = ef.fxStyle === 'flame_breath' || ef.fxStyle === 'volcanic_eruption';
-        gCtx.fillStyle = isFlameStyle
-          ? `rgba(249, 115, 22, ${(0.34 * fade).toFixed(3)})`
-          : `rgba(239, 68, 68, ${(0.26 * fade).toFixed(3)})`;
-        gCtx.strokeStyle = `rgba(254, 240, 138, ${(0.92 * fade).toFixed(3)})`;
-        gCtx.lineWidth = isFlameStyle ? 3.0 : 2.6;
-        if (ef.shape === 'line') {
-          const ux = Number(ef.dirX ?? 1);
-          const uy = Number(ef.dirY ?? 0);
-          const halfW = Math.max(0.2, Number(ef.width || 1.6) * 0.5);
-          const len = Math.max(0.4, Number(ef.length || 4.0));
-          traceWorldPolygon(gCtx, buildLinePolygon(ef.x, ef.y, ux, uy, halfW, len));
-          gCtx.fill();
-          gCtx.stroke();
-          if (ef.fxStyle === 'flame_breath') {
-            gCtx.fillStyle = `rgba(255, 247, 214, ${(0.42 * fade).toFixed(3)})`;
-            traceWorldPolygon(gCtx, buildLinePolygon(ef.x, ef.y, ux, uy, halfW * 0.45, len));
-            gCtx.fill();
+        drawBossPatternBurstDarkFantasy(
+          gCtx,
+          ef,
+          {
+            worldToScreen,
+            traceWorldPolygon,
+            buildLinePolygon,
+            buildConePolygon,
+            tileW: TILE_W,
+            tileH: TILE_H
+          },
+          {
+            worldTime: Number(state.worldTime) || 0,
+            powerSave: Boolean(state.powerSaveActive || PowerSaveManager.isPowerSaveActive())
           }
-        } else if (ef.shape === 'cone') {
-          const baseAng = Number.isFinite(ef.angleRad)
-            ? ef.angleRad
-            : Math.atan2(Number(ef.dirY || 0), Number(ef.dirX ?? 1));
-          const radius = Math.max(0.4, Number(ef.radius ?? ef.length ?? 4.0));
-          const halfRad = (Math.max(10, Math.min(360, Number(ef.angleDeg ?? 75))) * Math.PI) / 360;
-          traceWorldPolygon(gCtx, buildConePolygon(ef.x, ef.y, baseAng, halfRad, radius));
-          gCtx.fill();
-          gCtx.stroke();
-        } else {
-          const burstZones =
-            Array.isArray(ef.zones) && ef.zones.length > 0
-              ? ef.zones
-              : [{ x: ef.x, y: ef.y, radius: ef.radius }];
-          for (let zi = 0; zi < burstZones.length; zi += 1) {
-            const z = burstZones[zi];
-            const zPos = worldToScreen(Number(z.x ?? ef.x), Number(z.y ?? ef.y));
-            const rTiles = Math.max(0.4, Number(z.radius ?? ef.radius ?? 2.5));
-            const rx = rTiles * (TILE_W * 0.5) * Math.SQRT2;
-            const ry = rTiles * (TILE_H * 0.5) * Math.SQRT2;
-            gCtx.beginPath();
-            gCtx.ellipse(zPos.sx, zPos.sy, rx, ry, 0, 0, Math.PI * 2);
-            gCtx.fill();
-            gCtx.stroke();
-          }
-        }
+        );
       } else if (ef.type === 'companion_assist_fx') {
         drawCompanionAssistEffect(gCtx, ef, worldToScreen, {
           powerSave: Boolean(state.powerSaveActive || PowerSaveManager.isPowerSaveActive())
@@ -2549,17 +2425,10 @@ export function createRendererDomain(ctx = {}) {
       });
     }
 
-    if ((Number(player.buffs?.manaShieldRemainSec) || 0) > 0 && typeof gCtx.ellipse === 'function') {
-      const shieldPulse = Math.sin((state.worldTime || 0) * 6.5) * 1.5;
-      gCtx.save();
-      gCtx.globalAlpha = 0.42;
-      gCtx.strokeStyle = VALTRA_PALETTE_BY_KEY.arcane_azure;
-      gCtx.lineWidth = 1.8;
-      gCtx.beginPath();
-      gCtx.ellipse(drawX, drawY - 26, 22 + shieldPulse, 26 + shieldPulse, 0, 0, Math.PI * 2);
-      gCtx.stroke();
-      gCtx.restore();
-    }
+    drawActiveSkillBuffAuras(gCtx, player.buffs, drawX, drawY, {
+      worldTime: Number(state.worldTime) || 0,
+      powerSave: isPowerSaveNow
+    });
 
     // 3) 고강화 무기/변신 오라 및 피격 히트 플래시 연출
     if (visual.isPolymorphed && typeof gCtx.createRadialGradient === 'function') {
@@ -2791,27 +2660,34 @@ export function createRendererDomain(ctx = {}) {
   function renderProjectilesAndMeteors() {
     const gCtx = state.ctx;
     const player = state.player;
+    const isPowerSaveNow = Boolean(state.powerSaveActive || PowerSaveManager.isPowerSaveActive());
 
     (state.projectiles || []).forEach((p) => {
       const { sx, sy } = worldToScreen(p.x, p.y);
       const py = sy - 24;
+      const targetPos = p.fromPlayer
+        ? worldToScreen(
+            p.target && p.target.hp > 0 ? p.target.x : (p.targetX ?? p.x),
+            p.target && p.target.hp > 0 ? p.target.y : (p.targetY ?? p.y)
+          )
+        : worldToScreen(player.x, player.y);
+
+      const drawnSkillProj = drawSkillProjectileDarkFantasy(
+        gCtx,
+        p,
+        sx,
+        py,
+        targetPos.sx,
+        targetPos.sy - 24,
+        {
+          worldTime: Number(state.worldTime) || 0,
+          powerSave: isPowerSaveNow
+        }
+      );
+      if (drawnSkillProj) return;
+
       gCtx.save();
-      if (p.kind === 'arrow' || p.kind === 'triple_arrow' || p.kind === 'bone_arrow') {
-        const targetPos = p.fromPlayer && p.target
-          ? worldToScreen(p.target.x, p.target.y)
-          : worldToScreen(player.x, player.y);
-        const ang = Math.atan2((targetPos.sy - 24) - py, targetPos.sx - sx);
-        gCtx.translate(sx, py);
-        gCtx.rotate(ang);
-        gCtx.fillStyle = p.color;
-        gCtx.fillRect(-10, -1.5, 20, 3);
-        gCtx.fillStyle = '#ffffff';
-        gCtx.fillRect(8, -2.5, 4, 5);
-      } else if (p.kind === 'mini_fireball') {
-        const targetPos = worldToScreen(
-          p.target && p.target.hp > 0 ? p.target.x : (p.targetX ?? p.x),
-          p.target && p.target.hp > 0 ? p.target.y : (p.targetY ?? p.y)
-        );
+      if (p.kind === 'mini_fireball') {
         const ang = Math.atan2((targetPos.sy - 24) - py, targetPos.sx - sx);
         gCtx.translate(sx, py);
         gCtx.rotate(ang);
@@ -2844,28 +2720,10 @@ export function createRendererDomain(ctx = {}) {
 
     (state.groundEffects || []).forEach((ef) => {
       if (ef.type !== 'meteor_fall') return;
-      const { sx, sy } = worldToScreen(ef.x, ef.y);
-      const progress = 1 - ef.life / ef.maxLife;
-      const mx = sx + (1 - progress) * 140;
-      const my = sy - (1 - progress) * 260;
-
-      gCtx.save();
-      gCtx.strokeStyle = 'rgba(249, 115, 22, 0.75)';
-      gCtx.lineWidth = 14;
-      gCtx.beginPath();
-      gCtx.moveTo(mx, my);
-      gCtx.lineTo(mx + 45, my - 85);
-      gCtx.stroke();
-
-      gCtx.fillStyle = '#ea580c';
-      gCtx.beginPath();
-      gCtx.arc(mx, my, 18, 0, Math.PI * 2);
-      gCtx.fill();
-      gCtx.fillStyle = '#fef08a';
-      gCtx.beginPath();
-      gCtx.arc(mx, my, 10, 0, Math.PI * 2);
-      gCtx.fill();
-      gCtx.restore();
+      drawMeteorFallDarkFantasy(gCtx, ef, worldToScreen, {
+        tileW: TILE_W,
+        powerSave: isPowerSaveNow
+      });
     });
   }
 

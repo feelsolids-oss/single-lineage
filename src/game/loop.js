@@ -961,10 +961,21 @@ export function createLoopDomain(ctx = {}) {
                 const faceSign = Number(ev.dir) < 0 ? -1 : 1;
                 const tx = nearestMob ? nearestMob.x : ev.x + faceSign * 0.9;
                 const ty = nearestMob ? nearestMob.y : ev.y - faceSign * 0.9;
+                const remoteCastSkillId =
+                  ev.actionKey === 'cast'
+                    ? ev.classId === 'wizard'
+                      ? 'mana_bolt'
+                      : ev.classId === 'knight'
+                        ? 'counter_stance'
+                        : ev.classId === 'elf'
+                          ? 'gale_bow'
+                          : ev.classId === 'dark'
+                            ? 'shadow_evasion'
+                            : ''
+                    : '';
                 actions.emitSignatureVfx?.({
                   classId: ev.classId || 'knight',
-                  skillId:
-                    ev.actionKey === 'cast' && ev.classId === 'wizard' ? 'mana_bolt' : '',
+                  skillId: remoteCastSkillId,
                   fromWx: ev.x,
                   fromWy: ev.y,
                   wx: tx,

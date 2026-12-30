@@ -390,9 +390,13 @@ describe('[P6-3] 몬스터·보스 32색 픽셀 스프라이트 아틀라스 및
       const firstTileIdx = mainCanvas.ops.findIndex(
         (op) => op.type === 'drawImage' && op.args.length === 5 && op.args[3] === 84 && op.args[4] === 42
       );
-      // 2) 보스 예고 장판(rgba(220, 38, 38, 0.14)) 및 타겟 링(#facc15)
+      // 2) 보스 예고 장판(VALTRA_PALETTE_32 blood_crimson / blood_scarlet / flame_ember) 및 타겟 링(#facc15)
       const telegraphFillIdx = mainCanvas.ops.findIndex(
-        (op) => op.type === 'fill' && String(op.fillStyle).includes('220, 38, 38')
+        (op) =>
+          op.type === 'fill' &&
+          (String(op.fillStyle).includes('122, 28, 28') ||
+            String(op.fillStyle).includes('201, 48, 44') ||
+            String(op.fillStyle).includes('217, 91, 22'))
       );
       const targetRingIdx = mainCanvas.ops.findIndex(
         (op) => op.type === 'stroke' && String(op.strokeStyle).toLowerCase() === '#facc15'

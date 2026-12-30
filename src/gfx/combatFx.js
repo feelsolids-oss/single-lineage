@@ -1401,11 +1401,34 @@ export function createCombatFxManager(options = {}) {
           wx: fromWx,
           wy: fromWy,
           oy: 0,
-          radiusPx: skillId === 'ironwall_roar' ? 54 : 38,
+          radiusPx: skillId === 'ironwall_roar' ? 68 : 40,
           primaryColor: VALTRA_PALETTE_BY_KEY.gold_legend,
           secondaryColor: VALTRA_PALETTE_BY_KEY.steel_gleam,
-          duration: 0.44
+          duration: skillId === 'ironwall_roar' ? 0.56 : 0.44
         });
+        if (skillId === 'ironwall_roar') {
+          pushPrim({
+            kind: 'vertical_shock_ring',
+            wx: fromWx,
+            wy: fromWy,
+            oy: -30,
+            radiusPx: 48,
+            primaryColor: VALTRA_PALETTE_BY_KEY.gold_legend,
+            secondaryColor: VALTRA_PALETTE_BY_KEY.holy_ivory,
+            duration: 0.46
+          });
+          pushPrim({
+            kind: 'radial_burst_ring',
+            wx: fromWx,
+            wy: fromWy,
+            oy: -10,
+            radiusPx: 74,
+            primaryColor: VALTRA_PALETTE_BY_KEY.flame_amber,
+            secondaryColor: VALTRA_PALETTE_BY_KEY.holy_ivory,
+            delayMs: 55,
+            duration: 0.42
+          });
+        }
       } else if (skillId === 'shock_stun') {
         pushPrim({
           kind: 'vertical_shock_ring',
@@ -1479,6 +1502,40 @@ export function createCombatFxManager(options = {}) {
         duration: skillId === 'gale_bow' ? 0.36 : 0.18
       });
       if (skillId === 'gale_bow') {
+        pushPrim({
+          kind: 'radial_burst_ring',
+          wx: fromWx,
+          wy: fromWy,
+          oy: -14,
+          radiusPx: 42,
+          primaryColor: VALTRA_PALETTE_BY_KEY.venom_emerald,
+          secondaryColor: VALTRA_PALETTE_BY_KEY.holy_ivory,
+          duration: 0.38
+        });
+        return { spawned, recycledCount };
+      }
+      if (skillId === 'soul_convert') {
+        pushPrim({
+          kind: 'heal_ring',
+          layer: 'ground',
+          wx: fromWx,
+          wy: fromWy,
+          oy: 0,
+          radiusPx: 34,
+          primaryColor: VALTRA_PALETTE_BY_KEY.arcane_azure,
+          secondaryColor: VALTRA_PALETTE_BY_KEY.blood_scarlet,
+          duration: 0.46
+        });
+        pushPrim({
+          kind: 'vertical_shock_ring',
+          wx: fromWx,
+          wy: fromWy,
+          oy: -24,
+          radiusPx: 26,
+          primaryColor: VALTRA_PALETTE_BY_KEY.arcane_azure,
+          secondaryColor: VALTRA_PALETTE_BY_KEY.holy_ivory,
+          duration: 0.42
+        });
         return { spawned, recycledCount };
       }
 
@@ -1699,10 +1756,44 @@ export function createCombatFxManager(options = {}) {
         wx: fromWx,
         wy: fromWy,
         oy: -18,
-        radiusPx: 34,
+        radiusPx: 36,
         primaryColor: VALTRA_PALETTE_BY_KEY.arcane_violet,
         secondaryColor: VALTRA_PALETTE_BY_KEY.shadow_obsidian,
-        duration: 0.42
+        duration: 0.44
+      });
+      return { spawned, recycledCount };
+    }
+
+    if (skillId === 'abyss_fang' && Math.hypot(wx - fromWx, wy - fromWy) < 0.05) {
+      pushPrim({
+        kind: 'shadow_mist_wave',
+        wx: fromWx,
+        wy: fromWy,
+        oy: -20,
+        radiusPx: 48,
+        primaryColor: VALTRA_PALETTE_BY_KEY.blood_scarlet,
+        secondaryColor: VALTRA_PALETTE_BY_KEY.arcane_violet,
+        duration: 0.48
+      });
+      pushPrim({
+        kind: 'dual_x_slash',
+        wx: fromWx,
+        wy: fromWy,
+        oy: -28,
+        radiusPx: 34,
+        primaryColor: VALTRA_PALETTE_BY_KEY.blood_scarlet,
+        secondaryColor: VALTRA_PALETTE_BY_KEY.holy_ivory,
+        duration: 0.34
+      });
+      pushPrim({
+        kind: 'crit_center_flash',
+        wx: fromWx,
+        wy: fromWy,
+        oy: -28,
+        radiusPx: 22,
+        primaryColor: VALTRA_PALETTE_BY_KEY.holy_ivory,
+        secondaryColor: VALTRA_PALETTE_BY_KEY.blood_scarlet,
+        duration: 0.28
       });
       return { spawned, recycledCount };
     }
@@ -2139,7 +2230,15 @@ export function createCombatFxManager(options = {}) {
         const ef = groundEffects[i];
         if (!ef || ingestedGroundEffects.has(ef)) continue;
         ingestedGroundEffects.add(ef);
-        if (
+        if (ef.type === 'skill_vfx') {
+          const hitType =
+            ef.skillId === 'shadow_strike' || ef.skillId === 'abyss_fang'
+              ? 'crit'
+              : ef.skillId === 'spirit_pierce_arrow' || ef.skillId === 'bind_arrow'
+                ? 'pierce'
+                : 'skill';
+          spawnHitEffect({ type: hitType, wx: ef.x, wy: ef.y, offsetY: -24, ...(aoiOpts || {}) });
+        } else if (
           ef.type === 'mini_fireball_burst' ||
           ef.type === 'stun_wave' ||
           ef.type === 'meteor_ring'
