@@ -18,6 +18,10 @@ import {
   createSpriteAtlasRegistry,
   validatePaletteCompliance
 } from '../ui/spriteAtlas.js';
+import {
+  ITEM_ICON_CELL_SIZE,
+  ItemIconAtlas
+} from './itemIconAtlas.js';
 
 export const UI_ICON_SIZE = 16;
 export const UI_FALLBACK_ICON_KEY = 'ui_fallback';
@@ -2768,6 +2772,8 @@ export function resolveUiIconKey(rawKey) {
   return { resolvedKey: UI_FALLBACK_ICON_KEY, isFallback: true };
 }
 
+ItemIconAtlas.configureIconCatalog(UI_ICON_KEYS, resolveUiIconKey);
+
 export function resolveRaritySlotFrameId(rarityOrGrade) {
   const key = typeof rarityOrGrade === 'string' ? rarityOrGrade.trim().toLowerCase() : '';
   if (key === 'legend' || key === 'legendary') return 'slot_legend';
@@ -2842,6 +2848,9 @@ function paintIndexMatrixToCtx(ctx, matrix, ox = 0, oy = 0, scale = 1) {
 
 export function createUiAtlas(options = {}) {
   const registry = createSpriteAtlasRegistry(options);
+  const externalIconsAllowed =
+    options.useExternalIcons !== false && typeof options.createCanvas !== 'function';
+  const activeItemAtlas = options.itemIconAtlas || (externalIconsAllowed ? ItemIconAtlas : null);
   const makeCanvasFn =
     typeof options.createCanvas === 'function'
       ? (w, h) => {
@@ -3129,6 +3138,10 @@ export function createUiAtlas(options = {}) {
       const size = Math.max(UI_ICON_SIZE, Math.round(Number(destSize) || UI_ICON_SIZE));
       ctx.imageSmoothingEnabled = false;
 
+      if (activeItemAtlas && activeItemAtlas.drawReadyIcon(ctx, resolvedKey, snapX, snapY, size, size)) {
+        return true;
+      }
+
       const drawn = registry.drawSpriteFrame(
         ctx,
         ICON_ATLAS_SHEET_ID,
@@ -3179,6 +3192,9 @@ export function createUiAtlas(options = {}) {
     const size = Math.min(w, h);
     const ox = Math.round((w - size) * 0.5);
     const oy = Math.round((h - size) * 0.5);
+    if (activeItemAtlas && !activeItemAtlas.isReady()) {
+      activeItemAtlas.trackLiveCanvas(canvasEl, () => drawUiIconToCanvas(canvasEl, iconKey));
+    }
     return icon.draw(ctx, ox, oy, size);
   }
 
@@ -3299,8 +3315,8 @@ export function mountPixelIconInElement(containerEl, iconKey, displayPx = 14) {
     containerEl.textContent = '';
     cvs = document.createElement('canvas');
     cvs.className = 'ui-px-icon';
-    cvs.width = UI_ICON_SIZE;
-    cvs.height = UI_ICON_SIZE;
+    cvs.width = ITEM_ICON_CELL_SIZE;
+    cvs.height = ITEM_ICON_CELL_SIZE;
     cvs.setAttribute('aria-hidden', 'true');
     containerEl.appendChild(cvs);
   }

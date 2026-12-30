@@ -2095,16 +2095,43 @@ export function createEntitiesDomain(ctx = {}) {
   }
 
   function spawnGroundDrop(dropObj, targetMapId = state.player?.mapId) {
-    const bucket = getMapDrops(targetMapId || state.player?.mapId || 'whisper_isle');
+    const resolvedMapId = targetMapId || state.player?.mapId || 'whisper_isle';
+    const bucket = getMapDrops(resolvedMapId);
     const ttl = Number(dropObj?.ttl ?? 60);
-    bucket.push({
+    const entry = {
       ...dropObj,
       uid: `drop_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       createdAt: Date.now(),
       age: 0,
       ttl,
       life: ttl
-    });
+    };
+    bucket.push(entry);
+
+    const dropTier = String(dropObj?.rarity || dropObj?.grade || '').toLowerCase();
+    const isPillarBurstTier =
+      dropTier === 'legend' ||
+      dropTier === 'legendary' ||
+      dropTier === 'hero' ||
+      dropTier === 'unique';
+    if (
+      isPillarBurstTier &&
+      resolvedMapId === state.player?.mapId &&
+      !isPowerSaveActive() &&
+      Array.isArray(state.groundEffects) &&
+      Number.isFinite(Number(dropObj?.x)) &&
+      Number.isFinite(Number(dropObj?.y))
+    ) {
+      const burstDur = dropTier === 'legend' || dropTier === 'legendary' ? 1.55 : 1.15;
+      state.groundEffects.push({
+        type: 'loot_drop_pillar',
+        rarity: dropTier === 'legend' || dropTier === 'legendary' ? 'legend' : 'hero',
+        x: Number(dropObj.x),
+        y: Number(dropObj.y),
+        life: burstDur,
+        maxLife: burstDur
+      });
+    }
   }
 
   function collectDrop(index) {

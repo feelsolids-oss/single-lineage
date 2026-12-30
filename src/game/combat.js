@@ -468,7 +468,7 @@ export function createCombatDomain(ctx = {}) {
     return getLiveLegendaryCooldown();
   }
 
-  async function tryClaimLegendaryDrop(itemOrId, monsterId = null) {
+  async function tryClaimLegendaryDrop(itemOrId, monsterId = null, dropOrigin = null) {
     const player = state.player;
     if (!player) return { ok: false, allowed: false, reason: 'NO_PLAYER' };
     const eTpl =
@@ -522,7 +522,23 @@ export function createCombatDomain(ctx = {}) {
 
         SoundEngine.playItemDrop(true);
         actions.triggerScreenFlash?.('rgba(255, 215, 70, 1)', 0.28);
-        actions.spawnBurstParticles?.(player.x, player.y, '#fde047', 28);
+        const pillarX = Number.isFinite(Number(dropOrigin?.x)) ? Number(dropOrigin.x) : player.x;
+        const pillarY = Number.isFinite(Number(dropOrigin?.y)) ? Number(dropOrigin.y) : player.y;
+        actions.spawnBurstParticles?.(pillarX, pillarY, '#fde047', 28);
+        if (
+          !state.powerSaveActive &&
+          !PowerSaveManager.isPowerSaveActive() &&
+          Array.isArray(state.groundEffects)
+        ) {
+          state.groundEffects.push({
+            type: 'loot_drop_pillar',
+            rarity: 'legend',
+            x: pillarX,
+            y: pillarY,
+            life: 2.2,
+            maxLife: 2.2
+          });
+        }
 
         const notice = `★ [전설 획득] ${player.nickname}님이 전설 장비 [${eTpl.name}]을(를) 획득했습니다! ★`;
         actions.log?.(notice, 'legend');
@@ -4055,7 +4071,7 @@ export function createCombatDomain(ctx = {}) {
     }
 
     if (legendaryCandidateTpl) {
-      tryClaimLegendaryDrop(legendaryCandidateTpl, mob.tpl.id).catch(() => {});
+      tryClaimLegendaryDrop(legendaryCandidateTpl, mob.tpl.id, { x: mob.x, y: mob.y }).catch(() => {});
     }
 
     if (sharedMode.isHost) {

@@ -49,6 +49,12 @@ import {
   getOrBakeCombatFxAtlas
 } from '../gfx/combatFx.js';
 import { AtlasLoader } from '../gfx/atlasLoader.js';
+import { ItemIconAtlas } from '../gfx/itemIconAtlas.js';
+import {
+  drawLootDropBurstGroundEffect,
+  drawLootPillarEffect,
+  drawWeaponBladeAura
+} from '../gfx/lootAndAuraFx.js';
 import { resolveEntityAtlasKey } from '../gfx/atlasManifest.js';
 import {
   resolveActorAtlasKey,
@@ -511,6 +517,7 @@ export function createRendererDomain(ctx = {}) {
       SpriteAtlas.prebakeAll();
       getOrBakeMonsterAtlas();
       getOrBakeCombatFxAtlas();
+      ItemIconAtlas.ensureLoaded?.();
     }
     if (!state.canvas) {
       initCanvas();
@@ -1336,6 +1343,8 @@ export function createRendererDomain(ctx = {}) {
           gCtx.fillStyle = coreCol;
           gCtx.fillRect(Math.round(snapPillarX - coreW * 0.5), snapPillarY - beamH, coreW, beamH);
         }
+      } else if (ef.type === 'loot_drop_pillar') {
+        drawLootDropBurstGroundEffect(gCtx, ef, sx, sy);
       } else if (ef.type === 'meteor_ring' || ef.type === 'stun_wave') {
         const pxR = ef.radius * (TILE_W * 0.5) * (0.4 + t * 0.65);
         gCtx.strokeStyle = ef.type === 'stun_wave' ? '#fde047' : (ef.color || '#f97316');
@@ -1585,28 +1594,48 @@ export function createRendererDomain(ctx = {}) {
     const snapX = Math.round(sx);
     const snapY = Math.round(sy);
     const snapBobY = Math.round(sy + bob);
+    const isPowerSaveNow = Boolean(state.powerSaveActive || PowerSaveManager.isPowerSaveActive());
     drawShadowEllipse(snapX, snapY, 11, 5, 0.45);
 
-    if (drop.rarity === 'legend' || drop.rarity === 'hero' || drop.rarity === 'rare') {
-      gCtx.save();
-      const beamCol =
-        drop.rarity === 'legend' ? 'rgba(250, 204, 21, 0.45)' :
-        drop.rarity === 'hero' ? 'rgba(192, 132, 252, 0.35)' :
-        'rgba(96, 165, 250, 0.28)';
-      const beamH = drop.rarity === 'legend' ? 74 : 44;
-      const grad = gCtx.createLinearGradient(snapX, snapY, snapX, snapY - beamH);
-      grad.addColorStop(0, beamCol);
-      grad.addColorStop(1, 'rgba(0,0,0,0)');
-      gCtx.fillStyle = grad;
-      gCtx.fillRect(snapX - 10, snapY - beamH, 20, beamH);
-      gCtx.restore();
-    }
+    const isHighTierDrop =
+      drop.rarity === 'legend' ||
+      drop.rarity === 'legendary' ||
+      drop.rarity === 'hero' ||
+      drop.rarity === 'unique';
+    const iconSize = isHighTierDrop ? 28 : 26;
 
-    const atlasSpriteId = resolveDropAtlasSpriteId(drop, SpriteAtlas);
+    drawLootPillarEffect(gCtx, drop, snapX, snapY, {
+      worldTime: state.worldTime,
+      iconTopY: snapBobY - iconSize + 2,
+      powerSave: isPowerSaveNow
+    });
+
+    const dropIconKey =
+      drop.iconType ||
+      drop.itemId ||
+      drop.templateId ||
+      (drop.kind === 'gold' ? 'gold' : '');
+    const drawnByExternalItemIcon =
+      !isPowerSaveNow && dropIconKey
+        ? ItemIconAtlas.drawReadyIcon(
+            gCtx,
+            dropIconKey,
+            Math.round(snapX - iconSize * 0.5),
+            snapBobY - iconSize + 2,
+            iconSize,
+            iconSize
+          )
+        : false;
+
+    const atlasSpriteId = !drawnByExternalItemIcon
+      ? resolveDropAtlasSpriteId(drop, SpriteAtlas)
+      : null;
     const shimmerFrame = Math.abs(Math.floor(state.worldTime * 2.5 + age * 1.5)) % 2;
-    const drawnByAtlas = atlasSpriteId
-      ? drawAtlasSprite(atlasSpriteId, 'idle', shimmerFrame, snapX, snapBobY + 2)
-      : false;
+    const drawnByAtlas =
+      drawnByExternalItemIcon ||
+      (atlasSpriteId
+        ? drawAtlasSprite(atlasSpriteId, 'idle', shimmerFrame, snapX, snapBobY + 2)
+        : false);
 
     if (!drawnByAtlas) {
       if (canUseOffscreenDomCanvas()) {
@@ -2548,31 +2577,21 @@ export function createRendererDomain(ctx = {}) {
     }
 
     const wpEnchant = Number(derivedStats.weaponEnchant) || 0;
-    if (wpEnchant >= 7 && typeof gCtx.createRadialGradient === 'function') {
-      const auraCol =
-        wpEnchant >= 10 ? 'rgba(216, 180, 254, 0.45)' :
-        wpEnchant === 9 ? 'rgba(250, 204, 21, 0.44)' :
-        wpEnchant === 8 ? 'rgba(248, 113, 113, 0.40)' :
-        'rgba(125, 211, 252, 0.38)';
-      const wepX = drawX + visual.facing * meta.weaponAuraOffsetX;
-      const wepY = drawY - meta.weaponAuraOffsetY;
-      gCtx.save();
-      const grad = gCtx.createRadialGradient(
-        wepX,
-        wepY,
-        3,
-        wepX,
-        wepY,
-        24 + Math.sin((state.worldTime || 0) * 10) * 4
-      );
-      grad.addColorStop(0, VALTRA_PALETTE_BY_KEY.holy_ivory);
-      grad.addColorStop(0.35, auraCol);
-      grad.addColorStop(1, 'rgba(0,0,0,0)');
-      gCtx.fillStyle = grad;
-      gCtx.beginPath();
-      gCtx.arc(wepX, wepY, 28, 0, Math.PI * 2);
-      gCtx.fill();
-      gCtx.restore();
+    if (wpEnchant >= 7) {
+      drawWeaponBladeAura(gCtx, {
+        weaponEnchant: wpEnchant,
+        classId: visual.classId,
+        isPolymorphed: visual.isPolymorphed,
+        tacticalFormId: activeTacticalFormId,
+        drawX,
+        drawY,
+        facing: visual.facing,
+        worldTime: Number(state.worldTime) || 0,
+        actionKey: motionDesc.actionKey,
+        attackProgress: motionDesc.progress,
+        meta,
+        powerSave: isPowerSaveNow
+      });
     }
 
     if (!drawnByTacticalForm && (visual.hitFlashing || hitVisual.active)) {

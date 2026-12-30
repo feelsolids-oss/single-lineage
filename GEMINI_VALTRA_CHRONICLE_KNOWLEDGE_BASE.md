@@ -12,7 +12,7 @@
 1. **기술 스택 · 무바이너리 고정**:
    - **Vite 6 + 순수 ES Modules(Vanilla JS) + HTML5 Canvas 2D + Vitest 3 + 공유 Supabase(`@supabase/supabase-js`, Postgres RPC & Realtime)** 기반 모바일/데스크톱 반응형 PWA다.
    - React / Vue / TypeScript / Tailwind 등 프레임워크 도입 제안 금지, 신규 npm 런타임 의존성 추가 금지.
-   - **하이브리드 그래픽 규격 (트랙 B 점진 확장 + 트랙 A 무중단 폴백)**: 기본 지형·UI 9-Slice·VFX·Web Audio BGM/SFX는 Canvas 2D / Web Audio API 절차적 생성을 유지하며, 고디테일 캐릭터·전술 형상·몬스터·동행·NPC·성물 구조물 스프라이트는 `atlasManifest.js` + `atlasLoader.js` 규격(`public/sprites/*/*.png`, 6열×4행)의 외부 PNG 시트로 우선 렌더링하고 미로드·오프라인 환경에서는 기존 절차적 아틀라스로 즉시 폴백한다. (현재 **6단계 전술 형상 6종** `form_*.png` 768×512, **보스 몬스터 6종** `boss_*.png` 960×640, **일반 몬스터 22종** `mob_*.png` 672×448, **동행 4종** `companion_*.png` 480×320, **마을 NPC 3종** `npc_*.png` 672×448, **포탈 기둥 & 성소 각인의 제단 2종** `structure_*.png` 등 총 **43종 실전 PNG 시트** 적용 완료)
+   - **하이브리드 그래픽 규격 (트랙 B 점진 확장 + 트랙 A 무중단 폴백)**: 기본 지형·UI 9-Slice·VFX·Web Audio BGM/SFX는 Canvas 2D / Web Audio API 절차적 생성을 유지하며, 고디테일 캐릭터·전술 형상·몬스터·동행·NPC·성물 구조물 스프라이트 및 통합 아이템 아이콘은 `atlasManifest.js` + `atlasLoader.js` 규격(`public/sprites/*/*.png`, 6열×4행) 및 `itemIconAtlas.js`(`public/sprites/items/item_icons_atlas.png`, `512×320` 16열×10행 `32×32` 셀 148종 아이콘) 외부 PNG 시트로 우선 렌더링하고 미로드·오프라인 환경에서는 기존 절차적 아틀라스로 즉시 폴백한다. (현재 **6단계 전술 형상 6종** `form_*.png` 768×512, **보스 몬스터 6종** `boss_*.png` 960×640, **일반 몬스터 22종** `mob_*.png` 672×448, **동행 4종** `companion_*.png` 480×320, **마을 NPC 3종** `npc_*.png` 672×448, **포탈 기둥 & 성소 각인의 제단 2종** `structure_*.png`, **통합 아이템·스킬·UI 아이콘 1종(148셀)** `item_icons_atlas.png` 512×320 등 총 **44종 실전 PNG 시트** + 영웅/전설 드롭 빛기둥·마법진 & +7~+30 5단계 직업별 무기 검기 오라 적용 완료)
 2. **대용량 파일 증분 수정 원칙**:
    - `uiController.js`, `combat.js`, `renderer.js`, `storage.js`, `style.css`, 최신 SQL 마이그레이션 등 대용량 파일은 전체 재작성을 금하고 **변경할 함수·블록만 정확한 증분(diff)으로 지시/수정**한다.
    - `src/core/gameEngine.js`는 **200줄 이하 파사드** 계약을 유지한다.
@@ -53,11 +53,11 @@
 | 동시접속 정원 | 월드(방 코드)당 **최대 20인** (`0013_capacity_20_and_ranking`, 활성 세션 TTL 90초 / 하트비트 25초) |
 | 인증 방식 | 비밀코드 + 닉네임(2~10자) + 4자리 PIN (서버 SHA-256 해시 검증, 5회 실패 시 60초 잠금) |
 | 레벨 / 강화 상한 | 캐릭터 **Lv.60** (`levelCurve.js` 3구간 곡선) / 장비 강화 **최대 +30** (일반 무기 +6·방어구 +4 안전, 불안정 고대 무구 +1/+0 안전, +7부터 `결속의 심연 결정` 촉매 및 `+2 도약` `비전 도약 강화 서` 지원) |
-| 그래픽 규격 (트랙 B 하이브리드) | **아틀라스 시트 58종 중 43종 고디테일 PNG 완비**(전술 형상 6종 `768×512` 전 단계 2관절 교차 보행 리깅 + 보스 6종 `960×640` + 일반 몬스터 22종 `672×448` + 동행 4종 `480×320` + 마을 NPC 3종 `672×448` + 포탈·성소 제단 2종, 미로드/오프라인 시 절차적 폴백) · **`VALTRA_PALETTE_32` 다크 판타지 톤** · 오프스크린 2.5D 절벽/협곡/화산 타일·9-Slice UI·오브 HUD · 동적 알파/발광(`lighter`) 이펙트 합성 |
+| 그래픽 규격 (트랙 B 하이브리드) | **엔티티 아틀라스 58종 중 43종 + 통합 아이템 아이콘 148종(`512×320`, `32×32` 셀) 고디테일 PNG 완비**(전술 형상 6종 `768×512` 전 단계 2관절 교차 보행 리깅 + 보스 6종 `960×640` + 일반 몬스터 22종 `672×448` + 동행 4종 `480×320` + 마을 NPC 3종 `672×448` + 포탈·성소 제단 2종 + `item_icons_atlas.png`, 미로드/오프라인 시 절차적 폴백) · **영웅/전설 드롭 다층 빛기둥 & +7~+30 5단계 직업별 무기 검기 오라** · **`VALTRA_PALETTE_32` 다크 판타지 톤** · 오프스크린 2.5D 절벽/협곡/화산 타일·9-Slice UI·오브 HUD |
 | 반응형 뷰포트 | `layoutMode.js` 3모드(`portrait` 세로 / `square` 정사각·폴더블 / `landscape` 가로) + 저높이(`<= 500px`) 2단 분할 모달 |
 | 사운드 규격 | `soundEngine.js` 100% Web Audio 절차적 합성 (BGM `town/field/boss` 3테마, 4직업 공격/스킬/치명타·도약 강화·고룡 포효/화염 브레스 합성음, 동시 8채널·50ms 스로틀·3계층 음소거) |
 | 콘텐츠 볼륨 | **4개 클래스(총 18개 스킬)** · **12개 맵** · **28종 몬스터(보스 6종)** · **91종 아이템(상점 36종)** · **23개 제작 레시피** · **4종 동행** · **6단계 전술 형상** |
-| 검증 현황 | SQL 마이그레이션 **28개**(**활성 코어 테이블 18개(레거시 매핑 포함 물리 19개 상한 고정)** / RPC **50개**), Vitest 단위 테스트 **56개 파일 · 358개 케이스** 전원 PASS |
+| 검증 현황 | SQL 마이그레이션 **28개**(**활성 코어 테이블 18개(레거시 매핑 포함 물리 19개 상한 고정)** / RPC **50개**), Vitest 단위 테스트 **61개 파일 · 371개 케이스** 전원 PASS |
 
 ---
 
@@ -120,7 +120,7 @@ single-lineage/
 │  │  ├─ monsterSnapshot.js       # 오픈필드 몬스터 상태 스냅샷 직렬화/보간
 │  │  ├─ social.js                # 파티·거래·우편·결의단·공용 창고·성소 각인전 스냅샷(0014 45s) 연동
 │  │  ├─ chat.js / session.js / interp.js
-│  ├─ gfx/                        # atlasManifest.js(46종 시트), combatFx.js(시그니처 VFX·플로터 풀), motionRenderer.js, uiAtlas.js
+│  ├─ gfx/                        # atlasManifest.js(58종 시트), itemIconAtlas.js(148종 32x32 통합 아이콘), lootAndAuraFx.js(빛기둥·검기), combatFx.js, motionRenderer.js, uiAtlas.js
 │  ├─ render/                     # spriteBank.js (정적 오프스크린 파츠·2.5D 절벽·협곡/화산 타일·고룡 대형 실루엣·접지 그림자 베이킹 캐시)
 │  ├─ audio/                      # soundEngine.js
 │  ├─ ui/                         # uiController.js, craftingPanel.js, companionPanel.js, skillBookPanel.js,

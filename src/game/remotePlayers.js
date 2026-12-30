@@ -32,6 +32,7 @@ import {
   drawMotionCueOverlay
 } from '../gfx/motionRenderer.js';
 import { AtlasLoader } from '../gfx/atlasLoader.js';
+import { drawWeaponBladeAura } from '../gfx/lootAndAuraFx.js';
 import {
   resolveActorAtlasKey,
   createAtlasMotionTracker,
@@ -157,7 +158,8 @@ export function createRemotePlayersTracker(interpOptions = {}) {
       companionId: peer.companionId ?? null,
       isSanctuaryHolder: Boolean(peer.isSanctuaryHolder),
       formId: isValidTacticalFormId(peer.formId) ? peer.formId : null,
-      hasteTier: normalizeHasteTier(peer.hasteTier)
+      hasteTier: normalizeHasteTier(peer.hasteTier),
+      weaponEnchant: Math.max(0, Math.min(30, Math.floor(Number(peer.weaponEnchant) || 0)))
     };
     if (peer.hp !== undefined) snap.hp = peer.hp;
     if (peer.maxHp !== undefined) snap.maxHp = peer.maxHp;
@@ -327,6 +329,7 @@ export function createRemotePlayersTracker(interpOptions = {}) {
           isSanctuaryHolder: Boolean(entry.isSanctuaryHolder ?? entry.sanctuaryHolder),
           formId: isValidTacticalFormId(entry.formId) ? entry.formId : null,
           hasteTier: normalizeHasteTier(entry.hasteTier),
+          weaponEnchant: Math.max(0, Math.min(30, Math.floor(Number(entry.weaponEnchant) || 0))),
           map: entryMap,
           x: hasCoords ? Number(entry.x) : NaN,
           y: hasCoords ? Number(entry.y) : NaN,
@@ -352,6 +355,7 @@ export function createRemotePlayersTracker(interpOptions = {}) {
         const prevHolder = Boolean(peer.isSanctuaryHolder);
         const prevFormId = peer.formId ?? null;
         const prevHasteTier = normalizeHasteTier(peer.hasteTier);
+        const prevWeaponEnchant = Math.max(0, Math.min(30, Math.floor(Number(peer.weaponEnchant) || 0)));
         peer.name = String(entry.name || peer.name || '영웅');
         peer.classId = String(entry.classId || entry.class_id || peer.classId || 'knight');
         peer.polyId = entry.polyId !== undefined ? entry.polyId : peer.polyId;
@@ -368,6 +372,9 @@ export function createRemotePlayersTracker(interpOptions = {}) {
         }
         if (entry.hasteTier !== undefined) {
           peer.hasteTier = normalizeHasteTier(entry.hasteTier);
+        }
+        if (entry.weaponEnchant !== undefined) {
+          peer.weaponEnchant = Math.max(0, Math.min(30, Math.floor(Number(entry.weaponEnchant) || 0)));
         }
         peer.map = entryMap || peer.map;
         if (entry.dir !== undefined) peer.dir = entry.dir;
@@ -396,6 +403,8 @@ export function createRemotePlayersTracker(interpOptions = {}) {
           const holderChanged = Boolean(peer.isSanctuaryHolder) !== prevHolder;
           const formChanged = (peer.formId ?? null) !== prevFormId;
           const hasteChanged = normalizeHasteTier(peer.hasteTier) !== prevHasteTier;
+          const enchantChanged =
+            Math.max(0, Math.min(30, Math.floor(Number(peer.weaponEnchant) || 0))) !== prevWeaponEnchant;
           syncPeerAoiState(peer, aoiOrigin, aoiRadiusTiles, now, {
             pushIfAlreadyIn:
               mapSwitched ||
@@ -403,6 +412,7 @@ export function createRemotePlayersTracker(interpOptions = {}) {
               holderChanged ||
               formChanged ||
               hasteChanged ||
+              enchantChanged ||
               !interp.sample(id, now)
           });
         }
@@ -443,6 +453,7 @@ export function createRemotePlayersTracker(interpOptions = {}) {
         isSanctuaryHolder: Boolean(pkt.isSanctuaryHolder ?? pkt.sanctuaryHolder),
         formId: isValidTacticalFormId(pkt.formId) ? pkt.formId : null,
         hasteTier: normalizeHasteTier(pkt.hasteTier),
+        weaponEnchant: Math.max(0, Math.min(30, Math.floor(Number(pkt.weaponEnchant) || 0))),
         map: mapId,
         x: hasCoords ? Number(pkt.x) : NaN,
         y: hasCoords ? Number(pkt.y) : NaN,
@@ -474,6 +485,9 @@ export function createRemotePlayersTracker(interpOptions = {}) {
       }
       if (pkt.hasteTier !== undefined) {
         peer.hasteTier = normalizeHasteTier(pkt.hasteTier);
+      }
+      if (pkt.weaponEnchant !== undefined) {
+        peer.weaponEnchant = Math.max(0, Math.min(30, Math.floor(Number(pkt.weaponEnchant) || 0)));
       }
       if (pkt.hp !== undefined) peer.hp = Number(pkt.hp);
       if (pkt.maxHp !== undefined) peer.maxHp = Number(pkt.maxHp);
@@ -510,7 +524,8 @@ export function createRemotePlayersTracker(interpOptions = {}) {
         companionId: peer.companionId ?? null,
         isSanctuaryHolder: Boolean(peer.isSanctuaryHolder),
         formId: isValidTacticalFormId(peer.formId) ? peer.formId : null,
-        hasteTier: normalizeHasteTier(peer.hasteTier)
+        hasteTier: normalizeHasteTier(peer.hasteTier),
+        weaponEnchant: Math.max(0, Math.min(30, Math.floor(Number(peer.weaponEnchant) || 0)))
       };
       if (peer.hp !== undefined) packetSnap.hp = peer.hp;
       if (peer.maxHp !== undefined) packetSnap.maxHp = peer.maxHp;
@@ -847,6 +862,27 @@ export function createRemotePlayersTracker(interpOptions = {}) {
       drawMotionCueOverlay(ctx, motionDesc, drawX, drawY, meta);
     }
 
+    const remoteWeaponEnchant = Math.max(
+      0,
+      Math.min(30, Math.floor(Number(sample.weaponEnchant ?? peer.weaponEnchant) || 0))
+    );
+    if (remoteWeaponEnchant >= 7 && peer.inAoi !== false) {
+      drawWeaponBladeAura(ctx, {
+        weaponEnchant: remoteWeaponEnchant,
+        classId: visual.classId,
+        isPolymorphed: visual.isPolymorphed,
+        tacticalFormId: remoteFormId,
+        drawX,
+        drawY,
+        facing: visual.facing,
+        worldTime: peer.animTimer || 0,
+        actionKey: motionDesc.actionKey,
+        attackProgress: motionDesc.progress,
+        meta,
+        powerSave: false
+      });
+    }
+
     const remoteCompanionId =
       sample.companionId !== undefined ? sample.companionId : (peer.companionId ?? null);
     if (remoteCompanionId && peer.inAoi !== false) {
@@ -886,7 +922,8 @@ export function createRemotePlayersTracker(interpOptions = {}) {
       }
 
       const levelVal = Number(sample.level || peer.level || 1);
-      const displayName = `Lv.${levelVal} ${sample.name || peer.name || '영웅'}`;
+      const enchantBadge = remoteWeaponEnchant >= 7 ? `[+${remoteWeaponEnchant}] ` : '';
+      const displayName = `${enchantBadge}Lv.${levelVal} ${sample.name || peer.name || '영웅'}`;
       const alignStyle = resolveAlignmentNameplatePalette(sample.align ?? peer.align ?? 'NE');
       const isHolder = Boolean(sample.isSanctuaryHolder ?? peer.isSanctuaryHolder);
       const nameColor = alignStyle.textColor;
@@ -1105,6 +1142,7 @@ export function createRemotePlayersTracker(interpOptions = {}) {
       isSanctuaryHolder: Boolean(peer.isSanctuaryHolder),
       formId: isValidTacticalFormId(peer.formId) ? peer.formId : null,
       hasteTier: normalizeHasteTier(peer.hasteTier),
+      weaponEnchant: Math.max(0, Math.min(30, Math.floor(Number(peer.weaponEnchant) || 0))),
       map: peer.map,
       x: peer.x,
       y: peer.y,

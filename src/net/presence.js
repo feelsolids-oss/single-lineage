@@ -66,6 +66,7 @@ export function createPresenceManager(rtClient = RealtimeClient) {
     const isSanctuaryHolder = Boolean(raw?.isSanctuaryHolder ?? raw?.sanctuaryHolder);
     const formId = isValidTacticalFormId(raw?.formId) ? raw.formId.trim() : null;
     const hasteTier = normalizeHasteTier(raw?.hasteTier);
+    const weaponEnchant = Math.max(0, Math.min(30, Math.floor(Number(raw?.weaponEnchant) || 0)));
     return {
       character_id: cid,
       name: String(raw?.name ?? ''),
@@ -79,6 +80,7 @@ export function createPresenceManager(rtClient = RealtimeClient) {
       polyId: raw?.polyId ?? null,
       formId,
       hasteTier,
+      weaponEnchant,
       align: alignCode,
       companionId,
       isSanctuaryHolder,
@@ -152,6 +154,7 @@ export function createPresenceManager(rtClient = RealtimeClient) {
           cur.polyId !== merged.polyId ||
           cur.formId !== merged.formId ||
           cur.hasteTier !== merged.hasteTier ||
+          cur.weaponEnchant !== merged.weaponEnchant ||
           cur.align !== merged.align ||
           cur.companionId !== merged.companionId ||
           cur.isSanctuaryHolder !== merged.isSanctuaryHolder ||
@@ -215,6 +218,10 @@ export function createPresenceManager(rtClient = RealtimeClient) {
         patch.hasteTier !== undefined
           ? normalizeHasteTier(patch.hasteTier)
           : normalizeHasteTier(existing?.hasteTier),
+      weaponEnchant:
+        patch.weaponEnchant !== undefined
+          ? Math.max(0, Math.min(30, Math.floor(Number(patch.weaponEnchant) || 0)))
+          : Math.max(0, Math.min(30, Math.floor(Number(existing?.weaponEnchant) || 0))),
       align:
         patch.align !== undefined || patch.alignment !== undefined
           ? encodeAlignmentPresenceCode(
@@ -256,6 +263,7 @@ export function createPresenceManager(rtClient = RealtimeClient) {
       existing.polyId !== next.polyId ||
       existing.formId !== next.formId ||
       existing.hasteTier !== next.hasteTier ||
+      existing.weaponEnchant !== next.weaponEnchant ||
       existing.align !== next.align ||
       existing.companionId !== next.companionId ||
       existing.isSanctuaryHolder !== next.isSanctuaryHolder ||

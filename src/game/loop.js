@@ -223,6 +223,19 @@ export function createLoopDomain(ctx = {}) {
               (state.player?.buffs?.hasteStage2RemainSec || 0) > 0 &&
               Boolean(state.player?.buffs?.hasteStage2ItemId)
           });
+    const weaponEnchant = Math.max(
+      0,
+      Math.min(
+        30,
+        Math.floor(
+          Number(
+            base.weaponEnchant ??
+              state.derivedStats?.weaponEnchant ??
+              state.player?.equipment?.weapon?.enchant
+          ) || 0
+        )
+      )
+    );
     return {
       ...base,
       align: alignCode,
@@ -230,6 +243,7 @@ export function createLoopDomain(ctx = {}) {
       isSanctuaryHolder,
       formId,
       hasteTier,
+      weaponEnchant,
       visibilityState: activity.visibilityState,
       powerSave: activity.powerSave,
       ...(state.mapEnteredAt ? { joinedAt: state.mapEnteredAt } : {})
