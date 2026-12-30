@@ -13,8 +13,58 @@ import {
   getClassStage2HasteItemId
 } from '../core/tacticalForms.js';
 import { GameData } from '../data/gameData.js';
+import { AtlasLoader } from '../gfx/atlasLoader.js';
+import { TACTICAL_FORM_ATLAS_KEYS } from '../gfx/atlasManifest.js';
 import { SpriteBank } from '../render/spriteBank.js';
 import { createSplitModalContainer } from './layoutMode.js';
+
+const PORTRAIT_THEMES = Object.freeze({
+  form_vanguard_recruit: Object.freeze({ top: '#242b33', bot: '#0c1014', trim: '#8a9bae' }),
+  form_iron_hound: Object.freeze({ top: '#1a2733', bot: '#090e14', trim: '#38bdf8' }),
+  form_ashen_stalker: Object.freeze({ top: '#1c2436', bot: '#090b12', trim: '#60a5fa' }),
+  form_crimson_warden: Object.freeze({ top: '#35171c', bot: '#0e090a', trim: '#f2c94c' }),
+  form_abyss_reaper: Object.freeze({ top: '#251a36', bot: '#090810', trim: '#7c3aed' }),
+  form_valtra_archon: Object.freeze({ top: '#3b2d1c', bot: '#12100d', trim: '#f2c94c' })
+});
+
+export function drawTacticalFormPortraitSmart(canvas, formId) {
+  if (!canvas || typeof canvas.getContext !== 'function') return false;
+  const ready = AtlasLoader.getReadySurface?.(formId);
+  if (ready?.surface && ready?.entry) {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return false;
+    const w = canvas.width || 48;
+    const h = canvas.height || 48;
+    const theme = PORTRAIT_THEMES[formId] || PORTRAIT_THEMES.form_vanguard_recruit;
+    ctx.clearRect(0, 0, w, h);
+    if (typeof ctx.createLinearGradient === 'function') {
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, theme.top);
+      grad.addColorStop(1, theme.bot);
+      ctx.fillStyle = grad;
+    } else {
+      ctx.fillStyle = theme.bot;
+    }
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.imageSmoothingEnabled = true;
+    if ('imageSmoothingQuality' in ctx) {
+      ctx.imageSmoothingQuality = 'high';
+    }
+    const cw = ready.entry.cellWidth || 128;
+    const ch = ready.entry.cellHeight || 128;
+    // idle[0] 셀(0, 0, 128, 128)에서 상단~전신이 꽉 차도록 여백 6px 크롭
+    ctx.drawImage(ready.surface, 6, 4, cw - 12, ch - 8, 2, 2, w - 4, h - 4);
+
+    ctx.strokeStyle = theme.trim;
+    ctx.lineWidth = 1;
+    if (typeof ctx.strokeRect === 'function') {
+      ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
+    }
+    return true;
+  }
+  return Boolean(SpriteBank.drawTacticalFormPortrait?.(canvas, formId));
+}
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -219,7 +269,7 @@ export function createTacticalFormPanelController({
             class="comp-row-btn ${isSelected ? 'is-selected' : ''} ${isUnlocked ? 'is-unlocked' : 'is-locked'}"
             data-tf-select="${escapeHtml(f.id)}"
           >
-            <canvas class="comp-row-canvas" data-tf-canvas="${escapeHtml(f.id)}" width="38" height="38"></canvas>
+            <canvas class="comp-row-canvas tf-hd-portrait" data-tf-canvas="${escapeHtml(f.id)}" width="44" height="44"></canvas>
             <div class="comp-row-main">
               <div class="comp-row-top">
                 <strong class="comp-row-name">Lv.${f.unlockLevel} ${escapeHtml(f.name)}</strong>
@@ -264,7 +314,7 @@ export function createTacticalFormPanelController({
       <div class="comp-detail-panel">
         ${feedbackHtml}
         <div class="comp-detail-head">
-          <canvas class="comp-detail-canvas" id="tfDetailPortraitCanvas" width="48" height="48"></canvas>
+          <canvas class="comp-detail-canvas tf-hd-portrait" id="tfDetailPortraitCanvas" width="72" height="72"></canvas>
           <div class="comp-detail-title-box">
             <div class="comp-detail-title-row">
               <strong>${escapeHtml(selected.name)}</strong>
@@ -356,14 +406,29 @@ export function createTacticalFormPanelController({
       </div>
     `;
 
-    // 베이킹된 오프스크린 실루엣 초상화 캔버스 마운트
-    hostEl.querySelectorAll('canvas[data-tf-canvas]').forEach((cvs) => {
-      const fId = cvs.getAttribute('data-tf-canvas');
-      SpriteBank.drawTacticalFormPortrait(cvs, fId);
-    });
-    const detailCanvas = rightPane.querySelector('#tfDetailPortraitCanvas');
-    if (detailCanvas) {
-      SpriteBank.drawTacticalFormPortrait(detailCanvas, selected.id);
+    // 트랙 B 고디테일 외부 아틀라스 초상화 우선 렌더링 -> 미로드 시 절차적 초상화 폴백
+    const repaintAllPortraits = () => {
+      hostEl.querySelectorAll('canvas[data-tf-canvas]').forEach((cvs) => {
+        const fId = cvs.getAttribute('data-tf-canvas');
+        drawTacticalFormPortraitSmart(cvs, fId);
+      });
+      const detailCanvas = rightPane.querySelector('#tfDetailPortraitCanvas');
+      if (detailCanvas) {
+        drawTacticalFormPortraitSmart(detailCanvas, selected.id);
+      }
+    };
+    repaintAllPortraits();
+
+    // 도감 진입 시 6종 전술 형상 시트 비동기 프리로드 (키당 1회 캐시) -> 완료 즉시 고디테일 초상화 갱신
+    const hasUnloaded = TACTICAL_FORM_ATLAS_KEYS.some(
+      (k) => AtlasLoader.getSheetStatus?.(k)?.state === 'UNLOADED'
+    );
+    if (hasUnloaded && typeof AtlasLoader.preloadSheets === 'function') {
+      AtlasLoader.preloadSheets(TACTICAL_FORM_ATLAS_KEYS).then((res) => {
+        if (res?.readyCount > 0 && hostEl.isConnected !== false) {
+          repaintAllPortraits();
+        }
+      });
     }
 
     // 이벤트 바인딩

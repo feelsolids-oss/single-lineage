@@ -95,6 +95,8 @@ export function createAtlasLoader(options = {}) {
 
   const records = new Map();
   const inFlight = new Map();
+  let tintScratchCanvas = null;
+  let tintScratchCtx = null;
   let totalLoadCalls = 0;
   let cacheHits = 0;
   let networkFetchCount = 0;
@@ -481,6 +483,58 @@ export function createAtlasLoader(options = {}) {
     return true;
   }
 
+  function ensureLoaded(entityOrKey, loadOpts = {}) {
+    const atlasKey =
+      typeof entityOrKey === 'string'
+        ? entityOrKey.trim()
+        : resolveEntityAtlasKey(entityOrKey);
+    if (!atlasKey || !getEntry(atlasKey)) return null;
+    if (records.has(atlasKey) || inFlight.has(atlasKey)) {
+      return records.get(atlasKey) || null;
+    }
+    void loadSheet(atlasKey, loadOpts);
+    return records.get(atlasKey) || null;
+  }
+
+  function getReadySurface(entityOrKey) {
+    const source = resolveRenderSource(entityOrKey);
+    if (!source.ready || !source.surface || !source.entry) return null;
+    return {
+      atlasKey: source.atlasKey,
+      surface: source.surface,
+      entry: source.entry
+    };
+  }
+
+  function buildTintedFrameCanvas(surface, sx, sy, sw, sh, tintColor) {
+    if (typeof document === 'undefined' || typeof document?.createElement !== 'function') {
+      return null;
+    }
+    try {
+      if (!tintScratchCanvas) {
+        tintScratchCanvas = document.createElement('canvas');
+        tintScratchCtx = tintScratchCanvas.getContext('2d');
+      }
+      if (!tintScratchCtx || typeof tintScratchCtx.drawImage !== 'function') return null;
+      if (tintScratchCanvas.width !== sw || tintScratchCanvas.height !== sh) {
+        tintScratchCanvas.width = sw;
+        tintScratchCanvas.height = sh;
+      } else {
+        tintScratchCtx.clearRect(0, 0, sw, sh);
+      }
+      tintScratchCtx.globalCompositeOperation = 'source-over';
+      tintScratchCtx.imageSmoothingEnabled = false;
+      tintScratchCtx.drawImage(surface, sx, sy, sw, sh, 0, 0, sw, sh);
+      tintScratchCtx.globalCompositeOperation = 'source-in';
+      tintScratchCtx.fillStyle = tintColor;
+      tintScratchCtx.fillRect(0, 0, sw, sh);
+      tintScratchCtx.globalCompositeOperation = 'source-over';
+      return tintScratchCanvas;
+    } catch (_) {
+      return null;
+    }
+  }
+
   function drawReadyEntityFrame(
     ctx,
     entityOrKey,
@@ -493,7 +547,9 @@ export function createAtlasLoader(options = {}) {
       dx = 0,
       dy = 0,
       scale = null,
-      alpha = null
+      alpha = null,
+      flashAlpha = 0,
+      tintColor = '#fff7d6'
     } = {}
   ) {
     if (!ctx || typeof ctx.drawImage !== 'function') return false;
@@ -524,6 +580,14 @@ export function createAtlasLoader(options = {}) {
       alpha !== null && alpha !== undefined && Number.isFinite(Number(alpha)) && Number(alpha) < 1
         ? Math.max(0, Number(alpha))
         : null;
+    const effFlashAlpha =
+      Number.isFinite(Number(flashAlpha)) && Number(flashAlpha) > 0.01
+        ? Math.min(1, Number(flashAlpha))
+        : 0;
+    const tintedSurface =
+      effFlashAlpha > 0
+        ? buildTintedFrameCanvas(source.surface, frame.sx, frame.sy, frame.sw, frame.sh, tintColor)
+        : null;
 
     if (frame.flipX) {
       if (
@@ -538,15 +602,23 @@ export function createAtlasLoader(options = {}) {
         ctx.translate(snapX, snapY);
         ctx.scale(-1, 1);
         ctx.drawImage(source.surface, frame.sx, frame.sy, frame.sw, frame.sh, -ax, -ay, dw, dh);
+        if (tintedSurface) {
+          ctx.globalAlpha = (customAlpha !== null ? customAlpha : 1) * effFlashAlpha;
+          ctx.drawImage(tintedSurface, 0, 0, frame.sw, frame.sh, -ax, -ay, dw, dh);
+        }
         ctx.restore();
         return true;
       }
       return false;
     }
 
-    if (customAlpha !== null && typeof ctx.save === 'function' && typeof ctx.restore === 'function') {
+    if (
+      (customAlpha !== null || tintedSurface) &&
+      typeof ctx.save === 'function' &&
+      typeof ctx.restore === 'function'
+    ) {
       ctx.save();
-      ctx.globalAlpha = customAlpha;
+      if (customAlpha !== null) ctx.globalAlpha = customAlpha;
       ctx.imageSmoothingEnabled = false;
       ctx.drawImage(
         source.surface,
@@ -559,6 +631,20 @@ export function createAtlasLoader(options = {}) {
         dw,
         dh
       );
+      if (tintedSurface) {
+        ctx.globalAlpha = (customAlpha !== null ? customAlpha : 1) * effFlashAlpha;
+        ctx.drawImage(
+          tintedSurface,
+          0,
+          0,
+          frame.sw,
+          frame.sh,
+          snapX - ax,
+          snapY - ay,
+          dw,
+          dh
+        );
+      }
       ctx.restore();
       return true;
     }
@@ -625,6 +711,8 @@ export function createAtlasLoader(options = {}) {
     getEntry,
     getSheetStatus,
     resolveRenderSource,
+    getReadySurface,
+    ensureLoaded,
     loadSheet,
     preloadSheets,
     preloadCategory,

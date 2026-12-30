@@ -109,6 +109,18 @@ export const ATLAS_CELL_PRESETS = Object.freeze({
     sheetHeight: 48 * STANDARD_SHEET_ROWS,
     mirrorLeft: true
   }),
+  tacticalForm: Object.freeze({
+    cellWidth: 128,
+    cellHeight: 128,
+    anchorX: 64,
+    anchorY: 120,
+    renderScale: 1,
+    columns: STANDARD_SHEET_COLUMNS,
+    rows: STANDARD_SHEET_ROWS,
+    sheetWidth: 128 * STANDARD_SHEET_COLUMNS,
+    sheetHeight: 128 * STANDARD_SHEET_ROWS,
+    mirrorLeft: true
+  }),
   normalEntity: Object.freeze({
     cellWidth: 48,
     cellHeight: 64,
@@ -157,6 +169,16 @@ export function resolveEntityContactShadowSpec(entityOrKey) {
   }
   if (entry?.entityKind === 'polymorph') {
     return CONTACT_SHADOW_PRESETS.large;
+  }
+  if (entry?.entityKind === 'tactical_form') {
+    if (
+      key === 'form_crimson_warden' ||
+      key === 'form_abyss_reaper' ||
+      key === 'form_valtra_archon'
+    ) {
+      return CONTACT_SHADOW_PRESETS.large;
+    }
+    return CONTACT_SHADOW_PRESETS.standard;
   }
   if (
     key.includes('golem') ||
@@ -346,6 +368,31 @@ function buildAllManifestSheets() {
     });
   }
 
+  // 2-B) 6단계 레벨별 전술 형상 고디테일 아틀라스 시트 (Phase C10 · 트랙 B 외부 PNG)
+  const tacticalFormSpecs = [
+    { formId: 'form_vanguard_recruit', label: '전술 형상 · 수련 파수병' },
+    { formId: 'form_iron_hound', label: '전술 형상 · 강철 사냥개' },
+    { formId: 'form_ashen_stalker', label: '전술 형상 · 잿빛 망령 추적자' },
+    { formId: 'form_crimson_warden', label: '전술 형상 · 진홍 수호전사' },
+    { formId: 'form_abyss_reaper', label: '전술 형상 · 심연 사신기사' },
+    { formId: 'form_valtra_archon', label: '전술 형상 · 발트라 집행관 화신' }
+  ];
+  for (const tf of tacticalFormSpecs) {
+    map[tf.formId] = createSheetManifestEntry({
+      atlasKey: tf.formId,
+      category: ATLAS_CATEGORIES.POLYMORPH,
+      entityKind: 'tactical_form',
+      label: tf.label,
+      preset: ATLAS_CELL_PRESETS.tacticalForm,
+      polymorphId: tf.formId,
+      fallback: {
+        renderer: 'procedural_tactical_form',
+        tacticalFormId: tf.formId,
+        spriteBankId: tf.formId
+      }
+    });
+  }
+
   // 3) 몬스터 18종 + 필드/미궁/성소 보스 4종 (data/monsters.json 22종 전수 매핑)
   const monsterSpecs = [
     { monsterId: 'meadow_hound', archetypeId: 'beast_hound', label: '들판 들개', spriteBankId: 'wolf_kin', isBoss: false },
@@ -429,6 +476,10 @@ export const POLYMORPH_ATLAS_KEYS = Object.freeze(
   Object.keys(ALL_SHEETS).filter((k) => ALL_SHEETS[k].entityKind === 'polymorph')
 );
 
+export const TACTICAL_FORM_ATLAS_KEYS = Object.freeze(
+  Object.keys(ALL_SHEETS).filter((k) => ALL_SHEETS[k].entityKind === 'tactical_form')
+);
+
 export const MONSTER_ATLAS_KEYS = Object.freeze(
   Object.keys(ALL_SHEETS).filter(
     (k) => ALL_SHEETS[k].entityKind === 'monster' || ALL_SHEETS[k].entityKind === 'boss'
@@ -455,6 +506,7 @@ export const ATLAS_MANIFEST = Object.freeze({
   visualTiers: ATLAS_VISUAL_TIERS,
   heroComboKeys: HERO_ATLAS_COMBO_KEYS,
   polymorphKeys: POLYMORPH_ATLAS_KEYS,
+  tacticalFormKeys: TACTICAL_FORM_ATLAS_KEYS,
   monsterKeys: MONSTER_ATLAS_KEYS,
   npcKeys: NPC_ATLAS_KEYS,
   allKeys: ALL_ATLAS_KEYS,
@@ -635,12 +687,27 @@ export function resolveNpcAtlasKey(npcInput) {
   return 'npc_dora';
 }
 
+export function resolveTacticalFormAtlasKey(input) {
+  if (!input) return null;
+  const raw =
+    typeof input === 'string'
+      ? input
+      : String(input.tacticalFormId || input.formId || input.activeFormId || '');
+  const clean = raw.trim().toLowerCase();
+  if (!clean) return null;
+  return ALL_SHEETS[clean]?.entityKind === 'tactical_form' ? clean : null;
+}
+
 export function resolveEntityAtlasKey(entity, options = {}) {
   if (!entity) return 'char_knight_base';
   if (typeof entity === 'string') {
     const trimmed = entity.trim();
     if (ALL_SHEETS[trimmed]) return trimmed;
     if (trimmed.startsWith('npc_')) return resolveNpcAtlasKey(trimmed);
+    if (trimmed.startsWith('form_')) {
+      const tfKey = resolveTacticalFormAtlasKey(trimmed);
+      if (tfKey) return tfKey;
+    }
     if (trimmed.startsWith('poly_')) return resolvePolymorphAtlasKey(trimmed);
     if (MONSTER_ID_TO_ATLAS_KEY[trimmed]) return MONSTER_ID_TO_ATLAS_KEY[trimmed];
     return resolveCharacterComboAtlasKey(trimmed);
@@ -668,6 +735,11 @@ export function resolveEntityAtlasKey(entity, options = {}) {
     Boolean(entity.tpl?.dropTable)
   ) {
     return resolveMonsterAtlasKey(entity);
+  }
+
+  if (!options.ignoreTacticalForm) {
+    const tfKey = resolveTacticalFormAtlasKey(entity);
+    if (tfKey) return tfKey;
   }
 
   if (!options.ignorePolymorph) {

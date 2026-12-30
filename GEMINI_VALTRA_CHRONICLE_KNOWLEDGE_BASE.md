@@ -12,7 +12,7 @@
 1. **기술 스택 · 무바이너리 고정**:
    - **Vite 6 + 순수 ES Modules(Vanilla JS) + HTML5 Canvas 2D + Vitest 3 + 공유 Supabase(`@supabase/supabase-js`, Postgres RPC & Realtime)** 기반 모바일/데스크톱 반응형 PWA다.
    - React / Vue / TypeScript / Tailwind 등 프레임워크 도입 제안 금지, 신규 npm 런타임 의존성 추가 금지.
-   - **외부 바이너리 이미지·음원 파일(`.png`, `.webp`, `.jpg`, `.svg`, `.mp3`, `.wav`, `.ogg`) 추가 금지**: 모든 캐릭터·몬스터·동행·아이콘 스프라이트, 참격 궤적·파티클 이펙트, UI 9-Slice, Web Audio BGM/SFX는 Canvas 2D API와 Web Audio API 코드로 100% 절차적 생성한다.
+   - **하이브리드 그래픽 규격 (트랙 B 점진 확장 + 트랙 A 무중단 폴백)**: 기본 지형·UI 9-Slice·VFX·Web Audio BGM/SFX는 Canvas 2D / Web Audio API 절차적 생성을 유지하며, 고디테일 캐릭터·전술 형상·몬스터 스프라이트는 `atlasManifest.js` + `atlasLoader.js` 규격(`public/sprites/*/*.png`, 6열×4행)의 외부 PNG 시트로 우선 렌더링하고 미로드·오프라인 환경에서는 기존 절차적 아틀라스로 즉시 폴백한다. (현재 **6단계 전술 형상 6종** `public/sprites/polymorphs/form_*.png` 768×512 적용 완료)
 2. **대용량 파일 증분 수정 원칙**:
    - `uiController.js`, `combat.js`, `renderer.js`, `storage.js`, `style.css`, 최신 SQL 마이그레이션 등 대용량 파일은 전체 재작성을 금하고 **변경할 함수·블록만 정확한 증분(diff)으로 지시/수정**한다.
    - `src/core/gameEngine.js`는 **200줄 이하 파사드** 계약을 유지한다.
@@ -53,7 +53,7 @@
 | 동시접속 정원 | 월드(방 코드)당 **최대 20인** (`0013_capacity_20_and_ranking`, 활성 세션 TTL 90초 / 하트비트 25초) |
 | 인증 방식 | 비밀코드 + 닉네임(2~10자) + 4자리 PIN (서버 SHA-256 해시 검증, 5회 실패 시 60초 잠금) |
 | 레벨 / 강화 상한 | 캐릭터 **Lv.60** (`levelCurve.js` 3구간 곡선) / 장비 강화 **최대 +30** (일반 무기 +6·방어구 +4 안전, 불안정 고대 무구 +1/+0 안전, +7부터 `결속의 심연 결정` 촉매 및 `+2 도약` `비전 도약 강화 서` 지원) |
-| 그래픽 규격 (트랙 A) | **외부 이미지 0건**, **`VALTRA_PALETTE_32` 기본 픽셀 톤 유지** + **오프스크린 다층 파츠·2.5D 절벽·현무암 협곡/화산 둥지·고룡 대형 실루엣·접지 그림자 베이킹**(아틀라스 시트 46종, 9-Slice UI, 16×16 아이콘, 오브 HUD) + **동적 알파/발광(`lighter`) 이펙트 합성 허용** |
+| 그래픽 규격 (트랙 B 하이브리드) | **아틀라스 시트 52종**(`public/sprites/polymorphs/form_*.png` 6종 768×512 고디테일 전술 형상 PNG 적용 + 미로드/오프라인 시 절차적 폴백) · **`VALTRA_PALETTE_32` 다크 판타지 톤** · 오프스크린 2.5D 절벽/협곡/화산 타일·9-Slice UI·오브 HUD · 동적 알파/발광(`lighter`) 이펙트 합성 |
 | 반응형 뷰포트 | `layoutMode.js` 3모드(`portrait` 세로 / `square` 정사각·폴더블 / `landscape` 가로) + 저높이(`<= 500px`) 2단 분할 모달 |
 | 사운드 규격 | `soundEngine.js` 100% Web Audio 절차적 합성 (BGM `town/field/boss` 3테마, 4직업 공격/스킬/치명타·도약 강화·고룡 포효/화염 브레스 합성음, 동시 8채널·50ms 스로틀·3계층 음소거) |
 | 콘텐츠 볼륨 | **4개 클래스(총 18개 스킬)** · **12개 맵** · **28종 몬스터(보스 6종)** · **91종 아이템(상점 36종)** · **23개 제작 레시피** · **4종 동행** · **6단계 전술 형상** |

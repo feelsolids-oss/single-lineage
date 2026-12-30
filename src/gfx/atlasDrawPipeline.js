@@ -14,10 +14,11 @@ export const ATLAS_DRAW_SKIP = Object.freeze({
   NOT_READY: 'not_ready'
 });
 
-/** 로컬/원격 액터 상태 → 매니페스트 키 (변신 > 무장 티어 > 직업 base). */
+/** 로컬/원격 액터 상태 → 매니페스트 키 (전술 형상 > 변신 > 무장 티어 > 직업 base). */
 export function resolveActorAtlasKey(actor = {}) {
   return resolveEntityAtlasKey({
     classId: actor.classId,
+    tacticalFormId: actor.tacticalFormId ?? actor.formId ?? null,
     polyId: actor.polyId,
     polymorph: actor.polymorph,
     visualTier: actor.visualTier ?? null,
@@ -93,7 +94,9 @@ export function drawActorAtlasFrame(ctx, loader, atlasKey, request, placement = 
     direction: placement.direction,
     dx: placement.dx,
     dy: placement.dy,
-    alpha: placement.alpha ?? null
+    alpha: placement.alpha ?? null,
+    flashAlpha: placement.flashAlpha ?? 0,
+    tintColor: placement.tintColor ?? '#fff7d6'
   });
   return { drawn, skipped: drawn ? ATLAS_DRAW_SKIP.NONE : ATLAS_DRAW_SKIP.NOT_READY };
 }

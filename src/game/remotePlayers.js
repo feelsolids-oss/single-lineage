@@ -746,8 +746,29 @@ export function createRemotePlayersTracker(interpOptions = {}) {
         ? Math.min(3, Math.max(0, Math.floor(motionDesc.progress * 4)))
         : visual.frameIndex;
 
+    const peerFrameReq = buildFrameRequest({
+      motionDesc,
+      tracker: atlasMotionTracker,
+      entityId: peer.id,
+      nowSec: Date.now() / 1000
+    });
+
+    let drawnByExternalTacticalForm = false;
+    if (remoteFormId && peer.inAoi !== false) {
+      AtlasLoader.ensureLoaded?.(remoteFormId);
+      drawnByExternalTacticalForm = drawActorAtlasFrame(
+        ctx,
+        AtlasLoader,
+        remoteFormId,
+        peerFrameReq,
+        { direction: visual.direction, dx: drawX, dy: drawY + 10 },
+        { culled: peer.inAoi === false }
+      ).drawn;
+    }
+
     const drawnByTacticalForm =
-      remoteFormId && typeof SpriteBank.drawTacticalFormActor === 'function'
+      drawnByExternalTacticalForm ||
+      (remoteFormId && typeof SpriteBank.drawTacticalFormActor === 'function'
         ? SpriteBank.drawTacticalFormActor(
             ctx,
             remoteFormId,
@@ -762,7 +783,7 @@ export function createRemotePlayersTracker(interpOptions = {}) {
               powerSave: false
             }
           )
-        : false;
+        : false);
 
     // Stage 11 외부 PNG 아틀라스(12조합·변신) 우선 → 미존재 시 16비트 절차적 아틀라스 즉시 폴백
     const peerAtlasKey = resolveActorAtlasKey({
@@ -771,12 +792,6 @@ export function createRemotePlayersTracker(interpOptions = {}) {
       visualTier: sample.visualTier ?? peer.visualTier ?? null,
       weaponGrade: sample.weaponGrade ?? peer.weaponGrade ?? null,
       weaponEnchant: sample.weaponEnchant ?? peer.weaponEnchant ?? 0
-    });
-    const peerFrameReq = buildFrameRequest({
-      motionDesc,
-      tracker: atlasMotionTracker,
-      entityId: peer.id,
-      nowSec: Date.now() / 1000
     });
     const drawnByExternal = !drawnByTacticalForm
       ? drawActorAtlasFrame(

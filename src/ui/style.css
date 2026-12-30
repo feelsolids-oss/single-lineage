@@ -5793,6 +5793,10 @@ html[data-low-height="true"] .shop-chaos-surcharge-banner {
   border: 1px solid rgba(143, 111, 59, 0.45);
   background: #090b08;
 }
+.tf-hd-portrait {
+  image-rendering: auto;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+}
 .comp-row-main {
   min-width: 0;
   flex: 1 1 auto;
@@ -5905,6 +5909,10 @@ html[data-low-height="true"] .comp-row-btn {
 html[data-low-height="true"] .comp-row-canvas {
   width: 28px;
   height: 28px;
+}
+html[data-low-height="true"] .comp-detail-canvas.tf-hd-portrait {
+  width: 52px;
+  height: 52px;
 }
 html[data-low-height="true"] .comp-detail-panel {
   gap: 5px;

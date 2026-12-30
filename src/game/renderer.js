@@ -2274,7 +2274,8 @@ export function createRendererDomain(ctx = {}) {
       });
     }
 
-    // 2) Phase C10 전술 형상 실루엣 스탬프 우선 -> Stage 11 외부 아틀라스 -> 절차적 픽셀 스프라이트 폴백
+    // 2) Phase C10 전술 형상(트랙 B 고디테일 외부 PNG 아틀라스 우선 -> 절차적 스탬프 폴백)
+    //    -> Stage 11 외부 아틀라스 -> 절차적 픽셀 스프라이트 폴백
     applyCrispPixelContext(gCtx);
     const activeSpriteState = motionDesc.spriteState || visual.state;
     const syncedFrameIdx =
@@ -2282,8 +2283,43 @@ export function createRendererDomain(ctx = {}) {
         ? Math.min(3, Math.max(0, Math.floor(motionDesc.progress * 4)))
         : visual.frameIndex;
 
+    const playerFrameReq = buildFrameRequest({
+      motionDesc,
+      tracker: atlasMotionTracker,
+      entityId: 'local_player',
+      nowSec: Number(state.worldTime) || 0,
+      derived: derivedStats
+    });
+
+    const hitFlashAlpha =
+      visual.hitFlashing || hitVisual.active
+        ? (hitVisual.active ? hitVisual.flashAlpha : 0.68)
+        : 0;
+    const hitTintColor = hitVisual.tintColor || VALTRA_PALETTE_BY_KEY.holy_ivory;
+
+    let drawnByExternalTacticalForm = false;
+    if (activeTacticalFormId) {
+      AtlasLoader.ensureLoaded?.(activeTacticalFormId);
+      const tfDraw = drawActorAtlasFrame(
+        gCtx,
+        AtlasLoader,
+        activeTacticalFormId,
+        playerFrameReq,
+        {
+          direction: visual.direction,
+          dx: drawX,
+          dy: drawY + 10,
+          flashAlpha: hitFlashAlpha,
+          tintColor: hitTintColor
+        },
+        { powerSave: isPowerSaveNow }
+      );
+      drawnByExternalTacticalForm = tfDraw.drawn;
+    }
+
     const drawnByTacticalForm =
-      activeTacticalFormId && typeof SpriteBank.drawTacticalFormActor === 'function'
+      drawnByExternalTacticalForm ||
+      (activeTacticalFormId && typeof SpriteBank.drawTacticalFormActor === 'function'
         ? SpriteBank.drawTacticalFormActor(
             gCtx,
             activeTacticalFormId,
@@ -2296,13 +2332,11 @@ export function createRendererDomain(ctx = {}) {
               facing: visual.facing,
               worldTime: Number(state.worldTime) || 0,
               powerSave: isPowerSaveNow,
-              flashAlpha: visual.hitFlashing || hitVisual.active
-                ? (hitVisual.active ? hitVisual.flashAlpha : 0.68)
-                : 0,
-              tintColor: hitVisual.tintColor || VALTRA_PALETTE_BY_KEY.holy_ivory
+              flashAlpha: hitFlashAlpha,
+              tintColor: hitTintColor
             }
           )
-        : false;
+        : false);
 
     const playerAtlasKey = resolveActorAtlasKey({
       classId: player.classId,
@@ -2310,13 +2344,6 @@ export function createRendererDomain(ctx = {}) {
       polyId: player.polyId,
       equipment: player.equipment,
       weaponEnchant: derivedStats.weaponEnchant
-    });
-    const playerFrameReq = buildFrameRequest({
-      motionDesc,
-      tracker: atlasMotionTracker,
-      entityId: 'local_player',
-      nowSec: Number(state.worldTime) || 0,
-      derived: derivedStats
     });
     const playerDraw = !drawnByTacticalForm
       ? drawActorAtlasFrame(
