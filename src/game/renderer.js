@@ -50,6 +50,7 @@ import {
 } from '../gfx/combatFx.js';
 import { AtlasLoader } from '../gfx/atlasLoader.js';
 import { ItemIconAtlas } from '../gfx/itemIconAtlas.js';
+import { WorldTerrainAtlas } from '../gfx/worldTerrainAtlas.js';
 import {
   drawLootDropBurstGroundEffect,
   drawLootPillarEffect,
@@ -526,6 +527,7 @@ export function createRendererDomain(ctx = {}) {
       getOrBakeMonsterAtlas();
       getOrBakeCombatFxAtlas();
       ItemIconAtlas.ensureLoaded?.();
+      WorldTerrainAtlas.ensureLoaded?.();
     }
     if (!state.canvas) {
       initCanvas();
@@ -593,25 +595,51 @@ export function createRendererDomain(ctx = {}) {
 
     // 1. 레이어 1 - 다층 바닥 지형 -> 2.5D 절벽 단차 -> 비충돌 환경 프롭 -> 지면 마커/장판 -> 구조물/포탈/드롭
     const hasOffscreenDom = canUseOffscreenDomCanvas();
+    if (hasOffscreenDom) {
+      WorldTerrainAtlas.ensureLoaded?.();
+    }
+    const trackBTilesReady = WorldTerrainAtlas.isTilesReady();
+    const trackBPropsReady = WorldTerrainAtlas.isPropsReady();
     const mapW = map.width || map.size;
     const mapH = map.height || map.size;
     for (let ty = 0; ty < mapH; ty++) {
       for (let tx = 0; tx < mapW; tx++) {
         const { sx, sy } = worldToScreen(tx + 0.5, ty + 0.5);
         if (sx < -TILE_W || sx > W + TILE_W || sy < -TILE_H || sy > H + TILE_H) continue;
-        if (hasOffscreenDom) {
-          const code = map.tiles[ty][tx];
+        const code = map.tiles?.[ty]?.[tx] ?? 0;
+        const dx = Math.round(sx - TILE_W * 0.5);
+        const dy = Math.round(sy - TILE_H * 0.5);
+        const drawnTrackBTile =
+          trackBTilesReady &&
+          WorldTerrainAtlas.drawFloorTile(gCtx, code, tx, ty, map, dx, dy, TILE_W, TILE_H);
+        if (!drawnTrackBTile && hasOffscreenDom) {
           const tileImg = SpriteBank.getTileSprite(code, tx, ty, map.tileset);
-          gCtx.drawImage(tileImg, Math.round(sx - TILE_W * 0.5), Math.round(sy - TILE_H * 0.5), TILE_W, TILE_H);
-          // 도로·광장·제단 석판과 야지(code 0) 경계에 2.5D 석재 단차 턱 음영 표현 (논리 충돌 불변)
-          if (code === 0 && ty + 1 < mapH && (map.tiles[ty + 1]?.[tx] ?? 0) > 0) {
+          gCtx.drawImage(tileImg, dx, dy, TILE_W, TILE_H);
+        }
+        // 도로·광장·제단 석판과 야지(code 0) 경계에 2.5D 석재 단차 턱 음영 표현 (논리 충돌 불변)
+        if (code === 0 && ty + 1 < mapH && (map.tiles?.[ty + 1]?.[tx] ?? 0) > 0) {
+          const drawnTrackBLip =
+            trackBTilesReady &&
+            WorldTerrainAtlas.drawCliffStamp(
+              gCtx,
+              'step_lip',
+              2,
+              (tx + ty) & 1,
+              map,
+              sx,
+              sy,
+              TILE_W,
+              TILE_H,
+              0.55
+            );
+          if (!drawnTrackBLip && hasOffscreenDom) {
             const ridgeStamp = SpriteBank.getCliffSprite?.('cliff_ridge', 2, (tx + ty) & 1);
             if (ridgeStamp) {
               gCtx.save();
               gCtx.globalAlpha = 0.45;
               gCtx.drawImage(
                 ridgeStamp,
-                Math.round(sx - TILE_W * 0.5),
+                dx,
                 Math.round(sy - TILE_H * 0.12),
                 TILE_W,
                 Math.round(TILE_H * 0.62)
@@ -624,13 +652,33 @@ export function createRendererDomain(ctx = {}) {
     }
 
     // 1-A) 2.5D 절벽 암벽 & 능선 & 측면 음영 스탬프 (논리 충돌 불변 순수 시각 레이어)
-    if (hasOffscreenDom && Array.isArray(map.cliffTiles) && typeof SpriteBank.getCliffSprite === 'function') {
+    if (
+      Array.isArray(map.cliffTiles) &&
+      (trackBTilesReady || (hasOffscreenDom && typeof SpriteBank.getCliffSprite === 'function'))
+    ) {
       for (let i = 0; i < map.cliffTiles.length; i += 1) {
         const cf = map.cliffTiles[i];
         const { sx, sy } = worldToScreen(cf.tx + 0.5, cf.ty + 0.5);
         if (sx < -TILE_W * 1.2 || sx > W + TILE_W * 1.2 || sy < -TILE_H * 1.6 || sy > H + TILE_H * 1.6) {
           continue;
         }
+        if (
+          trackBTilesReady &&
+          WorldTerrainAtlas.drawCliffStamp(
+            gCtx,
+            cf.kind,
+            cf.mask,
+            cf.variant,
+            map,
+            sx,
+            sy,
+            TILE_W,
+            TILE_H
+          )
+        ) {
+          continue;
+        }
+        if (!hasOffscreenDom || typeof SpriteBank.getCliffSprite !== 'function') continue;
         const stamp = SpriteBank.getCliffSprite(cf.kind, cf.mask, cf.variant);
         if (!stamp) continue;
         const drawW = TILE_W;
@@ -641,11 +689,18 @@ export function createRendererDomain(ctx = {}) {
     }
 
     // 1-B) 비충돌 지면 데코 프롭 (유적 잔해·괴수 두개골·백골·균열 석판·경계석: 지면 위·엔티티 아래)
-    if (hasOffscreenDom && Array.isArray(map.decorProps) && typeof SpriteBank.getDecorPropSprite === 'function') {
+    if (
+      Array.isArray(map.decorProps) &&
+      (trackBPropsReady || (hasOffscreenDom && typeof SpriteBank.getDecorPropSprite === 'function'))
+    ) {
       for (let i = 0; i < map.decorProps.length; i += 1) {
         const dp = map.decorProps[i];
         const { sx, sy } = worldToScreen(dp.x, dp.y);
         if (sx < -120 || sx > W + 120 || sy < -120 || sy > H + 120) continue;
+        if (trackBPropsReady && WorldTerrainAtlas.drawDecorProp(gCtx, dp.type, dp.variant, sx, sy)) {
+          continue;
+        }
+        if (!hasOffscreenDom || typeof SpriteBank.getDecorPropSprite !== 'function') continue;
         const spr = SpriteBank.getDecorPropSprite(dp.type, dp.variant);
         if (!spr?.canvas) continue;
         const dw = Math.round(spr.canvas.width * (spr.scale || 1.6));
@@ -1329,13 +1384,26 @@ export function createRendererDomain(ctx = {}) {
   }
 
   function drawMapProp(p, sx, sy, idx, hudQueue = null) {
-    if (!canUseOffscreenDomCanvas()) return;
+    const hasOffscreenDom = canUseOffscreenDomCanvas();
+    const trackBPropsReady = WorldTerrainAtlas.isPropsReady();
+    if (!trackBPropsReady && !hasOffscreenDom) return;
     const gCtx = state.ctx;
     const player = state.player;
+    const currentMap = player ? GameData.MAPS[player.mapId] : null;
     const snapX = Math.round(sx);
     const snapY = Math.round(sy);
     if (p.type === 'torch') {
       drawShadowEllipse(snapX, snapY, 10, 5, 0.4);
+      if (
+        trackBPropsReady &&
+        WorldTerrainAtlas.drawSolidProp(gCtx, 'torch', currentMap, snapX, snapY, {
+          idx,
+          worldTime: state.worldTime || 0
+        })
+      ) {
+        return;
+      }
+      if (!hasOffscreenDom) return;
       const frames = SpriteBank.getPropSprite('torch');
       const fIdx = Math.abs(Math.floor(state.worldTime * 9 + idx)) % frames.length;
       const img = frames[fIdx];
@@ -1345,31 +1413,50 @@ export function createRendererDomain(ctx = {}) {
       return;
     }
 
-    const spr = SpriteBank.getPropSprite(p.type);
-    if (!spr) return;
-    const w = spr.canvas.width * spr.scale;
-    const h = spr.canvas.height * spr.scale;
     const shadowRx = p.type.startsWith('building_') ? 72 : p.type.startsWith('tree_') ? 34 : 20;
-    drawShadowEllipse(snapX, snapY, shadowRx, shadowRx * 0.46, 0.48);
-
     const playerBehind =
+      Boolean(player) &&
       (p.type.startsWith('tree_') || p.type.startsWith('building_')) &&
       (player.x + player.y) < (p.x + p.y) &&
       Math.hypot(player.x - p.x, player.y - p.y) < (p.type.startsWith('building_') ? 3.2 : 2.1);
 
-    gCtx.save();
-    if (playerBehind) gCtx.globalAlpha = 0.84;
-    gCtx.drawImage(
-      spr.canvas,
-      Math.round(snapX - w * 0.5),
-      Math.round(snapY - spr.anchorY * spr.scale),
-      Math.round(w),
-      Math.round(h)
-    );
-    gCtx.restore();
+    let drawnHeight = 0;
+    if (trackBPropsReady) {
+      drawShadowEllipse(snapX, snapY, shadowRx, shadowRx * 0.46, 0.48);
+      const trackBRes = WorldTerrainAtlas.drawSolidProp(gCtx, p.type, currentMap, snapX, snapY, {
+        idx,
+        worldTime: state.worldTime || 0,
+        alpha: playerBehind ? 0.84 : 1
+      });
+      if (trackBRes?.drawn) {
+        drawnHeight = trackBRes.height;
+      }
+    }
 
-    if (p.label) {
-      const labelY = Math.round(snapY - h + 14);
+    if (!drawnHeight) {
+      if (!hasOffscreenDom) return;
+      const spr = SpriteBank.getPropSprite(p.type);
+      if (!spr) return;
+      const w = spr.canvas.width * spr.scale;
+      const h = spr.canvas.height * spr.scale;
+      if (!trackBPropsReady) {
+        drawShadowEllipse(snapX, snapY, shadowRx, shadowRx * 0.46, 0.48);
+      }
+      gCtx.save();
+      if (playerBehind) gCtx.globalAlpha = 0.84;
+      gCtx.drawImage(
+        spr.canvas,
+        Math.round(snapX - w * 0.5),
+        Math.round(snapY - spr.anchorY * spr.scale),
+        Math.round(w),
+        Math.round(h)
+      );
+      gCtx.restore();
+      drawnHeight = h;
+    }
+
+    if (p.label && drawnHeight > 0) {
+      const labelY = Math.round(snapY - drawnHeight + 14);
       const renderLabel = (shiftY = 0) =>
         drawNameTag(snapX, labelY + shiftY, p.label, '#d6c39d', null);
       if (Array.isArray(hudQueue)) {
