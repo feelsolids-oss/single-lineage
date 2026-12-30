@@ -1806,9 +1806,7 @@ export function createRendererDomain(ctx = {}) {
     );
     applyCrispPixelContext(gCtx);
     const mobAtlasKey = resolveEntityAtlasKey(mob);
-    const isBossEntity = Boolean(arch.isBoss || mob.isBoss || tpl?.isBoss);
     if (
-      isBossEntity &&
       !isPowerSaveNow &&
       (!state.player || isWithinAoiRadius(state.player, mob, AOI_RADIUS_TILES))
     ) {

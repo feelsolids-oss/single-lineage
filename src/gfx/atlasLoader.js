@@ -43,7 +43,7 @@ function readImageDimensions(img) {
   return { width, height };
 }
 
-export const ATLAS_ASSET_CACHE_VERSION = 'tb3';
+export const ATLAS_ASSET_CACHE_VERSION = 'tb4';
 
 function appendDomCacheVersion(url) {
   const raw = String(url || '');

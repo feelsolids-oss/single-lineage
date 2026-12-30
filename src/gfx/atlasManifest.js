@@ -133,6 +133,18 @@ export const ATLAS_CELL_PRESETS = Object.freeze({
     sheetHeight: 64 * STANDARD_SHEET_ROWS,
     mirrorLeft: true
   }),
+  normalMonster: Object.freeze({
+    cellWidth: 112,
+    cellHeight: 112,
+    anchorX: 56,
+    anchorY: 102,
+    renderScale: 1,
+    columns: STANDARD_SHEET_COLUMNS,
+    rows: STANDARD_SHEET_ROWS,
+    sheetWidth: 112 * STANDARD_SHEET_COLUMNS,
+    sheetHeight: 112 * STANDARD_SHEET_ROWS,
+    mirrorLeft: true
+  }),
   bossEntity: Object.freeze({
     cellWidth: 160,
     cellHeight: 160,
@@ -431,7 +443,7 @@ function buildAllManifestSheets() {
       category: ATLAS_CATEGORIES.MONSTER,
       entityKind: m.isBoss ? 'boss' : 'monster',
       label: m.label,
-      preset: m.isBoss ? ATLAS_CELL_PRESETS.bossEntity : ATLAS_CELL_PRESETS.normalEntity,
+      preset: m.isBoss ? ATLAS_CELL_PRESETS.bossEntity : ATLAS_CELL_PRESETS.normalMonster,
       monsterId: m.monsterId,
       isBoss: m.isBoss,
       fallback: {
@@ -488,6 +500,10 @@ export const MONSTER_ATLAS_KEYS = Object.freeze(
 
 export const BOSS_ATLAS_KEYS = Object.freeze(
   Object.keys(ALL_SHEETS).filter((k) => ALL_SHEETS[k].entityKind === 'boss')
+);
+
+export const NORMAL_MONSTER_ATLAS_KEYS = Object.freeze(
+  Object.keys(ALL_SHEETS).filter((k) => ALL_SHEETS[k].entityKind === 'monster')
 );
 
 export const NPC_ATLAS_KEYS = Object.freeze(
