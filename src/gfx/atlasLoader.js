@@ -43,6 +43,16 @@ function readImageDimensions(img) {
   return { width, height };
 }
 
+export const ATLAS_ASSET_CACHE_VERSION = 'tb2';
+
+function appendDomCacheVersion(url) {
+  const raw = String(url || '');
+  if (!raw || raw.startsWith('data:') || raw.startsWith('blob:')) return raw;
+  return raw.includes('?')
+    ? `${raw}&v=${ATLAS_ASSET_CACHE_VERSION}`
+    : `${raw}?v=${ATLAS_ASSET_CACHE_VERSION}`;
+}
+
 function defaultLoadImageWithDom(url, ImageCtor, timeoutMs) {
   return new Promise((resolve) => {
     let settled = false;
@@ -77,7 +87,7 @@ function defaultLoadImageWithDom(url, ImageCtor, timeoutMs) {
           timerId.unref();
         }
       }
-      img.src = url;
+      img.src = appendDomCacheVersion(url);
     } catch (_) {
       finish({ ok: false, reason: ATLAS_FALLBACK_REASONS.ASSET_MISSING_OR_ERROR });
     }

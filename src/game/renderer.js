@@ -2300,6 +2300,10 @@ export function createRendererDomain(ctx = {}) {
     let drawnByExternalTacticalForm = false;
     if (activeTacticalFormId) {
       AtlasLoader.ensureLoaded?.(activeTacticalFormId);
+      const tfDy =
+        motionDesc.actionKey === 'move'
+          ? snapY + hitVisual.offsetY + 10
+          : drawY + 10;
       const tfDraw = drawActorAtlasFrame(
         gCtx,
         AtlasLoader,
@@ -2308,7 +2312,7 @@ export function createRendererDomain(ctx = {}) {
         {
           direction: visual.direction,
           dx: drawX,
-          dy: drawY + 10,
+          dy: tfDy,
           flashAlpha: hitFlashAlpha,
           tintColor: hitTintColor
         },

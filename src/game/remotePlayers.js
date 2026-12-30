@@ -756,12 +756,13 @@ export function createRemotePlayersTracker(interpOptions = {}) {
     let drawnByExternalTacticalForm = false;
     if (remoteFormId && peer.inAoi !== false) {
       AtlasLoader.ensureLoaded?.(remoteFormId);
+      const remoteTfDy = motionDesc.actionKey === 'move' ? snapY + 10 : drawY + 10;
       drawnByExternalTacticalForm = drawActorAtlasFrame(
         ctx,
         AtlasLoader,
         remoteFormId,
         peerFrameReq,
-        { direction: visual.direction, dx: drawX, dy: drawY + 10 },
+        { direction: visual.direction, dx: drawX, dy: remoteTfDy },
         { culled: peer.inAoi === false }
       ).drawn;
     }
