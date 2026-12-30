@@ -51,15 +51,13 @@ alter table public.guild_warehouse_items
 
 -- 레거시 망토(sub -> cloak) 이관: 미장착 행 우선 갱신 후 장착 행은 동일 캐릭터 cloak 충돌 방지
 update public.character_items
-   set equip_slot = 'cloak',
-       updated_at = now()
+   set equip_slot = 'cloak'
  where item_id in ('ar_cloak_1', 'ar_mcloak_1', 'cloak_ward')
    and equip_slot = 'sub'
    and equipped = false;
 
 update public.character_items ci
-   set equip_slot = 'cloak',
-       updated_at = now()
+   set equip_slot = 'cloak'
  where ci.item_id in ('ar_cloak_1', 'ar_mcloak_1', 'cloak_ward')
    and ci.equip_slot = 'sub'
    and ci.equipped = true
@@ -74,15 +72,13 @@ update public.character_items ci
 
 -- 레거시 부츠(sub -> boots) 이관: 미장착 행 우선 갱신 후 장착 행은 동일 캐릭터 boots 충돌 방지
 update public.character_items
-   set equip_slot = 'boots',
-       updated_at = now()
+   set equip_slot = 'boots'
  where item_id = 'ar_boots_1'
    and equip_slot = 'sub'
    and equipped = false;
 
 update public.character_items ci
-   set equip_slot = 'boots',
-       updated_at = now()
+   set equip_slot = 'boots'
  where ci.item_id = 'ar_boots_1'
    and ci.equip_slot = 'sub'
    and ci.equipped = true
@@ -649,8 +645,7 @@ begin
 
     if v_existing_stack_id is not null then
       update public.character_items
-         set qty = qty + p_qty,
-             updated_at = v_now
+         set qty = qty + p_qty
        where id = v_existing_stack_id
        returning id, bag_slot, qty
          into v_item_row_id, v_assigned_slot, v_new_qty;
@@ -667,8 +662,7 @@ begin
 
       if v_existing_item_qty + p_qty <> v_new_qty then
         update public.character_items
-           set qty = v_existing_item_qty + p_qty,
-               updated_at = v_now
+           set qty = v_existing_item_qty + p_qty
          where id = v_existing_stack_id
          returning qty into v_new_qty;
       end if;
