@@ -69,9 +69,14 @@ import {
   calcCombatDamageWithAffinity,
   HOLY_WATER_ITEM_ID,
   HOLY_WATER_DURATION_SEC,
-  applyNightAwakeningMonsterMetrics,
-  applyNightAwakeningKillRewards,
+  computeNightUndeadFrenzy,
+  applyNightFrenzyKillRewards,
+  applyHolyWaterNightFrenzyMitigation,
   evaluateEnchantCatalyst,
+  ABYSSAL_BONE_SHARD_ID,
+  ARCANE_LEAP_SCROLL_ID,
+  VOLATILE_SALVAGE_YIELD,
+  resolveEffectiveSafeEnhance,
   rollEnchantStep,
   calcEnchantFee,
   clampAlignment,
@@ -581,6 +586,7 @@ export function createCombatDomain(ctx = {}) {
     let def = baseStats.def;
     let crit = cls.critChance;
     let weaponEnchant = 0;
+    let equipTelegraphReduction = 0;
 
     Object.values(player.equipment).forEach((inst) => {
       if (!inst) return;
@@ -592,6 +598,7 @@ export function createCombatDomain(ctx = {}) {
       maxHp += (tpl.bonusHp || 0) + bonus.hp;
       maxMp += tpl.bonusMp || 0;
       crit += tpl.critBonus || 0;
+      equipTelegraphReduction += Math.max(0, Number(tpl.bossTelegraphReduction) || 0);
       if (inst.slot === 'weapon') {
         weaponEnchant = inst.enchant || 0;
       }
@@ -752,7 +759,10 @@ export function createCombatDomain(ctx = {}) {
       doubleHitChance,
       evasionBonus: tempoModifiers.evasionBonus,
       mpRegenBonus: tempoModifiers.mpRegenBonus,
-      bossTelegraphReduction: tempoModifiers.bossTelegraphReduction,
+      bossTelegraphReduction: Math.min(
+        0.25,
+        (Number(tempoModifiers.bossTelegraphReduction) || 0) + equipTelegraphReduction
+      ),
       unbuffedAttackInterval: speedProfile.unbuffedIntervalSec,
       attackRange: speedProfile.attackRange,
       attackInterval: speedProfile.attackInterval,
@@ -1573,6 +1583,7 @@ export function createCombatDomain(ctx = {}) {
     const aoeSynergyMult = opts.isAoe
       ? Math.max(1, Number(derivedStats.partySynergy?.aoeDamageMult) || 1)
       : 1;
+    const curMapForAffinity = state.player ? GameData.MAPS[state.player.mapId] : null;
     const dmgRes = calcCombatDamageWithAffinity({
       atk: derivedStats.atk,
       targetDef: mob.def ?? mob.tpl.def ?? 0,
@@ -1584,7 +1595,9 @@ export function createCombatDomain(ctx = {}) {
       targetTags: mob.tpl?.tags || mob.tags || null,
       weaponVsTags: resolveEquippedWeaponVsTags(),
       skillVsTags: opts.skillVsTags || null,
-      holyWaterActive: isHolyWaterBuffActive()
+      holyWaterActive: isHolyWaterBuffActive(),
+      worldPhase: state.worldClock?.phaseId || 'day',
+      inSafeZone: Boolean(curMapForAffinity?.isSafeZone)
     });
     const ownerHitDmg = dmgRes.damage;
     const isWeaknessHit = dmgRes.isWeaknessHit;
@@ -3203,6 +3216,7 @@ export function createCombatDomain(ctx = {}) {
           y: mob.y,
           speed: 9.8,
           atk: dmg,
+          attacker: mob,
           color: mob.tpl.id === 'flame_imp' ? '#fb923c' : '#c084fc'
         });
       } else {
@@ -3213,6 +3227,7 @@ export function createCombatDomain(ctx = {}) {
           y: mob.y,
           speed: 10.5,
           atk: dmg,
+          attacker: mob,
           color: '#e5e7eb'
         });
       }
@@ -3274,6 +3289,14 @@ export function createCombatDomain(ctx = {}) {
       isCrit: false,
       isDouble: false
     });
+    if (attacker && isHolyWaterBuffActive()) {
+      dmg = applyHolyWaterNightFrenzyMitigation(dmg, {
+        holyWaterActive: true,
+        monster: attacker,
+        worldPhase: state.worldClock?.phaseId || 'day',
+        inSafeZone: false
+      });
+    }
     if (isBossHit) {
       dmg = applyTalentDamageReduction(dmg, derivedStats.talentModifiers, {
         isBoss: true,
@@ -3328,7 +3351,9 @@ export function createCombatDomain(ctx = {}) {
             ...dOpts,
             targetTags: attacker?.tpl?.tags || attacker?.tags || null,
             weaponVsTags: resolveEquippedWeaponVsTags(),
-            holyWaterActive: isHolyWaterBuffActive()
+            holyWaterActive: isHolyWaterBuffActive(),
+            worldPhase: state.worldClock?.phaseId || 'day',
+            inSafeZone: false
           })
       });
       dmg = counterRes.finalIncomingDamage;
@@ -3453,11 +3478,15 @@ export function createCombatDomain(ctx = {}) {
     }
 
     if (telegraph) {
+      const fxStyle = telegraph.fxStyle || pattern?.fxStyle || null;
+      const zones = Array.isArray(telegraph.zones) ? telegraph.zones : null;
       state.groundEffects?.push({
         type: 'boss_pattern_burst',
         shape: telegraph.shape,
         x: telegraph.x,
         y: telegraph.y,
+        zones,
+        fxStyle,
         dirX: telegraph.dirX,
         dirY: telegraph.dirY,
         angleRad: telegraph.angleRad,
@@ -3465,10 +3494,39 @@ export function createCombatDomain(ctx = {}) {
         width: telegraph.width,
         length: telegraph.length,
         angleDeg: telegraph.angleDeg,
-        life: 0.34,
-        maxLife: 0.34,
-        color: '#ef4444'
+        life: fxStyle ? 0.44 : 0.34,
+        maxLife: fxStyle ? 0.44 : 0.34,
+        color: fxStyle === 'flame_breath' || fxStyle === 'volcanic_eruption' ? '#f97316' : '#ef4444'
       });
+
+      if (
+        fxStyle === 'flame_breath' ||
+        fxStyle === 'volcanic_eruption' ||
+        boss?.monsterId === 'black_scale_overlord' ||
+        boss?.monsterId === 'ashen_archwyrm_velkor'
+      ) {
+        SoundEngine.playWyrmBreathRoar?.(fxStyle === 'volcanic_eruption' ? 'eruption' : 'breath');
+        if (fxStyle === 'flame_breath' && telegraph.shape === 'line') {
+          const ux = Number(telegraph.dirX ?? 1);
+          const uy = Number(telegraph.dirY ?? 0);
+          const len = Math.max(1.5, Number(telegraph.length || 5.5));
+          for (let step = 1; step <= 4; step += 1) {
+            const frac = step / 4;
+            actions.spawnBurstParticles?.(
+              telegraph.x + ux * len * frac,
+              telegraph.y + uy * len * frac,
+              '#f97316',
+              5
+            );
+          }
+        } else if (Array.isArray(zones) && zones.length > 0) {
+          for (let zi = 0; zi < zones.length; zi += 1) {
+            actions.spawnBurstParticles?.(zones[zi].x, zones[zi].y, '#ea580c', 6);
+          }
+        } else {
+          actions.spawnBurstParticles?.(telegraph.x, telegraph.y, '#f97316', 6);
+        }
+      }
     }
 
     const player = state.player;
@@ -3492,15 +3550,16 @@ export function createCombatDomain(ctx = {}) {
       return { hit: false, dodged: true, damage: 0 };
     }
 
-    const awakenedBossMetrics = applyNightAwakeningMonsterMetrics({
-      atk: boss?.tpl?.atk ?? 10,
-      aggroRange: boss?.tpl?.aggroRange ?? 8.5,
-      tags: boss?.tpl?.tags || boss?.tags || null,
-      phaseId: state.worldClock?.phaseId || 'day',
+    const bossFrenzy = computeNightUndeadFrenzy({
+      monster: boss,
+      worldPhase: state.worldClock?.phaseId || 'day',
       inSafeZone: Boolean(curMap?.isSafeZone)
     });
+    const baseBossAtk = Math.max(0, Number(boss?.tpl?.atk ?? 10));
+    const effBossAtk =
+      baseBossAtk > 0 ? Math.max(1, Math.round(baseBossAtk * bossFrenzy.atkMult)) : 0;
     const rawDmg = calcBossPatternDamage({
-      bossAtk: awakenedBossMetrics.atk,
+      bossAtk: effBossAtk,
       targetDef: derivedStats.def,
       damageMultiplier: pattern?.damageMultiplier,
       fixedDamage: pattern?.fixedDamage
@@ -3509,6 +3568,12 @@ export function createCombatDomain(ctx = {}) {
       isBoss: Boolean(boss?.tpl?.isBoss ?? true),
       isTelegraph: true
     });
+    if (bossFrenzy.isFrenzied && isHolyWaterBuffActive()) {
+      dmg = applyHolyWaterNightFrenzyMitigation(dmg, {
+        holyWaterActive: true,
+        isFrenzied: true
+      });
+    }
     dmg = applyCompanionTelegraphReduction(dmg, derivedStats.companionAura);
     dmg = applyTacticalFormTelegraphReduction(dmg, derivedStats.bossTelegraphReduction);
     dmg = applySanctuaryHolderBossDamageReduction(
@@ -3746,15 +3811,15 @@ export function createCombatDomain(ctx = {}) {
     const curMap = GameData.MAPS[player.mapId];
     const currentPhaseId = state.worldClock?.phaseId || 'day';
     const rawGoldAmt = GameData.RULES.rollCurrencyDrop(mobTpl.goldMin, mobTpl.goldMax);
-    const awakenedRewards = applyNightAwakeningKillRewards({
+    const frenzyRewards = applyNightFrenzyKillRewards({
       exp: mobTpl.exp,
       cur: rawGoldAmt,
-      tags: mobTpl.tags || null,
-      phaseId: currentPhaseId,
+      monster: mobTpl,
+      worldPhase: currentPhaseId,
       inSafeZone: Boolean(curMap?.isSafeZone)
     });
-    const rewardExp = awakenedRewards.exp;
-    const goldAmt = awakenedRewards.cur;
+    const rewardExp = frenzyRewards.exp;
+    const goldAmt = frenzyRewards.cur;
 
     const activePartyCount = Number(
       state.socialState.party?.member_count || state.socialState.partyMembers?.length || 0
@@ -3781,7 +3846,9 @@ export function createCombatDomain(ctx = {}) {
 
     let legendaryCandidateTpl = null;
     let droppedAnyItem = false;
-    const rolledEntries = GameData.RULES.rollDrops(mobTpl.drops || []);
+    const rolledEntries = GameData.RULES.rollDrops(mobTpl.drops || [], Math.random, {
+      dropWeightMult: frenzyRewards.dropWeightMult
+    });
     rolledEntries.forEach((entry) => {
       const dropId = entry.id || entry.itemId || entry.equipId;
       const qty = GameData.RULES.rollCurrencyDrop(entry.min ?? 1, entry.max ?? 1);
@@ -4716,7 +4783,11 @@ export function createCombatDomain(ctx = {}) {
   function performEnchant(scrollId, equipUid, customRng = Math.random, options = null) {
     const player = state.player;
     const scrollTpl = GameData.CONSUMABLES[scrollId];
-    if (!scrollTpl || scrollTpl.kind !== 'scroll_enchant') {
+    const isDirectLeapScroll = scrollId === ARCANE_LEAP_SCROLL_ID;
+    if (
+      !scrollTpl ||
+      (scrollTpl.kind !== 'scroll_enchant' && scrollTpl.kind !== 'scroll_leap_enchant')
+    ) {
       return { ok: false, code: 'INVALID_SCROLL', msg: '유효하지 않은 강화 두루마리입니다.' };
     }
     if ((player.consumables[scrollId] || 0) <= 0) {
@@ -4727,7 +4798,7 @@ export function createCombatDomain(ctx = {}) {
     let equippedSlot = null;
     let bagIndex = -1;
 
-    Object.entries(player.equipment).forEach(([slot, eq]) => {
+    Object.entries(player.equipment || {}).forEach(([slot, eq]) => {
       if (eq && eq.uid === equipUid) {
         targetItem = eq;
         equippedSlot = slot;
@@ -4743,7 +4814,11 @@ export function createCombatDomain(ctx = {}) {
       return { ok: false, code: 'NO_TARGET', msg: '강화할 대상 장비를 찾을 수 없습니다.' };
     }
 
-    if (scrollTpl.enchantTarget !== 'any' && scrollTpl.enchantTarget !== targetItem.equipCategory) {
+    if (
+      !isDirectLeapScroll &&
+      scrollTpl.enchantTarget !== 'any' &&
+      scrollTpl.enchantTarget !== targetItem.equipCategory
+    ) {
       return {
         ok: false,
         code: 'WRONG_CATEGORY',
@@ -4757,6 +4832,11 @@ export function createCombatDomain(ctx = {}) {
     const oldEnchant = Math.max(0, Math.floor(Number(targetItem.enchant) || 0));
     const isBlessed = Boolean(scrollTpl.blessed);
     const maxEnhance = Number(equipTpl?.maxEnhance) || MAX_ENHANCE_LEVEL;
+    const isVolatile = Boolean(targetItem.volatile ?? equipTpl?.volatile);
+    const effectiveSafeEnhance = resolveEffectiveSafeEnhance(
+      equipTpl || targetItem,
+      targetItem.equipCategory
+    );
 
     if (oldEnchant >= maxEnhance) {
       return {
@@ -4768,6 +4848,24 @@ export function createCombatDomain(ctx = {}) {
     }
 
     const opts = options && typeof options === 'object' ? options : null;
+    const useLeapScroll = Boolean(isDirectLeapScroll || opts?.useLeapScroll);
+    const leapScrollStock = Math.max(
+      0,
+      Math.floor(Number(player.consumables?.[ARCANE_LEAP_SCROLL_ID] || 0))
+    );
+    if (useLeapScroll && leapScrollStock < 1) {
+      const leapName =
+        GameData.CONSUMABLES?.[ARCANE_LEAP_SCROLL_ID]?.name || '비전 도약 강화 서';
+      const leapMsg = `[${leapName}] 수량이 부족하여 +2 도약 강화를 시도할 수 없습니다. (보유: 0개)`;
+      actions.log?.(`⚠ ${leapMsg}`, 'warn');
+      return {
+        ok: false,
+        code: 'NO_LEAP_SCROLL',
+        leapScrollItemId: ARCANE_LEAP_SCROLL_ID,
+        availableQty: leapScrollStock,
+        msg: leapMsg
+      };
+    }
     const preCatalyst = evaluateEnchantCatalyst({
       currentEnchant: oldEnchant,
       maxEnhance,
@@ -4836,6 +4934,10 @@ export function createCombatDomain(ctx = {}) {
       rngFn,
       maxEnhance,
       {
+        volatile: isVolatile,
+        safeEnhance: effectiveSafeEnhance,
+        useLeapScroll,
+        leapScrollStock,
         useCatalyst: catEval.enabled,
         requireCatalystFrom: catEval.requireCatalystFrom,
         catalystItemId: catEval.catalystItemId,
@@ -4846,7 +4948,7 @@ export function createCombatDomain(ctx = {}) {
     if (!roll.canAttempt) {
       return {
         ok: false,
-        code: 'MAX_ENHANCE_REACHED',
+        code: roll.reason === 'MISSING_LEAP_SCROLL' ? 'NO_LEAP_SCROLL' : 'MAX_ENHANCE_REACHED',
         maxEnhance,
         msg: `최대 강화 단계(+${maxEnhance})를 초과할 수 없습니다.`
       };
@@ -4855,6 +4957,12 @@ export function createCombatDomain(ctx = {}) {
     player.cur = curBalance - fee;
     player.gold = player.cur;
     player.consumables[scrollId] -= 1;
+    if (useLeapScroll && !isDirectLeapScroll) {
+      player.consumables[ARCANE_LEAP_SCROLL_ID] = Math.max(
+        0,
+        (player.consumables[ARCANE_LEAP_SCROLL_ID] || 0) - 1
+      );
+    }
     if (catEval.catalystRequired && catEval.requiredQty > 0) {
       player.consumables[catEval.catalystItemId] = Math.max(
         0,
@@ -4872,21 +4980,70 @@ export function createCombatDomain(ctx = {}) {
       );
 
       recalcStats();
-      SoundEngine.playEnchantSuccess(targetItem.enchant);
-      actions.spawnBurstParticles?.(player.x, player.y, '#fde047', targetItem.enchant >= 7 ? 36 : 18);
+      if (useLeapScroll && stepGain >= 2) {
+        if (typeof SoundEngine.playLeapEnchantSuccess === 'function') {
+          SoundEngine.playLeapEnchantSuccess(targetItem.enchant);
+        } else {
+          SoundEngine.playEnchantSuccess(targetItem.enchant);
+        }
+        state.groundEffects?.push({
+          type: 'meteor_ring',
+          x: player.x,
+          y: player.y,
+          radius: 1.35,
+          life: 0.42,
+          maxLife: 0.42,
+          color: VALTRA_PALETTE_BY_KEY.gold_legend
+        });
+        state.groundEffects?.push({
+          type: 'meteor_ring',
+          x: player.x,
+          y: player.y,
+          radius: 2.05,
+          life: 0.54,
+          maxLife: 0.54,
+          color: VALTRA_PALETTE_BY_KEY.holy_ivory
+        });
+        actions.triggerScreenFlash?.('rgba(253, 224, 71, 1)', 0.34);
+        actions.spawnBurstParticles?.(player.x, player.y, VALTRA_PALETTE_BY_KEY.gold_legend, 34);
+        actions.spawnBurstParticles?.(player.x, player.y, VALTRA_PALETTE_BY_KEY.holy_ivory, 18);
+        actions.addFloatingText?.(
+          player.x,
+          player.y - 0.32,
+          `+${stepGain} 비전 도약!`,
+          'crit'
+        );
+      } else {
+        SoundEngine.playEnchantSuccess(targetItem.enchant);
+        actions.spawnBurstParticles?.(
+          player.x,
+          player.y,
+          '#fde047',
+          targetItem.enchant >= 7 ? 36 : 18
+        );
+      }
 
-      const jumpNote = isBlessed
-        ? stepGain > 1
-          ? ` (축복 +${stepGain} 도약 대성공!!)`
-          : ' (축복 +1 상승)'
-        : '';
+      const jumpNote = useLeapScroll
+        ? ` (비전 도약 +${stepGain} 상승!)`
+        : isBlessed
+          ? stepGain > 1
+            ? ` (축복 +${stepGain} 도약 대성공!!)`
+            : ' (축복 +1 상승)'
+          : '';
       const okMsg = `✨ [+${oldEnchant} ${targetItem.name}] ➔ [+${targetItem.enchant} ${targetItem.name}] 강화 성공!${jumpNote} (수수료 -${fee.toLocaleString()} 크로니아)`;
       actions.log?.(okMsg, 'enchant-ok');
 
       if (targetItem.enchant >= 7) {
         actions.triggerShake?.(7.5, 0.28);
         actions.triggerScreenFlash?.('rgba(255, 215, 70, 1)', 0.36);
-        actions.addFloatingText?.(player.x, player.y - 0.3, `+${targetItem.enchant} 강화 성공!`, 'crit');
+        if (!useLeapScroll) {
+          actions.addFloatingText?.(
+            player.x,
+            player.y - 0.3,
+            `+${targetItem.enchant} 강화 성공!`,
+            'crit'
+          );
+        }
         const globalMsg = `★ [강화 성공] ${player.nickname}님이 +${targetItem.enchant} ${targetItem.name} 강화에 성공하였습니다! ★`;
         if (state.session) {
           StorageService.pushGlobalNotice(state.session.secretCode, globalMsg, 'gold');
@@ -4905,6 +5062,10 @@ export function createCombatDomain(ctx = {}) {
         stepGain,
         fee,
         isBlessed,
+        useLeapScroll,
+        leapScrollUsed: useLeapScroll ? 1 : 0,
+        isVolatile,
+        effectiveSafeEnhance,
         maxEnhance,
         catalystUsed: catEval.requiredQty,
         item: targetItem
@@ -4931,20 +5092,85 @@ export function createCombatDomain(ctx = {}) {
         newEnchant: oldEnchant,
         fee,
         isBlessed,
+        useLeapScroll,
+        leapScrollUsed: useLeapScroll ? 1 : 0,
         maxEnhance,
         catalystUsed: catEval.requiredQty,
         item: targetItem
       };
     }
 
+    // [Phase C11] 장착 중인 불안정 무구가 소멸할 경우 장착 슬롯부터 즉시 null 해제 후 스탯 재계산 (Null-Safe 가드)
     const lostName = `+${oldEnchant} ${targetItem.name}`;
-    if (equippedSlot) {
+    if (equippedSlot && player.equipment) {
       player.equipment[equippedSlot] = null;
     } else if (bagIndex >= 0) {
       player.bagEquips.splice(bagIndex, 1);
     }
 
     recalcStats();
+
+    if (isVolatile) {
+      const salvageItemId = roll.salvageItemId || ABYSSAL_BONE_SHARD_ID;
+      const salvageQty = Math.max(1, Number(roll.salvageQty) || VOLATILE_SALVAGE_YIELD);
+      if (!player.consumables || typeof player.consumables !== 'object') {
+        player.consumables = {};
+      }
+      player.consumables[salvageItemId] =
+        Math.max(0, Math.floor(Number(player.consumables[salvageItemId] || 0))) + salvageQty;
+      const salvageName =
+        GameData.ITEMS?.[salvageItemId]?.name || '심연 골편';
+
+      if (typeof SoundEngine.playVolatileShatter === 'function') {
+        SoundEngine.playVolatileShatter();
+      } else {
+        SoundEngine.playEnchantVaporize();
+      }
+      state.groundEffects?.push({
+        type: 'meteor_ring',
+        x: player.x,
+        y: player.y,
+        radius: 1.5,
+        life: 0.38,
+        maxLife: 0.38,
+        color: VALTRA_PALETTE_BY_KEY.blood_scarlet
+      });
+      actions.triggerShake?.(10.0, 0.36);
+      actions.triggerScreenFlash?.('rgba(220, 38, 38, 0.92)', 0.34);
+      actions.spawnBurstParticles?.(player.x, player.y, VALTRA_PALETTE_BY_KEY.blood_scarlet, 26);
+      actions.spawnBurstParticles?.(player.x, player.y, VALTRA_PALETTE_BY_KEY.holy_ivory, 12);
+      actions.addFloatingText?.(player.x, player.y - 0.2, '고대 무구 소멸...', 'player_hit');
+
+      const shatterMsg = `💥 불안정 고대 무구 강화 실패로 [${lostName}]이(가) 붉은 균열과 함께 소멸하고 [${salvageName}] +${salvageQty}개가 환원되었습니다. (수수료 -${fee.toLocaleString()} 크로니아)`;
+      actions.log?.(shatterMsg, 'enchant-vapor');
+
+      if (oldEnchant >= 4 && state.session) {
+        const globalShatter = `☠ [고대 무구 소멸] ${player.nickname}님의 불안정 고대 무구 ${lostName}이(가) 붉은 파편으로 산산조각 났습니다...`;
+        StorageService.pushGlobalNotice(state.session.secretCode, globalShatter, 'red');
+      }
+
+      actions.saveCurrentCharacter?.(true);
+      state.callbacks?.onInventoryChanged?.();
+      return {
+        ok: true,
+        result: 'vaporized',
+        volatileDestroyed: true,
+        tier: roll.tier,
+        destroyed: true,
+        unequippedSlot: equippedSlot,
+        salvageItemId,
+        salvageQty,
+        oldEnchant,
+        fee,
+        isBlessed,
+        useLeapScroll,
+        leapScrollUsed: useLeapScroll ? 1 : 0,
+        maxEnhance,
+        catalystUsed: catEval.requiredQty,
+        lostName
+      };
+    }
+
     SoundEngine.playEnchantVaporize();
     actions.triggerShake?.(9.5, 0.34);
     actions.triggerScreenFlash?.('rgba(96, 165, 250, 1)', 0.34);
@@ -4964,11 +5190,17 @@ export function createCombatDomain(ctx = {}) {
     return {
       ok: true,
       result: 'vaporized',
+      volatileDestroyed: false,
       tier: roll.tier,
       destroyed: true,
+      unequippedSlot: equippedSlot,
+      salvageItemId: null,
+      salvageQty: 0,
       oldEnchant,
       fee,
       isBlessed,
+      useLeapScroll,
+      leapScrollUsed: useLeapScroll ? 1 : 0,
       maxEnhance,
       catalystUsed: catEval.requiredQty,
       lostName
@@ -4983,7 +5215,16 @@ export function createCombatDomain(ctx = {}) {
     const item = player.bagEquips[idx];
     const tpl = GameData.EQUIP_TEMPLATES[item.templateId];
     if (tpl && !tpl.classes.includes(player.classId)) {
-      return { ok: false, msg: `${player.className} 직업은 착용할 수 없는 장비입니다.` };
+      return { ok: false, code: 'CLASS_MISMATCH', msg: `${player.className} 직업은 착용할 수 없는 장비입니다.` };
+    }
+    const reqLv = Number(tpl?.requiredLevel ?? item.requiredLevel ?? 0);
+    if (reqLv > 1 && (Number(player.level) || 1) < reqLv) {
+      return {
+        ok: false,
+        code: 'LEVEL_TOO_LOW',
+        requiredLevel: reqLv,
+        msg: `[${item.name}] 착용에는 Lv.${reqLv} 이상이 필요합니다. (현재 Lv.${player.level || 1})`
+      };
     }
 
     const prev = player.equipment[item.slot];
@@ -5300,6 +5541,10 @@ export function createCombatDomain(ctx = {}) {
       iconType: tpl?.iconType || (slot === 'weapon' ? 'sword_iron' : 'armor_plate'),
       rarity: tpl?.rarity || 'common',
       grade: tpl?.grade || 'common',
+      volatile: Boolean(tpl?.volatile),
+      safeEnhance: typeof tpl?.safeEnhance === 'number' ? tpl.safeEnhance : undefined,
+      requiredLevel: Number.isInteger(tpl?.requiredLevel) ? tpl.requiredLevel : undefined,
+      hitBonus: tpl?.hitBonus ? Number(tpl.hitBonus) : undefined,
       enchant: enhanceVal,
       enhance: enhanceVal
     };

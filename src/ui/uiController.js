@@ -93,7 +93,9 @@ import {
   resolvePreferredScrollId,
   MONSTER_TAG_LABELS,
   DEFAULT_DAY_WORLD_CLOCK,
-  resolveNightUndeadAwakening
+  ARCANE_LEAP_SCROLL_ID,
+  resolveNightUndeadAwakening,
+  formatWorldClockHudBadge
 } from '../core/rules.js';
 import {
   COMBAT_LOG_MAX_LINES,
@@ -193,6 +195,7 @@ export function initUI() {
   let shopFeedback = null; // { tone: 'ok' | 'err' | 'info', text: string }
   let forgeScrollId = 'weapon_scroll';
   let forgeTargetUid = null;
+  let forgeUseLeapScroll = false;
   let forgeModeTab = 'enhance'; // 'enhance' | 'craft'
   let tomeLearnInFlight = false;
   let companionUnlockInFlight = false;
@@ -2202,11 +2205,11 @@ export function initUI() {
     const worldClock = st.worldClock || DEFAULT_DAY_WORLD_CLOCK;
     if (els.hudWorldClockBadge) {
       const phaseId = worldClock.phaseId || 'day';
-      const phaseLabel = worldClock.label || '낮';
-      els.hudWorldClockBadge.textContent = phaseLabel;
+      const badgeText = formatWorldClockHudBadge(worldClock);
+      els.hudWorldClockBadge.textContent = badgeText;
       els.hudWorldClockBadge.className = `world-clock-badge phase-${phaseId}`;
-      els.hudWorldClockBadge.title = `월드 시간대: ${phaseLabel}${
-        phaseId === 'night' ? ' (야간 언데드 각성 활성)' : ''
+      els.hudWorldClockBadge.title = `월드 시간대: ${badgeText}${
+        phaseId === 'night' ? ' (야간 언데드 폭주 · 처치 보상 +15% · 정화의 성수 효율 상승)' : ''
       }`;
     }
 
@@ -3173,6 +3176,9 @@ export function initUI() {
           scrollName: '축복의 강화 서',
           ...catParams
         });
+        const detailVolatileHtml = normalVm.isVolatile
+          ? `<div class="forge-volatile-warning">${escapeHtml(normalVm.volatileWarningBadgeText)}</div>`
+          : '';
         const detailTierHtml = normalVm.atCap
           ? `<div style="font-size:11.5px; color:${normalVm.textColor}; font-weight:800; margin-top:4px;">${escapeHtml(normalVm.tierLabel)}</div>`
           : `<div style="font-size:11.5px; color:${normalVm.textColor}; font-weight:800; margin-top:4px;">${escapeHtml(normalVm.tierLabel)} · 성공 ${normalVm.chancePctText} · ${escapeHtml(normalVm.statDelta.previewLine)}</div>`;
@@ -3188,8 +3194,9 @@ export function initUI() {
         detail.innerHTML = `
           <div class="item-detail-header">
             <strong style="color:#ffd86b; font-size:14px;">${enchPrefix}${item.name}</strong>
-            <span style="font-size:11px; color:#a99b84;">안전 +${item.equipCategory === 'weapon' ? 6 : 4} · 상한 +${normalVm.maxEnhance}</span>
+            <span style="font-size:11px; color:${normalVm.isVolatile ? '#f87171' : '#a99b84'};">안전 +${normalVm.effectiveSafeEnhance} · 상한 +${normalVm.maxEnhance}</span>
           </div>
+          ${detailVolatileHtml}
           <div style="font-size:12px; color:#d6cfc2; margin-bottom:5px;">${tpl.desc}</div>
           <div style="font-size:11.5px; color:#86efac;">
             공격력 +${(tpl.atk || 0) + bonus.atk} | 방어력 +${(tpl.def || 0) + bonus.def} | 추가 HP +${(tpl.bonusHp || 0) + bonus.hp}
@@ -3251,7 +3258,9 @@ export function initUI() {
           } else if (res.result === 'vaporized') {
             lastEnchantFeedback = {
               vaporized: true,
-              text: `💠 강화에 실패하여 장비가 푸른 빛을 내며 증발했습니다! (${res.lostName}, 수수료 -${res.fee.toLocaleString()} 크로니아)`
+              text: res.volatileDestroyed
+                ? `💥 불안정 고대 무구 강화 실패로 [${res.lostName}]이(가) 소멸하고 [심연 골편] +${res.salvageQty || 1}개가 환원되었습니다! (수수료 -${res.fee.toLocaleString()} 크로니아)`
+                : `💠 강화에 실패하여 장비가 푸른 빛을 내며 증발했습니다! (${res.lostName}, 수수료 -${res.fee.toLocaleString()} 크로니아)`
             };
             selectedInvUid = null;
           }
@@ -3259,6 +3268,58 @@ export function initUI() {
           renderInventoryModal(GameEngine.getState());
         };
         actWrap.appendChild(btnEnc);
+
+        // 비전 도약 강화 서 바로 사용 버튼 (+2 즉시 도약)
+        const leapScrollCount = Math.max(
+          0,
+          Math.floor(Number(p.consumables?.[ARCANE_LEAP_SCROLL_ID] || 0))
+        );
+        if (leapScrollCount > 0 && !atCap) {
+          const leapVm = buildEnhanceAttemptViewModel({
+            item,
+            template: tpl,
+            isBlessed: false,
+            useLeapScroll: true,
+            leapScrollCount,
+            scrollCount,
+            curBalance: curVal,
+            scrollName: item.equipCategory === 'weapon' ? '무기 강화 두루마리' : '방어구 강화 두루마리',
+            ...catParams
+          });
+          const btnLeap = document.createElement('button');
+          btnLeap.className = 'btn-classic gold';
+          btnLeap.disabled = !leapVm.canAttempt;
+          btnLeap.textContent = `⚡ 비전 도약 강화 (${leapScrollCount}장 · ${leapVm.leapTargetPreview} · ${leapVm.fee.toLocaleString()} 크로니아)`;
+          btnLeap.onclick = () => {
+            const res = GameEngine.performEnchant(scrollKey, item.uid, undefined, {
+              useLeapScroll: true
+            });
+            if (!res.ok) {
+              lastEnchantFeedback = { vaporized: false, text: res.msg };
+            } else if (res.result === 'success') {
+              lastEnchantFeedback = {
+                vaporized: false,
+                text: `⚡ 비전 도약 +${res.stepGain} 강화 성공! [+${res.oldEnchant} → +${res.newEnchant} ${res.item.name}]! (수수료 -${res.fee.toLocaleString()} 크로니아)`
+              };
+            } else if (res.result === 'kept') {
+              lastEnchantFeedback = {
+                vaporized: false,
+                text: `🛡 강화 실패 — 질주 구간 보호로 [+${res.oldEnchant} ${res.item.name}] 장비·단계 유지 (수수료 -${res.fee.toLocaleString()} 크로니아)`
+              };
+            } else if (res.result === 'vaporized') {
+              lastEnchantFeedback = {
+                vaporized: true,
+                text: res.volatileDestroyed
+                  ? `💥 불안정 고대 무구 강화 실패로 [${res.lostName}]이(가) 소멸하고 [심연 골편] +${res.salvageQty || 1}개가 환원되었습니다! (수수료 -${res.fee.toLocaleString()} 크로니아)`
+                  : `💠 강화에 실패하여 장비가 푸른 빛을 내며 증발했습니다! (${res.lostName}, 수수료 -${res.fee.toLocaleString()} 크로니아)`
+              };
+              selectedInvUid = null;
+            }
+            updateHud();
+            renderInventoryModal(GameEngine.getState());
+          };
+          actWrap.appendChild(btnLeap);
+        }
 
         // 축복의 강화서 바로 사용 버튼 (+1~+3 도약 + 수수료 반영)
         if (blessCount > 0 && !atCap) {
@@ -3670,12 +3731,18 @@ export function initUI() {
       ? GameData.EQUIP_TEMPLATES[targetItem.templateId || targetItem.itemId] || null
       : null;
     const scrollCnt = Math.max(0, Math.floor(Number(p.consumables[forgeScrollId] || 0)));
+    const leapScrollCnt = Math.max(
+      0,
+      Math.floor(Number(p.consumables?.[ARCANE_LEAP_SCROLL_ID] || 0))
+    );
     const catParams = resolveCatalystUiParams(p);
 
     const forgeVm = buildEnhanceAttemptViewModel({
       item: targetItem,
       template: targetTpl,
       isBlessed,
+      useLeapScroll: forgeUseLeapScroll,
+      leapScrollCount: leapScrollCnt,
       scrollCount: scrollCnt,
       curBalance: curVal,
       scrollName: scrollTpl.name,
@@ -3685,6 +3752,19 @@ export function initUI() {
     const maxEnhance = forgeVm.maxEnhance;
     const atCap = forgeVm.atCap;
     const requiredFee = forgeVm.fee;
+    const volatileBannerHtml = forgeVm.isVolatile
+      ? `<div class="forge-volatile-warning" data-volatile-warning="true">${escapeHtml(forgeVm.volatileWarningBadgeText)}</div>`
+      : '';
+    const leapToggleHtml = forgeVm.hasTarget
+      ? `<label class="forge-leap-toggle ${forgeUseLeapScroll ? 'is-checked' : ''} ${leapScrollCnt <= 0 ? 'is-empty' : ''}" for="chkForgeUseLeapScroll">` +
+        `<input type="checkbox" id="chkForgeUseLeapScroll" ${forgeUseLeapScroll ? 'checked' : ''} ${atCap ? 'disabled' : ''} />` +
+        `<span class="equip-icon-frame rarity-hero" id="forgeLeapScrollIconSlot"></span>` +
+        `<span class="forge-leap-toggle-copy">` +
+        `<strong>${escapeHtml(forgeVm.leapToggleLabel)}</strong>` +
+        `<span>예상 결과 미리보기: <strong>${escapeHtml(forgeVm.leapTargetPreview)}</strong>${forgeVm.tier === 'safe' ? ' · 안전 구간 100% 도약!' : ''}</span>` +
+        `</span>` +
+        `</label>`
+      : '';
     const rateBadge = forgeVm.hasTarget
       ? `<div class="forge-rate-badge ${forgeVm.badgeClass}">${escapeHtml(forgeVm.badgeText)}</div>`
       : '';
@@ -3707,15 +3787,15 @@ export function initUI() {
     const disableReason = forgeVm.disableReason;
     const canStrike = forgeVm.canAttempt;
 
-    body.innerHTML = `<div class="inv-gold-bar" style="flex-wrap:wrap;gap:6px"><span>보유 크로니아: <strong>${curVal.toLocaleString()} 크로니아</strong> · ${escapeHtml(catParams.catalystName)}: <strong>${catParams.catalystCount.toLocaleString()}개</strong></span><span style="font-size:11px;color:#cbb894">+7 이상 강화 시 귀속 촉매 1개 소모 · 축복 서 +1~+3 도약!</span></div>` +
+    body.innerHTML = `<div class="inv-gold-bar" style="flex-wrap:wrap;gap:6px"><span>보유 크로니아: <strong>${curVal.toLocaleString()} 크로니아</strong> · ${escapeHtml(catParams.catalystName)}: <strong>${catParams.catalystCount.toLocaleString()}개</strong> · 비전 도약 강화 서: <strong>${leapScrollCnt.toLocaleString()}개</strong></span><span style="font-size:11px;color:#cbb894">+7 이상 귀속 촉매 1개 소모 · 비전 도약 서 사용 시 +2 즉시 도약!</span></div>` +
       `<div class="sub-tabs">` +
       `<button class="sub-tab-btn ${forgeScrollId === 'weapon_scroll' ? 'active' : ''}" data-fscroll="weapon_scroll">무기 강화 두루마리 (${p.consumables.weapon_scroll || 0})</button>` +
       `<button class="sub-tab-btn ${forgeScrollId === 'armor_scroll' ? 'active' : ''}" data-fscroll="armor_scroll">방어구 강화 두루마리 (${p.consumables.armor_scroll || 0})</button>` +
       `<button class="sub-tab-btn ${forgeScrollId === 'blessed_scroll' ? 'active' : ''}" data-fscroll="blessed_scroll">축복의 강화 서 (${p.consumables.blessed_scroll || 0})</button></div>` +
-      `<div class="forge-box"><div style="font-size:12px;color:#d6c39d">"무기 +6·방어구 +4까진 안전 강화, +9까진 증발 각오! +10부터 +30까진 실패해도 장비와 강화가 그대로 유지된다네."</div>` +
-      `<div class="forge-slots"><div class="forge-slot ${scrollCnt > 0 ? 'filled' : ''}"><span class="equip-icon-frame rarity-rare" id="forgeScrollIconSlot"></span><strong style="color:#f2c94c">${scrollTpl.name}</strong><span>보유: ${scrollCnt}장 · ${isBlessed ? '예상 +1~+3 도약' : '예상 +1 상승'}</span></div><span style="font-size:20px;color:#a66d46">+</span><div class="forge-slot ${targetItem ? 'filled' : ''}"><span class="equip-icon-frame rarity-${escapeHtml(targetItem?.rarity || 'common')}" id="forgeTargetIconSlot"></span><strong style="color:#fff7d6">${targetItem ? `+${curEnchant} ${targetItem.name}` : '대상 장비 없음'}</strong><span style="color:#9aa6b5">${targetItem ? `${targetItem.equipCategory === 'weapon' ? '무기' : '방어구'} (상한 +${maxEnhance})` : '-'}</span></div></div>` +
-      `${rateBadge}${statPreviewHtml}${feeLineHtml}${catalystLineHtml}${disableReason ? `<div class="forge-disable-reason">⚠ ${escapeHtml(disableReason)}</div>` : ''}` +
-      `${lastEnchantFeedback ? `<div style="margin:8px 0;font-size:12.5px;font-weight:800;color:${lastEnchantFeedback.vaporized ? '#93c5fd' : '#ffd86b'}">${escapeHtml(lastEnchantFeedback.text)}</div>` : ''}` +
+      `<div class="forge-box">${volatileBannerHtml}<div style="font-size:12px;color:#d6c39d">"일반 무기 +6·방어구 +4까진 안전 강화, 불안정 고대 무구는 저강화부터 소멸 위험 대신 심연 골편 1개가 남는다네!"</div>` +
+      `<div class="forge-slots"><div class="forge-slot ${scrollCnt > 0 ? 'filled' : ''}"><span class="equip-icon-frame rarity-rare" id="forgeScrollIconSlot"></span><strong style="color:#f2c94c">${scrollTpl.name}</strong><span>보유: ${scrollCnt}장 · ${forgeUseLeapScroll ? '비전 도약 +2 상승' : isBlessed ? '예상 +1~+3 도약' : '예상 +1 상승'}</span></div><span style="font-size:20px;color:#a66d46">+</span><div class="forge-slot ${targetItem ? 'filled' : ''}"><span class="equip-icon-frame rarity-${escapeHtml(targetItem?.rarity || 'common')}" id="forgeTargetIconSlot"></span><strong style="color:${forgeVm.isVolatile ? '#fca5a5' : '#fff7d6'}">${targetItem ? `+${curEnchant} ${targetItem.name}` : '대상 장비 없음'}</strong><span style="color:${forgeVm.isVolatile ? '#f87171' : '#9aa6b5'}">${targetItem ? `${targetItem.equipCategory === 'weapon' ? '무기' : '방어구'} (안전 +${forgeVm.effectiveSafeEnhance} · 상한 +${maxEnhance})` : '-'}</span></div></div>` +
+      `${leapToggleHtml}${rateBadge}${statPreviewHtml}${feeLineHtml}${catalystLineHtml}${disableReason ? `<div class="forge-disable-reason">⚠ ${escapeHtml(disableReason)}</div>` : ''}` +
+      `${lastEnchantFeedback ? `<div style="margin:8px 0;font-size:12.5px;font-weight:800;color:${lastEnchantFeedback.shattered ? '#fca5a5' : lastEnchantFeedback.vaporized ? '#93c5fd' : '#ffd86b'}">${escapeHtml(lastEnchantFeedback.text)}</div>` : ''}` +
       `<div><button class="btn-classic gold" id="btnStrikeAnvil" style="padding:10px 24px;font-size:14px" ${canStrike ? '' : 'disabled'}>${escapeHtml(forgeVm.buttonLabel)}</button></div></div>` +
       `<div style="font-size:12px;font-weight:800;color:#cfa863;margin-bottom:6px">강화할 장비 선택</div><div class="item-grid" id="forgeEquipGrid"></div>`;
 
@@ -3726,6 +3806,20 @@ export function initUI() {
         renderForgeModal(GameEngine.getState());
       };
     });
+
+    const chkLeap = body.querySelector('#chkForgeUseLeapScroll');
+    if (chkLeap) {
+      chkLeap.onchange = (ev) => {
+        forgeUseLeapScroll = Boolean(ev.target.checked);
+        lastEnchantFeedback = null;
+        renderForgeModal(GameEngine.getState());
+      };
+    }
+
+    const forgeLeapIco = body.querySelector('#forgeLeapScrollIconSlot');
+    if (forgeLeapIco) {
+      mountPixelIconInElement(forgeLeapIco, 'scroll_arcane_leap', 20);
+    }
 
     const forgeScrollIco = body.querySelector('#forgeScrollIconSlot');
     if (forgeScrollIco) {
@@ -3749,6 +3843,8 @@ export function initUI() {
         item: eq,
         template: eqTpl,
         isBlessed,
+        useLeapScroll: forgeUseLeapScroll,
+        leapScrollCount: leapScrollCnt,
         scrollCount: scrollCnt,
         curBalance: curVal,
         scrollName: scrollTpl.name,
@@ -3785,27 +3881,35 @@ export function initUI() {
     if (strikeBtn) {
       strikeBtn.onclick = () => {
         if (!targetItem) return;
-        const res = GameEngine.performEnchant(forgeScrollId, targetItem.uid);
+        const res = GameEngine.performEnchant(forgeScrollId, targetItem.uid, undefined, {
+          useLeapScroll: forgeUseLeapScroll
+        });
         if (!res.ok) {
-          lastEnchantFeedback = { vaporized: false, text: res.msg };
+          lastEnchantFeedback = { vaporized: false, shattered: false, text: res.msg };
         } else if (res.result === 'success') {
-          const jumpLabel =
-            res.isBlessed && res.stepGain > 1
+          const jumpLabel = res.useLeapScroll
+            ? `⚡ +${res.stepGain} 비전 도약 성공!`
+            : res.isBlessed && res.stepGain > 1
               ? `+${res.stepGain} 도약 성공!`
               : `+${res.stepGain} 강화 성공!`;
           lastEnchantFeedback = {
             vaporized: false,
-            text: `✨ ${jumpLabel} [+${res.oldEnchant} ➔ +${res.newEnchant} ${res.item.name}] (수수료 -${res.fee.toLocaleString()} 크로니아)`
+            shattered: false,
+            text: `✨ ${jumpLabel} [+${res.oldEnchant} → +${res.newEnchant} ${res.item.name}] (수수료 -${res.fee.toLocaleString()} 크로니아)`
           };
         } else if (res.result === 'kept') {
           lastEnchantFeedback = {
             vaporized: false,
+            shattered: false,
             text: `🛡 강화 실패 — 질주 구간 보호로 [+${res.oldEnchant} ${res.item.name}] 장비·단계 유지 (수수료 -${res.fee.toLocaleString()} 크로니아)`
           };
         } else {
           lastEnchantFeedback = {
-            vaporized: true,
-            text: `💠 강화에 실패하여 장비가 푸른 빛을 내며 증발했습니다! (${res.lostName}, 수수료 -${res.fee.toLocaleString()} 크로니아)`
+            vaporized: !res.volatileDestroyed,
+            shattered: Boolean(res.volatileDestroyed),
+            text: res.volatileDestroyed
+              ? `💥 불안정 고대 무구 강화 실패로 [${res.lostName}]이(가) 붉은 파편으로 소멸하고 [심연 골편] +${res.salvageQty || 1}개가 환원되었습니다! (수수료 -${res.fee.toLocaleString()} 크로니아)`
+              : `💠 강화에 실패하여 장비가 푸른 빛을 내며 증발했습니다! (${res.lostName}, 수수료 -${res.fee.toLocaleString()} 크로니아)`
           };
           forgeTargetUid = null;
         }

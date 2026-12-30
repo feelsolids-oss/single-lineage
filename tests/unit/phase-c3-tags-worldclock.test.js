@@ -289,7 +289,7 @@ describe('[Phase C3] 종족·원소 약점 태그 · 정화의 성수 축성 버
     expect(holyTpl).toBeDefined();
     expect(holyTpl.name).toBe('정화의 성수');
     expect(holyTpl.duration).toBe(HOLY_WATER_DURATION_SEC);
-    expect(holyTpl.vsTags).toEqual({ undead: HOLY_WATER_UNDEAD_BONUS });
+    expect(holyTpl.vsTags).toEqual({ undead: HOLY_WATER_UNDEAD_BONUS, demon: 0.15 });
     expect(GameData.SHOP_CATALOG.consumables).toContain(HOLY_WATER_ITEM_ID);
 
     const loaded = loadAllContent(DEFAULT_CONTENT_DOCS, { logger: null });

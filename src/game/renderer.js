@@ -15,6 +15,7 @@ import { AOI_RADIUS_TILES, isWithinAoiRadius } from '../net/netConfig.js';
 import {
   WIZARD_BASIC_SPLASH_HALF_TILES,
   DEFAULT_DAY_WORLD_CLOCK,
+  computeNightUndeadFrenzy,
   HIT_REACTION_CONTRACT,
   resolveAttackMotionPhase,
   computeVisualHitReaction,
@@ -748,10 +749,19 @@ export function createRendererDomain(ctx = {}) {
       const arch = resolveMonsterArchetype(mob);
       const snapX = Math.round(pos.sx);
       const snapY = Math.round(pos.sy);
-      const mobShadowRx = arch.isBoss ? Math.round(arch.shadowRx * 1.15) : arch.shadowRx;
-      const mobShadowRy = arch.isBoss ? Math.round(arch.shadowRy * 1.15) : arch.shadowRy;
+      const isArchwyrm = mob.monsterId === 'ashen_archwyrm_velkor';
+      const mobShadowRx = isArchwyrm
+        ? Math.round(arch.shadowRx * 1.42)
+        : arch.isBoss
+          ? Math.round(arch.shadowRx * 1.15)
+          : arch.shadowRx;
+      const mobShadowRy = isArchwyrm
+        ? Math.round(arch.shadowRy * 1.38)
+        : arch.isBoss
+          ? Math.round(arch.shadowRy * 1.15)
+          : arch.shadowRy;
       shadowQueue.push(() =>
-        drawShadowEllipse(snapX, snapY, mobShadowRx, mobShadowRy, arch.isBoss ? 0.6 : 0.52)
+        drawShadowEllipse(snapX, snapY, mobShadowRx, mobShadowRy, arch.isBoss ? 0.62 : 0.52)
       );
       entityList.push({
         depthY: pos.iy,
@@ -959,9 +969,10 @@ export function createRendererDomain(ctx = {}) {
         const uy = Number(tg.dirY ?? 0);
         const halfW = Math.max(0.2, Number(tg.width || 1.6) * 0.5);
         const len = Math.max(0.4, Number(tg.length || 4.0));
+        const isFlameBreath = tg.fxStyle === 'flame_breath';
 
         traceWorldPolygon(gCtx, buildLinePolygon(tg.x, tg.y, ux, uy, halfW, len));
-        gCtx.fillStyle = 'rgba(220, 38, 38, 0.14)';
+        gCtx.fillStyle = isFlameBreath ? 'rgba(217, 91, 22, 0.18)' : 'rgba(220, 38, 38, 0.14)';
         gCtx.fill();
 
         if (progress > 0.01) {
@@ -969,16 +980,18 @@ export function createRendererDomain(ctx = {}) {
             gCtx,
             buildLinePolygon(tg.x, tg.y, ux, uy, halfW, Math.max(0.08, len * progress))
           );
-          gCtx.fillStyle = `rgba(239, 68, 68, ${chargeFillAlpha})`;
+          gCtx.fillStyle = isFlameBreath
+            ? `rgba(242, 153, 46, ${chargeFillAlpha})`
+            : `rgba(239, 68, 68, ${chargeFillAlpha})`;
           gCtx.fill();
           gCtx.strokeStyle = `rgba(253, 224, 71, ${chargeRingAlpha})`;
-          gCtx.lineWidth = 1.4;
+          gCtx.lineWidth = isFlameBreath ? 1.8 : 1.4;
           gCtx.stroke();
         }
 
         traceWorldPolygon(gCtx, buildLinePolygon(tg.x, tg.y, ux, uy, halfW, len));
-        gCtx.strokeStyle = borderColor;
-        gCtx.lineWidth = borderWidth;
+        gCtx.strokeStyle = isFlameBreath && imminent ? 'rgba(255, 247, 214, 0.96)' : borderColor;
+        gCtx.lineWidth = isFlameBreath ? borderWidth + 0.5 : borderWidth;
         gCtx.stroke();
       } else if (tg.shape === 'cone') {
         const baseAng = Number.isFinite(tg.angleRad)
@@ -1015,39 +1028,50 @@ export function createRendererDomain(ctx = {}) {
         gCtx.lineWidth = borderWidth;
         gCtx.stroke();
       } else {
-        const { sx, sy } = worldToScreen(tg.x, tg.y);
-        const rTiles = Math.max(0.4, Number(tg.radius || 2.5));
-        const rx = rTiles * (TILE_W * 0.5) * Math.SQRT2;
-        const ry = rTiles * (TILE_H * 0.5) * Math.SQRT2;
+        const circleZones =
+          Array.isArray(tg.zones) && tg.zones.length > 0
+            ? tg.zones
+            : [{ x: tg.x, y: tg.y, radius: tg.radius }];
+        const isEruption = tg.fxStyle === 'volcanic_eruption';
 
-        gCtx.fillStyle = 'rgba(220, 38, 38, 0.14)';
-        gCtx.beginPath();
-        gCtx.ellipse(sx, sy, rx, ry, 0, 0, Math.PI * 2);
-        gCtx.fill();
+        for (let zi = 0; zi < circleZones.length; zi += 1) {
+          const z = circleZones[zi];
+          const { sx, sy } = worldToScreen(Number(z.x ?? tg.x), Number(z.y ?? tg.y));
+          const rTiles = Math.max(0.4, Number(z.radius ?? tg.radius ?? 2.5));
+          const rx = rTiles * (TILE_W * 0.5) * Math.SQRT2;
+          const ry = rTiles * (TILE_H * 0.5) * Math.SQRT2;
 
-        if (progress > 0.01) {
-          gCtx.fillStyle = `rgba(239, 68, 68, ${chargeFillAlpha})`;
-          gCtx.strokeStyle = `rgba(253, 224, 71, ${chargeRingAlpha})`;
-          gCtx.lineWidth = 1.4;
+          gCtx.fillStyle = isEruption ? 'rgba(217, 91, 22, 0.18)' : 'rgba(220, 38, 38, 0.14)';
           gCtx.beginPath();
-          gCtx.ellipse(
-            sx,
-            sy,
-            Math.max(2, rx * progress),
-            Math.max(1, ry * progress),
-            0,
-            0,
-            Math.PI * 2
-          );
+          gCtx.ellipse(sx, sy, rx, ry, 0, 0, Math.PI * 2);
           gCtx.fill();
+
+          if (progress > 0.01) {
+            gCtx.fillStyle = isEruption
+              ? `rgba(242, 153, 46, ${chargeFillAlpha})`
+              : `rgba(239, 68, 68, ${chargeFillAlpha})`;
+            gCtx.strokeStyle = `rgba(253, 224, 71, ${chargeRingAlpha})`;
+            gCtx.lineWidth = 1.4;
+            gCtx.beginPath();
+            gCtx.ellipse(
+              sx,
+              sy,
+              Math.max(2, rx * progress),
+              Math.max(1, ry * progress),
+              0,
+              0,
+              Math.PI * 2
+            );
+            gCtx.fill();
+            gCtx.stroke();
+          }
+
+          gCtx.strokeStyle = borderColor;
+          gCtx.lineWidth = borderWidth;
+          gCtx.beginPath();
+          gCtx.ellipse(sx, sy, rx, ry, 0, 0, Math.PI * 2);
           gCtx.stroke();
         }
-
-        gCtx.strokeStyle = borderColor;
-        gCtx.lineWidth = borderWidth;
-        gCtx.beginPath();
-        gCtx.ellipse(sx, sy, rx, ry, 0, 0, Math.PI * 2);
-        gCtx.stroke();
       }
       gCtx.restore();
     }
@@ -1307,9 +1331,12 @@ export function createRendererDomain(ctx = {}) {
         gCtx.stroke();
       } else if (ef.type === 'boss_pattern_burst') {
         const fade = Math.max(0, 1 - t);
-        gCtx.fillStyle = `rgba(239, 68, 68, ${(0.26 * fade).toFixed(3)})`;
-        gCtx.strokeStyle = `rgba(254, 240, 138, ${(0.88 * fade).toFixed(3)})`;
-        gCtx.lineWidth = 2.6;
+        const isFlameStyle = ef.fxStyle === 'flame_breath' || ef.fxStyle === 'volcanic_eruption';
+        gCtx.fillStyle = isFlameStyle
+          ? `rgba(249, 115, 22, ${(0.34 * fade).toFixed(3)})`
+          : `rgba(239, 68, 68, ${(0.26 * fade).toFixed(3)})`;
+        gCtx.strokeStyle = `rgba(254, 240, 138, ${(0.92 * fade).toFixed(3)})`;
+        gCtx.lineWidth = isFlameStyle ? 3.0 : 2.6;
         if (ef.shape === 'line') {
           const ux = Number(ef.dirX ?? 1);
           const uy = Number(ef.dirY ?? 0);
@@ -1318,6 +1345,11 @@ export function createRendererDomain(ctx = {}) {
           traceWorldPolygon(gCtx, buildLinePolygon(ef.x, ef.y, ux, uy, halfW, len));
           gCtx.fill();
           gCtx.stroke();
+          if (ef.fxStyle === 'flame_breath') {
+            gCtx.fillStyle = `rgba(255, 247, 214, ${(0.42 * fade).toFixed(3)})`;
+            traceWorldPolygon(gCtx, buildLinePolygon(ef.x, ef.y, ux, uy, halfW * 0.45, len));
+            gCtx.fill();
+          }
         } else if (ef.shape === 'cone') {
           const baseAng = Number.isFinite(ef.angleRad)
             ? ef.angleRad
@@ -1328,13 +1360,21 @@ export function createRendererDomain(ctx = {}) {
           gCtx.fill();
           gCtx.stroke();
         } else {
-          const rTiles = Math.max(0.4, Number(ef.radius || 2.5));
-          const rx = rTiles * (TILE_W * 0.5) * Math.SQRT2;
-          const ry = rTiles * (TILE_H * 0.5) * Math.SQRT2;
-          gCtx.beginPath();
-          gCtx.ellipse(sx, sy, rx, ry, 0, 0, Math.PI * 2);
-          gCtx.fill();
-          gCtx.stroke();
+          const burstZones =
+            Array.isArray(ef.zones) && ef.zones.length > 0
+              ? ef.zones
+              : [{ x: ef.x, y: ef.y, radius: ef.radius }];
+          for (let zi = 0; zi < burstZones.length; zi += 1) {
+            const z = burstZones[zi];
+            const zPos = worldToScreen(Number(z.x ?? ef.x), Number(z.y ?? ef.y));
+            const rTiles = Math.max(0.4, Number(z.radius ?? ef.radius ?? 2.5));
+            const rx = rTiles * (TILE_W * 0.5) * Math.SQRT2;
+            const ry = rTiles * (TILE_H * 0.5) * Math.SQRT2;
+            gCtx.beginPath();
+            gCtx.ellipse(zPos.sx, zPos.sy, rx, ry, 0, 0, Math.PI * 2);
+            gCtx.fill();
+            gCtx.stroke();
+          }
         }
       } else if (ef.type === 'companion_assist_fx') {
         drawCompanionAssistEffect(gCtx, ef, worldToScreen, {
@@ -1772,18 +1812,23 @@ export function createRendererDomain(ctx = {}) {
     const atlasOpts = hitVisual.active
       ? { ...(renderOpts.atlasOptions || {}), flashAlpha: hitVisual.flashAlpha }
       : renderOpts.atlasOptions || {};
+    const preferCustomSpriteBank =
+      !drawnByExternal &&
+      canUseOffscreenDomCanvas() &&
+      Boolean(SpriteBank.hasCustomActorSprite?.(mob.monsterId));
     const drawnByAtlas =
       drawnByExternal ||
-      drawMonsterSprite(
-        gCtx,
-        mob,
-        animState,
-        dir,
-        elapsedMs,
-        drawX,
-        drawY,
-        atlasOpts
-      );
+      (!preferCustomSpriteBank &&
+        drawMonsterSprite(
+          gCtx,
+          mob,
+          animState,
+          dir,
+          elapsedMs,
+          drawX,
+          drawY,
+          atlasOpts
+        ));
 
     if (!drawnByAtlas) {
       if (canUseOffscreenDomCanvas()) {
@@ -1827,6 +1872,61 @@ export function createRendererDomain(ctx = {}) {
 
     if (isDying) {
       return drawnByAtlas;
+    }
+
+    // 2.5) [Phase C11] 밤 시간대 12타일 가시 반경 내 폭주 언데드 2px 쌍둥이 진홍색 안광 & 검붉은 아지랑이 입자 (절전 활성 시 생략)
+    const isPowerSaveNow = Boolean(
+      state.powerSaveActive || PowerSaveManager.isPowerSaveActive()
+    );
+    const activeMap = state.player ? GameData.MAPS[state.player.mapId] : null;
+    if (
+      !isPowerSaveNow &&
+      typeof gCtx.fillRect === 'function' &&
+      (!state.player || isWithinAoiRadius(state.player, mob, AOI_RADIUS_TILES))
+    ) {
+      const frenzyState = computeNightUndeadFrenzy({
+        monster: mob,
+        worldPhase: state.worldClock?.phaseId || 'day',
+        inSafeZone: Boolean(activeMap?.isSafeZone)
+      });
+      if (frenzyState.isFrenzied) {
+        const wTime = Number(state.worldTime) || 0;
+        const seedPhase = ((String(mob.uid || '').charCodeAt(0) || 0) % 7) * 0.9;
+        const headOffsetY = arch.isBoss ? 50 : tpl?.size === 'small' ? 25 : 34;
+        const faceOffset = (dir === 'left' ? -1 : 1) * (arch.isBoss ? 2 : 1);
+        const eyeBaseX = Math.round(drawX + faceOffset);
+        const eyeBaseY = Math.round(drawY - headOffsetY);
+        const eyeGap = arch.isBoss ? 4 : 3;
+
+        gCtx.save?.();
+        // 옅은 검붉은 아지랑이 입자 2개 (1px~2px 픽셀 상승)
+        gCtx.globalAlpha = 0.42;
+        for (let hIdx = 0; hIdx < 2; hIdx += 1) {
+          const cycle = ((wTime * 1.45 + seedPhase + hIdx * 0.5) % 1 + 1) % 1;
+          const hx = Math.round(
+            drawX + Math.sin(wTime * 3.2 + seedPhase + hIdx * 2.1) * (arch.isBoss ? 9 : 5)
+          );
+          const hy = Math.round(eyeBaseY + 6 - cycle * (arch.isBoss ? 14 : 10));
+          gCtx.fillStyle =
+            hIdx === 0
+              ? VALTRA_PALETTE_BY_KEY.blood_crimson
+              : VALTRA_PALETTE_BY_KEY.shadow_crypt;
+          gCtx.fillRect(hx, hy, 2, 2);
+        }
+
+        // 쌍둥이 2px 진홍색 안광 (외곽 잔광 + 2px 진홍 코어)
+        const pulseAlpha = 0.78 + 0.22 * Math.sin(wTime * 7.2 + seedPhase);
+        gCtx.globalAlpha = pulseAlpha * 0.45;
+        gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.blood_crimson;
+        gCtx.fillRect(eyeBaseX - eyeGap - 1, eyeBaseY - 1, 4, 4);
+        gCtx.fillRect(eyeBaseX + eyeGap - 2, eyeBaseY - 1, 4, 4);
+
+        gCtx.globalAlpha = pulseAlpha;
+        gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.blood_scarlet;
+        gCtx.fillRect(eyeBaseX - eyeGap, eyeBaseY, 2, 2);
+        gCtx.fillRect(eyeBaseX + eyeGap - 1, eyeBaseY, 2, 2);
+        gCtx.restore?.();
+      }
     }
 
     // 3) 기절 표시, HP 바 및 이름표 (화면 픽셀 기준 최소 크기 하한선 + 밀집 겹침 완화)
@@ -2841,6 +2941,20 @@ export function createRendererDomain(ctx = {}) {
         gCtx.arc(s.sx, s.sy, r, 0, Math.PI * 2);
         gCtx.fill();
       }
+      gCtx.restore();
+    }
+
+    // 2.5) [Phase C12] 잿빛 고룡의 둥지 화산 용암 바닥 반사광 (절전 모드 시 상단 가드에서 자동 생략)
+    if (map.tileset === 'volcanic_lair' && typeof gCtx.createRadialGradient === 'function') {
+      const pulse = 0.08 + 0.03 * Math.sin((state.worldTime || 0) * 2.4);
+      gCtx.save();
+      gCtx.globalCompositeOperation = 'lighter';
+      const lavaGlow = gCtx.createRadialGradient(W * 0.5, H * 0.58, 24, W * 0.5, H * 0.58, Math.max(W, H) * 0.58);
+      lavaGlow.addColorStop(0, paletteKeyToRgba('flame_ember', pulse));
+      lavaGlow.addColorStop(0.55, paletteKeyToRgba('blood_crimson', pulse * 0.55));
+      lavaGlow.addColorStop(1, paletteKeyToRgba('blood_crimson', 0));
+      gCtx.fillStyle = lavaGlow;
+      gCtx.fillRect(0, 0, W, H);
       gCtx.restore();
     }
 

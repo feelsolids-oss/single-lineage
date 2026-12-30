@@ -2143,6 +2143,10 @@ export function createEntitiesDomain(ctx = {}) {
         iconType: tpl.iconType,
         rarity: tpl.rarity,
         grade: tpl.grade || 'common',
+        volatile: Boolean(tpl.volatile),
+        safeEnhance: typeof tpl.safeEnhance === 'number' ? tpl.safeEnhance : undefined,
+        requiredLevel: Number.isInteger(tpl.requiredLevel) ? tpl.requiredLevel : undefined,
+        hitBonus: tpl.hitBonus ? Number(tpl.hitBonus) : undefined,
         enchant: 0
       };
       player.bagEquips.push(newEquip);
@@ -2223,7 +2227,10 @@ export function createEntitiesDomain(ctx = {}) {
             });
           }
         } else {
-          actions.applyDamageToPlayer?.(p.atk, false, { attackKind: 'ranged' });
+          actions.applyDamageToPlayer?.(p.atk, false, {
+            attackKind: 'ranged',
+            attacker: p.attacker || null
+          });
         }
         state.projectiles.splice(i, 1);
       } else {

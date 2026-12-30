@@ -32,18 +32,18 @@ import { validateContentDir } from '../../scripts/validate-content.mjs';
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 describe('[P-G1-1] 강화 3구간(안전/도박/질주 +10~+30) 코어 개편 · 기대 주문서 · 귀속 촉매 옵션', () => {
-  it('1) items.json 레지스트리 78개(장비 44종 + 스택형 소모품·재료·각인서·귀속 촉매·동행·가속/전술형상 34종) 계약을 보존하고 장비 전수 maxEnhance === 30 및 3구간 스키마 검증을 통과해야 한다', () => {
+  it('1) items.json 레지스트리 86개(장비 50종 + 스택형 소모품·재료·각인서·귀속 촉매·동행·가속/전술형상·골편/도약서 36종) 계약을 보존하고 장비 전수 maxEnhance === 30 및 3구간 스키마 검증을 통과해야 한다', () => {
     const content = loadAllContent(DEFAULT_CONTENT_DOCS, { logger: null });
     expect(content.errors).toEqual([]);
-    expect(content.registry.count('items')).toBe(78);
+    expect(content.registry.count('items')).toBe(91);
     expect(MAX_ENHANCE_LEVEL).toBe(30);
     expect(EXPECTED_MAX_ENHANCE).toBe(30);
 
     const allItems = content.registry.getAll('items');
     const equipItems = allItems.filter((it) => it.stackable === false);
     const stackableItems = allItems.filter((it) => it.stackable === true);
-    expect(equipItems).toHaveLength(44);
-    expect(stackableItems).toHaveLength(34);
+    expect(equipItems).toHaveLength(53);
+    expect(stackableItems).toHaveLength(38);
 
     for (const eq of equipItems) {
       expect(eq.maxEnhance).toBe(30);
@@ -54,7 +54,7 @@ describe('[P-G1-1] 강화 3구간(안전/도박/질주 +10~+30) 코어 개편 ·
 
     const cliCheck = validateContentDir(path.join(REPO_ROOT, 'data'));
     expect(cliCheck.ok).toBe(true);
-    expect(cliCheck.counts.items).toBe(78);
+    expect(cliCheck.counts.items).toBe(91);
 
     // 잘못된 확률 범위(p <= 0 또는 p > 1), 3구간 단절, 장비 maxEnhance !== 30 검출 확인
     const brokenProbRules = structuredClone(DEFAULT_CONTENT_DOCS.items.enhanceRules);

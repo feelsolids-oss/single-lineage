@@ -170,6 +170,48 @@ export const SpriteBank = (() => {
         v === 1 ? '#451f18' : '#2b201c',
         210 + v
       );
+      // [Phase C12] 검은 비늘 협곡 현무암 바닥·돌계단 도로 테마 (basalt_canyon)
+      tileSprites[`basalt_0_${v}`] = bakeDiamondTile(
+        ['#181b1f', '#14171b', '#1e2228', '#111418'],
+        ['#2c323b', '#0d0f12', '#353a42', '#3a2420'],
+        'rgba(9, 11, 8, 0.62)',
+        v === 2 ? '#29211d' : '#1f2428',
+        310 + v
+      );
+      tileSprites[`basalt_2_${v}`] = bakeDiamondTile(
+        ['#282b30', '#23262b', '#2f333a', '#1e2126'],
+        ['#454b54', '#16181c', '#535b63'],
+        'rgba(9, 11, 8, 0.55)',
+        '#353a3f',
+        330 + v
+      );
+      // [Phase C12] 잿빛 고룡의 둥지 흑요석·용암 실금 바닥 테마 (volcanic_lair)
+      const volcBase = bakeDiamondTile(
+        ['#161215', '#120e11', '#1c161a', '#0f0c0e'],
+        ['#2d2226', '#0a0709', '#4a1d19'],
+        'rgba(9, 5, 7, 0.68)',
+        v % 2 === 0 ? '#3a1614' : null,
+        410 + v
+      );
+      if (v === 1 || v === 3) {
+        const vCtx = volcBase.getContext('2d');
+        px(vCtx, 22 + v * 2, 14, 12, 1, '#7a1c1c');
+        px(vCtx, 25 + v * 2, 15, 7, 1, '#d95b16');
+      }
+      tileSprites[`volcanic_0_${v}`] = volcBase;
+
+      const volcEmber = bakeDiamondTile(
+        ['#1d1316', '#181013', '#23161a', '#140d10'],
+        ['#521d1b', '#7a1c1c', '#351c20'],
+        'rgba(10, 5, 6, 0.7)',
+        '#4a1816',
+        430 + v
+      );
+      const eCtx = volcEmber.getContext('2d');
+      px(eCtx, 18 + (v % 2) * 4, 15, 16, 2, '#7a1c1c');
+      px(eCtx, 21 + (v % 2) * 4, 15, 10, 1, '#d95b16');
+      px(eCtx, 24 + (v % 2) * 4, 15, 4, 1, '#f2992e');
+      tileSprites[`volcanic_3_${v}`] = volcEmber;
     }
 
     // 1: 거점 광장·제단 고대 석판 바닥 (4종 변형)
@@ -407,6 +449,70 @@ export const SpriteBank = (() => {
       px(ctx, 8, 7, 4, 12, '#535b63');
       px(ctx, 11, 10, 2, 6, v === 0 ? '#3b82f6' : '#f2c94c');
       return { canvas: c, anchorY: 20, scale: 1.55 };
+    });
+
+    // 9) [Phase C12] wyrm_fossil_rib: 검은 비늘 협곡 거대 고룡 갈비뼈 화석 지면 프롭
+    decorPropSprites.wyrm_fossil_rib = [0, 1].map((v) => {
+      const { c, ctx } = makeCanvas(44, 30);
+      px(ctx, 6, 20, 32, 6, 'rgba(9, 11, 8, 0.48)');
+      for (let i = 0; i < 3; i += 1) {
+        const rx = 9 + i * 9 + v;
+        px(ctx, rx, 7 + i, 5, 15 - i, outline);
+        px(ctx, rx + 1, 8 + i, 3, 13 - i, '#d8ceb8');
+        px(ctx, rx + 1, 8 + i, 2, 5, '#efe7d6');
+      }
+      px(ctx, 8, 19, 28, 4, outline);
+      px(ctx, 9, 20, 26, 2, '#9e8c72');
+      return { canvas: c, anchorY: 23, scale: 1.7 };
+    });
+
+    // 10) [Phase C12] basalt_cracked_slab: 현무암 협곡 메마른 균열 바닥 석판
+    decorPropSprites.basalt_cracked_slab = [0, 1].map((v) => {
+      const { c, ctx } = makeCanvas(40, 24);
+      px(ctx, 4, 14, 32, 6, 'rgba(9, 11, 8, 0.42)');
+      px(ctx, 5, 8, 30, 10, outline);
+      px(ctx, 6, 9, 28, 8, '#1f2428');
+      px(ctx, 7, 9, 26, 2, '#353a3f');
+      px(ctx, 13 + v * 3, 10, 2, 5, outline);
+      px(ctx, 15 + v * 3, 13, 6, 2, outline);
+      px(ctx, 22, 11, 2, 5, '#090b08');
+      return { canvas: c, anchorY: 16, scale: 1.65 };
+    });
+
+    // 11) [Phase C12] canyon_stone_step: 협곡 돌계단 슬래브
+    decorPropSprites.canyon_stone_step = [0, 1].map((v) => {
+      const { c, ctx } = makeCanvas(40, 26);
+      px(ctx, 5, 17, 30, 5, 'rgba(9, 11, 8, 0.44)');
+      px(ctx, 6, 13, 28, 7, outline);
+      px(ctx, 7, 14, 26, 5, '#2b3036');
+      px(ctx, 8, 9, 24, 6, outline);
+      px(ctx, 9, 10, 22, 4, '#3f464e');
+      px(ctx, 10, 10, 18, 2, v === 0 ? '#535b63' : '#6e7885');
+      return { canvas: c, anchorY: 18, scale: 1.65 };
+    });
+
+    // 12) [Phase C12] ember_fissure: 잿빛 고룡의 둥지 용암 실금 데코 타일
+    decorPropSprites.ember_fissure = [0, 1].map((v) => {
+      const { c, ctx } = makeCanvas(42, 24);
+      px(ctx, 6, 10, 30, 7, outline);
+      px(ctx, 8, 11, 26, 5, '#3a1414');
+      px(ctx, 10 + v * 2, 12, 20, 3, '#7a1c1c');
+      px(ctx, 12 + v * 2, 13, 15, 2, '#d95b16');
+      px(ctx, 15 + v * 3, 13, 8, 1, '#f2992e');
+      px(ctx, 18 + v * 2, 13, 3, 1, '#fff7d6');
+      return { canvas: c, anchorY: 14, scale: 1.7 };
+    });
+
+    // 13) [Phase C12] charred_pillar_ruin: 그을린 고대 화산 석주 잔해
+    decorPropSprites.charred_pillar_ruin = [0, 1].map((v) => {
+      const { c, ctx } = makeCanvas(38, 28);
+      px(ctx, 5, 18, 28, 6, 'rgba(9, 11, 8, 0.5)');
+      px(ctx, 7, 10, 24, 11, outline);
+      px(ctx, 8, 11, 22, 9, '#1f1b1d');
+      px(ctx, 9, 11, 18, 3, '#3b3336');
+      px(ctx, 14 + v * 3, 13, 6, 2, '#7a1c1c');
+      px(ctx, 16 + v * 3, 13, 3, 1, '#d95b16');
+      return { canvas: c, anchorY: 20, scale: 1.7 };
     });
   }
 
@@ -1265,6 +1371,357 @@ export const SpriteBank = (() => {
       isRobe: true,
       trimColor: '#fde047'
     });
+
+    bakeCanyonAndArchwyrmMonsters();
+  }
+
+  // [Phase C12] 검은 비늘 협곡 몬스터 4종 + 야외 보스 카르곤 + 잿빛 고룡 벨코르 대형 실루엣 베이킹
+  const CUSTOM_C12_ACTOR_KEYS = new Set([
+    'canyon_ossified_lancer',
+    'crag_horn_crusher',
+    'canyon_storm_sorcerer',
+    'canyon_ember_wing',
+    'black_scale_overlord',
+    'ashen_archwyrm_velkor'
+  ]);
+
+  function bakeCanyonAndArchwyrmMonsters() {
+    const counts = { idle: 2, walk: 4, attack: 3 };
+    const outline = '#090b08';
+
+    // 1) canyon_ossified_lancer (협곡 골각 창기병: 44x48, 백골 투구 + 장창 + 암흑 망토)
+    {
+      const W = 44;
+      const H = 48;
+      const sets = { idle: [], walk: [], attack: [] };
+      const white = { idle: [], walk: [], attack: [] };
+      Object.keys(counts).forEach((pose) => {
+        for (let s = 0; s < counts[pose]; s += 1) {
+          const { c, ctx } = makeCanvas(W, H);
+          const cx = 19;
+          const baseY = 43;
+          const bob = pose === 'walk' && s % 2 === 0 ? -1 : pose === 'idle' && s === 1 ? -1 : 0;
+          const stride = pose === 'walk' ? (s === 0 ? -2 : s === 2 ? 2 : 0) : 0;
+          // 어두운 너덜 망토
+          px(ctx, cx - 9, baseY - 26 + bob, 11, 20, '#1f2428');
+          px(ctx, cx - 8, baseY - 24 + bob, 8, 16, '#2a1d24');
+          // 뼈다리 + 흑철 정강이받이
+          px(ctx, cx - 4 + stride, baseY - 11, 3, 11, '#353a3f');
+          px(ctx, cx + 2 - stride, baseY - 11, 3, 11, '#353a3f');
+          px(ctx, cx - 4 + stride, baseY - 5, 3, 3, '#e6dec8');
+          px(ctx, cx + 2 - stride, baseY - 5, 3, 3, '#e6dec8');
+          // 골각 흉갑
+          px(ctx, cx - 6, baseY - 26 + bob, 13, 16, outline);
+          px(ctx, cx - 5, baseY - 25 + bob, 11, 14, '#353a3f');
+          px(ctx, cx - 4, baseY - 23 + bob, 9, 2, '#e6dec8');
+          px(ctx, cx - 4, baseY - 19 + bob, 9, 2, '#e6dec8');
+          px(ctx, cx - 3, baseY - 15 + bob, 7, 2, '#9aa6b5');
+          // 해골 투구 + 붉은 안광
+          px(ctx, cx - 5, baseY - 36 + bob, 11, 10, outline);
+          px(ctx, cx - 4, baseY - 35 + bob, 9, 8, '#e6dec8');
+          px(ctx, cx - 5, baseY - 36 + bob, 11, 3, '#535b63');
+          px(ctx, cx - 2, baseY - 31 + bob, 2, 2, '#c9302c');
+          px(ctx, cx + 2, baseY - 31 + bob, 2, 2, '#c9302c');
+          // 협곡 장창 (공격 시 전방 찌르기)
+          const thrust = pose === 'attack' && s === 1 ? 8 : pose === 'attack' && s === 0 ? -3 : 0;
+          px(ctx, cx + 2 + thrust, baseY - 22 + bob, 18, 2, '#5c4632');
+          px(ctx, cx + 19 + thrust, baseY - 24 + bob, 5, 6, '#9aa6b5');
+          px(ctx, cx + 22 + thrust, baseY - 23 + bob, 3, 4, '#cfd8e3');
+          sets[pose].push(c);
+          white[pose].push(makeWhiteSilhouette(c));
+        }
+      });
+      actorFrames.canyon_ossified_lancer = { frames: sets, white, w: W, h: H, scale: 2.05 };
+    }
+
+    // 2) crag_horn_crusher (암벽 거각 분쇄자: 50x52, 거대 현무암 뿔 괴수 + 분쇄 주먹)
+    {
+      const W = 50;
+      const H = 52;
+      const sets = { idle: [], walk: [], attack: [] };
+      const white = { idle: [], walk: [], attack: [] };
+      Object.keys(counts).forEach((pose) => {
+        for (let s = 0; s < counts[pose]; s += 1) {
+          const { c, ctx } = makeCanvas(W, H);
+          const cx = 24;
+          const baseY = 47;
+          const bob = pose === 'walk' && s % 2 === 0 ? -2 : pose === 'idle' && s === 1 ? -1 : 0;
+          const stride = pose === 'walk' ? (s === 0 ? -3 : s === 2 ? 3 : 0) : 0;
+          // 굵은 암석 다리
+          px(ctx, cx - 9 + stride, baseY - 12, 7, 12, outline);
+          px(ctx, cx - 8 + stride, baseY - 11, 5, 10, '#353a3f');
+          px(ctx, cx + 3 - stride, baseY - 12, 7, 12, outline);
+          px(ctx, cx + 4 - stride, baseY - 11, 5, 10, '#353a3f');
+          // 육중한 바위 몸통 + 용암 균열
+          px(ctx, cx - 13, baseY - 33 + bob, 26, 23, outline);
+          px(ctx, cx - 12, baseY - 32 + bob, 24, 21, '#2b3036');
+          px(ctx, cx - 10, baseY - 30 + bob, 18, 9, '#535b63');
+          px(ctx, cx - 4, baseY - 24 + bob, 8, 2, '#d95b16');
+          px(ctx, cx - 2, baseY - 22 + bob, 4, 4, '#f2992e');
+          // 쌍거각(거대 뿔) + 맹수 머리
+          px(ctx, cx - 14, baseY - 43 + bob, 5, 9, '#e6dec8');
+          px(ctx, cx + 9, baseY - 43 + bob, 5, 9, '#e6dec8');
+          px(ctx, cx - 8, baseY - 39 + bob, 16, 10, outline);
+          px(ctx, cx - 7, baseY - 38 + bob, 14, 8, '#3b2d20');
+          px(ctx, cx - 4, baseY - 35 + bob, 3, 2, '#f2992e');
+          px(ctx, cx + 2, baseY - 35 + bob, 3, 2, '#f2992e');
+          // 거대 암벽 분쇄 주먹
+          const slamY = pose === 'attack' && s === 1 ? 8 : pose === 'attack' && s === 0 ? -7 : 0;
+          px(ctx, cx - 17, baseY - 25 + bob + slamY, 7, 13, '#353a3f');
+          px(ctx, cx + 10, baseY - 25 + bob + slamY, 9, 14, '#535b63');
+          if (pose === 'attack' && s === 1) {
+            px(ctx, cx + 8, baseY - 9, 14, 4, '#f2992e');
+          }
+          sets[pose].push(c);
+          white[pose].push(makeWhiteSilhouette(c));
+        }
+      });
+      actorFrames.crag_horn_crusher = { frames: sets, white, w: W, h: H, scale: 2.15 };
+    }
+
+    // 3) canyon_storm_sorcerer (협곡 흑뢰 마도사: 42x48, 감청 흑뢰 로브 + 번개 지팡이)
+    {
+      const W = 42;
+      const H = 48;
+      const sets = { idle: [], walk: [], attack: [] };
+      const white = { idle: [], walk: [], attack: [] };
+      Object.keys(counts).forEach((pose) => {
+        for (let s = 0; s < counts[pose]; s += 1) {
+          const { c, ctx } = makeCanvas(W, H);
+          const cx = 19;
+          const baseY = 43;
+          const floatY = Math.round(Math.sin((s + 0.5) * 1.6) * 1.5);
+          // 흑뢰 로브
+          px(ctx, cx - 8, baseY - 26 + floatY, 17, 24, outline);
+          px(ctx, cx - 7, baseY - 25 + floatY, 15, 22, '#2a1d24');
+          px(ctx, cx - 5, baseY - 24 + floatY, 11, 18, '#2d3554');
+          px(ctx, cx - 1, baseY - 23 + floatY, 3, 18, '#7c3aed');
+          // 뾰족 두건 + 안광
+          px(ctx, cx - 6, baseY - 37 + floatY, 13, 12, outline);
+          px(ctx, cx - 5, baseY - 36 + floatY, 11, 10, '#1f2428');
+          px(ctx, cx - 3, baseY - 32 + floatY, 7, 6, '#090b08');
+          px(ctx, cx - 2, baseY - 30 + floatY, 2, 2, '#3b82f6');
+          px(ctx, cx + 2, baseY - 30 + floatY, 2, 2, '#3b82f6');
+          // 흑뢰 지팡이 & 번개 구슬
+          const lift = pose === 'attack' && s === 1 ? -5 : 0;
+          px(ctx, cx + 9, baseY - 34 + floatY + lift, 2, 28, '#5c4632');
+          px(ctx, cx + 7, baseY - 38 + floatY + lift, 6, 6, '#7c3aed');
+          px(ctx, cx + 8, baseY - 37 + floatY + lift, 4, 4, '#3b82f6');
+          px(ctx, cx + 9, baseY - 36 + floatY + lift, 2, 2, '#fff7d6');
+          if (pose === 'attack' && s === 1) {
+            px(ctx, cx + 14, baseY - 36 + floatY, 6, 2, '#3b82f6');
+            px(ctx, cx + 16, baseY - 34 + floatY, 5, 2, '#fff7d6');
+          }
+          sets[pose].push(c);
+          white[pose].push(makeWhiteSilhouette(c));
+        }
+      });
+      actorFrames.canyon_storm_sorcerer = { frames: sets, white, w: W, h: H, scale: 2.05 };
+    }
+
+    // 4) canyon_ember_wing (협곡 화염 비수: 48x46, 비행 비늘 날개 + 화염 숨결)
+    {
+      const W = 48;
+      const H = 46;
+      const sets = { idle: [], walk: [], attack: [] };
+      const white = { idle: [], walk: [], attack: [] };
+      Object.keys(counts).forEach((pose) => {
+        for (let s = 0; s < counts[pose]; s += 1) {
+          const { c, ctx } = makeCanvas(W, H);
+          const cx = 24;
+          const baseY = 38;
+          const flap = s % 2 === 0 ? -4 : 3;
+          // 좌우 화염 비늘 날개
+          px(ctx, cx - 21, baseY - 27 + flap, 15, 11, outline);
+          px(ctx, cx - 20, baseY - 26 + flap, 13, 9, '#7a1c1c');
+          px(ctx, cx - 18, baseY - 24 + flap, 9, 5, '#d95b16');
+          px(ctx, cx + 6, baseY - 27 + flap, 15, 11, outline);
+          px(ctx, cx + 7, baseY - 26 + flap, 13, 9, '#7a1c1c');
+          px(ctx, cx + 9, baseY - 24 + flap, 9, 5, '#d95b16');
+          // 비늘 몸통 & 꼬리
+          px(ctx, cx - 7, baseY - 23, 14, 15, outline);
+          px(ctx, cx - 6, baseY - 22, 12, 13, '#353a3f');
+          px(ctx, cx - 3, baseY - 19, 6, 7, '#d95b16');
+          px(ctx, cx - 2, baseY - 17, 4, 4, '#f2992e');
+          px(ctx, cx - 12, baseY - 10, 7, 4, '#2b3036');
+          // 뿔 달린 비수 머리
+          px(ctx, cx - 4, baseY - 32, 11, 9, outline);
+          px(ctx, cx - 3, baseY - 31, 9, 7, '#535b63');
+          px(ctx, cx - 4, baseY - 35, 3, 4, '#e6dec8');
+          px(ctx, cx + 2, baseY - 35, 3, 4, '#e6dec8');
+          px(ctx, cx + 2, baseY - 29, 2, 2, '#f2c94c');
+          if (pose === 'attack' && s === 1) {
+            px(ctx, cx + 7, baseY - 29, 10, 5, '#d95b16');
+            px(ctx, cx + 9, baseY - 28, 7, 3, '#f2c94c');
+            px(ctx, cx + 11, baseY - 27, 4, 1, '#fff7d6');
+          }
+          sets[pose].push(c);
+          white[pose].push(makeWhiteSilhouette(c));
+        }
+      });
+      actorFrames.canyon_ember_wing = { frames: sets, white, w: W, h: H, scale: 2.05 };
+    }
+
+    // 5) black_scale_overlord (검은 비늘 패주 카르곤: 62x68 대형 야외 보스)
+    {
+      const W = 62;
+      const H = 68;
+      const sets = { idle: [], walk: [], attack: [] };
+      const white = { idle: [], walk: [], attack: [] };
+      Object.keys(counts).forEach((pose) => {
+        for (let s = 0; s < counts[pose]; s += 1) {
+          const { c, ctx } = makeCanvas(W, H);
+          const cx = 27;
+          const baseY = 60;
+          const bob = pose === 'walk' && s % 2 === 0 ? -2 : pose === 'idle' && s === 1 ? -1 : 0;
+          const legL = pose === 'walk' ? (s === 0 ? -3 : s === 2 ? 3 : 0) : 0;
+          const legR = -legL;
+          // 용비늘 망토
+          px(ctx, cx - 15, baseY - 39 + bob, 20, 31, '#1f2428');
+          px(ctx, cx - 13, baseY - 37 + bob, 16, 26, '#7a1c1c');
+          // 흑비늘 다리
+          px(ctx, cx - 7 + legL, baseY - 14, 6, 14, '#141816');
+          px(ctx, cx + 2 + legR, baseY - 14, 6, 14, '#141816');
+          px(ctx, cx - 7 + legL, baseY - 9, 6, 3, '#b8861b');
+          px(ctx, cx + 2 + legR, baseY - 9, 6, 3, '#b8861b');
+          // 검은 비늘 중장갑 흉갑 + 업화 코어
+          px(ctx, cx - 11, baseY - 38 + bob, 23, 25, outline);
+          px(ctx, cx - 10, baseY - 37 + bob, 21, 23, '#1f2428');
+          px(ctx, cx - 8, baseY - 35 + bob, 17, 18, '#353a3f');
+          px(ctx, cx - 4, baseY - 31 + bob, 9, 8, '#7a1c1c');
+          px(ctx, cx - 3, baseY - 30 + bob, 7, 6, '#d95b16');
+          px(ctx, cx - 1, baseY - 29 + bob, 3, 4, '#f2c94c');
+          // 거대 비늘 견갑 + 황금 가시
+          px(ctx, cx - 16, baseY - 40 + bob, 8, 9, '#2b3036');
+          px(ctx, cx + 9, baseY - 40 + bob, 8, 9, '#2b3036');
+          px(ctx, cx - 17, baseY - 44 + bob, 3, 5, '#f2c94c');
+          px(ctx, cx + 15, baseY - 44 + bob, 3, 5, '#f2c94c');
+          // 쌍뿔 흑비늘 투구 + 불타는 안광
+          const headY = baseY - 51 + bob;
+          px(ctx, cx - 7, headY, 15, 13, outline);
+          px(ctx, cx - 6, headY + 1, 13, 11, '#2b3036');
+          px(ctx, cx - 10, headY - 6, 4, 8, '#e6dec8');
+          px(ctx, cx + 7, headY - 6, 4, 8, '#e6dec8');
+          px(ctx, cx - 3, headY + 5, 3, 2, '#f2992e');
+          px(ctx, cx + 2, headY + 5, 3, 2, '#f2992e');
+          // 흑요석 업화 대검
+          if (pose === 'attack' && s === 1) {
+            px(ctx, cx + 10, baseY - 28, 23, 5, '#d95b16');
+            px(ctx, cx + 12, baseY - 27, 20, 3, '#f2c94c');
+            px(ctx, cx + 24, baseY - 40, 7, 26, 'rgba(217, 91, 22, 0.85)');
+            px(ctx, cx + 26, baseY - 36, 4, 18, '#fff7d6');
+          } else {
+            const lift = pose === 'attack' && s === 0 ? -7 : 0;
+            px(ctx, cx + 10, baseY - 26 + lift, 6, 3, '#b8861b');
+            for (let i = 0; i < 19; i += 1) {
+              const bx = cx + 12 + Math.floor(i * 0.45);
+              const by = baseY - 28 - i + lift;
+              px(ctx, bx, by, 4, 2, '#353a3f');
+              px(ctx, bx + 1, by, 2, 2, i % 2 === 0 ? '#d95b16' : '#f2c94c');
+            }
+          }
+          sets[pose].push(c);
+          white[pose].push(makeWhiteSilhouette(c));
+        }
+      });
+      actorFrames.black_scale_overlord = { frames: sets, white, w: W, h: H, scale: 2.35 };
+    }
+
+    // 6) ashen_archwyrm_velkor (잿빛 고룡 벨코르: 84x84 최상위 대형 고룡 실루엣 — 박쥐형 날개, 뿔 달린 고룡 두개골, 업화 흉부 코어)
+    {
+      const W = 84;
+      const H = 84;
+      const sets = { idle: [], walk: [], attack: [] };
+      const white = { idle: [], walk: [], attack: [] };
+      Object.keys(counts).forEach((pose) => {
+        for (let s = 0; s < counts[pose]; s += 1) {
+          const { c, ctx } = makeCanvas(W, H);
+          const cx = 42;
+          const baseY = 74;
+          const bob = pose === 'walk' && s % 2 === 0 ? -2 : pose === 'idle' && s === 1 ? -2 : 0;
+          const wingLift = pose === 'attack' && s === 1 ? -8 : s % 2 === 0 ? -3 : 3;
+
+          // 1) 거대 펼쳐진 박쥐형 고룡 날개 (좌·우 대칭 뼈대 + 검붉은 비막)
+          // 왼쪽 날개
+          px(ctx, cx - 39, baseY - 62 + bob + wingLift, 30, 28, outline);
+          px(ctx, cx - 37, baseY - 60 + bob + wingLift, 27, 24, '#2a1d24');
+          px(ctx, cx - 35, baseY - 56 + bob + wingLift, 23, 17, '#7a1c1c');
+          px(ctx, cx - 39, baseY - 62 + bob + wingLift, 29, 4, '#535b63'); // 상단 날개 뼈대
+          px(ctx, cx - 34, baseY - 58 + bob + wingLift, 3, 21, '#353a3f');
+          px(ctx, cx - 25, baseY - 58 + bob + wingLift, 3, 22, '#353a3f');
+          px(ctx, cx - 17, baseY - 56 + bob + wingLift, 3, 20, '#353a3f');
+          px(ctx, cx - 37, baseY - 40 + bob + wingLift, 6, 4, '#d95b16');
+
+          // 오른쪽 날개
+          px(ctx, cx + 9, baseY - 62 + bob + wingLift, 30, 28, outline);
+          px(ctx, cx + 10, baseY - 60 + bob + wingLift, 27, 24, '#2a1d24');
+          px(ctx, cx + 12, baseY - 56 + bob + wingLift, 23, 17, '#7a1c1c');
+          px(ctx, cx + 10, baseY - 62 + bob + wingLift, 29, 4, '#535b63');
+          px(ctx, cx + 31, baseY - 58 + bob + wingLift, 3, 21, '#353a3f');
+          px(ctx, cx + 22, baseY - 58 + bob + wingLift, 3, 22, '#353a3f');
+          px(ctx, cx + 14, baseY - 56 + bob + wingLift, 3, 20, '#353a3f');
+          px(ctx, cx + 31, baseY - 40 + bob + wingLift, 6, 4, '#d95b16');
+
+          // 2) 뒤틀린 가시 꼬리
+          px(ctx, cx - 28, baseY - 12, 22, 7, outline);
+          px(ctx, cx - 26, baseY - 11, 19, 5, '#353a3f');
+          px(ctx, cx - 31, baseY - 15, 5, 5, '#e6dec8');
+          px(ctx, cx - 21, baseY - 14, 3, 3, '#d95b16');
+
+          // 3) 고룡 뒷다리·앞발톱
+          px(ctx, cx - 14, baseY - 15, 9, 15, outline);
+          px(ctx, cx - 13, baseY - 14, 7, 13, '#353a3f');
+          px(ctx, cx + 5, baseY - 15, 9, 15, outline);
+          px(ctx, cx + 6, baseY - 14, 7, 13, '#353a3f');
+          px(ctx, cx - 15, baseY - 3, 4, 3, '#e6dec8');
+          px(ctx, cx + 11, baseY - 3, 4, 3, '#e6dec8');
+
+          // 4) 거대 잿빛 비늘 동체 + 붉게 타오르는 흉부 업화 코어
+          px(ctx, cx - 15, baseY - 44 + bob, 30, 32, outline);
+          px(ctx, cx - 14, baseY - 43 + bob, 28, 30, '#1f2428');
+          px(ctx, cx - 12, baseY - 41 + bob, 24, 26, '#353a3f');
+          px(ctx, cx - 10, baseY - 39 + bob, 20, 8, '#535b63');
+          // 흉부 업화 심장 코어 (3단 발광)
+          px(ctx, cx - 7, baseY - 35 + bob, 14, 14, '#7a1c1c');
+          px(ctx, cx - 5, baseY - 33 + bob, 10, 10, '#d95b16');
+          px(ctx, cx - 3, baseY - 31 + bob, 6, 6, '#f2992e');
+          px(ctx, cx - 2, baseY - 30 + bob, 4, 4, '#fff7d6');
+          // 비늘 흉갑 능선
+          px(ctx, cx - 9, baseY - 21 + bob, 18, 2, '#535b63');
+          px(ctx, cx - 8, baseY - 17 + bob, 16, 2, '#6e7885');
+
+          // 5) 긴 목 + 뿔 달린 고룡 두개골 머리
+          const headY = baseY - 64 + bob + (pose === 'attack' && s === 1 ? 4 : 0);
+          px(ctx, cx - 6, baseY - 52 + bob, 12, 12, '#353a3f');
+          px(ctx, cx - 9, headY, 19, 14, outline);
+          px(ctx, cx - 8, headY + 1, 17, 12, '#535b63');
+          px(ctx, cx - 6, headY + 2, 14, 5, '#6e7885');
+          // 쌍대뿔 (왕관형 고룡 뿔)
+          px(ctx, cx - 13, headY - 9, 5, 11, outline);
+          px(ctx, cx - 12, headY - 8, 3, 9, '#e6dec8');
+          px(ctx, cx + 9, headY - 9, 5, 11, outline);
+          px(ctx, cx + 10, headY - 8, 3, 9, '#e6dec8');
+          // 용안(황금-진홍 안광)
+          px(ctx, cx - 4, headY + 5, 3, 3, '#c9302c');
+          px(ctx, cx + 3, headY + 5, 3, 3, '#c9302c');
+          px(ctx, cx - 3, headY + 6, 1, 1, '#fff7d6');
+          px(ctx, cx + 4, headY + 6, 1, 1, '#fff7d6');
+
+          // 공격 시 전방 업화 브레스 구강 발광
+          if (pose === 'attack' && s === 1) {
+            px(ctx, cx + 7, headY + 7, 16, 7, '#d95b16');
+            px(ctx, cx + 9, headY + 8, 13, 5, '#f2992e');
+            px(ctx, cx + 11, headY + 9, 9, 3, '#fff7d6');
+          } else {
+            px(ctx, cx - 3, headY + 10, 7, 2, '#d95b16');
+          }
+
+          sets[pose].push(c);
+          white[pose].push(makeWhiteSilhouette(c));
+        }
+      });
+      actorFrames.ashen_archwyrm_velkor = { frames: sets, white, w: W, h: H, scale: 2.35 };
+    }
   }
 
   // ==========================================================================
@@ -1362,6 +1819,26 @@ export const SpriteBank = (() => {
       propSprites.monument = { canvas: c, anchorY: 51, scale: 2.15 };
     }
 
+    // 5-B) [Phase C12] 검은 비늘 협곡 거대 고룡 갈비뼈 화석 아치 (wyrm_rib_fossil: 54x44)
+    {
+      const { c, ctx } = makeCanvas(54, 44);
+      px(ctx, 6, 34, 42, 6, 'rgba(9, 11, 8, 0.5)');
+      // 아치형 갈비뼈 4쌍
+      const ribs = [10, 19, 28, 37];
+      ribs.forEach((rx, idx) => {
+        const h = idx === 1 || idx === 2 ? 26 : 20;
+        const y0 = 36 - h;
+        px(ctx, rx, y0, 6, h, '#090b08');
+        px(ctx, rx + 1, y0 + 1, 4, h - 2, '#d8ceb8');
+        px(ctx, rx + 1, y0 + 1, 2, Math.floor(h * 0.55), '#efe7d6');
+      });
+      // 척추 베이스 & 현무암 바위
+      px(ctx, 7, 30, 40, 8, '#1f2428');
+      px(ctx, 9, 31, 36, 5, '#353a3f');
+      px(ctx, 11, 32, 32, 2, '#9e8c72');
+      propSprites.wyrm_rib_fossil = { canvas: c, anchorY: 38, scale: 2.0 };
+    }
+
     // 6) 중세 석조·목조 건물 3종 (잡화점, 대장간, 창고: 86 x 78)
     function bakeBuilding(roofMain, roofDark, signColor, isForge) {
       const { c, ctx } = makeCanvas(86, 78);
@@ -1441,6 +1918,16 @@ export const SpriteBank = (() => {
       px(ctx, 5, 8, 14, 12, '#090b08');
       px(ctx, 6, 9, 12, 10, col[0]);
       px(ctx, 8, 10, 4, 5, col[1]); // 광택
+    } else if (key === 'scroll_arcane_leap') {
+      // 비전 도약 강화 서: 황금 봉인 양피지 + 이중 상승 도약 인장
+      px(ctx, 4, 3, 16, 18, '#b8861b');
+      px(ctx, 5, 4, 14, 16, '#e6dec8');
+      px(ctx, 3, 3, 18, 2, '#f2c94c');
+      px(ctx, 3, 19, 18, 2, '#f2c94c');
+      px(ctx, 7, 7, 10, 10, '#7c3aed');
+      px(ctx, 9, 6, 6, 3, '#fff7d6');
+      px(ctx, 8, 10, 8, 3, '#f2c94c');
+      px(ctx, 10, 13, 4, 3, '#fff7d6');
     } else if (key.startsWith('scroll_')) {
       const seal =
         key === 'scroll_form_imprint' ? '#f2c94c' :
@@ -1455,6 +1942,25 @@ export const SpriteBank = (() => {
       px(ctx, 3, 18, 18, 2, '#a16207');
       px(ctx, 8, 9, 8, 6, seal);
       px(ctx, 10, 10, 4, 4, '#fffbeb');
+    } else if (key === 'mat_abyssal_bone_shard') {
+      // 심연 골편: 창백한 아이보리 뼈 파편 + 심연 자색 마력광
+      px(ctx, 5, 5, 14, 14, '#2a1d24');
+      px(ctx, 6, 6, 12, 12, '#7c3aed');
+      for (let i = 0; i < 10; i++) {
+        px(ctx, 6 + i, 15 - i, 4, 3, '#e6dec8');
+      }
+      px(ctx, 10, 8, 5, 4, '#fff7d6');
+      px(ctx, 7, 13, 3, 3, '#7c3aed');
+    } else if (key === 'sword_bonecarved') {
+      // 고대 골각 대검: 아이보리 골각 날 + 암회색 강철 코어 + 진홍 각인
+      for (let i = 0; i < 13; i++) {
+        px(ctx, 6 + i, 16 - i, 4, 3, '#e6dec8');
+        px(ctx, 7 + i, 16 - i, 2, 2, '#fff7d6');
+      }
+      px(ctx, 9, 11, 4, 2, '#353a3f');
+      px(ctx, 4, 14, 8, 2, '#353a3f');
+      px(ctx, 7, 14, 2, 2, '#c9302c');
+      px(ctx, 3, 18, 4, 3, '#1f2428');
     } else if (key.startsWith('sword_')) {
       const blade =
         key === 'sword_legend' ? '#fde047' :
@@ -1466,6 +1972,14 @@ export const SpriteBank = (() => {
       }
       px(ctx, 4, 14, 7, 2, '#cfa863');
       px(ctx, 3, 18, 4, 3, '#78350f');
+    } else if (key === 'bow_bonecarved') {
+      // 고대 골각 장궁: 아이보리 뼈 활대 + 어두운 강철 마디 + 자색 현
+      px(ctx, 6, 4, 10, 2, '#e6dec8');
+      px(ctx, 15, 6, 3, 12, '#fff7d6');
+      px(ctx, 15, 10, 3, 4, '#353a3f');
+      px(ctx, 6, 18, 10, 2, '#e6dec8');
+      px(ctx, 6, 5, 1, 14, '#7c3aed');
+      px(ctx, 5, 11, 14, 2, '#c9302c');
     } else if (key.startsWith('bow_')) {
       const col =
         key === 'bow_legend' ? '#ef4444' :
@@ -1476,6 +1990,14 @@ export const SpriteBank = (() => {
       px(ctx, 6, 18, 10, 2, col);
       px(ctx, 6, 5, 1, 14, '#e5e7eb');
       px(ctx, 5, 11, 14, 2, '#fde047');
+    } else if (key === 'staff_wraithbone') {
+      // 망령골 지팡이: 어두운 강철·골각 대 + 해골 왕관 자색/진홍 마력구
+      for (let i = 0; i < 14; i++) {
+        px(ctx, 4 + i, 18 - i, 2, 2, i % 3 === 0 ? '#353a3f' : '#e6dec8');
+      }
+      px(ctx, 14, 3, 7, 7, '#e6dec8');
+      px(ctx, 15, 4, 5, 5, '#7c3aed');
+      px(ctx, 16, 5, 3, 2, '#c9302c');
     } else if (key.startsWith('staff_')) {
       const orb =
         key === 'staff_legend' ? '#fde047' :
@@ -1486,6 +2008,15 @@ export const SpriteBank = (() => {
       }
       px(ctx, 15, 3, 6, 6, orb);
       px(ctx, 17, 4, 2, 2, '#ffffff');
+    } else if (key === 'dual_shadowbone') {
+      // 암골 쌍검: 아이보리 골각 칼날 + 어두운 흑철 등날 + 진홍 자루
+      for (let i = 0; i < 12; i++) {
+        px(ctx, 4 + i, 16 - i, 2, 2, '#fff7d6');
+        px(ctx, 5 + i, 17 - i, 1, 1, '#353a3f');
+        px(ctx, 8 + i, 17 - i, 2, 2, '#e6dec8');
+      }
+      px(ctx, 3, 17, 3, 3, '#c9302c');
+      px(ctx, 7, 18, 3, 3, '#353a3f');
     } else if (key.startsWith('dual_')) {
       const col =
         key === 'dual_legend' ? '#fde047' :
@@ -1497,6 +2028,35 @@ export const SpriteBank = (() => {
       }
       px(ctx, 3, 17, 3, 3, '#cfa863');
       px(ctx, 7, 18, 3, 3, '#cfa863');
+    } else if (key === 'mat_black_wyrm_scale') {
+      // 검은 고룡 비늘: 흑요석 비늘 + 심홍 테두리 광택
+      px(ctx, 6, 4, 12, 15, '#1f2428');
+      px(ctx, 7, 5, 10, 12, '#353a3f');
+      px(ctx, 8, 7, 8, 7, '#7a1c1c');
+      px(ctx, 10, 8, 4, 4, '#d95b16');
+      px(ctx, 9, 17, 6, 3, '#141816');
+    } else if (key === 'mat_archwyrm_flame_heart') {
+      // 고룡의 업화 심장: 검붉은 암맥 속 백열 업화 코어
+      px(ctx, 5, 5, 14, 14, '#7a1c1c');
+      px(ctx, 7, 6, 10, 11, '#d95b16');
+      px(ctx, 8, 8, 8, 7, '#f2992e');
+      px(ctx, 10, 9, 4, 4, '#fff7d6');
+    } else if (key === 'helm_wyrmscale') {
+      // 고룡 비늘 투구: 쌍뿔 + 흑비늘 면갑 + 화염 안광
+      px(ctx, 4, 3, 3, 6, '#f2c94c');
+      px(ctx, 17, 3, 3, 6, '#f2c94c');
+      px(ctx, 5, 6, 14, 13, '#353a3f');
+      px(ctx, 7, 8, 10, 9, '#1f2428');
+      px(ctx, 8, 11, 8, 3, '#d95b16');
+      px(ctx, 10, 12, 4, 1, '#fff7d6');
+    } else if (key === 'helm_ancient_skull') {
+      // 고대 해골 투구: 아이보리 해골 면갑 + 흑철 테두리 + 진홍 안광
+      px(ctx, 4, 5, 16, 14, '#353a3f');
+      px(ctx, 6, 6, 12, 11, '#e6dec8');
+      px(ctx, 8, 7, 8, 4, '#fff7d6');
+      px(ctx, 7, 11, 3, 3, '#c9302c');
+      px(ctx, 14, 11, 3, 3, '#c9302c');
+      px(ctx, 9, 15, 6, 3, '#1f2428');
     } else if (key.startsWith('helm_')) {
       const col =
         key === 'helm_crown' ? '#facc15' :
@@ -1505,6 +2065,28 @@ export const SpriteBank = (() => {
         key === 'helm_leather' ? '#166534' : '#94a3b8';
       px(ctx, 5, 6, 14, 13, col);
       px(ctx, 8, 12, 8, 4, '#0f172a');
+    } else if (key === 'armor_wyrmscale') {
+      // 고룡 비늘 갑주: 흑비늘 판금 + 황금 견갑 + 업화 코어
+      px(ctx, 4, 4, 16, 16, '#1f2428');
+      px(ctx, 5, 5, 14, 14, '#353a3f');
+      px(ctx, 4, 4, 4, 4, '#f2c94c');
+      px(ctx, 16, 4, 4, 4, '#f2c94c');
+      px(ctx, 9, 7, 6, 6, '#d95b16');
+      px(ctx, 10, 8, 4, 4, '#f2c94c');
+    } else if (key === 'sub_archwyrm_aegis') {
+      // 업화 심장 수호부: 황금 테두리 흑비늘 수호 방패 + 불꽃 심장
+      px(ctx, 5, 4, 14, 15, '#b8861b');
+      px(ctx, 6, 5, 12, 13, '#1f2428');
+      px(ctx, 8, 7, 8, 8, '#d95b16');
+      px(ctx, 10, 8, 4, 5, '#fff7d6');
+    } else if (key === 'armor_ancient_bone') {
+      // 고대 골갑: 어두운 강철 프레임 + 아이보리 흉골 갑주 + 자색 코어
+      px(ctx, 5, 4, 14, 16, '#1f2428');
+      px(ctx, 6, 5, 12, 14, '#353a3f');
+      px(ctx, 7, 6, 10, 3, '#fff7d6');
+      px(ctx, 7, 10, 10, 2, '#e6dec8');
+      px(ctx, 8, 13, 8, 2, '#e6dec8');
+      px(ctx, 10, 8, 4, 5, '#7c3aed');
     } else if (key.startsWith('armor_')) {
       const col =
         key === 'armor_legend' ? '#b91c1c' :
@@ -1587,6 +2169,11 @@ export const SpriteBank = (() => {
     return 'orc_warrior';
   }
 
+  function hasCustomActorSprite(actorKey) {
+    const key = typeof actorKey === 'string' && actorKey.trim() ? actorKey.trim() : '';
+    return CUSTOM_C12_ACTOR_KEYS.has(key);
+  }
+
   function getActorSprite(actorKey) {
     init();
     const key = typeof actorKey === 'string' && actorKey.trim() ? actorKey.trim() : '';
@@ -1639,6 +2226,16 @@ export const SpriteBank = (() => {
       if (tileset === 'hellfire_waste' && tileSprites[`hellfire_0_${v}`]) {
         return tileSprites[`hellfire_0_${v}`];
       }
+      if (tileset === 'basalt_canyon' && tileSprites[`basalt_0_${v}`]) {
+        return tileSprites[`basalt_0_${v}`];
+      }
+      if (tileset === 'volcanic_lair' && tileSprites[`volcanic_0_${v}`]) {
+        return tileSprites[`volcanic_0_${v}`];
+      }
+    } else if (tileCode === 2 && tileset === 'basalt_canyon' && tileSprites[`basalt_2_${v}`]) {
+      return tileSprites[`basalt_2_${v}`];
+    } else if (tileCode === 3 && tileset === 'volcanic_lair' && tileSprites[`volcanic_3_${v}`]) {
+      return tileSprites[`volcanic_3_${v}`];
     }
     return tileSprites[`${tileCode}_${v}`] || tileSprites['0_0'];
   }
@@ -2245,6 +2842,7 @@ export const SpriteBank = (() => {
 
   return {
     init,
+    hasCustomActorSprite,
     getActorSprite,
     getPropSprite,
     getDecorPropSprite,

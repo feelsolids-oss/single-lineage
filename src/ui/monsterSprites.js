@@ -214,7 +214,13 @@ export const MONSTER_ID_ARCHETYPE_MAP = Object.freeze({
   hell_skeleton_lord: 'boss_tomb_lord',
   sanctuary_sentinel: 'construct_golem',
   sanctuary_arc_priest: 'undead_necromancer',
-  sanctuary_relic_warden: 'boss_tomb_lord'
+  sanctuary_relic_warden: 'boss_tomb_lord',
+  canyon_ossified_lancer: 'undead_skeleton',
+  crag_horn_crusher: 'brute_brawler',
+  canyon_storm_sorcerer: 'undead_necromancer',
+  canyon_ember_wing: 'fiend_imp',
+  black_scale_overlord: 'boss_tomb_lord',
+  ashen_archwyrm_velkor: 'boss_tomb_lord'
 });
 
 const COMPACT_MONSTER_KEYFRAMES = {

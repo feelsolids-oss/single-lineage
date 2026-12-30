@@ -639,6 +639,209 @@
           "damageMultiplier": 1.78
         }
       ]
+    },
+    {
+      "id": "canyon_ossified_lancer",
+      "name": "협곡 골각 창기병",
+      "tags": [
+        "undead"
+      ],
+      "level": 53,
+      "isBoss": false,
+      "ai": "melee",
+      "attackType": "melee",
+      "hp": 4380,
+      "atk": 204,
+      "def": 172,
+      "exp": 2340,
+      "lawGain": 86,
+      "speed": 2.25,
+      "attackRange": 1.65,
+      "attackInterval": 1.35,
+      "aggroRange": 5.6,
+      "leashRange": 12.5,
+      "dropTable": "drops_canyon_ossified_lancer",
+      "sprite": "canyon_ossified_lancer",
+      "size": "medium"
+    },
+    {
+      "id": "crag_horn_crusher",
+      "name": "암벽 거각 분쇄자",
+      "tags": [
+        "beast"
+      ],
+      "level": 55,
+      "isBoss": false,
+      "ai": "melee",
+      "attackType": "melee",
+      "hp": 4720,
+      "atk": 220,
+      "def": 178,
+      "exp": 2440,
+      "lawGain": 92,
+      "speed": 1.95,
+      "attackRange": 1.75,
+      "attackInterval": 1.5,
+      "aggroRange": 5.8,
+      "leashRange": 12.5,
+      "dropTable": "drops_crag_horn_crusher",
+      "sprite": "crag_horn_crusher",
+      "size": "large"
+    },
+    {
+      "id": "canyon_storm_sorcerer",
+      "name": "협곡 흑뢰 마도사",
+      "tags": [
+        "humanoid",
+        "undead"
+      ],
+      "level": 56,
+      "isBoss": false,
+      "ai": "ranged",
+      "attackType": "magic",
+      "hp": 4520,
+      "atk": 226,
+      "def": 174,
+      "exp": 2470,
+      "lawGain": 94,
+      "speed": 2.0,
+      "attackRange": 5.2,
+      "attackInterval": 1.45,
+      "aggroRange": 6.4,
+      "leashRange": 13.5,
+      "dropTable": "drops_canyon_storm_sorcerer",
+      "sprite": "canyon_storm_sorcerer",
+      "size": "medium"
+    },
+    {
+      "id": "canyon_ember_wing",
+      "name": "협곡 화염 비수",
+      "tags": [
+        "fire",
+        "beast"
+      ],
+      "level": 57,
+      "isBoss": false,
+      "ai": "ranged",
+      "attackType": "magic",
+      "hp": 4680,
+      "atk": 234,
+      "def": 176,
+      "exp": 2510,
+      "lawGain": 96,
+      "speed": 2.45,
+      "attackRange": 5.0,
+      "attackInterval": 1.35,
+      "aggroRange": 6.4,
+      "leashRange": 13.5,
+      "dropTable": "drops_canyon_ember_wing",
+      "sprite": "canyon_ember_wing",
+      "size": "medium"
+    },
+    {
+      "id": "black_scale_overlord",
+      "name": "검은 비늘 패주 카르곤",
+      "tags": [
+        "fire",
+        "beast"
+      ],
+      "level": 58,
+      "isBoss": true,
+      "ai": "melee",
+      "attackType": "boss_flame",
+      "hp": 78000,
+      "atk": 262,
+      "def": 244,
+      "exp": 24500,
+      "lawGain": 340,
+      "speed": 2.55,
+      "attackRange": 2.1,
+      "attackInterval": 1.25,
+      "aggroRange": 9.0,
+      "leashRange": 17.0,
+      "dropTable": "drops_black_scale_overlord",
+      "sprite": "black_scale_overlord",
+      "size": "large",
+      "patterns": [
+        {
+          "id": "kargon_flame_breath",
+          "name": "카르곤의 화염 브레스",
+          "shape": "line",
+          "anchor": "self",
+          "width": 2.2,
+          "length": 6.6,
+          "triggerRange": 4.8,
+          "windupSec": 1.15,
+          "cooldownSec": 13.5,
+          "damageMultiplier": 1.78,
+          "fxStyle": "flame_breath"
+        },
+        {
+          "id": "kargon_crag_shockwave",
+          "name": "현무암 충격파",
+          "shape": "circle",
+          "anchor": "self",
+          "radius": 3.1,
+          "triggerRange": 3.0,
+          "windupSec": 1.2,
+          "cooldownSec": 17.5,
+          "damageMultiplier": 1.72
+        }
+      ]
+    },
+    {
+      "id": "ashen_archwyrm_velkor",
+      "name": "잿빛 고룡 벨코르",
+      "tags": [
+        "fire",
+        "demon"
+      ],
+      "level": 60,
+      "isBoss": true,
+      "ai": "melee",
+      "attackType": "boss_flame",
+      "hp": 128000,
+      "atk": 288,
+      "def": 268,
+      "exp": 38000,
+      "lawGain": 450,
+      "speed": 2.6,
+      "attackRange": 2.3,
+      "attackInterval": 1.2,
+      "aggroRange": 9.6,
+      "leashRange": 18.0,
+      "dropTable": "drops_ashen_archwyrm_velkor",
+      "sprite": "ashen_archwyrm_velkor",
+      "size": "large",
+      "patterns": [
+        {
+          "id": "velkor_inferno_breath",
+          "name": "고룡의 업화 브레스",
+          "shape": "line",
+          "anchor": "self",
+          "width": 2.8,
+          "length": 7.4,
+          "triggerRange": 6.2,
+          "windupSec": 1.25,
+          "cooldownSec": 13.0,
+          "damageMultiplier": 1.9,
+          "fxStyle": "flame_breath"
+        },
+        {
+          "id": "velkor_volcanic_eruption",
+          "name": "화산 분화구 연쇄 폭발",
+          "shape": "circle",
+          "anchor": "target",
+          "radius": 2.35,
+          "multiCount": 3,
+          "multiSpreadRadius": 3.4,
+          "triggerRange": 7.5,
+          "windupSec": 1.35,
+          "cooldownSec": 16.0,
+          "damageMultiplier": 1.82,
+          "fxStyle": "volcanic_eruption"
+        }
+      ]
     }
   ]
 }

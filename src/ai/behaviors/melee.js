@@ -3,7 +3,7 @@
    - DOM·Canvas·싱글톤 의존이 전혀 없는 순수 ES Module
    ========================================================================== */
 
-import { applyNightAwakeningMonsterMetrics } from '../../core/rules.js';
+import { computeNightUndeadFrenzy } from '../../core/rules.js';
 
 export function isValidTarget(target) {
   return Boolean(
@@ -30,20 +30,24 @@ export function getMonsterMetrics(mob, ctx = null) {
     (mob?.bindTimer || 0) > 0
       ? Math.max(0.15, 1 - Math.min(0.85, Math.max(0, Number(mob?.bindSlowRatio) || 0.6)))
       : 1.0;
-  const speed = Math.max(0.1, rawSpeed * slowMult);
   const maxHp = Math.max(1, Number(mob?.maxHp ?? tpl.hp ?? tpl.maxHp ?? 100));
   const attackRange = Math.max(0.5, Number(tpl.attackRange ?? 1.45));
-  const attackInterval = Math.max(0.25, Number(tpl.attackInterval ?? 1.4));
+  const baseAttackInterval = Math.max(0.25, Number(tpl.attackInterval ?? 1.4));
   const leashRange = Math.max(3.0, Number(tpl.leashRange ?? 11.0));
   const baseAtk = Math.max(0, Number(tpl.atk ?? 10));
   const baseAggroRange = Math.max(0, Number(tpl.aggroRange ?? 4.8));
-  const awakened = applyNightAwakeningMonsterMetrics({
-    atk: baseAtk,
-    aggroRange: baseAggroRange,
-    tags: tpl.tags || mob?.tags || null,
-    phaseId: ctx?.worldPhase || 'day',
+  const frenzy = computeNightUndeadFrenzy({
+    monster: mob,
+    worldPhase: ctx?.worldPhase || 'day',
     inSafeZone: Boolean(ctx?.inSafeZone)
   });
+  const speed = Math.max(0.1, Number((rawSpeed * slowMult * frenzy.speedMult).toFixed(4)));
+  const attackInterval = Math.max(
+    0.2,
+    Number((baseAttackInterval / Math.max(0.1, frenzy.attackSpeedMult)).toFixed(4))
+  );
+  const aggroRange = Number((baseAggroRange + frenzy.aggroRangeBonusTiles).toFixed(4));
+  const atk = baseAtk > 0 ? Math.max(1, Math.round(baseAtk * frenzy.atkMult)) : 0;
   const actorRadius =
     tpl.size === 'large' ? 0.45 : tpl.size === 'small' ? 0.28 : 0.35;
 
@@ -52,10 +56,12 @@ export function getMonsterMetrics(mob, ctx = null) {
     maxHp,
     attackRange,
     attackInterval,
-    aggroRange: awakened.aggroRange,
+    aggroRange,
     leashRange,
-    atk: awakened.atk,
-    nightAwakened: awakened.active,
+    atk,
+    nightAwakened: frenzy.isFrenzied,
+    nightFrenzied: frenzy.isFrenzied,
+    frenzy,
     actorRadius
   };
 }

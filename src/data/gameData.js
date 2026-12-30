@@ -26,6 +26,10 @@ import {
   calcPowerScore,
   evaluateEnchantCatalyst,
   BOUND_CATALYST_ITEM_ID,
+  ABYSSAL_BONE_SHARD_ID,
+  ARCANE_LEAP_SCROLL_ID,
+  VOLATILE_SALVAGE_YIELD,
+  resolveEffectiveSafeEnhance,
   DEFAULT_BOUND_ITEM_IDS,
   isBoundItem,
   calcExpectedEnchantCost,
@@ -93,13 +97,22 @@ import {
   HOLY_WATER_ITEM_ID,
   HOLY_WATER_DURATION_SEC,
   HOLY_WATER_UNDEAD_BONUS,
+  HOLY_WATER_NIGHT_FRENZY_BONUS,
+  HOLY_WATER_NIGHT_FRENZY_DAMAGE_REDUCTION,
   MAX_TAG_AFFINITY_BONUS,
   NIGHT_UNDEAD_AWAKENING,
+  NIGHT_UNDEAD_FRENZY_SPECS,
+  NIGHT_UNDEAD_FRENZY_ANNOUNCEMENT,
   computeTagAffinityMultiplier,
   calcCombatDamageWithAffinity,
   resolveNightUndeadAwakening,
   applyNightAwakeningMonsterMetrics,
   applyNightAwakeningKillRewards,
+  computeNightUndeadFrenzy,
+  formatWorldClockHudBadge,
+  applyNightFrenzyKillRewards,
+  resolveHolyWaterNightFrenzyMitigation,
+  applyHolyWaterNightFrenzyMitigation,
   WORLD_CLOCK_CYCLE_MS,
   DEFAULT_WORLD_PHASE_ID,
   WORLD_PHASES,
@@ -410,6 +423,11 @@ export const GameData = (() => {
       equipCategory: tpl.equipCategory,
       iconType: tpl.iconType,
       rarity: tpl.rarity,
+      grade: tpl.grade || 'common',
+      volatile: Boolean(tpl.volatile),
+      safeEnhance: typeof tpl.safeEnhance === 'number' ? tpl.safeEnhance : undefined,
+      requiredLevel: Number.isInteger(tpl.requiredLevel) ? tpl.requiredLevel : undefined,
+      hitBonus: tpl.hitBonus ? Number(tpl.hitBonus) : undefined,
       vsTags: tpl.vsTags ? { ...tpl.vsTags } : undefined,
       enchant: Math.max(0, Math.floor(Number(enchant) || 0))
     };
@@ -425,6 +443,7 @@ export const GameData = (() => {
     let atk = baseStats.atk;
     let def = baseStats.def;
     let crit = cls.critChance;
+    let equipHitBonus = 0;
     let weaponEnchant = 0;
 
     Object.values(player?.equipment || {}).forEach((inst) => {
@@ -437,6 +456,7 @@ export const GameData = (() => {
       maxHp += (tpl.bonusHp || 0) + bonus.hp;
       maxMp += tpl.bonusMp || 0;
       crit += tpl.critBonus || 0;
+      equipHitBonus += Number(tpl.hitBonus || 0);
       if (inst.slot === 'weapon') {
         weaponEnchant = inst.enchant || 0;
       }
@@ -530,6 +550,7 @@ export const GameData = (() => {
       companionAura.active && isRangedClass ? companionAura.rangedHitBonus : 0;
 
     const totalHitBonus =
+      equipHitBonus +
       (talentModifiers.hitBonus || 0) +
       galeHitBonus +
       companionHitBonus +
@@ -779,13 +800,26 @@ export const GameData = (() => {
     HOLY_WATER_ITEM_ID,
     HOLY_WATER_DURATION_SEC,
     HOLY_WATER_UNDEAD_BONUS,
+    HOLY_WATER_NIGHT_FRENZY_BONUS,
+    HOLY_WATER_NIGHT_FRENZY_DAMAGE_REDUCTION,
     MAX_TAG_AFFINITY_BONUS,
     NIGHT_UNDEAD_AWAKENING,
+    NIGHT_UNDEAD_FRENZY_SPECS,
+    NIGHT_UNDEAD_FRENZY_ANNOUNCEMENT,
+    ABYSSAL_BONE_SHARD_ID,
+    ARCANE_LEAP_SCROLL_ID,
+    VOLATILE_SALVAGE_YIELD,
+    resolveEffectiveSafeEnhance,
     computeTagAffinityMultiplier,
     calcCombatDamageWithAffinity,
     resolveNightUndeadAwakening,
     applyNightAwakeningMonsterMetrics,
     applyNightAwakeningKillRewards,
+    computeNightUndeadFrenzy,
+    formatWorldClockHudBadge,
+    applyNightFrenzyKillRewards,
+    resolveHolyWaterNightFrenzyMitigation,
+    applyHolyWaterNightFrenzyMitigation,
     WORLD_CLOCK_CYCLE_MS,
     DEFAULT_WORLD_PHASE_ID,
     WORLD_PHASES,

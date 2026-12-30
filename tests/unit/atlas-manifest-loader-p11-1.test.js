@@ -81,7 +81,7 @@ describe('[P11-1] Stage 11 아틀라스 매니페스트 규격 및 무결성 폴
     expect(validation.ok).toBe(true);
     expect(validation.errors).toEqual([]);
     expect(validation.heroComboCount).toBe(12);
-    expect(validation.sheetCount).toBe(40);
+    expect(validation.sheetCount).toBe(46);
 
     expect(HERO_ATLAS_COMBO_KEYS).toHaveLength(12);
     for (const classId of ATLAS_CLASS_IDS) {

@@ -164,7 +164,9 @@ export function resolveEntityContactShadowSpec(entityOrKey) {
     key.includes('hoof') ||
     key.includes('executor') ||
     key.includes('sentinel') ||
-    key.includes('guard')
+    key.includes('guard') ||
+    key.includes('crusher') ||
+    key.includes('wyrm')
   ) {
     return CONTACT_SHADOW_PRESETS.large;
   }
@@ -201,7 +203,10 @@ const LEGENDARY_TEMPLATE_IDS = new Set([
   'wp_leg_wiz',
   'wp_leg_dark',
   'ar_helm_leg',
-  'ar_armor_leg'
+  'ar_armor_leg',
+  'wyrmscale_crest_helm',
+  'wyrmscale_plate_armor',
+  'archwyrm_heart_aegis'
 ]);
 
 const HERO_TEMPLATE_IDS = new Set([
@@ -212,6 +217,20 @@ const HERO_TEMPLATE_IDS = new Set([
   'armor_warden',
   'helm_warden',
   'cloak_ward',
+  'craft_sword_ashforged',
+  'craft_bow_ironwood',
+  'craft_staff_ashbone',
+  'craft_dual_fangblade',
+  'craft_helm_ashguard',
+  'craft_armor_hellforged',
+  'craft_sub_boneward',
+  'craft_sub_ember_talisman',
+  'bonecarved_greatsword',
+  'bonecarved_longbow',
+  'wraithbone_staff',
+  'shadowbone_twinblade',
+  'ancient_skull_helm',
+  'ancient_bone_armor',
   'wp_knight_3',
   'wp_dark_3',
   'ar_helm_rare',
@@ -350,7 +369,13 @@ function buildAllManifestSheets() {
     { monsterId: 'abyss_lord_valkar', archetypeId: 'boss_tomb_lord', label: '심연의 패왕 발카르', spriteBankId: 'ember_tomb_lord', isBoss: true },
     { monsterId: 'sanctuary_sentinel', archetypeId: 'construct_golem', label: '성소 철갑 파수병', spriteBankId: 'stone_golem', isBoss: false },
     { monsterId: 'sanctuary_arc_priest', archetypeId: 'undead_necromancer', label: '성소 비전 사제', spriteBankId: 'ash_necromancer', isBoss: false },
-    { monsterId: 'sanctuary_relic_warden', archetypeId: 'boss_tomb_lord', label: '성물 수호자 아르콘', spriteBankId: 'ember_tomb_lord', isBoss: true }
+    { monsterId: 'sanctuary_relic_warden', archetypeId: 'boss_tomb_lord', label: '성물 수호자 아르콘', spriteBankId: 'ember_tomb_lord', isBoss: true },
+    { monsterId: 'canyon_ossified_lancer', archetypeId: 'undead_skeleton', label: '협곡 골각 창기병', spriteBankId: 'canyon_ossified_lancer', isBoss: false },
+    { monsterId: 'crag_horn_crusher', archetypeId: 'brute_brawler', label: '암벽 거각 분쇄자', spriteBankId: 'crag_horn_crusher', isBoss: false },
+    { monsterId: 'canyon_storm_sorcerer', archetypeId: 'undead_necromancer', label: '협곡 흑뢰 마도사', spriteBankId: 'canyon_storm_sorcerer', isBoss: false },
+    { monsterId: 'canyon_ember_wing', archetypeId: 'fiend_imp', label: '협곡 화염 비수', spriteBankId: 'canyon_ember_wing', isBoss: false },
+    { monsterId: 'black_scale_overlord', archetypeId: 'boss_tomb_lord', label: '검은 비늘 패주 카르곤', spriteBankId: 'black_scale_overlord', isBoss: true },
+    { monsterId: 'ashen_archwyrm_velkor', archetypeId: 'boss_tomb_lord', label: '잿빛 고룡 벨코르', spriteBankId: 'ashen_archwyrm_velkor', isBoss: true }
   ];
   for (const m of monsterSpecs) {
     const atlasKey = m.isBoss ? `boss_${m.monsterId}` : `mob_${m.monsterId}`;

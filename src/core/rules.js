@@ -6,6 +6,14 @@
 
 import itemsDocDefault from '../../data/items.json' with { type: 'json' };
 import {
+  DEFAULT_WORLD_PHASE_ID,
+  normalizeWorldPhaseId,
+  NIGHT_UNDEAD_FRENZY_ANNOUNCEMENT,
+  NIGHT_UNDEAD_FRENZY_SPECS,
+  computeNightUndeadFrenzy,
+  formatWorldClockHudBadge
+} from './worldClock.js';
+import {
   DEFAULT_LEVEL_GROWTH_SPEC,
   LEVEL_GROWTH_RULES,
   MAX_LEVEL,
@@ -342,6 +350,9 @@ const VALID_MONSTER_TAG_SET = new Set(VALID_MONSTER_TAGS);
 export const HOLY_WATER_ITEM_ID = 'holy_water';
 export const HOLY_WATER_DURATION_SEC = 300;
 export const HOLY_WATER_UNDEAD_BONUS = 0.18;
+export const HOLY_WATER_DEMON_BONUS = 0.15;
+export const HOLY_WATER_NIGHT_FRENZY_BONUS = 0.06;
+export const HOLY_WATER_NIGHT_FRENZY_DAMAGE_REDUCTION = 0.10;
 export const MAX_TAG_AFFINITY_BONUS = 0.35;
 
 export const NIGHT_UNDEAD_AWAKENING = Object.freeze({
@@ -357,6 +368,11 @@ export function computeTagAffinityMultiplier({
   skillVsTags = null,
   holyWaterActive = false,
   holyWaterBonus = HOLY_WATER_UNDEAD_BONUS,
+  holyWaterDemonBonus = HOLY_WATER_DEMON_BONUS,
+  holyWaterNightBonus = HOLY_WATER_NIGHT_FRENZY_BONUS,
+  worldPhase = DEFAULT_WORLD_PHASE_ID,
+  inSafeZone = false,
+  isFrenzied = undefined,
   maxBonus = MAX_TAG_AFFINITY_BONUS
 } = {}) {
   if (!Array.isArray(targetTags) || targetTags.length === 0) {
@@ -373,11 +389,27 @@ export function computeTagAffinityMultiplier({
   const seen = new Set();
   const matchedTags = [];
   let rawBonus = 0;
+  let nightPurifyBonusApplied = 0;
   const wMap = weaponVsTags && typeof weaponVsTags === 'object' ? weaponVsTags : null;
   const sMap = skillVsTags && typeof skillVsTags === 'object' ? skillVsTags : null;
   const effHolyBonus =
     holyWaterActive && Number.isFinite(Number(holyWaterBonus)) && Number(holyWaterBonus) > 0
       ? Number(holyWaterBonus)
+      : 0;
+  const effHolyDemonBonus =
+    holyWaterActive && Number.isFinite(Number(holyWaterDemonBonus)) && Number(holyWaterDemonBonus) > 0
+      ? Number(holyWaterDemonBonus)
+      : 0;
+  const nightFrenzyActive =
+    typeof isFrenzied === 'boolean'
+      ? isFrenzied
+      : normalizeWorldPhaseId(worldPhase, DEFAULT_WORLD_PHASE_ID) === 'night' && !inSafeZone;
+  const effHolyNightBonus =
+    holyWaterActive &&
+    nightFrenzyActive &&
+    Number.isFinite(Number(holyWaterNightBonus)) &&
+    Number(holyWaterNightBonus) > 0
+      ? Number(holyWaterNightBonus)
       : 0;
 
   for (const rawTag of targetTags) {
@@ -394,6 +426,13 @@ export function computeTagAffinityMultiplier({
     }
     if (tag === 'undead' && effHolyBonus > 0) {
       tagBonus += effHolyBonus;
+    }
+    if (tag === 'demon' && effHolyDemonBonus > 0) {
+      tagBonus += effHolyDemonBonus;
+    }
+    if (tag === 'undead' && effHolyNightBonus > 0) {
+      tagBonus += effHolyNightBonus;
+      nightPurifyBonusApplied = effHolyNightBonus;
     }
 
     if (tagBonus > 0) {
@@ -413,15 +452,16 @@ export function computeTagAffinityMultiplier({
     };
   }
 
-  const cap =
+  const baseCap =
     Number.isFinite(Number(maxBonus)) && Number(maxBonus) >= 0
       ? Math.min(1.0, Number(maxBonus))
       : MAX_TAG_AFFINITY_BONUS;
+  const cap = Math.min(1.0, baseCap + nightPurifyBonusApplied);
   const clamped = rawBonus > cap + 1e-9;
   const bonus = Number(Math.min(cap, rawBonus).toFixed(4));
   const multiplier = Number((1 + bonus).toFixed(4));
 
-  return {
+  const out = {
     multiplier,
     bonus,
     rawBonus: Number(rawBonus.toFixed(4)),
@@ -429,6 +469,10 @@ export function computeTagAffinityMultiplier({
     clamped,
     matchedTags
   };
+  if (nightPurifyBonusApplied > 0) {
+    out.nightPurifyBonusApplied = Number(nightPurifyBonusApplied.toFixed(4));
+  }
+  return out;
 }
 
 export function resolveNightUndeadAwakening({
@@ -516,6 +560,84 @@ export function applyNightAwakeningKillRewards({
   };
 }
 
+export function applyNightFrenzyKillRewards({
+  exp = 0,
+  cur = 0,
+  monster = null,
+  worldPhase = DEFAULT_WORLD_PHASE_ID,
+  inSafeZone = false
+} = {}) {
+  const baseExp = Math.max(0, Math.floor(Number(exp) || 0));
+  const baseCur = Math.max(0, Math.floor(Number(cur) || 0));
+  const frenzy = computeNightUndeadFrenzy({ monster, worldPhase, inSafeZone });
+  if (!frenzy.isFrenzied) {
+    return {
+      isFrenzied: false,
+      exp: baseExp,
+      cur: baseCur,
+      expMult: 1,
+      curMult: 1,
+      dropWeightMult: 1
+    };
+  }
+  return {
+    isFrenzied: true,
+    exp: baseExp > 0 ? Math.max(1, Math.round(baseExp * frenzy.expMult)) : 0,
+    cur: baseCur > 0 ? Math.max(1, Math.round(baseCur * frenzy.curMult)) : 0,
+    expMult: frenzy.expMult,
+    curMult: frenzy.curMult,
+    dropWeightMult: frenzy.dropWeightMult
+  };
+}
+
+export function resolveHolyWaterNightFrenzyMitigation({
+  incomingDamage = 0,
+  holyWaterActive = false,
+  monster = null,
+  targetTags = null,
+  isBoss = false,
+  worldPhase = DEFAULT_WORLD_PHASE_ID,
+  inSafeZone = false,
+  isFrenzied = undefined,
+  reductionRatio = HOLY_WATER_NIGHT_FRENZY_DAMAGE_REDUCTION
+} = {}) {
+  const rawDmg = Math.max(0, Number(incomingDamage) || 0);
+  const frenzied =
+    typeof isFrenzied === 'boolean'
+      ? isFrenzied
+      : computeNightUndeadFrenzy({
+          monster: monster || { tags: targetTags, isBoss },
+          worldPhase,
+          inSafeZone
+        }).isFrenzied;
+
+  if (!holyWaterActive || !frenzied) {
+    return {
+      active: false,
+      reductionRatio: 0,
+      multiplier: 1,
+      finalDamage: Math.round(rawDmg)
+    };
+  }
+
+  const cleanRatio = Math.max(0, Math.min(0.9, Number(reductionRatio) || 0));
+  const mult = Number((1 - cleanRatio).toFixed(4));
+  const finalDamage = rawDmg > 0 ? Math.max(1, Math.round(rawDmg * mult)) : 0;
+  return {
+    active: true,
+    reductionRatio: cleanRatio,
+    multiplier: mult,
+    finalDamage
+  };
+}
+
+export function applyHolyWaterNightFrenzyMitigation(incomingDamage = 0, opts = {}) {
+  return resolveHolyWaterNightFrenzyMitigation({
+    ...(opts || {}),
+    incomingDamage
+  }).finalDamage;
+}
+
 export function calcArmorMitigation(targetDef = 0, k = DEFENSE_CONSTANT) {
   const def = Number(targetDef) || 0;
   const c = Math.max(1, Number(k) || DEFENSE_CONSTANT);
@@ -536,6 +658,11 @@ export function calcCombatDamageWithAffinity({
   skillVsTags = null,
   holyWaterActive = false,
   holyWaterBonus = HOLY_WATER_UNDEAD_BONUS,
+  holyWaterDemonBonus = HOLY_WATER_DEMON_BONUS,
+  holyWaterNightBonus = HOLY_WATER_NIGHT_FRENZY_BONUS,
+  worldPhase = DEFAULT_WORLD_PHASE_ID,
+  inSafeZone = false,
+  isFrenzied = undefined,
   maxTagAffinityBonus = MAX_TAG_AFFINITY_BONUS
 } = {}) {
   const mitigation = calcArmorMitigation(targetDef);
@@ -545,6 +672,11 @@ export function calcCombatDamageWithAffinity({
     skillVsTags,
     holyWaterActive,
     holyWaterBonus,
+    holyWaterDemonBonus,
+    holyWaterNightBonus,
+    worldPhase,
+    inSafeZone,
+    isFrenzied,
     maxBonus: maxTagAffinityBonus
   });
   let raw = Math.max(
@@ -790,6 +922,26 @@ const FALLBACK_SPRINT_RATES = Object.freeze({
 });
 
 export const BOUND_CATALYST_ITEM_ID = 'bound_abyss_crystal';
+export const ABYSSAL_BONE_SHARD_ID = 'abyssal_bone_shard';
+export const ARCANE_LEAP_SCROLL_ID = 'arcane_leap_scroll';
+export const VOLATILE_SALVAGE_YIELD = 1;
+
+const VOLATILE_EARLY_GAMBLE_RATES = Object.freeze({
+  weapon: Object.freeze({
+    1: 0.76,
+    2: 0.70,
+    3: 0.64,
+    4: 0.59,
+    5: 0.54,
+    6: 0.50
+  }),
+  armor: Object.freeze({
+    1: 0.82,
+    2: 0.78,
+    3: 0.74,
+    4: 0.71
+  })
+});
 export const DEFAULT_BOUND_ITEM_IDS = Object.freeze(
   Array.from(
     new Set(
@@ -986,23 +1138,84 @@ function resolveEnhanceCap(maxEnhance, rules = ENHANCE_RULES) {
 }
 
 function resolveCategoryKey(equipCategory) {
+  if (equipCategory && typeof equipCategory === 'object') {
+    return equipCategory.equipCategory === 'weapon' || equipCategory.slot === 'weapon'
+      ? 'weapon'
+      : 'armor';
+  }
   return equipCategory === 'weapon' ? 'weapon' : 'armor';
+}
+
+function extractVolatileEnhanceSpec(equipCategoryOrItem, itemOrOptions = null) {
+  const fromArg =
+    equipCategoryOrItem && typeof equipCategoryOrItem === 'object' ? equipCategoryOrItem : null;
+  const optObj = itemOrOptions && typeof itemOrOptions === 'object' ? itemOrOptions : null;
+  const itemRef = optObj?.item && typeof optObj.item === 'object' ? optObj.item : fromArg;
+  const isVolatile = Boolean(optObj?.volatile ?? itemRef?.volatile);
+  const rawSafe =
+    typeof optObj?.safeEnhance === 'number' && Number.isFinite(optObj.safeEnhance)
+      ? optObj.safeEnhance
+      : typeof itemRef?.safeEnhance === 'number' && Number.isFinite(itemRef.safeEnhance)
+        ? itemRef.safeEnhance
+        : undefined;
+  return {
+    isVolatile,
+    hasSafeOverride: typeof rawSafe === 'number',
+    rawSafeEnhance: rawSafe
+  };
+}
+
+export function resolveEffectiveSafeEnhance(
+  itemOrOptions = null,
+  equipCategory = 'weapon',
+  rules = ENHANCE_RULES
+) {
+  const cfg = rules || ENHANCE_RULES;
+  const cat = resolveCategoryKey(
+    itemOrOptions && typeof itemOrOptions === 'object' && (itemOrOptions.equipCategory || itemOrOptions.slot)
+      ? itemOrOptions
+      : equipCategory
+  );
+  const defaultSafe =
+    cat === 'weapon'
+      ? cfg.tiers.safe.weaponRange[1]
+      : cfg.tiers.safe.armorRange[1];
+  const spec = extractVolatileEnhanceSpec(itemOrOptions, itemOrOptions);
+  if (spec.hasSafeOverride) {
+    return Math.max(0, Math.min(defaultSafe, Math.floor(spec.rawSafeEnhance)));
+  }
+  if (spec.isVolatile) {
+    return cat === 'weapon' ? 1 : 0;
+  }
+  return defaultSafe;
 }
 
 export function getEnchantTierMeta(
   equipCategory,
   currentEnchant = 0,
   maxEnhance = null,
-  rules = ENHANCE_RULES
+  rules = ENHANCE_RULES,
+  itemOrOptions = null
 ) {
   const cfg = rules || ENHANCE_RULES;
   const cat = resolveCategoryKey(equipCategory);
   const cap = resolveEnhanceCap(maxEnhance, cfg);
   const lv = Math.max(0, Math.floor(Number(currentEnchant) || 0));
-  const safeLimit =
+  const defaultSafeLimit =
     cat === 'weapon'
       ? cfg.tiers.safe.weaponRange[1]
       : cfg.tiers.safe.armorRange[1];
+  const vSpec = extractVolatileEnhanceSpec(equipCategory, itemOrOptions);
+  const safeLimit =
+    vSpec.isVolatile || vSpec.hasSafeOverride
+      ? resolveEffectiveSafeEnhance(
+          vSpec.hasSafeOverride || vSpec.isVolatile
+            ? { volatile: vSpec.isVolatile, safeEnhance: vSpec.rawSafeEnhance }
+            : null,
+          cat,
+          cfg
+        )
+      : defaultSafeLimit;
   const gambleMax =
     cat === 'weapon'
       ? cfg.tiers.gamble.weaponRange[1]
@@ -1010,7 +1223,7 @@ export function getEnchantTierMeta(
   const sprintMin = cfg.tiers.sprint.commonRange[0];
 
   if (lv >= cap) {
-    return {
+    const maxMeta = {
       tier: ENHANCE_TIERS.MAX,
       onFail: 'none',
       safeLimit,
@@ -1020,11 +1233,16 @@ export function getEnchantTierMeta(
       currentEnchant: lv,
       targetEnchant: cap
     };
+    if (vSpec.isVolatile || vSpec.hasSafeOverride) {
+      maxMeta.isVolatile = vSpec.isVolatile;
+      maxMeta.defaultSafeLimit = defaultSafeLimit;
+    }
+    return maxMeta;
   }
 
   const targetEnchant = lv + 1;
   if (targetEnchant <= safeLimit) {
-    return {
+    const safeMeta = {
       tier: ENHANCE_TIERS.SAFE,
       onFail: cfg.tiers.safe.onFail,
       safeLimit,
@@ -1034,9 +1252,28 @@ export function getEnchantTierMeta(
       currentEnchant: lv,
       targetEnchant
     };
+    if (vSpec.isVolatile || vSpec.hasSafeOverride) {
+      safeMeta.isVolatile = vSpec.isVolatile;
+      safeMeta.defaultSafeLimit = defaultSafeLimit;
+    }
+    return safeMeta;
+  }
+  if (vSpec.isVolatile) {
+    return {
+      tier: targetEnchant <= gambleMax ? ENHANCE_TIERS.GAMBLE : ENHANCE_TIERS.SPRINT,
+      onFail: 'destroy',
+      safeLimit,
+      defaultSafeLimit,
+      isVolatile: true,
+      gambleMax,
+      sprintMin,
+      maxEnhance: cap,
+      currentEnchant: lv,
+      targetEnchant
+    };
   }
   if (targetEnchant <= gambleMax) {
-    return {
+    const gambleMeta = {
       tier: ENHANCE_TIERS.GAMBLE,
       onFail: cfg.tiers.gamble.onFail,
       safeLimit,
@@ -1046,8 +1283,10 @@ export function getEnchantTierMeta(
       currentEnchant: lv,
       targetEnchant
     };
+    if (vSpec.hasSafeOverride) gambleMeta.defaultSafeLimit = defaultSafeLimit;
+    return gambleMeta;
   }
-  return {
+  const sprintMeta = {
     tier: ENHANCE_TIERS.SPRINT,
     onFail: cfg.tiers.sprint.onFail,
     safeLimit,
@@ -1057,15 +1296,18 @@ export function getEnchantTierMeta(
     currentEnchant: lv,
     targetEnchant
   };
+  if (vSpec.hasSafeOverride) sprintMeta.defaultSafeLimit = defaultSafeLimit;
+  return sprintMeta;
 }
 
 export function getEnchantTier(
   equipCategory,
   currentEnchant = 0,
   maxEnhance = null,
-  rules = ENHANCE_RULES
+  rules = ENHANCE_RULES,
+  itemOrOptions = null
 ) {
-  return getEnchantTierMeta(equipCategory, currentEnchant, maxEnhance, rules).tier;
+  return getEnchantTierMeta(equipCategory, currentEnchant, maxEnhance, rules, itemOrOptions).tier;
 }
 
 export function getEnchantChance(
@@ -1073,17 +1315,25 @@ export function getEnchantChance(
   currentEnchant = 0,
   isBlessed = false,
   maxEnhance = null,
-  rules = ENHANCE_RULES
+  rules = ENHANCE_RULES,
+  itemOrOptions = null
 ) {
   const cfg = rules || ENHANCE_RULES;
   const cat = resolveCategoryKey(equipCategory);
-  const meta = getEnchantTierMeta(cat, currentEnchant, maxEnhance, cfg);
+  const meta = getEnchantTierMeta(equipCategory, currentEnchant, maxEnhance, cfg, itemOrOptions);
   if (meta.tier === ENHANCE_TIERS.MAX) return 0;
   if (meta.tier === ENHANCE_TIERS.SAFE) return 1.0;
 
+  const defaultSafeLimit =
+    cat === 'weapon'
+      ? cfg.tiers.safe.weaponRange[1]
+      : cfg.tiers.safe.armorRange[1];
   const table = cat === 'weapon' ? cfg.rates.weapon : cfg.rates.armor;
   const lookupTarget = Math.min(cfg.maxEnhance, meta.targetEnchant);
-  const baseRate = Number(table[lookupTarget] ?? 0.01);
+  const baseRate =
+    lookupTarget <= defaultSafeLimit
+      ? Number(VOLATILE_EARLY_GAMBLE_RATES[cat]?.[lookupTarget] ?? 0.5)
+      : Number(table[lookupTarget] ?? 0.01);
 
   if (isBlessed) {
     const bonus = Math.min(
@@ -1236,9 +1486,10 @@ export function rollEnchantStep(
   const opts = options && typeof options === 'object' ? options : null;
   const cfg = opts?.rules || ENHANCE_RULES;
   const cat = resolveCategoryKey(equipCategory);
-  const meta = getEnchantTierMeta(cat, currentEnchant, maxEnhance, cfg);
+  const meta = getEnchantTierMeta(equipCategory, currentEnchant, maxEnhance, cfg, opts);
   const lv = meta.currentEnchant;
   const cap = meta.maxEnhance;
+  const useLeapScroll = Boolean(opts?.useLeapScroll);
 
   if (meta.tier === ENHANCE_TIERS.MAX) {
     return {
@@ -1250,6 +1501,25 @@ export function rollEnchantStep(
       destroyed: false,
       chance: 0
     };
+  }
+
+  if (useLeapScroll && opts?.leapScrollStock !== undefined) {
+    const availableLeap = Math.max(0, Math.floor(Number(opts.leapScrollStock) || 0));
+    if (availableLeap < 1) {
+      return {
+        canAttempt: false,
+        reason: 'MISSING_LEAP_SCROLL',
+        leapScrollRequired: true,
+        requiredLeapScrollQty: 1,
+        leapScrollItemId: ARCANE_LEAP_SCROLL_ID,
+        success: false,
+        tier: meta.tier,
+        step: 0,
+        nextEnchant: lv,
+        destroyed: false,
+        chance: 0
+      };
+    }
   }
 
   if (opts) {
@@ -1282,7 +1552,7 @@ export function rollEnchantStep(
     }
   }
 
-  const chance = getEnchantChance(cat, lv, isBlessed, cap, cfg);
+  const chance = getEnchantChance(equipCategory, lv, isBlessed, cap, cfg, opts);
   const hit = chance >= 1.0 ? true : rng() < chance;
   const catUsed = opts
     ? evaluateEnchantCatalyst(
@@ -1310,11 +1580,22 @@ export function rollEnchantStep(
       chance
     };
     if (opts) failResult.catalystConsumed = catUsed;
+    if (useLeapScroll) {
+      failResult.usedLeapScroll = true;
+      failResult.leapScrollConsumed = 1;
+    }
+    if (shouldDestroy && meta.isVolatile) {
+      failResult.volatileDestroyed = true;
+      failResult.salvageItemId = ABYSSAL_BONE_SHARD_ID;
+      failResult.salvageQty = VOLATILE_SALVAGE_YIELD;
+    }
     return failResult;
   }
 
   let rawStep = 1;
-  if (isBlessed) {
+  if (useLeapScroll) {
+    rawStep = 2;
+  } else if (isBlessed) {
     const r = rng();
     if (lv < meta.safeLimit) {
       rawStep = r < 0.5 ? 1 : r < 0.82 ? 2 : 3;
@@ -1336,6 +1617,10 @@ export function rollEnchantStep(
     chance
   };
   if (opts) okResult.catalystConsumed = catUsed;
+  if (useLeapScroll) {
+    okResult.usedLeapScroll = true;
+    okResult.leapScrollConsumed = 1;
+  }
   return okResult;
 }
 
@@ -1437,12 +1722,16 @@ export function calcEnchantFee(item, isBlessed = false) {
   return Math.max(10, Math.round(rawFee / 10) * 10);
 }
 
-export function rollDrops(drops, rng = Math.random) {
+export function rollDrops(drops, rng = Math.random, options = null) {
   if (!Array.isArray(drops)) return [];
+  const rawWeightMult = Number(options?.dropWeightMult ?? 1.0);
+  const dropWeightMult =
+    Number.isFinite(rawWeightMult) && rawWeightMult > 0 ? rawWeightMult : 1.0;
   const results = [];
   for (const entry of drops) {
     if (!entry || typeof entry.chance !== 'number') continue;
-    if (rng() <= entry.chance) {
+    const effChance = Math.min(1, Math.max(0, entry.chance * dropWeightMult));
+    if (rng() <= effChance) {
       results.push({ ...entry });
     }
   }
@@ -1826,10 +2115,14 @@ export {
   WORLD_PHASE_ORDER,
   WORLD_PHASES,
   DEFAULT_DAY_WORLD_CLOCK,
+  NIGHT_UNDEAD_FRENZY_ANNOUNCEMENT,
+  NIGHT_UNDEAD_FRENZY_SPECS,
   normalizeWorldPhaseId,
   computeWorldLightingCoefficients,
   createFixedWorldClock,
-  resolveWorldClock
+  resolveWorldClock,
+  computeNightUndeadFrenzy,
+  formatWorldClockHudBadge
 } from './worldClock.js';
 
 export {

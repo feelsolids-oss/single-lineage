@@ -8,6 +8,8 @@ import {
   MAX_ENHANCE_LEVEL,
   ENHANCE_TIERS,
   ENHANCE_RULES,
+  ARCANE_LEAP_SCROLL_ID,
+  resolveEffectiveSafeEnhance,
   getEnchantTierMeta,
   getEnchantChance,
   getEnchantBonus,
@@ -23,6 +25,16 @@ export const ENHANCE_TIER_LABELS = Object.freeze({
   [ENHANCE_TIERS.MAX]: `최대 강화 도달(+${MAX_ENHANCE_LEVEL})`
 });
 
+export function formatVolatileWarningBadgeText(safeEnhance = 0) {
+  const cleanSafe = Math.max(0, Math.floor(Number(safeEnhance) || 0));
+  return `[불안정 고대 무구 · 안전 +${cleanSafe} · 실패 시 장비 소멸(골편 1개 환원)]`;
+}
+
+export function formatLeapScrollToggleLabel(leapScrollCount = 0) {
+  const cleanCnt = Math.max(0, Math.floor(Number(leapScrollCount) || 0));
+  return `비전 도약 강화 서 사용 (보유: ${cleanCnt.toLocaleString()}개 · 성공 시 +2 도약)`;
+}
+
 export function formatEnhanceChancePct(chance) {
   const num = Number(chance);
   if (!Number.isFinite(num) || num <= 0) return '0%';
@@ -31,11 +43,12 @@ export function formatEnhanceChancePct(chance) {
   return `${rounded}%`;
 }
 
-export function getEnhanceTierBadgeInfo(tier, maxEnhance = MAX_ENHANCE_LEVEL) {
+export function getEnhanceTierBadgeInfo(tier, maxEnhance = MAX_ENHANCE_LEVEL, options = null) {
   const cap =
     Number.isFinite(Number(maxEnhance)) && Number(maxEnhance) > 0
       ? Math.floor(Number(maxEnhance))
       : MAX_ENHANCE_LEVEL;
+  const isVolatileDanger = Boolean(options?.isVolatile && options?.onFail === 'destroy');
 
   if (tier === ENHANCE_TIERS.MAX) {
     return {
@@ -51,6 +64,14 @@ export function getEnhanceTierBadgeInfo(tier, maxEnhance = MAX_ENHANCE_LEVEL) {
       badgeClass: 'safe',
       textColor: '#4ade80',
       label: ENHANCE_TIER_LABELS[ENHANCE_TIERS.SAFE]
+    };
+  }
+  if (isVolatileDanger) {
+    return {
+      tier,
+      badgeClass: 'danger',
+      textColor: '#f87171',
+      label: '불안정 고대 무구 (실패 시 장비 소멸 · 심연 골편 1개 환원)'
     };
   }
   if (tier === ENHANCE_TIERS.SPRINT) {
@@ -78,6 +99,7 @@ export function calcEnhanceNextStatDelta({
   equipCategory = 'weapon',
   currentEnchant = 0,
   isBlessed = false,
+  useLeapScroll = false,
   maxEnhance = MAX_ENHANCE_LEVEL,
   rules = ENHANCE_RULES
 } = {}) {
@@ -87,8 +109,12 @@ export function calcEnhanceNextStatDelta({
       ? Math.floor(Number(maxEnhance))
       : rules?.maxEnhance || MAX_ENHANCE_LEVEL;
   const curLv = Math.max(0, Math.min(cap, Math.floor(Number(currentEnchant) || 0)));
-  const minTarget = Math.min(cap, curLv + 1);
-  const maxTarget = Math.min(cap, curLv + (isBlessed ? 3 : 1));
+  const minTarget = useLeapScroll
+    ? Math.min(cap, curLv + 2)
+    : Math.min(cap, curLv + 1);
+  const maxTarget = useLeapScroll
+    ? Math.min(cap, curLv + 2)
+    : Math.min(cap, curLv + (isBlessed ? 3 : 1));
 
   const curBonus = getEnchantBonus({ equipCategory: cat, enchant: curLv, maxEnhance: cap }, rules);
   const minNextBonus = getEnchantBonus(
@@ -152,6 +178,9 @@ export function buildEnhanceAttemptViewModel({
   item = null,
   template = null,
   isBlessed = false,
+  useLeapScroll = false,
+  leapScrollCount = 0,
+  leapScrollName = '비전 도약 강화 서',
   scrollCount = 0,
   curBalance = 0,
   scrollName = '강화 두루마리',
@@ -164,6 +193,12 @@ export function buildEnhanceAttemptViewModel({
   const cleanScrollCnt = Math.max(0, Math.floor(Number(scrollCount) || 0));
   const cleanCur = Math.max(0, Math.floor(Number(curBalance) || 0));
   const cleanCatalystCnt = Math.max(0, Math.floor(Number(catalystCount) || 0));
+  const cleanLeapCnt = Math.max(0, Math.floor(Number(leapScrollCount) || 0));
+  const leapActive = Boolean(useLeapScroll);
+  const cleanLeapName =
+    typeof leapScrollName === 'string' && leapScrollName.trim().length > 0
+      ? leapScrollName.trim()
+      : '비전 도약 강화 서';
   const cleanCatalystName =
     typeof catalystName === 'string' && catalystName.trim().length > 0
       ? catalystName.trim()
@@ -175,6 +210,16 @@ export function buildEnhanceAttemptViewModel({
       curEnchant: 0,
       maxEnhance: cfg.maxEnhance,
       atCap: false,
+      isVolatile: false,
+      effectiveSafeEnhance: 0,
+      volatileWarningBadgeText: '',
+      useLeapScroll: leapActive,
+      leapScrollItemId: ARCANE_LEAP_SCROLL_ID,
+      leapScrollName: cleanLeapName,
+      leapScrollCount: cleanLeapCnt,
+      shortOfLeapScroll: false,
+      leapToggleLabel: formatLeapScrollToggleLabel(cleanLeapCnt),
+      leapTargetPreview: '',
       tier: null,
       badgeClass: 'safe',
       textColor: '#9aa6b5',
@@ -213,17 +258,39 @@ export function buildEnhanceAttemptViewModel({
   const curEnchant = Math.max(0, Math.floor(Number(item.enchant ?? item.enhance) || 0));
   const maxEnhance =
     Number(template?.maxEnhance ?? item.maxEnhance) || cfg.maxEnhance || MAX_ENHANCE_LEVEL;
-  const meta = getEnchantTierMeta(equipCategory, curEnchant, maxEnhance, cfg);
+  const isVolatile = Boolean(item.volatile ?? template?.volatile);
+  const effectiveSafeEnhance = resolveEffectiveSafeEnhance(
+    template || item,
+    equipCategory,
+    cfg
+  );
+  const volatileOpts = isVolatile
+    ? { volatile: true, safeEnhance: effectiveSafeEnhance }
+    : typeof (template?.safeEnhance ?? item.safeEnhance) === 'number'
+      ? { volatile: false, safeEnhance: effectiveSafeEnhance }
+      : null;
+  const meta = getEnchantTierMeta(equipCategory, curEnchant, maxEnhance, cfg, volatileOpts);
   const atCap = meta.tier === ENHANCE_TIERS.MAX;
-  const badgeInfo = getEnhanceTierBadgeInfo(meta.tier, maxEnhance);
+  const badgeInfo = getEnhanceTierBadgeInfo(meta.tier, maxEnhance, {
+    isVolatile,
+    onFail: meta.onFail
+  });
   const chance = atCap
     ? 0
-    : getEnchantChance(equipCategory, curEnchant, Boolean(isBlessed), maxEnhance, cfg);
+    : getEnchantChance(
+        equipCategory,
+        curEnchant,
+        Boolean(isBlessed),
+        maxEnhance,
+        cfg,
+        volatileOpts
+      );
   const chancePctText = formatEnhanceChancePct(chance);
   const statDelta = calcEnhanceNextStatDelta({
     equipCategory,
     currentEnchant: curEnchant,
     isBlessed: Boolean(isBlessed),
+    useLeapScroll: leapActive,
     maxEnhance,
     rules: cfg
   });
@@ -238,6 +305,7 @@ export function buildEnhanceAttemptViewModel({
         Boolean(isBlessed)
       );
   const shortOfFee = !atCap && cleanCur < fee;
+  const shortOfLeapScroll = Boolean(!atCap && leapActive && cleanLeapCnt <= 0);
   const catEval = evaluateEnchantCatalyst(
     {
       currentEnchant: curEnchant,
@@ -257,21 +325,34 @@ export function buildEnhanceAttemptViewModel({
     ? `${cleanCatalystName}: 보유 ${catEval.availableQty.toLocaleString()} / 필요 ${requiredCatalystQty.toLocaleString()}개`
     : '';
 
+  const leapClampedTarget = Math.min(maxEnhance, curEnchant + 2);
+  const leapTargetPreview = atCap
+    ? `+${maxEnhance} MAX`
+    : `+${curEnchant} → +${leapClampedTarget}`;
+  const volatileWarningBadgeText = isVolatile
+    ? formatVolatileWarningBadgeText(effectiveSafeEnhance)
+    : '';
+
   const targetRangeLabel = atCap
     ? `+${maxEnhance} MAX`
-    : Boolean(isBlessed) && statDelta.maxTarget > statDelta.minTarget
-      ? `+${statDelta.minTarget}~+${statDelta.maxTarget} (축복 +1~+3 도약)`
-      : `+${statDelta.minTarget} (${Boolean(isBlessed) ? '축복 상한 클램프' : '일반 +1 상승'})`;
+    : leapActive
+      ? `+${statDelta.minTarget} (비전 도약 +${statDelta.minTarget - curEnchant})`
+      : Boolean(isBlessed) && statDelta.maxTarget > statDelta.minTarget
+        ? `+${statDelta.minTarget}~+${statDelta.maxTarget} (축복 +1~+3 도약)`
+        : `+${statDelta.minTarget} (${Boolean(isBlessed) ? '축복 상한 클램프' : '일반 +1 상승'})`;
 
+  const arrowSymbol = leapActive ? '→' : '➔';
   const badgeText = atCap
     ? `+${curEnchant} MAX | ${badgeInfo.label}`
-    : `+${curEnchant} ➔ ${targetRangeLabel} | ${badgeInfo.label} · 성공 확률 ${chancePctText}`;
+    : `+${curEnchant} ${arrowSymbol} ${targetRangeLabel} | ${badgeInfo.label} · 성공 확률 ${chancePctText}`;
 
   let disableReason = '';
   if (atCap) {
     disableReason = `${badgeInfo.label} — 더 이상 강화할 수 없습니다.`;
   } else if (cleanScrollCnt <= 0) {
     disableReason = `[${scrollName}] 수량이 부족합니다. (잡화 상점 구매 가능)`;
+  } else if (shortOfLeapScroll) {
+    disableReason = `[${cleanLeapName}] 수량이 부족합니다. (보유: 0개 · 심층 언데드 드롭 또는 대장장이 철루 비전 합성)`;
   } else if (shortOfCatalyst) {
     disableReason = `+${catEval.requireCatalystFrom} 이상 강화에는 귀속 촉매 [${cleanCatalystName}]이(가) 부족합니다. (보유 ${catEval.availableQty.toLocaleString()} / 필요 ${requiredCatalystQty.toLocaleString()}개 · 지하 미궁 수급)`;
   } else if (shortOfFee) {
@@ -279,11 +360,13 @@ export function buildEnhanceAttemptViewModel({
   }
 
   const canAttempt = Boolean(
-    !atCap && cleanScrollCnt > 0 && !shortOfCatalyst && !shortOfFee
+    !atCap && cleanScrollCnt > 0 && !shortOfLeapScroll && !shortOfCatalyst && !shortOfFee
   );
   const buttonLabel = atCap
     ? badgeInfo.label
-    : `🔨 모루 위에서 강화 시도 (${fee.toLocaleString()} 크로니아)`;
+    : leapActive
+      ? `⚡ 비전 도약 강화 시도 (+${curEnchant} → +${leapClampedTarget} · ${fee.toLocaleString()} 크로니아)`
+      : `🔨 모루 위에서 강화 시도 (${fee.toLocaleString()} 크로니아)`;
 
   return {
     hasTarget: true,
@@ -291,6 +374,16 @@ export function buildEnhanceAttemptViewModel({
     curEnchant,
     maxEnhance,
     atCap,
+    isVolatile,
+    effectiveSafeEnhance,
+    volatileWarningBadgeText,
+    useLeapScroll: leapActive,
+    leapScrollItemId: ARCANE_LEAP_SCROLL_ID,
+    leapScrollName: cleanLeapName,
+    leapScrollCount: cleanLeapCnt,
+    shortOfLeapScroll,
+    leapToggleLabel: formatLeapScrollToggleLabel(cleanLeapCnt),
+    leapTargetPreview,
     tier: meta.tier,
     onFail: meta.onFail,
     badgeClass: badgeInfo.badgeClass,

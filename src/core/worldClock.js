@@ -174,3 +174,108 @@ export function resolveWorldClock(nowMs) {
   const phaseElapsedMs = cycleElapsedMs - matchedSpec.startMs;
   return buildClockSnapshot(matchedSpec, phaseElapsedMs, cycleElapsedMs);
 }
+
+/* ==========================================================================
+   Phase C11 — 패킷 0건 야간 언데드 폭주 순수 규칙 & HUD 배지 헬퍼
+   ========================================================================== */
+
+export const NIGHT_UNDEAD_FRENZY_ANNOUNCEMENT =
+  '[월드] 밤의 장막이 내려 언데드 몬스터가 붉은 안광을 띠며 폭주합니다! (처치 보상 +15% · 정화의 성수 효율 상승)';
+
+export const NIGHT_UNDEAD_FRENZY_SPECS = Object.freeze({
+  inactive: Object.freeze({
+    isFrenzied: false,
+    aggroRangeBonusTiles: 0,
+    speedMult: 1.0,
+    attackSpeedMult: 1.0,
+    atkMult: 1.0,
+    expMult: 1.0,
+    curMult: 1.0,
+    dropWeightMult: 1.0
+  }),
+  regular: Object.freeze({
+    isFrenzied: true,
+    aggroRangeBonusTiles: 1.8,
+    speedMult: 1.12,
+    attackSpeedMult: 1.10,
+    atkMult: 1.08,
+    expMult: 1.15,
+    curMult: 1.15,
+    dropWeightMult: 1.20
+  }),
+  boss: Object.freeze({
+    isFrenzied: true,
+    aggroRangeBonusTiles: 0,
+    speedMult: 1.0,
+    attackSpeedMult: 1.0,
+    atkMult: 1.04,
+    expMult: 1.15,
+    curMult: 1.15,
+    dropWeightMult: 1.0
+  })
+});
+
+function extractMonsterTagsForFrenzy(monster) {
+  if (!monster || typeof monster !== 'object') return [];
+  if (Array.isArray(monster.tags)) return monster.tags;
+  if (Array.isArray(monster.tpl?.tags)) return monster.tpl.tags;
+  return [];
+}
+
+/**
+ * 결정론적 월드 시간대(worldPhase)와 몬스터 정보만으로 야간 언데드 폭주 배율을 순수 산출한다.
+ * - worldPhase 생략 시 기본값 'day'(낮)로 처리되어 sim-balance.mjs 시간 독립성 보장
+ */
+export function computeNightUndeadFrenzy({
+  monster = null,
+  worldPhase = DEFAULT_WORLD_PHASE_ID,
+  inSafeZone = false
+} = {}) {
+  const phase = normalizeWorldPhaseId(worldPhase, DEFAULT_WORLD_PHASE_ID);
+  const isBoss = Boolean(monster?.isBoss || monster?.tpl?.isBoss);
+  const tags = extractMonsterTagsForFrenzy(monster);
+  const hasUndead = tags.some(
+    (t) => typeof t === 'string' && t.trim().toLowerCase() === 'undead'
+  );
+
+  if (phase === 'night' && !inSafeZone && hasUndead) {
+    const spec = isBoss
+      ? NIGHT_UNDEAD_FRENZY_SPECS.boss
+      : NIGHT_UNDEAD_FRENZY_SPECS.regular;
+    return {
+      isFrenzied: true,
+      isBoss,
+      aggroRangeBonusTiles: spec.aggroRangeBonusTiles,
+      speedMult: spec.speedMult,
+      attackSpeedMult: spec.attackSpeedMult,
+      atkMult: spec.atkMult,
+      expMult: spec.expMult,
+      curMult: spec.curMult,
+      dropWeightMult: spec.dropWeightMult
+    };
+  }
+
+  return {
+    isFrenzied: false,
+    isBoss,
+    aggroRangeBonusTiles: 0,
+    speedMult: 1.0,
+    attackSpeedMult: 1.0,
+    atkMult: 1.0,
+    expMult: 1.0,
+    curMult: 1.0,
+    dropWeightMult: 1.0
+  };
+}
+
+export function formatWorldClockHudBadge(clockOrPhase = DEFAULT_WORLD_PHASE_ID) {
+  const rawPhase =
+    clockOrPhase && typeof clockOrPhase === 'object'
+      ? clockOrPhase.phaseId
+      : clockOrPhase;
+  const phase = normalizeWorldPhaseId(rawPhase, DEFAULT_WORLD_PHASE_ID);
+  if (phase === 'night') return '밤 · 폭주';
+  if (phase === 'dusk') return '황혼';
+  if (phase === 'dawn') return '새벽';
+  return '낮';
+}

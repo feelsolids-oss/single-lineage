@@ -7,6 +7,8 @@ const PROP_PALETTES = Object.freeze({
   ash_woods: ['tree_dead', 'tree_oak', 'rock', 'tombstone'],
   valley_ruins: ['rock', 'ruin_pillar', 'tree_dead'],
   hellfire_waste: ['rock', 'ruin_pillar', 'tombstone', 'torch'],
+  basalt_canyon: ['rock', 'wyrm_rib_fossil', 'ruin_pillar'],
+  volcanic_lair: ['rock', 'ruin_pillar', 'torch'],
   wave_coast: ['tree_oak', 'rock', 'ruin_pillar'],
   default: ['tree_oak', 'rock']
 });
@@ -16,6 +18,7 @@ const PROP_DEFAULT_RADIUS = Object.freeze({
   building_forge: 1.45,
   building_vault: 1.35,
   monument: 0.9,
+  wyrm_rib_fossil: 0.7,
   ruin_pillar: 0.6,
   tree_oak: 0.55,
   tree_dead: 0.55,
@@ -44,6 +47,19 @@ export const DECOR_PROP_THEMES = Object.freeze({
     'cracked_slab',
     'bone_scatter',
     'ruin_pillar',
+    'extinguished_brazier'
+  ]),
+  canyon: Object.freeze([
+    'wyrm_fossil_rib',
+    'basalt_cracked_slab',
+    'canyon_stone_step',
+    'beast_skull',
+    'bone_scatter'
+  ]),
+  volcanic_lair: Object.freeze([
+    'ember_fissure',
+    'charred_pillar_ruin',
+    'cracked_slab',
     'extinguished_brazier'
   ]),
   sanctuary: Object.freeze(['paved_emblem', 'rune_boundary_stone'])
@@ -175,8 +191,15 @@ export function computeCliffAutotileLayer(map) {
 export function resolveDecorThemeKey(map = {}) {
   const id = String(map?.id || '').trim().toLowerCase();
   const type = String(map?.type || '').trim().toLowerCase();
+  const tileset = String(map?.tileset || '').trim().toLowerCase();
   if (map?.safe || map?.isSafeZone || type === 'town' || map?.warZone || id === 'sanctuary_citadel') {
     return 'sanctuary';
+  }
+  if (tileset === 'volcanic_lair' || id === 'ashen_wyrm_lair') {
+    return 'volcanic_lair';
+  }
+  if (tileset === 'basalt_canyon' || id === 'black_scale_canyon') {
+    return 'canyon';
   }
   if (type === 'dungeon' || id.includes('crypt') || id.includes('abyss_altar')) {
     return 'dungeon';
@@ -382,7 +405,7 @@ function generateProceduralTiles({
     roadSegments.push([prevPoint.x, prevPoint.y, bossSpawnX, bossSpawnY]);
   }
 
-  const isHellfire = tileset === 'hellfire_waste';
+  const isHellfire = tileset === 'hellfire_waste' || tileset === 'volcanic_lair';
 
   for (let y = 0; y < height; y += 1) {
     for (let x = 0; x < width; x += 1) {

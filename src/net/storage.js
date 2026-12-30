@@ -375,6 +375,10 @@ export const StorageService = (() => {
       iconType: tpl?.iconType || (slot === 'weapon' ? 'sword_iron' : 'armor_plate'),
       rarity: tpl?.rarity || 'common',
       grade: tpl?.grade || 'common',
+      volatile: Boolean(tpl?.volatile),
+      safeEnhance: typeof tpl?.safeEnhance === 'number' ? tpl.safeEnhance : undefined,
+      requiredLevel: Number.isInteger(tpl?.requiredLevel) ? tpl.requiredLevel : undefined,
+      hitBonus: tpl?.hitBonus ? Number(tpl.hitBonus) : undefined,
       vsTags: tpl?.vsTags ? { ...tpl.vsTags } : undefined,
       enchant: enhanceVal,
       enhance: enhanceVal

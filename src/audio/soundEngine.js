@@ -688,6 +688,64 @@ export const SoundEngine = (() => {
     return true;
   }
 
+  // [Phase C11] +2 비전 도약 강화 성공 황금 상승 화음 차임
+  function playLeapEnchantSuccess(enchantLevel = 2) {
+    if (!canPlaySfx('leap_enchant_success')) return false;
+    const ac = ensureContext();
+    if (!ac) return false;
+    const isHigh = enchantLevel >= 7;
+    const chordSeq = [523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98];
+
+    createNoise(ac, 0.2, 'bandpass', 3200, 2.0, 0.14, 0, true);
+    chordSeq.forEach((freq, idx) => {
+      const offset = idx * 0.055;
+      const dur = idx >= chordSeq.length - 2 ? (isHigh ? 0.65 : 0.46) : 0.24;
+      playTone(ac, {
+        type: 'triangle',
+        freq,
+        startOffset: offset,
+        duration: dur,
+        gainVal: isHigh ? 0.18 : 0.15
+      });
+      playTone(ac, {
+        type: 'sine',
+        freq: freq * 2,
+        startOffset: offset + 0.012,
+        duration: dur * 0.8,
+        gainVal: 0.065
+      });
+    });
+    return true;
+  }
+
+  // [Phase C11] 불안정 고대 무구 소멸 둔중한 골각·강철 파쇄음
+  function playVolatileShatter() {
+    if (!canPlaySfx('volatile_shatter')) return false;
+    const ac = ensureContext();
+    if (!ac) return false;
+
+    createNoise(ac, 0.34, 'lowpass', 960, 1.1, 0.32, 0, true);
+    createNoise(ac, 0.22, 'bandpass', 2450, 1.7, 0.24, 0.015);
+    playTone(ac, {
+      type: 'sawtooth',
+      freq: 210,
+      endFreq: 44,
+      duration: 0.48,
+      gainVal: 0.26
+    });
+    [1620, 1280, 1940, 980, 740].forEach((freq, idx) => {
+      playTone(ac, {
+        type: idx % 2 === 0 ? 'square' : 'triangle',
+        freq,
+        endFreq: freq * 0.45,
+        startOffset: 0.02 + idx * 0.036,
+        duration: 0.11,
+        gainVal: 0.11
+      });
+    });
+    return true;
+  }
+
   // 6. 강화 실패 (증발)
   function playEnchantVaporize() {
     if (!canPlaySfx('enchant_vaporize')) return false;
@@ -860,6 +918,58 @@ export const SoundEngine = (() => {
     return true;
   }
 
+  // [Phase C12] 고룡 포효 및 업화 브레스·화산 분화 절차적 합성음 (중저음 sawtooth 포효 + 대역 화염 분사 노이즈)
+  function playWyrmBreathRoar(mode = 'breath') {
+    if (!canPlaySfx(`wyrm_${mode}`)) return false;
+    const ac = ensureContext();
+    if (!ac || !masterGain) return false;
+
+    const isEruption = mode === 'eruption';
+    // 1) 중저음 고룡 성대 포효 (sawtooth 저역 하강)
+    playTone(ac, {
+      type: 'sawtooth',
+      freq: isEruption ? 108 : 132,
+      endFreq: isEruption ? 44 : 52,
+      startOffset: 0,
+      duration: isEruption ? 0.56 : 0.64,
+      gainVal: 0.24,
+      trackChannel: true,
+      filterType: 'lowpass',
+      filterFreq: isEruption ? 420 : 520
+    });
+    // 2) 공명 하모닉 레이어 (triangle 저음 보강)
+    playTone(ac, {
+      type: 'triangle',
+      freq: isEruption ? 68 : 84,
+      endFreq: 38,
+      startOffset: 0.04,
+      duration: 0.48,
+      gainVal: 0.18,
+      trackChannel: false,
+      filterType: 'lowpass',
+      filterFreq: 320
+    });
+    // 3) 업화 화염 분사 / 마그마 폭발 노이즈 스윕
+    const flameNoise = createNoise(
+      ac,
+      isEruption ? 0.52 : 0.62,
+      'bandpass',
+      isEruption ? 520 : 780,
+      1.3,
+      0.22,
+      0.03,
+      true
+    );
+    if (flameNoise?.filter && typeof flameNoise.filter.frequency?.exponentialRampToValueAtTime === 'function') {
+      const now = (ac.currentTime || 0) + 0.03;
+      flameNoise.filter.frequency.exponentialRampToValueAtTime(
+        isEruption ? 190 : 310,
+        now + (isEruption ? 0.48 : 0.58)
+      );
+    }
+    return true;
+  }
+
   // BGM 절차적 합성 루프
   function stopActiveBgmNodes() {
     activeBgmNodes.forEach((node) => {
@@ -1025,11 +1135,14 @@ export const SoundEngine = (() => {
     playTeleport,
     playArcaneLeap,
     playEnchantSuccess,
+    playLeapEnchantSuccess,
+    playVolatileShatter,
     playEnchantVaporize,
     playGoldDrop,
     playItemDrop,
     playBossAlert,
     playBossSpawn,
+    playWyrmBreathRoar,
     playLevelUp,
     playTacticalFormTransform,
     playBgm,

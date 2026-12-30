@@ -309,10 +309,11 @@
       "sprite": "potion_holy",
       "duration": 300,
       "vsTags": {
-        "undead": 0.18
+        "undead": 0.18,
+        "demon": 0.15
       },
       "shopCategory": "consumables",
-      "desc": "300초 동안 무기에 성광을 축성하여 언데드 태그 대상 공격 시 +18% 추가 피해를 입힙니다."
+      "desc": "300초 동안 무기에 성광을 축성하여 언데드(+18%) 및 마족(+15%) 태그 대상 공격 시 추가 피해를 입힙니다."
     },
     {
       "id": "blessed_scroll",
@@ -1790,6 +1791,327 @@
         "dark"
       ],
       "desc": "전 직업 공용 전술 형상 변신 서판. 600초(10분) 동안 달성 레벨 구간 최상위(또는 선호 지정된 하위 해금) 전술 형상으로 변신하여 공속·이속과 하위 일반 몬스터 비선공 권위를 얻습니다."
+    },
+    {
+      "id": "abyssal_bone_shard",
+      "name": "심연 골편",
+      "shortName": "심연골편",
+      "slot": "material",
+      "kind": "material",
+      "grade": "unique",
+      "price": 1600,
+      "sellPrice": 260,
+      "stackable": true,
+      "bound": false,
+      "weight": 2,
+      "sprite": "mat_abyssal_bone_shard",
+      "desc": "고위 언데드 몬스터에게서 획득하는 심연 마력이 깃든 뼈 파편입니다. 불안정 고대 골각 무구 단조와 비전 도약 강화 서 합성의 핵심 재료입니다."
+    },
+    {
+      "id": "arcane_leap_scroll",
+      "name": "비전 도약 강화 서",
+      "shortName": "도약강화서",
+      "slot": "consumable",
+      "kind": "scroll_leap_enchant",
+      "enchantTarget": "any",
+      "grade": "unique",
+      "price": 16500,
+      "sellPrice": 2800,
+      "stackable": true,
+      "bound": false,
+      "weight": 1,
+      "sprite": "scroll_arcane_leap",
+      "desc": "강화 시 투입하면 성공 시 강화 수치가 +2 단계 즉시 도약(최대 +30 클램프)하는 고대 비전 주문서입니다. 장비의 유효 안전 구간 내에서는 100% 성공 도약합니다."
+    },
+    {
+      "id": "bonecarved_greatsword",
+      "name": "고대 골각 대검",
+      "slot": "weapon",
+      "equipSlot": "weapon",
+      "equipCategory": "weapon",
+      "grade": "unique",
+      "price": 23500,
+      "sellPrice": 4100,
+      "stackable": false,
+      "bound": false,
+      "volatile": true,
+      "safeEnhance": 1,
+      "requiredLevel": 45,
+      "maxEnhance": 30,
+      "weight": 94,
+      "sprite": "sword_bonecarved",
+      "classes": [
+        "knight"
+      ],
+      "atk": 77,
+      "def": 3,
+      "bonusHp": 115,
+      "critBonus": 0.12,
+      "vsTags": {
+        "undead": 0.08
+      },
+      "desc": "[불안정 고대 무구 · 안전 +1] 심연 골편을 겹단조해 높은 기본 공격력과 대 언데드 추가 피해를 지닌 철갑기사 전용 대검입니다. +1 이후 강화 실패 시 소멸하며 심연 골편 1개를 남깁니다."
+    },
+    {
+      "id": "bonecarved_longbow",
+      "name": "고대 골각 장궁",
+      "slot": "weapon",
+      "equipSlot": "weapon",
+      "equipCategory": "weapon",
+      "grade": "unique",
+      "price": 23500,
+      "sellPrice": 4100,
+      "stackable": false,
+      "bound": false,
+      "volatile": true,
+      "safeEnhance": 1,
+      "requiredLevel": 45,
+      "maxEnhance": 30,
+      "weight": 52,
+      "sprite": "bow_bonecarved",
+      "classes": [
+        "elf"
+      ],
+      "atk": 56,
+      "def": 1,
+      "bonusMp": 50,
+      "critBonus": 0.12,
+      "hitBonus": 0.03,
+      "vsTags": {
+        "undead": 0.07
+      },
+      "desc": "[불안정 고대 무구 · 안전 +1] 심연 골편 활대로 장력과 조준력을 극대화해 높은 기본 공격력과 명중 보너스를 지닌 숲의 엘프 전용 장궁입니다. +1 이후 강화 실패 시 소멸하며 심연 골편 1개를 남깁니다."
+    },
+    {
+      "id": "wraithbone_staff",
+      "name": "망령골 지팡이",
+      "slot": "weapon",
+      "equipSlot": "weapon",
+      "equipCategory": "weapon",
+      "grade": "unique",
+      "price": 23500,
+      "sellPrice": 4100,
+      "stackable": false,
+      "bound": false,
+      "volatile": true,
+      "safeEnhance": 1,
+      "requiredLevel": 45,
+      "maxEnhance": 30,
+      "weight": 48,
+      "sprite": "staff_wraithbone",
+      "classes": [
+        "wizard"
+      ],
+      "atk": 73,
+      "def": 2,
+      "bonusHp": 55,
+      "bonusMp": 135,
+      "critBonus": 0.12,
+      "vsTags": {
+        "undead": 0.09
+      },
+      "desc": "[불안정 고대 무구 · 안전 +1] 망령의 심연 골편 핵을 봉인해 높은 마법 공격력과 대 언데드 추가 피해를 지닌 흑마법사 전용 지팡이입니다. +1 이후 강화 실패 시 소멸하며 심연 골편 1개를 남깁니다."
+    },
+    {
+      "id": "shadowbone_twinblade",
+      "name": "암골 쌍검",
+      "slot": "weapon",
+      "equipSlot": "weapon",
+      "equipCategory": "weapon",
+      "grade": "unique",
+      "price": 23500,
+      "sellPrice": 4100,
+      "stackable": false,
+      "bound": false,
+      "volatile": true,
+      "safeEnhance": 1,
+      "requiredLevel": 45,
+      "maxEnhance": 30,
+      "weight": 53,
+      "sprite": "dual_shadowbone",
+      "classes": [
+        "dark"
+      ],
+      "atk": 34,
+      "def": 1,
+      "bonusHp": 15,
+      "critBonus": 0.11,
+      "vsTags": {
+        "undead": 0.07
+      },
+      "desc": "[불안정 고대 무구 · 안전 +1] 칠흑빛 심연 골편 칼날로 높은 기본 공격력과 치명타 확률 보너스를 지닌 그림자 암살자 전용 쌍검입니다. +1 이후 강화 실패 시 소멸하며 심연 골편 1개를 남깁니다."
+    },
+    {
+      "id": "ancient_skull_helm",
+      "name": "고대 해골 투구",
+      "slot": "helm",
+      "equipSlot": "helm",
+      "equipCategory": "armor",
+      "grade": "unique",
+      "price": 19800,
+      "sellPrice": 3450,
+      "stackable": false,
+      "bound": false,
+      "volatile": true,
+      "safeEnhance": 0,
+      "requiredLevel": 44,
+      "maxEnhance": 30,
+      "weight": 34,
+      "sprite": "helm_ancient_skull",
+      "classes": [
+        "knight",
+        "elf",
+        "wizard",
+        "dark"
+      ],
+      "atk": 4,
+      "def": 16,
+      "bonusHp": 115,
+      "bonusMp": 40,
+      "desc": "[불안정 고대 무구 · 안전 +0] 심연 골편과 고대 망자의 골각으로 세공해 높은 기본 방어력을 지닌 전 직업 공용 투구입니다. +0→+1 시도부터 실패 시 소멸하며 심연 골편 1개를 남깁니다."
+    },
+    {
+      "id": "ancient_bone_armor",
+      "name": "고대 골갑",
+      "slot": "armor",
+      "equipSlot": "armor",
+      "equipCategory": "armor",
+      "grade": "unique",
+      "price": 22800,
+      "sellPrice": 3950,
+      "stackable": false,
+      "bound": false,
+      "volatile": true,
+      "safeEnhance": 0,
+      "requiredLevel": 46,
+      "maxEnhance": 30,
+      "weight": 72,
+      "sprite": "armor_ancient_bone",
+      "classes": [
+        "knight",
+        "elf",
+        "wizard",
+        "dark"
+      ],
+      "atk": 5,
+      "def": 26,
+      "bonusHp": 185,
+      "bonusMp": 60,
+      "desc": "[불안정 고대 무구 · 안전 +0] 심연 골편과 강철 흉골을 엮어 높은 기본 방어력과 최대 HP 보너스를 지닌 전 직업 공용 갑주입니다. +0→+1 시도부터 실패 시 소멸하며 심연 골편 1개를 남깁니다."
+    },
+    {
+      "id": "black_wyrm_scale",
+      "name": "검은 고룡 비늘",
+      "shortName": "고룡비늘",
+      "slot": "material",
+      "kind": "material",
+      "grade": "unique",
+      "price": 2400,
+      "sellPrice": 380,
+      "stackable": true,
+      "bound": false,
+      "weight": 2,
+      "sprite": "mat_black_wyrm_scale",
+      "desc": "검은 비늘 협곡의 화염 비수와 고룡 계열 보스에게서 수습하는 칠흑빛 강인한 비늘입니다. 고룡 비늘 방어구 및 업화 심장 수호부 단조의 핵심 재료입니다."
+    },
+    {
+      "id": "archwyrm_flame_heart",
+      "name": "고룡의 업화 심장",
+      "shortName": "업화심장",
+      "slot": "material",
+      "kind": "material",
+      "grade": "legendary",
+      "price": 9500,
+      "sellPrice": 1600,
+      "stackable": true,
+      "bound": false,
+      "weight": 3,
+      "sprite": "mat_archwyrm_flame_heart",
+      "desc": "잿빛 고룡 벨코르와 협곡 보스 카르곤에게서 극히 드물게 응축되는 꺼지지 않는 화산 심장핵입니다. 최상위 고룡 갑주·수호부 단조에 사용됩니다."
+    },
+    {
+      "id": "wyrmscale_crest_helm",
+      "name": "고룡 비늘 투구",
+      "slot": "helm",
+      "equipSlot": "helm",
+      "equipCategory": "armor",
+      "grade": "legendary",
+      "price": 78000,
+      "sellPrice": 14000,
+      "stackable": false,
+      "bound": false,
+      "requiredLevel": 55,
+      "maxEnhance": 30,
+      "weight": 38,
+      "sprite": "helm_wyrmscale",
+      "classes": [
+        "knight",
+        "elf",
+        "wizard",
+        "dark"
+      ],
+      "atk": 9,
+      "def": 24,
+      "bonusHp": 210,
+      "bonusMp": 95,
+      "critBonus": 0.06,
+      "desc": "[전설 · Lv.55+] 검은 고룡 비늘을 겹단조해 높은 방어력과 최대 HP를 부여한 전 직업 공용 최상위 투구입니다. (일반 안전 강화 +4)"
+    },
+    {
+      "id": "wyrmscale_plate_armor",
+      "name": "고룡 비늘 갑주",
+      "slot": "armor",
+      "equipSlot": "armor",
+      "equipCategory": "armor",
+      "grade": "legendary",
+      "price": 96000,
+      "sellPrice": 17500,
+      "stackable": false,
+      "bound": false,
+      "requiredLevel": 56,
+      "maxEnhance": 30,
+      "weight": 84,
+      "sprite": "armor_wyrmscale",
+      "classes": [
+        "knight",
+        "elf",
+        "wizard",
+        "dark"
+      ],
+      "atk": 10,
+      "def": 44,
+      "bonusHp": 350,
+      "bonusMp": 120,
+      "bossTelegraphReduction": 0.06,
+      "desc": "[전설 · Lv.56+] 고룡의 업화 심장과 검은 비늘로 벼려낸 최상위 갑주. 압도적 방어력·체력과 함께 보스 예고 장판 피해를 6% 감면합니다. (일반 안전 강화 +4)"
+    },
+    {
+      "id": "archwyrm_heart_aegis",
+      "name": "업화 심장 수호부",
+      "slot": "sub",
+      "equipSlot": "sub",
+      "equipCategory": "armor",
+      "grade": "legendary",
+      "price": 88000,
+      "sellPrice": 16000,
+      "stackable": false,
+      "bound": false,
+      "requiredLevel": 57,
+      "maxEnhance": 30,
+      "weight": 26,
+      "sprite": "sub_archwyrm_aegis",
+      "classes": [
+        "knight",
+        "elf",
+        "wizard",
+        "dark"
+      ],
+      "atk": 8,
+      "def": 26,
+      "bonusHp": 190,
+      "bonusMp": 80,
+      "critBonus": 0.04,
+      "desc": "[전설 · Lv.57+] 고룡의 업화 심장을 봉인해 공격력·방어력·치명타 확률을 균형 있게 끌어올린 전 직업 공용 엔드급 보조장비입니다. (일반 안전 강화 +4)"
     }
   ],
   "craftRecipes": [
@@ -1987,6 +2309,166 @@
         { "itemId": "hellfire_ember", "qty": 1 }
       ],
       "desc": "잿빛 철광석을 업화의 불씨로 고순도 정련하여 고강화 촉매인 별철을 대량 합성합니다."
+    },
+    {
+      "id": "craft_bonecarved_greatsword",
+      "name": "고대 골각 대검 단조",
+      "category": "weapon",
+      "resultItemId": "bonecarved_greatsword",
+      "resultQty": 1,
+      "croniaCost": 14500,
+      "sortOrder": 42,
+      "materials": [
+        { "itemId": "abyssal_bone_shard", "qty": 6 },
+        { "itemId": "star_iron", "qty": 3 },
+        { "itemId": "ash_iron_ore", "qty": 10 },
+        { "itemId": "hellfire_ember", "qty": 2 }
+      ],
+      "desc": "심연 골편과 별철을 단조하여 높은 기본 공격력과 대 언데드 보너스를 지닌 불안정 고대 대검(안전 +1)을 제작합니다."
+    },
+    {
+      "id": "craft_bonecarved_longbow",
+      "name": "고대 골각 장궁 단조",
+      "category": "weapon",
+      "resultItemId": "bonecarved_longbow",
+      "resultQty": 1,
+      "croniaCost": 14500,
+      "sortOrder": 44,
+      "materials": [
+        { "itemId": "abyssal_bone_shard", "qty": 6 },
+        { "itemId": "star_iron", "qty": 3 },
+        { "itemId": "mutated_beast_hide", "qty": 10 },
+        { "itemId": "hellfire_ember", "qty": 2 }
+      ],
+      "desc": "심연 골편 활대와 별철 보강재를 결합하여 높은 기본 공격력과 명중 보너스를 지닌 불안정 고대 장궁(안전 +1)을 제작합니다."
+    },
+    {
+      "id": "craft_wraithbone_staff",
+      "name": "망령골 지팡이 세공",
+      "category": "weapon",
+      "resultItemId": "wraithbone_staff",
+      "resultQty": 1,
+      "croniaCost": 14500,
+      "sortOrder": 46,
+      "materials": [
+        { "itemId": "abyssal_bone_shard", "qty": 6 },
+        { "itemId": "star_iron", "qty": 3 },
+        { "itemId": "arcane_parchment_scrap", "qty": 6 },
+        { "itemId": "hellfire_ember", "qty": 2 }
+      ],
+      "desc": "심연 골편 핵에 비전 술식을 각인하여 높은 마법 공격력과 대 언데드 보너스를 지닌 불안정 고대 지팡이(안전 +1)를 제작합니다."
+    },
+    {
+      "id": "craft_shadowbone_twinblade",
+      "name": "암골 쌍검 단조",
+      "category": "weapon",
+      "resultItemId": "shadowbone_twinblade",
+      "resultQty": 1,
+      "croniaCost": 14500,
+      "sortOrder": 48,
+      "materials": [
+        { "itemId": "abyssal_bone_shard", "qty": 6 },
+        { "itemId": "star_iron", "qty": 3 },
+        { "itemId": "mutated_beast_hide", "qty": 8 },
+        { "itemId": "ancient_bone_shard", "qty": 6 }
+      ],
+      "desc": "심연 골편과 별철로 예리한 쌍날을 벼려 높은 기본 공격력과 치명타 보너스를 지닌 불안정 고대 쌍검(안전 +1)을 제작합니다."
+    },
+    {
+      "id": "craft_ancient_skull_helm",
+      "name": "고대 해골 투구 세공",
+      "category": "armor",
+      "resultItemId": "ancient_skull_helm",
+      "resultQty": 1,
+      "croniaCost": 11800,
+      "sortOrder": 82,
+      "materials": [
+        { "itemId": "abyssal_bone_shard", "qty": 5 },
+        { "itemId": "star_iron", "qty": 2 },
+        { "itemId": "ancient_bone_shard", "qty": 8 },
+        { "itemId": "ash_iron_ore", "qty": 8 }
+      ],
+      "desc": "심연 골편과 별철 프레임을 결합해 높은 기본 방어력을 지닌 전 직업 공용 불안정 고대 투구(안전 +0)를 제작합니다."
+    },
+    {
+      "id": "craft_ancient_bone_armor",
+      "name": "고대 골갑 단조",
+      "category": "armor",
+      "resultItemId": "ancient_bone_armor",
+      "resultQty": 1,
+      "croniaCost": 13800,
+      "sortOrder": 84,
+      "materials": [
+        { "itemId": "abyssal_bone_shard", "qty": 7 },
+        { "itemId": "star_iron", "qty": 3 },
+        { "itemId": "mutated_beast_hide", "qty": 8 },
+        { "itemId": "hellfire_ember", "qty": 2 }
+      ],
+      "desc": "심연 골편과 강철 흉골을 단조해 높은 기본 방어력과 최대 HP를 지닌 전 직업 공용 불안정 고대 갑주(안전 +0)를 제작합니다."
+    },
+    {
+      "id": "craft_arcane_leap_scroll",
+      "name": "비전 도약 강화 서 합성",
+      "category": "arcane",
+      "resultItemId": "arcane_leap_scroll",
+      "resultQty": 1,
+      "croniaCost": 9500,
+      "sortOrder": 140,
+      "materials": [
+        { "itemId": "abyssal_bone_shard", "qty": 3 },
+        { "itemId": "arcane_parchment_scrap", "qty": 6 },
+        { "itemId": "star_iron", "qty": 1 },
+        { "itemId": "hellfire_ember", "qty": 1 }
+      ],
+      "desc": "심연 골편의 마력을 비전 양피지에 봉인하여 강화 성공 시 +2 단계 즉시 도약하는 비전 도약 강화 서를 합성합니다."
+    },
+    {
+      "id": "craft_wyrmscale_crest_helm",
+      "name": "고룡 비늘 투구 단조",
+      "category": "armor",
+      "resultItemId": "wyrmscale_crest_helm",
+      "resultQty": 1,
+      "croniaCost": 24000,
+      "sortOrder": 86,
+      "materials": [
+        { "itemId": "black_wyrm_scale", "qty": 8 },
+        { "itemId": "star_iron", "qty": 4 },
+        { "itemId": "hellfire_ember", "qty": 4 },
+        { "itemId": "ancient_dragon_relic", "qty": 4 }
+      ],
+      "desc": "검은 고룡 비늘과 별철·업화의 불씨를 겹단조해 전 직업 공용 전설 투구(Lv.55+, 안전 +4)를 확정 제작합니다."
+    },
+    {
+      "id": "craft_wyrmscale_plate_armor",
+      "name": "고룡 비늘 갑주 단조",
+      "category": "armor",
+      "resultItemId": "wyrmscale_plate_armor",
+      "resultQty": 1,
+      "croniaCost": 32000,
+      "sortOrder": 88,
+      "materials": [
+        { "itemId": "black_wyrm_scale", "qty": 12 },
+        { "itemId": "archwyrm_flame_heart", "qty": 1 },
+        { "itemId": "star_iron", "qty": 5 },
+        { "itemId": "hellfire_ember", "qty": 5 }
+      ],
+      "desc": "고룡의 업화 심장과 검은 고룡 비늘로 보스 예고 장판 피해 감면(-6%)을 지닌 최상위 전설 갑주(Lv.56+, 안전 +4)를 확정 제작합니다."
+    },
+    {
+      "id": "craft_archwyrm_heart_aegis",
+      "name": "업화 심장 수호부 세공",
+      "category": "armor",
+      "resultItemId": "archwyrm_heart_aegis",
+      "resultQty": 1,
+      "croniaCost": 28000,
+      "sortOrder": 89,
+      "materials": [
+        { "itemId": "black_wyrm_scale", "qty": 10 },
+        { "itemId": "archwyrm_flame_heart", "qty": 1 },
+        { "itemId": "star_iron", "qty": 4 },
+        { "itemId": "ancient_dragon_relic", "qty": 4 }
+      ],
+      "desc": "고룡의 업화 심장과 검은 비늘을 세공해 공방·치명타 균형이 뛰어난 전 직업 공용 엔드급 수호부(Lv.57+, 안전 +4)를 확정 제작합니다."
     }
   ],
   "companions": [

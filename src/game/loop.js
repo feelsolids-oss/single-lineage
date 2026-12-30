@@ -47,6 +47,7 @@ import {
   sanitizePlayerTalents,
   stepMotionTimers,
   DEFAULT_DAY_WORLD_CLOCK,
+  NIGHT_UNDEAD_FRENZY_ANNOUNCEMENT,
   createFixedWorldClock,
   resolveWorldClock,
   sanitizeUnlockedCompanions,
@@ -93,19 +94,42 @@ export function createLoopDomain(ctx = {}) {
   if (state.mapHandoffSeq === undefined) state.mapHandoffSeq = 0;
   if (state.lastSnapshotX === undefined) state.lastSnapshotX = NaN;
   if (!state.worldClock) state.worldClock = DEFAULT_DAY_WORLD_CLOCK;
+  if (state.lastAnnouncedWorldPhaseId === undefined) state.lastAnnouncedWorldPhaseId = null;
+
+  function maybeAnnounceNightUndeadFrenzy(prevPhaseId, nextClock) {
+    const nextPhaseId = nextClock?.phaseId || 'day';
+    if (!state.player) {
+      state.lastAnnouncedWorldPhaseId = nextPhaseId;
+      return;
+    }
+    if (
+      state.lastAnnouncedWorldPhaseId !== 'night' &&
+      prevPhaseId !== 'night' &&
+      nextPhaseId === 'night'
+    ) {
+      state.lastAnnouncedWorldPhaseId = 'night';
+      actions.log?.(NIGHT_UNDEAD_FRENZY_ANNOUNCEMENT, 'warn');
+      return;
+    }
+    state.lastAnnouncedWorldPhaseId = nextPhaseId;
+  }
 
   function syncWorldClock(wallNow) {
+    const prevPhaseId = state.worldClock?.phaseId || 'day';
     if (state.worldClockOverride) {
       state.worldClock = state.worldClockOverride;
+      maybeAnnounceNightUndeadFrenzy(prevPhaseId, state.worldClock);
       return state.worldClock;
     }
     if (typeof state.worldClockProvider === 'function') {
       state.worldClock = state.worldClockProvider(wallNow) || DEFAULT_DAY_WORLD_CLOCK;
+      maybeAnnounceNightUndeadFrenzy(prevPhaseId, state.worldClock);
       return state.worldClock;
     }
     if (!state.worldClock) {
       state.worldClock = DEFAULT_DAY_WORLD_CLOCK;
     }
+    maybeAnnounceNightUndeadFrenzy(prevPhaseId, state.worldClock);
     return state.worldClock;
   }
 
@@ -114,6 +138,7 @@ export function createLoopDomain(ctx = {}) {
   }
 
   function setWorldClockOverride(clockOrPhase = null, phaseProgress = 0.5) {
+    const prevPhaseId = state.worldClock?.phaseId || 'day';
     if (!clockOrPhase) {
       state.worldClockOverride = null;
       return syncWorldClock(state.lastWallTickAt || Date.now());
@@ -126,6 +151,7 @@ export function createLoopDomain(ctx = {}) {
       state.worldClockOverride = clockOrPhase;
     }
     state.worldClock = state.worldClockOverride || DEFAULT_DAY_WORLD_CLOCK;
+    maybeAnnounceNightUndeadFrenzy(prevPhaseId, state.worldClock);
     return state.worldClock;
   }
 

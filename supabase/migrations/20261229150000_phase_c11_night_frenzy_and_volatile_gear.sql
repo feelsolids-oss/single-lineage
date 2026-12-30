@@ -1,0 +1,1632 @@
+-- ============================================================================
+-- 20261229150000_phase_c11_night_frenzy_and_volatile_gear.sql
+-- Phase C11: 패킷 0건 야간 언데드 폭주 기믹 & 불안정 고대 무구(저안전·고성능) · 비전 도약 강화
+--   1) 20번째 신규 테이블 생성 0건 (활성 코어 18개 / 물리 19개 상한 엄수)
+--   2) api_health: Phase C11 스키마 버전 갱신 및 제작 레시피 20종·불안정 무구 메타 노출
+--      (C1~C10 상점 36종, 동행, 성향, 성소 각인전, 가속·전술 형상 메타 100% 보존)
+--   3) calc_character_combat_stats: 신규 불안정 고대 골각 무구 6종(무기 4 + 방어구 2) 스탯 동기화
+--   4) api_craft_item: 기존 13종 + 신규 7종(총 20종) 레시피 재료·크로니아 원자적 검증·차감·지급
+--   5) api_save_progress: 최신 C10 본문 기반 증분 확장
+--      (심연 골편·비전 도약 강화 서 비장착 검증, 고대 무구 요구 레벨 검증,
+--       bound_abyss_crystal 귀속 강제, unlocked_skills / unlocked_companions /
+--       active_companion_id / active_tempo_buffs / 수호 결의단 +3% HP 100% 보존)
+--
+-- [공유 Supabase 불가침 및 멱등성 선언]
+-- - 타 앱 보호 테이블 8종은 조회·수정·삭제·권한 변경을 일절 수행하지 않는다.
+-- - 모든 DDL/함수는 100% 멱등(CREATE OR REPLACE)으로 작성한다.
+-- - 모든 SECURITY DEFINER 함수는 SET search_path = public, extensions 를 명시한다.
+-- ============================================================================
+
+-- ----------------------------------------------------------------------------
+-- 1) api_health: Phase C11 스키마 버전 및 제작 20종 메타 최신화 (C1~C10 메타 100% 보존)
+-- ----------------------------------------------------------------------------
+create or replace function public.api_health()
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+begin
+  return jsonb_build_object(
+    'ok', true,
+    'db_time', now(),
+    'schema_version', '20261229150000_phase_c11_night_frenzy_and_volatile_gear',
+    'max_players', 20,
+    'active_session_ttl_sec', 90,
+    'heartbeat_interval_sec', 25,
+    'shop_max_bulk_qty', 999,
+    'shop_catalog_count', 36,
+    'craft_max_qty', 99,
+    'craft_recipe_count', 20,
+    'max_enhance', 30,
+    'max_level', 60,
+    'enhance_catalyst_enabled', true,
+    'enhance_catalyst_from', 7,
+    'enhance_catalyst_item_id', 'bound_abyss_crystal',
+    'volatile_gear_enabled', true,
+    'leap_enhance_scroll_id', 'arcane_leap_scroll',
+    'alignment_grades', 5,
+    'atonement_neutral_cap', 300,
+    'chaos_bounty_tax_bps', 2000,
+    'companions_enabled', true,
+    'companion_slots', 1,
+    'companion_summon_sec', 600,
+    'sanctuary_war_enabled', true,
+    'sanctuary_war_cycle_sec', 14400,
+    'sanctuary_war_active_sec', 1200,
+    'sanctuary_holder_discount_pct', 5,
+    'tactical_forms_enabled', true,
+    'tactical_form_tiers', 6,
+    'party_exp_bonus_pct', jsonb_build_object('1', 100, '2', 130, '3', 155, '4', 180)
+  );
+end;
+$$;
+
+-- ----------------------------------------------------------------------------
+-- 2) calc_character_combat_stats: 기존 44종 + Phase C11 불안정 고대 무구 6종(총 50종) 스탯 동기화
+-- ----------------------------------------------------------------------------
+create or replace function public.calc_character_combat_stats(p_character_id uuid)
+returns table (
+  atk integer,
+  def integer,
+  max_hp integer
+)
+language plpgsql
+stable
+set search_path = public
+as $$
+declare
+  v_class text := 'knight';
+  v_lv integer := 1;
+  v_tier1_steps integer := 0;
+  v_tier2_steps integer := 0;
+  v_tier3_steps integer := 0;
+  v_eff_units numeric := 0;
+  v_atk integer := 18;
+  v_def integer := 7;
+  v_max_hp integer := 240;
+  v_eq record;
+  v_tpl_atk integer;
+  v_tpl_def integer;
+  v_tpl_hp integer;
+  v_is_weapon boolean;
+  v_enh integer;
+  v_safe_steps integer;
+  v_gamble_steps integer;
+  v_sprint_steps integer;
+begin
+  select c.class_id, greatest(1, least(60, coalesce(c.level::int, 1)))
+    into v_class, v_lv
+    from public.characters c
+   where c.id = p_character_id
+   limit 1;
+
+  if not found then
+    return query select 18, 7, 240;
+    return;
+  end if;
+
+  v_tier1_steps := greatest(0, least(v_lv, 40) - 1);
+  v_tier2_steps := greatest(0, least(v_lv, 50) - 40);
+  v_tier3_steps := greatest(0, least(v_lv, 60) - 50);
+  v_eff_units := (v_tier1_steps::numeric * 1.0)
+               + (v_tier2_steps::numeric * 1.6)
+               + (v_tier3_steps::numeric * 1.4);
+
+  if v_class = 'elf' then
+    v_max_hp := floor(178.0 + v_eff_units * 20.0)::int;
+    v_atk    := floor(15.0  + v_eff_units * 2.8)::int;
+    v_def    := floor(4.0   + v_eff_units * 0.8)::int;
+  elsif v_class = 'wizard' then
+    v_max_hp := floor(156.0 + v_eff_units * 16.0)::int;
+    v_atk    := floor(20.0  + v_eff_units * 3.5)::int;
+    v_def    := floor(3.0   + v_eff_units * 0.65)::int;
+  elsif v_class = 'dark' then
+    v_max_hp := floor(194.0 + v_eff_units * 23.0)::int;
+    v_atk    := floor(16.0  + v_eff_units * 3.1)::int;
+    v_def    := floor(5.0   + v_eff_units * 0.85)::int;
+  else
+    v_max_hp := floor(240.0 + v_eff_units * 30.0)::int;
+    v_atk    := floor(18.0  + v_eff_units * 3.2)::int;
+    v_def    := floor(7.0   + v_eff_units * 1.1)::int;
+  end if;
+
+  for v_eq in
+    select ci.item_id, ci.equip_slot, greatest(0, least(30, coalesce(ci.enhance::int, 0))) as enh
+      from public.character_items ci
+     where ci.character_id = p_character_id
+       and ci.equipped = true
+  loop
+    v_tpl_atk := 0;
+    v_tpl_def := 0;
+    v_tpl_hp := 0;
+    v_is_weapon := (coalesce(v_eq.equip_slot, '') = 'weapon');
+
+    case v_eq.item_id
+      -- 무기 (기존 21종 + Phase C11 불안정 고대 골각 무기 4종)
+      when 'wp_knight_1'           then v_tpl_atk := 20; v_tpl_def := 1;  v_tpl_hp := 30;  v_is_weapon := true;
+      when 'wp_elf_1'              then v_tpl_atk := 15; v_tpl_def := 0;  v_tpl_hp := 0;   v_is_weapon := true;
+      when 'wp_wiz_1'              then v_tpl_atk := 19; v_tpl_def := 0;  v_tpl_hp := 0;   v_is_weapon := true;
+      when 'wp_dark_1'             then v_tpl_atk := 8;  v_tpl_def := 0;  v_tpl_hp := 0;   v_is_weapon := true;
+      when 'wp_knight_2'           then v_tpl_atk := 43; v_tpl_def := 2;  v_tpl_hp := 70;  v_is_weapon := true;
+      when 'wp_elf_2'              then v_tpl_atk := 30; v_tpl_def := 0;  v_tpl_hp := 0;   v_is_weapon := true;
+      when 'wp_wiz_2'              then v_tpl_atk := 42; v_tpl_def := 1;  v_tpl_hp := 0;   v_is_weapon := true;
+      when 'wp_dark_2'             then v_tpl_atk := 18; v_tpl_def := 0;  v_tpl_hp := 0;   v_is_weapon := true;
+      when 'craft_sword_ashforged' then v_tpl_atk := 68; v_tpl_def := 3;  v_tpl_hp := 105; v_is_weapon := true;
+      when 'craft_bow_ironwood'    then v_tpl_atk := 49; v_tpl_def := 1;  v_tpl_hp := 0;   v_is_weapon := true;
+      when 'craft_staff_ashbone'   then v_tpl_atk := 64; v_tpl_def := 2;  v_tpl_hp := 45;  v_is_weapon := true;
+      when 'craft_dual_fangblade'  then v_tpl_atk := 30; v_tpl_def := 1;  v_tpl_hp := 35;  v_is_weapon := true;
+      when 'bonecarved_greatsword' then v_tpl_atk := 77; v_tpl_def := 3;  v_tpl_hp := 115; v_is_weapon := true;
+      when 'bonecarved_longbow'    then v_tpl_atk := 56; v_tpl_def := 1;  v_tpl_hp := 0;   v_is_weapon := true;
+      when 'wraithbone_staff'      then v_tpl_atk := 73; v_tpl_def := 2;  v_tpl_hp := 55;  v_is_weapon := true;
+      when 'shadowbone_twinblade'  then v_tpl_atk := 34; v_tpl_def := 1;  v_tpl_hp := 15;  v_is_weapon := true;
+      when 'sword_oath'            then v_tpl_atk := 79; v_tpl_def := 4;  v_tpl_hp := 130; v_is_weapon := true;
+      when 'wp_elf_3'              then v_tpl_atk := 57; v_tpl_def := 2;  v_tpl_hp := 0;   v_is_weapon := true;
+      when 'wp_wiz_3'              then v_tpl_atk := 75; v_tpl_def := 2;  v_tpl_hp := 65;  v_is_weapon := true;
+      when 'dual_obsidian'         then v_tpl_atk := 36; v_tpl_def := 1;  v_tpl_hp := 0;   v_is_weapon := true;
+      when 'sword_judgment'        then v_tpl_atk := 96; v_tpl_def := 6;  v_tpl_hp := 195; v_is_weapon := true;
+      when 'sword_hellfire'        then v_tpl_atk := 85; v_tpl_def := 4;  v_tpl_hp := 145; v_is_weapon := true;
+      when 'bow_abyss'             then v_tpl_atk := 80; v_tpl_def := 3;  v_tpl_hp := 120; v_is_weapon := true;
+      when 'staff_ember'           then v_tpl_atk := 92; v_tpl_def := 4;  v_tpl_hp := 110; v_is_weapon := true;
+      when 'dual_thunder'          then v_tpl_atk := 58; v_tpl_def := 3;  v_tpl_hp := 125; v_is_weapon := true;
+      -- 투구 (기존 7종 + Phase C11 고대 해골 투구 1종)
+      when 'ar_helm_1'             then v_tpl_atk := 0;  v_tpl_def := 3;  v_tpl_hp := 18;  v_is_weapon := false;
+      when 'ar_elfcap_1'           then v_tpl_atk := 0;  v_tpl_def := 2;  v_tpl_hp := 12;  v_is_weapon := false;
+      when 'ar_hood_1'             then v_tpl_atk := 1;  v_tpl_def := 2;  v_tpl_hp := 0;   v_is_weapon := false;
+      when 'ar_mask_1'             then v_tpl_atk := 1;  v_tpl_def := 2;  v_tpl_hp := 0;   v_is_weapon := false;
+      when 'helm_warden'           then v_tpl_atk := 2;  v_tpl_def := 8;  v_tpl_hp := 55;  v_is_weapon := false;
+      when 'craft_helm_ashguard'   then v_tpl_atk := 3;  v_tpl_def := 13; v_tpl_hp := 95;  v_is_weapon := false;
+      when 'ancient_skull_helm'    then v_tpl_atk := 4;  v_tpl_def := 16; v_tpl_hp := 115; v_is_weapon := false;
+      when 'helm_tomblord'         then v_tpl_atk := 8;  v_tpl_def := 19; v_tpl_hp := 160; v_is_weapon := false;
+      -- 갑옷 (기존 8종 + Phase C11 고대 골갑 1종)
+      when 'ar_chain_1'            then v_tpl_atk := 0;  v_tpl_def := 6;  v_tpl_hp := 35;  v_is_weapon := false;
+      when 'ar_tunic_1'            then v_tpl_atk := 0;  v_tpl_def := 4;  v_tpl_hp := 24;  v_is_weapon := false;
+      when 'ar_robe_1'             then v_tpl_atk := 1;  v_tpl_def := 3;  v_tpl_hp := 0;   v_is_weapon := false;
+      when 'ar_leather_1'          then v_tpl_atk := 1;  v_tpl_def := 4;  v_tpl_hp := 25;  v_is_weapon := false;
+      when 'armor_warden'          then v_tpl_atk := 2;  v_tpl_def := 14; v_tpl_hp := 90;  v_is_weapon := false;
+      when 'craft_armor_hellforged' then v_tpl_atk := 4; v_tpl_def := 22; v_tpl_hp := 145; v_is_weapon := false;
+      when 'ar_armor_hero'         then v_tpl_atk := 5;  v_tpl_def := 25; v_tpl_hp := 170; v_is_weapon := false;
+      when 'ancient_bone_armor'    then v_tpl_atk := 5;  v_tpl_def := 26; v_tpl_hp := 185; v_is_weapon := false;
+      when 'armor_goldplate'       then v_tpl_atk := 9;  v_tpl_def := 38; v_tpl_hp := 290; v_is_weapon := false;
+      -- 보조 장비·장신구 (기존 8종)
+      when 'ar_shield_1'           then v_tpl_atk := 0;  v_tpl_def := 5;  v_tpl_hp := 30;  v_is_weapon := false;
+      when 'ar_cloak_1'            then v_tpl_atk := 0;  v_tpl_def := 3;  v_tpl_hp := 22;  v_is_weapon := false;
+      when 'ar_mcloak_1'           then v_tpl_atk := 1;  v_tpl_def := 3;  v_tpl_hp := 0;   v_is_weapon := false;
+      when 'ar_boots_1'            then v_tpl_atk := 1;  v_tpl_def := 3;  v_tpl_hp := 0;   v_is_weapon := false;
+      when 'cloak_ward'            then v_tpl_atk := 2;  v_tpl_def := 10; v_tpl_hp := 70;  v_is_weapon := false;
+      when 'craft_sub_boneward'    then v_tpl_atk := 4;  v_tpl_def := 17; v_tpl_hp := 115; v_is_weapon := false;
+      when 'craft_sub_ember_talisman' then v_tpl_atk := 5; v_tpl_def := 15; v_tpl_hp := 95; v_is_weapon := false;
+      when 'ar_sub_hero'           then v_tpl_atk := 5;  v_tpl_def := 20; v_tpl_hp := 135; v_is_weapon := false;
+      else
+        if v_is_weapon then
+          v_tpl_atk := 15;
+        else
+          v_tpl_def := 4;
+          v_tpl_hp := 20;
+        end if;
+    end case;
+
+    v_enh := v_eq.enh;
+    v_atk := v_atk + v_tpl_atk;
+    v_def := v_def + v_tpl_def;
+    v_max_hp := v_max_hp + v_tpl_hp;
+
+    if v_is_weapon then
+      v_safe_steps   := least(v_enh, 6);
+      v_gamble_steps := greatest(0, least(v_enh, 9) - 6);
+      v_sprint_steps := greatest(0, v_enh - 9);
+      v_atk    := v_atk + (v_safe_steps * 3) + (v_gamble_steps * 7) + (v_sprint_steps * 8);
+      v_max_hp := v_max_hp + (v_gamble_steps * 20) + (v_sprint_steps * 24);
+    else
+      v_safe_steps   := least(v_enh, 4);
+      v_gamble_steps := greatest(0, least(v_enh, 9) - 4);
+      v_sprint_steps := greatest(0, v_enh - 9);
+      v_def    := v_def + (v_safe_steps * 2) + (v_gamble_steps * 4) + (v_sprint_steps * 5);
+      v_max_hp := v_max_hp + (v_safe_steps * 14) + (v_gamble_steps * 14) + (v_sprint_steps * 18);
+    end if;
+  end loop;
+
+  return query select greatest(1, v_atk), greatest(0, v_def), greatest(1, v_max_hp);
+end;
+$$;
+
+-- ----------------------------------------------------------------------------
+-- 3) api_craft_item: 속삭임 섬 대장장이 철루 서버 권위 제작 RPC (단일 트랜잭션 FOR UPDATE)
+--    - 락 순서 고정: public.characters FOR UPDATE -> public.character_items(id ASC) FOR UPDATE
+--    - 정규 레시피 20종(기존 13종 + Phase C11 고대 골각 무구 6종 & 비전 도약 강화 서 1종) 1:1 정합
+-- ----------------------------------------------------------------------------
+create or replace function public.api_craft_item(
+  p_session_token text,
+  p_recipe_id text,
+  p_qty integer default 1
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_token text := trim(coalesce(p_session_token, ''));
+  v_token_hash text;
+  v_now timestamptz := now();
+  v_char_id uuid;
+  v_char public.characters%rowtype;
+  v_recipe_id text := trim(coalesce(p_recipe_id, ''));
+  v_result_item_id text;
+  v_unit_result_qty integer := 1;
+  v_unit_cronia_cost bigint := 0;
+  v_stackable boolean := false;
+  v_equip_slot text := null;
+  v_materials jsonb := '[]'::jsonb;
+  v_max_craft_qty integer := 99;
+  v_max_stack integer := 9999;
+  v_max_total_rows integer := 150;
+  v_output_qty integer;
+  v_total_cost bigint;
+  v_mat jsonb;
+  v_mat_id text;
+  v_mat_unit_qty integer;
+  v_mat_req_qty integer;
+  v_mat_owned_qty integer;
+  v_mat_row_cnt integer;
+  v_freed_rows integer := 0;
+  v_freed_slots smallint[] := array[]::smallint[];
+  v_total_rows integer := 0;
+  v_existing_out record;
+  v_has_existing_out boolean := false;
+  v_free_slot smallint := null;
+  v_remain_deduct integer;
+  v_ci record;
+  v_new_cur bigint;
+  v_granted_row_id bigint;
+  v_items jsonb := '[]'::jsonb;
+  v_warehouse jsonb := '[]'::jsonb;
+begin
+  if v_token = '' then
+    return jsonb_build_object('ok', false, 'code', 'INVALID_SESSION', 'error', '세션이 만료되었거나 유효하지 않습니다.');
+  end if;
+
+  if v_recipe_id = '' or v_recipe_id !~ '^[a-z0-9_]+$' then
+    return jsonb_build_object('ok', false, 'code', 'INVALID_RECIPE', 'error', '유효하지 않은 제작 레시피입니다.');
+  end if;
+
+  if p_qty is null or p_qty < 1 or p_qty > v_max_craft_qty then
+    return jsonb_build_object(
+      'ok', false,
+      'code', 'INVALID_QTY',
+      'max_qty', v_max_craft_qty,
+      'error', '제작 수량은 1~99 사이여야 합니다.'
+    );
+  end if;
+
+  -- 서버 정규 제작 레시피 카탈로그 20종 (data/items.json craftRecipes 와 1:1 정합)
+  case v_recipe_id
+    when 'recipe_craft_sword_ashforged' then
+      v_result_item_id := 'craft_sword_ashforged';
+      v_unit_result_qty := 1;
+      v_unit_cronia_cost := 8500;
+      v_stackable := false;
+      v_equip_slot := 'weapon';
+      v_materials := '[{"item_id":"ash_iron_ore","qty":12},{"item_id":"ancient_bone_shard","qty":6},{"item_id":"hellfire_ember","qty":2}]'::jsonb;
+    when 'recipe_craft_bow_ironwood' then
+      v_result_item_id := 'craft_bow_ironwood';
+      v_unit_result_qty := 1;
+      v_unit_cronia_cost := 8500;
+      v_stackable := false;
+      v_equip_slot := 'weapon';
+      v_materials := '[{"item_id":"mutated_beast_hide","qty":12},{"item_id":"ash_iron_ore","qty":6},{"item_id":"hellfire_ember","qty":2}]'::jsonb;
+    when 'recipe_craft_staff_ashbone' then
+      v_result_item_id := 'craft_staff_ashbone';
+      v_unit_result_qty := 1;
+      v_unit_cronia_cost := 8500;
+      v_stackable := false;
+      v_equip_slot := 'weapon';
+      v_materials := '[{"item_id":"ancient_bone_shard","qty":10},{"item_id":"arcane_parchment_scrap","qty":4},{"item_id":"hellfire_ember","qty":2}]'::jsonb;
+    when 'recipe_craft_dual_fangblade' then
+      v_result_item_id := 'craft_dual_fangblade';
+      v_unit_result_qty := 1;
+      v_unit_cronia_cost := 8500;
+      v_stackable := false;
+      v_equip_slot := 'weapon';
+      v_materials := '[{"item_id":"mutated_beast_hide","qty":10},{"item_id":"ancient_bone_shard","qty":6},{"item_id":"hellfire_ember","qty":2}]'::jsonb;
+    when 'recipe_craft_helm_ashguard' then
+      v_result_item_id := 'craft_helm_ashguard';
+      v_unit_result_qty := 1;
+      v_unit_cronia_cost := 6200;
+      v_stackable := false;
+      v_equip_slot := 'helm';
+      v_materials := '[{"item_id":"ash_iron_ore","qty":10},{"item_id":"mutated_beast_hide","qty":8},{"item_id":"ancient_bone_shard","qty":4}]'::jsonb;
+    when 'recipe_craft_armor_hellforged' then
+      v_result_item_id := 'craft_armor_hellforged';
+      v_unit_result_qty := 1;
+      v_unit_cronia_cost := 7600;
+      v_stackable := false;
+      v_equip_slot := 'armor';
+      v_materials := '[{"item_id":"ash_iron_ore","qty":14},{"item_id":"mutated_beast_hide","qty":10},{"item_id":"hellfire_ember","qty":3}]'::jsonb;
+    when 'recipe_craft_sub_boneward' then
+      v_result_item_id := 'craft_sub_boneward';
+      v_unit_result_qty := 1;
+      v_unit_cronia_cost := 6500;
+      v_stackable := false;
+      v_equip_slot := 'sub';
+      v_materials := '[{"item_id":"ancient_bone_shard","qty":10},{"item_id":"ash_iron_ore","qty":8},{"item_id":"mutated_beast_hide","qty":6}]'::jsonb;
+    when 'recipe_craft_sub_ember_talisman' then
+      v_result_item_id := 'craft_sub_ember_talisman';
+      v_unit_result_qty := 1;
+      v_unit_cronia_cost := 7200;
+      v_stackable := false;
+      v_equip_slot := 'sub';
+      v_materials := '[{"item_id":"hellfire_ember","qty":3},{"item_id":"ancient_bone_shard","qty":6},{"item_id":"star_iron","qty":2}]'::jsonb;
+    when 'recipe_tome_ironwall_roar' then
+      v_result_item_id := 'tome_ironwall_roar';
+      v_unit_result_qty := 1;
+      v_unit_cronia_cost := 12000;
+      v_stackable := true;
+      v_equip_slot := null;
+      v_materials := '[{"item_id":"arcane_parchment_scrap","qty":12},{"item_id":"ash_iron_ore","qty":8},{"item_id":"hellfire_ember","qty":2}]'::jsonb;
+    when 'recipe_tome_spirit_pierce_arrow' then
+      v_result_item_id := 'tome_spirit_pierce_arrow';
+      v_unit_result_qty := 1;
+      v_unit_cronia_cost := 12000;
+      v_stackable := true;
+      v_equip_slot := null;
+      v_materials := '[{"item_id":"arcane_parchment_scrap","qty":12},{"item_id":"mutated_beast_hide","qty":8},{"item_id":"hellfire_ember","qty":2}]'::jsonb;
+    when 'recipe_tome_holy_light_judgment' then
+      v_result_item_id := 'tome_holy_light_judgment';
+      v_unit_result_qty := 1;
+      v_unit_cronia_cost := 13500;
+      v_stackable := true;
+      v_equip_slot := null;
+      v_materials := '[{"item_id":"arcane_parchment_scrap","qty":14},{"item_id":"ancient_bone_shard","qty":8},{"item_id":"hellfire_ember","qty":3}]'::jsonb;
+    when 'recipe_tome_abyss_fang' then
+      v_result_item_id := 'tome_abyss_fang';
+      v_unit_result_qty := 1;
+      v_unit_cronia_cost := 12000;
+      v_stackable := true;
+      v_equip_slot := null;
+      v_materials := '[{"item_id":"arcane_parchment_scrap","qty":12},{"item_id":"ancient_bone_shard","qty":6},{"item_id":"mutated_beast_hide","qty":6},{"item_id":"hellfire_ember","qty":2}]'::jsonb;
+    when 'recipe_refine_star_iron' then
+      v_result_item_id := 'star_iron';
+      v_unit_result_qty := 1;
+      v_unit_cronia_cost := 1200;
+      v_stackable := true;
+      v_equip_slot := null;
+      v_materials := '[{"item_id":"ash_iron_ore","qty":6},{"item_id":"hellfire_ember","qty":1}]'::jsonb;
+    -- Phase C11 신규 레시피 7종 (불안정 고대 무구 6종 + 비전 도약 강화 서 1종)
+    when 'craft_bonecarved_greatsword' then
+      v_result_item_id := 'bonecarved_greatsword';
+      v_unit_result_qty := 1;
+      v_unit_cronia_cost := 14500;
+      v_stackable := false;
+      v_equip_slot := 'weapon';
+      v_materials := '[{"item_id":"abyssal_bone_shard","qty":6},{"item_id":"star_iron","qty":3},{"item_id":"ash_iron_ore","qty":10},{"item_id":"hellfire_ember","qty":2}]'::jsonb;
+    when 'craft_bonecarved_longbow' then
+      v_result_item_id := 'bonecarved_longbow';
+      v_unit_result_qty := 1;
+      v_unit_cronia_cost := 14500;
+      v_stackable := false;
+      v_equip_slot := 'weapon';
+      v_materials := '[{"item_id":"abyssal_bone_shard","qty":6},{"item_id":"star_iron","qty":3},{"item_id":"mutated_beast_hide","qty":10},{"item_id":"hellfire_ember","qty":2}]'::jsonb;
+    when 'craft_wraithbone_staff' then
+      v_result_item_id := 'wraithbone_staff';
+      v_unit_result_qty := 1;
+      v_unit_cronia_cost := 14500;
+      v_stackable := false;
+      v_equip_slot := 'weapon';
+      v_materials := '[{"item_id":"abyssal_bone_shard","qty":6},{"item_id":"star_iron","qty":3},{"item_id":"arcane_parchment_scrap","qty":6},{"item_id":"hellfire_ember","qty":2}]'::jsonb;
+    when 'craft_shadowbone_twinblade' then
+      v_result_item_id := 'shadowbone_twinblade';
+      v_unit_result_qty := 1;
+      v_unit_cronia_cost := 14500;
+      v_stackable := false;
+      v_equip_slot := 'weapon';
+      v_materials := '[{"item_id":"abyssal_bone_shard","qty":6},{"item_id":"star_iron","qty":3},{"item_id":"mutated_beast_hide","qty":8},{"item_id":"ancient_bone_shard","qty":6}]'::jsonb;
+    when 'craft_ancient_skull_helm' then
+      v_result_item_id := 'ancient_skull_helm';
+      v_unit_result_qty := 1;
+      v_unit_cronia_cost := 11800;
+      v_stackable := false;
+      v_equip_slot := 'helm';
+      v_materials := '[{"item_id":"abyssal_bone_shard","qty":5},{"item_id":"star_iron","qty":2},{"item_id":"ancient_bone_shard","qty":8},{"item_id":"ash_iron_ore","qty":8}]'::jsonb;
+    when 'craft_ancient_bone_armor' then
+      v_result_item_id := 'ancient_bone_armor';
+      v_unit_result_qty := 1;
+      v_unit_cronia_cost := 13800;
+      v_stackable := false;
+      v_equip_slot := 'armor';
+      v_materials := '[{"item_id":"abyssal_bone_shard","qty":7},{"item_id":"star_iron","qty":3},{"item_id":"mutated_beast_hide","qty":8},{"item_id":"hellfire_ember","qty":2}]'::jsonb;
+    when 'craft_arcane_leap_scroll' then
+      v_result_item_id := 'arcane_leap_scroll';
+      v_unit_result_qty := 1;
+      v_unit_cronia_cost := 9500;
+      v_stackable := true;
+      v_equip_slot := null;
+      v_materials := '[{"item_id":"abyssal_bone_shard","qty":3},{"item_id":"arcane_parchment_scrap","qty":6},{"item_id":"star_iron","qty":1},{"item_id":"hellfire_ember","qty":1}]'::jsonb;
+    else
+      return jsonb_build_object('ok', false, 'code', 'INVALID_RECIPE', 'error', '존재하지 않는 제작 레시피입니다.');
+  end case;
+
+  if (not v_stackable) and p_qty <> 1 then
+    return jsonb_build_object(
+      'ok', false,
+      'code', 'NON_STACKABLE_MULTI_QTY',
+      'max_qty', 1,
+      'error', '장비 아이템은 1회 1개씩만 제작할 수 있습니다.'
+    );
+  end if;
+
+  v_token_hash := encode(extensions.digest(convert_to(v_token, 'UTF8'), 'sha256'), 'hex');
+
+  select s.character_id
+    into v_char_id
+    from public.sessions s
+   where s.token_hash = v_token_hash
+     and s.expires_at > v_now
+   limit 1;
+
+  if v_char_id is null then
+    return jsonb_build_object('ok', false, 'code', 'INVALID_SESSION', 'error', '세션이 만료되었거나 유효하지 않습니다.');
+  end if;
+
+  -- 데드락 방지 락 계층 고정: characters FOR UPDATE -> character_items(id ASC) FOR UPDATE
+  select *
+    into v_char
+    from public.characters c
+   where c.id = v_char_id
+     and c.deleted_at is null
+     for update;
+
+  if not found then
+    return jsonb_build_object('ok', false, 'code', 'INVALID_SESSION', 'error', '캐릭터를 찾을 수 없습니다.');
+  end if;
+
+  perform 1
+    from public.character_items ci
+   where ci.character_id = v_char.id
+   order by ci.id asc
+     for update;
+
+  v_output_qty := v_unit_result_qty * p_qty;
+  v_total_cost := v_unit_cronia_cost * p_qty::bigint;
+
+  if v_char.cur < v_total_cost then
+    return jsonb_build_object(
+      'ok', false,
+      'code', 'INSUFFICIENT_CRONIA',
+      'cur', v_char.cur,
+      'required_cur', v_total_cost,
+      'error', '제작에 필요한 크로니아가 부족합니다.'
+    );
+  end if;
+
+  -- 모든 재료 보유량 원자적 선검증 (가방 슬롯 < 100 미장착 스택 기준)
+  for v_mat in select jsonb_array_elements(v_materials)
+  loop
+    v_mat_id := v_mat->>'item_id';
+    v_mat_unit_qty := (v_mat->>'qty')::int;
+    v_mat_req_qty := v_mat_unit_qty * p_qty;
+
+    select coalesce(sum(ci.qty), 0)::int,
+           count(*)::int
+      into v_mat_owned_qty, v_mat_row_cnt
+      from public.character_items ci
+     where ci.character_id = v_char.id
+       and ci.equipped = false
+       and coalesce(ci.bag_slot, 0) < 100
+       and ci.item_id = v_mat_id;
+
+    if v_mat_owned_qty < v_mat_req_qty then
+      return jsonb_build_object(
+        'ok', false,
+        'code', 'INSUFFICIENT_MATERIALS',
+        'missing_item_id', v_mat_id,
+        'required_qty', v_mat_req_qty,
+        'owned_qty', v_mat_owned_qty,
+        'error', '제작에 필요한 재료가 부족합니다.'
+      );
+    end if;
+
+    if v_mat_owned_qty = v_mat_req_qty and v_mat_row_cnt > 0 then
+      v_freed_rows := v_freed_rows + v_mat_row_cnt;
+      select coalesce(array_agg(ci.bag_slot), array[]::smallint[])
+        into v_freed_slots
+        from (
+          select unnest(v_freed_slots) as bag_slot
+          union
+          select ci2.bag_slot
+            from public.character_items ci2
+           where ci2.character_id = v_char.id
+             and ci2.equipped = false
+             and ci2.bag_slot is not null
+             and ci2.bag_slot < 100
+             and ci2.item_id = v_mat_id
+        ) ci;
+    end if;
+  end loop;
+
+  select count(*)::int
+    into v_total_rows
+    from public.character_items ci
+   where ci.character_id = v_char.id;
+
+  -- 결과 아이템 가방 슬롯 및 스택 한도 선검증
+  if v_stackable then
+    select ci.id, ci.qty, ci.bag_slot
+      into v_existing_out
+      from public.character_items ci
+     where ci.character_id = v_char.id
+       and ci.equipped = false
+       and coalesce(ci.bag_slot, 0) < 100
+       and ci.item_id = v_result_item_id
+     order by ci.bag_slot asc nulls last, ci.id asc
+     limit 1;
+
+    v_has_existing_out := found;
+    if v_has_existing_out then
+      if (v_existing_out.qty + v_output_qty) > v_max_stack then
+        return jsonb_build_object(
+          'ok', false,
+          'code', 'STACK_CAP_EXCEEDED',
+          'current_qty', v_existing_out.qty,
+          'max_stack', v_max_stack,
+          'error', '보유 가능한 최대 중첩 수량(9,999개)을 초과합니다.'
+        );
+      end if;
+    else
+      if (v_total_rows - v_freed_rows + 1) > v_max_total_rows then
+        return jsonb_build_object('ok', false, 'code', 'INVENTORY_FULL', 'error', '가방 여유 공간이 부족합니다.');
+      end if;
+
+      select gs::smallint
+        into v_free_slot
+        from generate_series(0, 49) gs
+       where not exists (
+         select 1
+           from public.character_items ci
+          where ci.character_id = v_char.id
+            and ci.equipped = false
+            and ci.bag_slot = gs::smallint
+            and not (ci.bag_slot = any(v_freed_slots))
+       )
+       order by gs asc
+       limit 1;
+
+      if v_free_slot is null then
+        return jsonb_build_object('ok', false, 'code', 'INVENTORY_FULL', 'error', '소모품·재료 가방 슬롯(50칸)이 가득 찼습니다.');
+      end if;
+    end if;
+  else
+    if (v_total_rows - v_freed_rows + 1) > v_max_total_rows then
+      return jsonb_build_object('ok', false, 'code', 'INVENTORY_FULL', 'error', '가방 여유 공간이 부족합니다.');
+    end if;
+
+    select gs::smallint
+      into v_free_slot
+      from generate_series(50, 99) gs
+     where not exists (
+       select 1
+         from public.character_items ci
+        where ci.character_id = v_char.id
+          and ci.equipped = false
+          and ci.bag_slot = gs::smallint
+     )
+     order by gs asc
+     limit 1;
+
+    if v_free_slot is null then
+      return jsonb_build_object('ok', false, 'code', 'INVENTORY_FULL', 'error', '장비 가방 슬롯(50칸)이 가득 찼습니다.');
+    end if;
+  end if;
+
+  -- 원자적 차감 1: 크로니아 차감
+  v_new_cur := v_char.cur - v_total_cost;
+  update public.characters
+     set cur = v_new_cur,
+         updated_at = v_now
+   where id = v_char.id;
+
+  -- 원자적 차감 2: 재료 차감 (수량 0 도달 행은 즉시 DELETE)
+  for v_mat in select jsonb_array_elements(v_materials)
+  loop
+    v_mat_id := v_mat->>'item_id';
+    v_remain_deduct := ((v_mat->>'qty')::int) * p_qty;
+
+    for v_ci in
+      select ci.id, ci.qty
+        from public.character_items ci
+       where ci.character_id = v_char.id
+         and ci.equipped = false
+         and coalesce(ci.bag_slot, 0) < 100
+         and ci.item_id = v_mat_id
+       order by ci.bag_slot asc nulls last, ci.id asc
+    loop
+      exit when v_remain_deduct <= 0;
+      if v_ci.qty <= v_remain_deduct then
+        delete from public.character_items where id = v_ci.id;
+        v_remain_deduct := v_remain_deduct - v_ci.qty;
+      else
+        update public.character_items
+           set qty = v_ci.qty - v_remain_deduct
+         where id = v_ci.id;
+        v_remain_deduct := 0;
+      end if;
+    end loop;
+
+    if v_remain_deduct > 0 then
+      raise exception 'CRAFT_MATERIAL_UNDERFLOW:%', v_mat_id;
+    end if;
+  end loop;
+
+  -- 원자적 지급: 제작 결과물 지급 (비귀속 bound=false 유지로 거래·우편·결의단 창고 호환)
+  if v_stackable then
+    if v_has_existing_out then
+      update public.character_items
+         set qty = qty + v_output_qty
+       where id = v_existing_out.id
+       returning id into v_granted_row_id;
+    else
+      insert into public.character_items (
+        character_id,
+        item_id,
+        enhance,
+        qty,
+        bag_slot,
+        equip_slot,
+        equipped,
+        durability,
+        bound
+      )
+      values (
+        v_char.id,
+        v_result_item_id,
+        0,
+        v_output_qty,
+        v_free_slot,
+        null,
+        false,
+        100,
+        false
+      )
+      returning id into v_granted_row_id;
+    end if;
+  else
+    insert into public.character_items (
+      character_id,
+      item_id,
+      enhance,
+      qty,
+      bag_slot,
+      equip_slot,
+      equipped,
+      durability,
+      bound
+    )
+    values (
+      v_char.id,
+      v_result_item_id,
+      0,
+      1,
+      v_free_slot,
+      v_equip_slot,
+      false,
+      100,
+      false
+    )
+    returning id into v_granted_row_id;
+  end if;
+
+  insert into public.audit_log (rpc_name, actor_character_id, payload, ok)
+  values (
+    'api_craft_item',
+    v_char.id,
+    jsonb_build_object(
+      'recipe_id', v_recipe_id,
+      'qty', p_qty,
+      'result_item_id', v_result_item_id,
+      'result_qty', v_output_qty,
+      'stackable', v_stackable,
+      'total_cost', v_total_cost,
+      'before_cur', v_char.cur,
+      'after_cur', v_new_cur,
+      'materials', v_materials,
+      'granted_row_id', v_granted_row_id
+    ),
+    true
+  );
+
+  select coalesce(
+           jsonb_agg(
+             jsonb_build_object(
+               'id', ci.id,
+               'item_id', ci.item_id,
+               'enhance', ci.enhance,
+               'qty', ci.qty,
+               'bag_slot', ci.bag_slot,
+               'equip_slot', ci.equip_slot,
+               'equipped', ci.equipped,
+               'durability', ci.durability,
+               'bound', ci.bound
+             )
+             order by ci.equipped desc, ci.bag_slot asc nulls first, ci.id asc
+           ),
+           '[]'::jsonb
+         )
+    into v_items
+    from public.character_items ci
+   where ci.character_id = v_char.id
+     and not (ci.equipped = false and coalesce(ci.bag_slot, -1) >= 100);
+
+  select coalesce(
+           jsonb_agg(
+             jsonb_build_object(
+               'id', ci.id,
+               'item_id', ci.item_id,
+               'enhance', ci.enhance,
+               'qty', ci.qty,
+               'bag_slot', ci.bag_slot,
+               'equip_slot', ci.equip_slot,
+               'equipped', ci.equipped,
+               'durability', ci.durability,
+               'bound', ci.bound
+             )
+             order by ci.bag_slot asc, ci.id asc
+           ),
+           '[]'::jsonb
+         )
+    into v_warehouse
+    from public.character_items ci
+   where ci.character_id = v_char.id
+     and ci.equipped = false
+     and coalesce(ci.bag_slot, -1) >= 100;
+
+  return jsonb_build_object(
+    'ok', true,
+    'recipe_id', v_recipe_id,
+    'qty', p_qty,
+    'result_item_id', v_result_item_id,
+    'result_qty', v_output_qty,
+    'stackable', v_stackable,
+    'total_cost', v_total_cost,
+    'before_cur', v_char.cur,
+    'cur', v_new_cur,
+    'granted_row_id', v_granted_row_id,
+    'items', v_items,
+    'warehouse', v_warehouse
+  );
+end;
+$$;
+
+-- ----------------------------------------------------------------------------
+-- 4) api_save_progress: 최신 C10 본문 기반 증분 확장
+--    - C1-B bound_abyss_crystal 귀속(bound=true), C4 unlocked_skills, C6 동행 컬럼 보존
+--    - C7 sanctuary_citadel 맵 화이트리스트 및 수호 결의단 +3% 최대 HP 오라 반영
+--    - C10 active_tempo_buffs 화이트리스트 검증·저장 보존
+--    - C11 심연 골편·비전 도약 강화 서 비장착 검증 및 고대 무구 요구 레벨 검증 추가
+-- ----------------------------------------------------------------------------
+create or replace function public.api_save_progress(
+  p_token text,
+  p_patch jsonb
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_token text := trim(coalesce(p_token, ''));
+  v_token_hash text;
+  v_char_id uuid;
+  v_char public.characters%rowtype;
+  v_cur_alignment int := 500;
+
+  v_new_level smallint;
+  v_new_exp bigint;
+  v_new_cur bigint;
+  v_new_warehouse_cur bigint;
+  v_new_stat_points smallint;
+  v_new_last_map text;
+  v_new_zone_id text;
+  v_cand_map text;
+  v_new_last_x int;
+  v_new_last_y int;
+  v_new_hp int;
+  v_new_max_hp int;
+  v_new_client_prefs jsonb;
+  v_new_alignment int;
+  v_new_power_score int;
+  v_new_active_companion_id text;
+  v_cand_companion text;
+  v_cur_companions jsonb := '[]'::jsonb;
+  v_new_active_tempo_buffs jsonb := '{}'::jsonb;
+  v_raw_tempo jsonb;
+  v_tb_s1_until bigint := 0;
+  v_tb_s2_id text := null;
+  v_tb_s2_until bigint := 0;
+  v_tb_form_id text := null;
+  v_tb_form_until bigint := 0;
+  v_tb_pref_id text := 'auto_highest';
+  v_tb_form_req_lv int := 1;
+  v_is_sanctuary_holder boolean := false;
+  v_enhance_sum int := 0;
+  v_st record;
+  v_explicit_hp int := null;
+  v_has_explicit_hp boolean := false;
+
+  v_accepted text[] := array[]::text[];
+  v_rejected text[] := array[]::text[];
+  v_key text;
+
+  v_tmp_int int;
+  v_tmp_bigint bigint;
+  v_cand_cur bigint;
+  v_cand_wh bigint;
+  v_cur_ok boolean := false;
+  v_wh_ok boolean := false;
+
+  v_items_valid boolean := true;
+  v_elem jsonb;
+  v_item_id text;
+  v_item_enhance int;
+  v_item_qty int;
+  v_item_bag_slot int;
+  v_item_equip_slot text;
+  v_item_equipped boolean;
+  v_item_durability int;
+  v_item_bound boolean;
+  v_req_equip_lv int;
+  v_seen_equip_slots text[] := array[]::text[];
+begin
+  if v_token = '' then
+    return jsonb_build_object('ok', false, 'code', 'INVALID_SESSION');
+  end if;
+
+  if p_patch is null or jsonb_typeof(p_patch) <> 'object' then
+    return jsonb_build_object('ok', false, 'code', 'INVALID_PATCH');
+  end if;
+
+  v_token_hash := encode(extensions.digest(convert_to(v_token, 'UTF8'), 'sha256'), 'hex');
+
+  select s.character_id
+    into v_char_id
+    from public.sessions s
+   where s.token_hash = v_token_hash
+     and s.expires_at > now()
+   limit 1;
+
+  if v_char_id is null then
+    return jsonb_build_object('ok', false, 'code', 'INVALID_SESSION');
+  end if;
+
+  select *
+    into v_char
+    from public.characters c
+   where c.id = v_char_id
+     and c.deleted_at is null
+     for update;
+
+  if not found then
+    return jsonb_build_object('ok', false, 'code', 'INVALID_SESSION');
+  end if;
+
+  select coalesce(a.alignment_score, a.value, 500)
+    into v_cur_alignment
+    from public.alignments a
+   where a.character_id = v_char.id;
+  v_cur_alignment := coalesce(v_cur_alignment, 500);
+
+  v_cur_companions := case
+    when v_char.unlocked_companions is not null and jsonb_typeof(v_char.unlocked_companions) = 'array'
+      then v_char.unlocked_companions
+    else '[]'::jsonb
+  end;
+
+  select exists (
+    select 1
+      from public.guild_members gm
+      join public.guilds g on g.id = gm.guild_id
+     where gm.character_id = v_char.id
+       and gm.status = 'joined'
+       and g.status = 'active'
+       and g.sanctuary_holder_until is not null
+       and g.sanctuary_holder_until > now()
+  ) into v_is_sanctuary_holder;
+
+  v_new_level := v_char.level;
+  v_new_exp := v_char.exp;
+  v_new_cur := v_char.cur;
+  v_new_warehouse_cur := v_char.warehouse_cur;
+  v_new_stat_points := v_char.stat_points;
+  v_new_last_map := v_char.last_map;
+  v_new_zone_id := coalesce(nullif(btrim(v_char.zone_id), ''), v_char.last_map, 'whisper_isle');
+  v_new_last_x := v_char.last_x;
+  v_new_last_y := v_char.last_y;
+  v_new_hp := v_char.hp;
+  v_new_max_hp := v_char.max_hp;
+  v_new_client_prefs := v_char.client_prefs;
+  v_new_alignment := v_cur_alignment;
+  v_new_active_companion_id := v_char.active_companion_id;
+  v_new_active_tempo_buffs := case
+    when v_char.active_tempo_buffs is not null and jsonb_typeof(v_char.active_tempo_buffs) = 'object'
+      then v_char.active_tempo_buffs
+    else '{}'::jsonb
+  end;
+
+  -- 화이트리스트 외 키(unlocked_skills, unlocked_companions, power_score 등)는 전부 무시하고 rejected에 기록
+  for v_key in select jsonb_object_keys(p_patch)
+  loop
+    if v_key not in (
+      'level', 'exp', 'cur', 'warehouse_cur',
+      'last_map', 'zone_id', 'last_x', 'last_y', 'stat_points',
+      'hp', 'max_hp', 'alignment', 'items', 'client_prefs',
+      'active_companion_id', 'active_tempo_buffs'
+    ) then
+      v_rejected := array_append(v_rejected, v_key);
+    end if;
+  end loop;
+
+  if p_patch ? 'active_companion_id' then
+    if jsonb_typeof(p_patch->'active_companion_id') = 'null' then
+      v_new_active_companion_id := null;
+      v_accepted := array_append(v_accepted, 'active_companion_id');
+    elsif jsonb_typeof(p_patch->'active_companion_id') = 'string' then
+      v_cand_companion := trim(p_patch->>'active_companion_id');
+      if v_cand_companion = '' then
+        v_new_active_companion_id := null;
+        v_accepted := array_append(v_accepted, 'active_companion_id');
+      elsif v_cand_companion in (
+              'ash_wolf_familiar',
+              'abyss_bone_sentinel',
+              'verdant_wind_spirit',
+              'hellfire_ember_spirit'
+            )
+            and v_cur_companions @> to_jsonb(v_cand_companion) then
+        v_new_active_companion_id := v_cand_companion;
+        v_accepted := array_append(v_accepted, 'active_companion_id');
+      else
+        v_rejected := array_append(v_rejected, 'active_companion_id');
+      end if;
+    else
+      v_rejected := array_append(v_rejected, 'active_companion_id');
+    end if;
+  end if;
+
+  if p_patch ? 'level' then
+    begin
+      if jsonb_typeof(p_patch->'level') = 'number' then
+        v_tmp_int := (p_patch->>'level')::int;
+        if v_tmp_int between 1 and 60 and v_tmp_int >= v_char.level then
+          v_new_level := v_tmp_int::smallint;
+          v_accepted := array_append(v_accepted, 'level');
+        else
+          v_rejected := array_append(v_rejected, 'level');
+        end if;
+      else
+        v_rejected := array_append(v_rejected, 'level');
+      end if;
+    exception when others then
+      v_rejected := array_append(v_rejected, 'level');
+    end;
+  end if;
+
+  if p_patch ? 'exp' then
+    begin
+      if jsonb_typeof(p_patch->'exp') = 'number' then
+        v_tmp_bigint := round((p_patch->>'exp')::numeric)::bigint;
+        if v_tmp_bigint >= 0
+           and v_tmp_bigint <= 200000000
+           and (v_tmp_bigint - v_char.exp) <= 50000000 then
+          v_new_exp := v_tmp_bigint;
+          v_accepted := array_append(v_accepted, 'exp');
+        else
+          v_rejected := array_append(v_rejected, 'exp');
+        end if;
+      else
+        v_rejected := array_append(v_rejected, 'exp');
+      end if;
+    exception when others then
+      v_rejected := array_append(v_rejected, 'exp');
+    end;
+  end if;
+
+  if v_new_level >= 60 then
+    v_new_level := 60;
+    v_new_exp := 0;
+  end if;
+
+  if p_patch ? 'active_tempo_buffs' then
+    begin
+      if jsonb_typeof(p_patch->'active_tempo_buffs') = 'object'
+         and octet_length((p_patch->'active_tempo_buffs')::text) <= 2048 then
+        v_raw_tempo := p_patch->'active_tempo_buffs';
+
+        if jsonb_typeof(v_raw_tempo->'stage1UntilMs') = 'number' then
+          v_tb_s1_until := greatest(0::bigint, round((v_raw_tempo->>'stage1UntilMs')::numeric)::bigint);
+        else
+          v_tb_s1_until := 0;
+        end if;
+
+        v_tb_s2_id := null;
+        if jsonb_typeof(v_raw_tempo->'stage2ItemId') = 'string' then
+          v_tb_s2_id := trim(v_raw_tempo->>'stage2ItemId');
+          if not (
+               (v_tb_s2_id = 'valor_draught' and v_char.class_id in ('knight', 'dark'))
+            or (v_tb_s2_id = 'gale_essence' and v_char.class_id = 'elf')
+            or (v_tb_s2_id = 'arcane_focus_tonic' and v_char.class_id = 'wizard')
+          ) then
+            v_tb_s2_id := null;
+          end if;
+        end if;
+
+        if v_tb_s2_id is not null and jsonb_typeof(v_raw_tempo->'stage2UntilMs') = 'number' then
+          v_tb_s2_until := greatest(0::bigint, round((v_raw_tempo->>'stage2UntilMs')::numeric)::bigint);
+          if v_tb_s2_until = 0 then
+            v_tb_s2_id := null;
+          end if;
+        else
+          v_tb_s2_id := null;
+          v_tb_s2_until := 0;
+        end if;
+
+        v_tb_form_id := null;
+        if jsonb_typeof(v_raw_tempo->'activeFormId') = 'string' then
+          v_tb_form_id := trim(v_raw_tempo->>'activeFormId');
+          v_tb_form_req_lv := case v_tb_form_id
+            when 'form_vanguard_recruit' then 1
+            when 'form_iron_hound' then 15
+            when 'form_ashen_stalker' then 30
+            when 'form_crimson_warden' then 45
+            when 'form_abyss_reaper' then 52
+            when 'form_valtra_archon' then 60
+            else 999
+          end;
+          if v_tb_form_req_lv > v_new_level then
+            v_tb_form_id := null;
+          end if;
+        end if;
+
+        if v_tb_form_id is not null and jsonb_typeof(v_raw_tempo->'formUntilMs') = 'number' then
+          v_tb_form_until := greatest(0::bigint, round((v_raw_tempo->>'formUntilMs')::numeric)::bigint);
+          if v_tb_form_until = 0 then
+            v_tb_form_id := null;
+          end if;
+        else
+          v_tb_form_id := null;
+          v_tb_form_until := 0;
+        end if;
+
+        v_tb_pref_id := 'auto_highest';
+        if jsonb_typeof(v_raw_tempo->'preferredFormId') = 'string' then
+          v_tb_pref_id := trim(v_raw_tempo->>'preferredFormId');
+          if v_tb_pref_id not in (
+               'auto_highest',
+               'form_vanguard_recruit',
+               'form_iron_hound',
+               'form_ashen_stalker',
+               'form_crimson_warden',
+               'form_abyss_reaper',
+               'form_valtra_archon'
+             ) then
+            v_tb_pref_id := 'auto_highest';
+          end if;
+        end if;
+
+        v_new_active_tempo_buffs := jsonb_build_object(
+          'stage1UntilMs', v_tb_s1_until,
+          'stage2ItemId', v_tb_s2_id,
+          'stage2UntilMs', v_tb_s2_until,
+          'activeFormId', v_tb_form_id,
+          'formUntilMs', v_tb_form_until,
+          'preferredFormId', v_tb_pref_id
+        );
+        v_accepted := array_append(v_accepted, 'active_tempo_buffs');
+      else
+        v_rejected := array_append(v_rejected, 'active_tempo_buffs');
+      end if;
+    exception when others then
+      v_rejected := array_append(v_rejected, 'active_tempo_buffs');
+    end;
+  end if;
+
+  v_cand_cur := v_char.cur;
+  v_cand_wh := v_char.warehouse_cur;
+
+  if p_patch ? 'cur' then
+    begin
+      if jsonb_typeof(p_patch->'cur') = 'number' then
+        v_tmp_bigint := round((p_patch->>'cur')::numeric)::bigint;
+        if v_tmp_bigint >= 0 and v_tmp_bigint <= 999999999 then
+          v_cand_cur := v_tmp_bigint;
+          v_cur_ok := true;
+        else
+          v_rejected := array_append(v_rejected, 'cur');
+        end if;
+      else
+        v_rejected := array_append(v_rejected, 'cur');
+      end if;
+    exception when others then
+      v_rejected := array_append(v_rejected, 'cur');
+    end;
+  end if;
+
+  if p_patch ? 'warehouse_cur' then
+    begin
+      if jsonb_typeof(p_patch->'warehouse_cur') = 'number' then
+        v_tmp_bigint := round((p_patch->>'warehouse_cur')::numeric)::bigint;
+        if v_tmp_bigint >= 0 and v_tmp_bigint <= 999999999 then
+          v_cand_wh := v_tmp_bigint;
+          v_wh_ok := true;
+        else
+          v_rejected := array_append(v_rejected, 'warehouse_cur');
+        end if;
+      else
+        v_rejected := array_append(v_rejected, 'warehouse_cur');
+      end if;
+    exception when others then
+      v_rejected := array_append(v_rejected, 'warehouse_cur');
+    end;
+  end if;
+
+  if v_cur_ok or v_wh_ok then
+    if ((v_cand_cur + v_cand_wh) - (v_char.cur + v_char.warehouse_cur)) <= 20000000 then
+      if v_cur_ok then
+        v_new_cur := v_cand_cur;
+        v_accepted := array_append(v_accepted, 'cur');
+      end if;
+      if v_wh_ok then
+        v_new_warehouse_cur := v_cand_wh;
+        v_accepted := array_append(v_accepted, 'warehouse_cur');
+      end if;
+    else
+      if v_cur_ok then v_rejected := array_append(v_rejected, 'cur'); end if;
+      if v_wh_ok then v_rejected := array_append(v_rejected, 'warehouse_cur'); end if;
+    end if;
+  end if;
+
+  if p_patch ? 'last_map' then
+    if jsonb_typeof(p_patch->'last_map') = 'string' then
+      v_cand_map := trim(p_patch->>'last_map');
+      if v_cand_map in (
+           'whisper_isle', 'village', 'dawn_meadow', 'ash_forest', 'forest',
+           'waveend_isle', 'wind_plain', 'dragon_valley', 'hellfire_plain',
+           'abyss_labyrinth_1f', 'forgotten_crypt_b2', 'abyss_altar_b3',
+           'sanctuary_citadel'
+         ) then
+        v_new_last_map := case
+          when v_cand_map = 'village' then 'whisper_isle'
+          when v_cand_map = 'forest' then 'ash_forest'
+          else v_cand_map
+        end;
+        v_new_zone_id := v_new_last_map;
+        v_accepted := array_append(v_accepted, 'last_map');
+      else
+        v_rejected := array_append(v_rejected, 'last_map');
+      end if;
+    else
+      v_rejected := array_append(v_rejected, 'last_map');
+    end if;
+  end if;
+
+  if p_patch ? 'zone_id' then
+    if jsonb_typeof(p_patch->'zone_id') = 'string' then
+      v_cand_map := trim(p_patch->>'zone_id');
+      if v_cand_map in (
+           'whisper_isle', 'village', 'dawn_meadow', 'ash_forest', 'forest',
+           'waveend_isle', 'wind_plain', 'dragon_valley', 'hellfire_plain',
+           'abyss_labyrinth_1f', 'forgotten_crypt_b2', 'abyss_altar_b3',
+           'sanctuary_citadel'
+         ) then
+        v_new_zone_id := case
+          when v_cand_map = 'village' then 'whisper_isle'
+          when v_cand_map = 'forest' then 'ash_forest'
+          else v_cand_map
+        end;
+        if not (p_patch ? 'last_map') then
+          v_new_last_map := v_new_zone_id;
+        end if;
+        v_accepted := array_append(v_accepted, 'zone_id');
+      else
+        v_rejected := array_append(v_rejected, 'zone_id');
+      end if;
+    else
+      v_rejected := array_append(v_rejected, 'zone_id');
+    end if;
+  end if;
+
+  if p_patch ? 'last_x' then
+    begin
+      if jsonb_typeof(p_patch->'last_x') in ('number', 'string') then
+        v_tmp_int := round((p_patch->>'last_x')::numeric)::int;
+        if v_tmp_int between 0 and 200 then
+          v_new_last_x := v_tmp_int;
+          v_accepted := array_append(v_accepted, 'last_x');
+        else
+          v_rejected := array_append(v_rejected, 'last_x');
+        end if;
+      else
+        v_rejected := array_append(v_rejected, 'last_x');
+      end if;
+    exception when others then
+      v_rejected := array_append(v_rejected, 'last_x');
+    end;
+  end if;
+
+  if p_patch ? 'last_y' then
+    begin
+      if jsonb_typeof(p_patch->'last_y') in ('number', 'string') then
+        v_tmp_int := round((p_patch->>'last_y')::numeric)::int;
+        if v_tmp_int between 0 and 200 then
+          v_new_last_y := v_tmp_int;
+          v_accepted := array_append(v_accepted, 'last_y');
+        else
+          v_rejected := array_append(v_rejected, 'last_y');
+        end if;
+      else
+        v_rejected := array_append(v_rejected, 'last_y');
+      end if;
+    exception when others then
+      v_rejected := array_append(v_rejected, 'last_y');
+    end;
+  end if;
+
+  if p_patch ? 'stat_points' then
+    begin
+      if jsonb_typeof(p_patch->'stat_points') = 'number' then
+        v_tmp_int := (p_patch->>'stat_points')::int;
+        if v_tmp_int between 0 and 600 then
+          v_new_stat_points := v_tmp_int::smallint;
+          v_accepted := array_append(v_accepted, 'stat_points');
+        else
+          v_rejected := array_append(v_rejected, 'stat_points');
+        end if;
+      else
+        v_rejected := array_append(v_rejected, 'stat_points');
+      end if;
+    exception when others then
+      v_rejected := array_append(v_rejected, 'stat_points');
+    end;
+  end if;
+
+  if p_patch ? 'alignment' then
+    begin
+      if jsonb_typeof(p_patch->'alignment') = 'number' then
+        v_tmp_int := round((p_patch->>'alignment')::numeric)::int;
+        if v_tmp_int between 0 and 1000 then
+          v_new_alignment := v_tmp_int;
+          insert into public.alignments (character_id, value, alignment_score, updated_at)
+          values (v_char.id, v_new_alignment, v_new_alignment, now())
+          on conflict (character_id)
+          do update set
+            value = excluded.value,
+            alignment_score = excluded.alignment_score,
+            updated_at = now();
+          v_accepted := array_append(v_accepted, 'alignment');
+        else
+          v_rejected := array_append(v_rejected, 'alignment');
+        end if;
+      else
+        v_rejected := array_append(v_rejected, 'alignment');
+      end if;
+    exception when others then
+      v_rejected := array_append(v_rejected, 'alignment');
+    end;
+  end if;
+
+  if p_patch ? 'client_prefs' then
+    if jsonb_typeof(p_patch->'client_prefs') = 'object'
+       and octet_length((p_patch->'client_prefs')::text) <= 8192 then
+      v_new_client_prefs := p_patch->'client_prefs';
+      if jsonb_typeof(v_new_client_prefs->'hp') = 'number' then
+        v_explicit_hp := round((v_new_client_prefs->>'hp')::numeric)::int;
+        v_has_explicit_hp := true;
+      end if;
+      v_accepted := array_append(v_accepted, 'client_prefs');
+    else
+      v_rejected := array_append(v_rejected, 'client_prefs');
+    end if;
+  end if;
+
+  if p_patch ? 'max_hp' then
+    if jsonb_typeof(p_patch->'max_hp') = 'number'
+       and round((p_patch->>'max_hp')::numeric)::int between 1 and 100000 then
+      v_accepted := array_append(v_accepted, 'max_hp');
+    else
+      v_rejected := array_append(v_rejected, 'max_hp');
+    end if;
+  end if;
+
+  if p_patch ? 'hp' then
+    begin
+      if jsonb_typeof(p_patch->'hp') = 'number' then
+        v_tmp_int := round((p_patch->>'hp')::numeric)::int;
+        if v_tmp_int between 0 and 100000 then
+          v_explicit_hp := v_tmp_int;
+          v_has_explicit_hp := true;
+          v_accepted := array_append(v_accepted, 'hp');
+        else
+          v_rejected := array_append(v_rejected, 'hp');
+        end if;
+      else
+        v_rejected := array_append(v_rejected, 'hp');
+      end if;
+    exception when others then
+      v_rejected := array_append(v_rejected, 'hp');
+    end;
+  end if;
+
+  -- items 검증 및 원자적 교체 (bound_abyss_crystal 귀속 강제, 소모품·재료 비장착 검증, 고대 무구 요구 레벨 검증 포함)
+  if p_patch ? 'items' then
+    begin
+      if jsonb_typeof(p_patch->'items') <> 'array'
+         or jsonb_array_length(p_patch->'items') > 150 then
+        v_items_valid := false;
+      else
+        for v_elem in select jsonb_array_elements(p_patch->'items')
+        loop
+          if jsonb_typeof(v_elem) <> 'object' then
+            v_items_valid := false;
+            exit;
+          end if;
+
+          v_item_id := trim(coalesce(v_elem->>'item_id', ''));
+          v_item_enhance := coalesce((v_elem->>'enhance')::int, 0);
+          v_item_qty := coalesce((v_elem->>'qty')::int, 1);
+          v_item_equipped := coalesce((v_elem->>'equipped')::boolean, false);
+          v_item_equip_slot := nullif(trim(coalesce(v_elem->>'equip_slot', '')), '');
+          v_item_bag_slot := case
+            when v_elem ? 'bag_slot' and jsonb_typeof(v_elem->'bag_slot') <> 'null'
+              then (v_elem->>'bag_slot')::int
+            else null
+          end;
+
+          if v_item_id = '' or char_length(v_item_id) > 64 or v_item_id !~ '^[a-z0-9_]+$' then
+            v_items_valid := false;
+            exit;
+          end if;
+
+          if v_item_enhance < 0 or v_item_enhance > 30 then
+            v_items_valid := false;
+            exit;
+          end if;
+
+          if v_item_qty < 1 or v_item_qty > 9999 then
+            v_items_valid := false;
+            exit;
+          end if;
+
+          if v_item_id in (
+               'bound_abyss_crystal',
+               'soul_bond_stone',
+               'contract_ash_wolf',
+               'contract_bone_sentinel',
+               'contract_wind_spirit',
+               'contract_ember_spirit',
+               'swift_elixir',
+               'valor_draught',
+               'gale_essence',
+               'arcane_focus_tonic',
+               'form_imprint_scroll',
+               'abyssal_bone_shard',
+               'arcane_leap_scroll'
+             )
+             and (v_item_equipped or v_item_equip_slot is not null or v_item_enhance <> 0) then
+            v_items_valid := false;
+            exit;
+          end if;
+
+          if v_item_equip_slot is not null and v_item_equip_slot not in ('weapon', 'helm', 'armor', 'sub') then
+            v_items_valid := false;
+            exit;
+          end if;
+
+          if v_item_bag_slot is not null and (v_item_bag_slot < 0 or v_item_bag_slot > 199) then
+            v_items_valid := false;
+            exit;
+          end if;
+
+          if v_item_equipped then
+            v_req_equip_lv := case v_item_id
+              when 'ancient_skull_helm' then 44
+              when 'bonecarved_greatsword' then 45
+              when 'bonecarved_longbow' then 45
+              when 'wraithbone_staff' then 45
+              when 'shadowbone_twinblade' then 45
+              when 'ancient_bone_armor' then 46
+              else 1
+            end;
+            if v_new_level < v_req_equip_lv then
+              v_items_valid := false;
+              exit;
+            end if;
+
+            if v_item_equip_slot is null or v_item_equip_slot = any(v_seen_equip_slots) then
+              v_items_valid := false;
+              exit;
+            end if;
+            v_seen_equip_slots := array_append(v_seen_equip_slots, v_item_equip_slot);
+          end if;
+        end loop;
+      end if;
+    exception when others then
+      v_items_valid := false;
+    end;
+
+    if v_items_valid then
+      delete from public.character_items where character_id = v_char.id;
+
+      for v_elem in select jsonb_array_elements(p_patch->'items')
+      loop
+        v_item_id := trim(v_elem->>'item_id');
+        v_item_enhance := coalesce((v_elem->>'enhance')::int, 0);
+        v_item_qty := coalesce((v_elem->>'qty')::int, 1);
+        v_item_equipped := coalesce((v_elem->>'equipped')::boolean, false);
+        v_item_equip_slot := nullif(trim(coalesce(v_elem->>'equip_slot', '')), '');
+        v_item_bag_slot := case
+          when v_elem ? 'bag_slot' and jsonb_typeof(v_elem->'bag_slot') <> 'null'
+            then (v_elem->>'bag_slot')::int
+          else null
+        end;
+        v_item_durability := least(greatest(coalesce((v_elem->>'durability')::int, 100), 0), 200);
+        v_item_bound := coalesce((v_elem->>'bound')::boolean, false) or (v_item_id = 'bound_abyss_crystal');
+
+        insert into public.character_items (
+          character_id,
+          item_id,
+          enhance,
+          qty,
+          bag_slot,
+          equip_slot,
+          equipped,
+          durability,
+          bound
+        )
+        values (
+          v_char.id,
+          v_item_id,
+          v_item_enhance::smallint,
+          v_item_qty,
+          v_item_bag_slot::smallint,
+          v_item_equip_slot,
+          v_item_equipped,
+          v_item_durability::smallint,
+          v_item_bound
+        );
+      end loop;
+
+      v_accepted := array_append(v_accepted, 'items');
+    else
+      v_rejected := array_append(v_rejected, 'items');
+    end if;
+  end if;
+
+  update public.characters
+     set level = v_new_level
+   where id = v_char.id;
+
+  select * into v_st from public.calc_character_combat_stats(v_char.id);
+  v_new_max_hp := greatest(1, coalesce(v_st.max_hp, 240));
+  if v_is_sanctuary_holder then
+    v_new_max_hp := greatest(1, floor(v_new_max_hp::numeric * 1.03)::int);
+  end if;
+
+  if v_has_explicit_hp then
+    v_new_hp := least(v_new_max_hp, greatest(0, v_explicit_hp));
+  elsif v_new_level > v_char.level then
+    v_new_hp := v_new_max_hp;
+  else
+    v_new_hp := least(v_new_max_hp, greatest(1, coalesce(v_char.hp, v_new_max_hp)));
+  end if;
+
+  if p_patch ? 'hp' and 'hp' = any(v_accepted) then
+    v_new_client_prefs := jsonb_set(
+      coalesce(v_new_client_prefs, '{}'::jsonb),
+      '{hp}',
+      to_jsonb(v_new_hp),
+      true
+    );
+  end if;
+
+  select coalesce(sum(ci.enhance), 0)::int
+    into v_enhance_sum
+    from public.character_items ci
+   where ci.character_id = v_char.id
+     and ci.equipped = true;
+
+  v_new_power_score := (v_new_level::int * 120) + (v_enhance_sum * 45);
+
+  -- unlocked_skills 및 unlocked_companions 컬럼은 절대 덮어쓰지 않고 서버 권위를 그대로 보존
+  update public.characters
+     set level = v_new_level,
+         exp = v_new_exp,
+         cur = v_new_cur,
+         warehouse_cur = v_new_warehouse_cur,
+         stat_points = v_new_stat_points,
+         last_map = v_new_last_map,
+         zone_id = v_new_zone_id,
+         last_x = v_new_last_x,
+         last_y = v_new_last_y,
+         hp = v_new_hp,
+         max_hp = v_new_max_hp,
+         client_prefs = v_new_client_prefs,
+         power_score = v_new_power_score,
+         active_companion_id = v_new_active_companion_id,
+         active_tempo_buffs = v_new_active_tempo_buffs,
+         updated_at = now()
+   where id = v_char.id;
+
+  if v_new_level <> v_char.level
+     or v_new_cur <> v_char.cur
+     or v_new_warehouse_cur <> v_char.warehouse_cur
+     or v_new_active_companion_id is distinct from v_char.active_companion_id
+     or v_new_active_tempo_buffs is distinct from v_char.active_tempo_buffs
+     or 'items' = any(v_accepted)
+     or array_length(v_rejected, 1) > 0 then
+    insert into public.audit_log (rpc_name, actor_character_id, payload, ok)
+    values (
+      'api_save_progress',
+      v_char.id,
+      jsonb_build_object(
+        'before', jsonb_build_object(
+          'level', v_char.level,
+          'exp', v_char.exp,
+          'cur', v_char.cur,
+          'warehouse_cur', v_char.warehouse_cur,
+          'power_score', v_char.power_score,
+          'active_companion_id', v_char.active_companion_id,
+          'active_tempo_buffs', coalesce(v_char.active_tempo_buffs, '{}'::jsonb)
+        ),
+        'after', jsonb_build_object(
+          'level', v_new_level,
+          'exp', v_new_exp,
+          'cur', v_new_cur,
+          'warehouse_cur', v_new_warehouse_cur,
+          'power_score', v_new_power_score,
+          'active_companion_id', v_new_active_companion_id,
+          'active_tempo_buffs', v_new_active_tempo_buffs
+        ),
+        'accepted', to_jsonb(v_accepted),
+        'rejected', to_jsonb(v_rejected)
+      ),
+      true
+    );
+  end if;
+
+  return jsonb_build_object(
+    'ok', true,
+    'accepted', to_jsonb(v_accepted),
+    'rejected', to_jsonb(v_rejected),
+    'server_state', jsonb_build_object(
+      'level', v_new_level,
+      'exp', v_new_exp,
+      'cur', v_new_cur,
+      'warehouse_cur', v_new_warehouse_cur,
+      'stat_points', v_new_stat_points,
+      'last_map', v_new_last_map,
+      'zone_id', v_new_zone_id,
+      'last_x', v_new_last_x,
+      'last_y', v_new_last_y,
+      'hp', v_new_hp,
+      'max_hp', v_new_max_hp,
+      'power_score', v_new_power_score,
+      'alignment', v_new_alignment,
+      'unlocked_skills', coalesce(v_char.unlocked_skills, '[]'::jsonb),
+      'unlocked_companions', coalesce(v_char.unlocked_companions, '[]'::jsonb),
+      'active_companion_id', v_new_active_companion_id,
+      'active_tempo_buffs', v_new_active_tempo_buffs
+    )
+  );
+end;
+$$;
+
+-- ----------------------------------------------------------------------------
+-- 5) 함수 실행 권한 명시적 회수 및 부여 + PostgREST 스키마 캐시 리로드
+-- ----------------------------------------------------------------------------
+revoke all on function public.api_health() from public;
+revoke all on function public.api_craft_item(text, text, integer) from public;
+revoke all on function public.api_save_progress(text, jsonb) from public;
+revoke all on function public.calc_character_combat_stats(uuid) from public, anon, authenticated;
+
+grant execute on function public.api_health() to anon, authenticated;
+grant execute on function public.api_craft_item(text, text, integer) to anon, authenticated;
+grant execute on function public.api_save_progress(text, jsonb) to anon, authenticated;
+
+notify pgrst, 'reload schema';

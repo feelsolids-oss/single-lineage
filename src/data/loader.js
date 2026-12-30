@@ -164,6 +164,8 @@ export function loadAllContent(
       const normalized = {
         ...item,
         bound: Boolean(item.bound),
+        volatile: Boolean(item.volatile),
+        safeEnhance: Number.isInteger(item.safeEnhance) ? item.safeEnhance : undefined,
         templateId: item.id,
         slot: resolvedSlot,
         equipCategory:
@@ -175,6 +177,7 @@ export function loadAllContent(
         bonusHp: Number(item.bonusHp ?? 0),
         bonusMp: Number(item.bonusMp ?? 0),
         critBonus: Number(item.critBonus ?? 0),
+        hitBonus: Number(item.hitBonus ?? 0),
         vsTags: item.vsTags ? { ...item.vsTags } : undefined,
         classes: Array.isArray(item.classes)
           ? [...item.classes]

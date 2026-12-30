@@ -7274,3 +7274,82 @@ html[data-low-height="true"] .orb-tempo-badge {
   padding: 0 5px;
   font-size: 9px;
 }
+
+/* ==========================================================================
+   Phase C11: 불안정 고대 무구 경고 배지 · 비전 도약 강화 서 토글 · 야간 폭주 배지
+   ========================================================================== */
+.forge-volatile-warning {
+  margin: 4px 0 8px;
+  padding: 6px 10px;
+  border: 1px solid #c9302c;
+  border-radius: 5px;
+  background: linear-gradient(90deg, rgba(122, 28, 28, 0.45), rgba(42, 29, 36, 0.72));
+  color: #fff7d6;
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  text-align: center;
+  box-shadow: inset 0 0 0 1px rgba(201, 48, 44, 0.28);
+}
+
+.forge-leap-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px auto;
+  padding: 7px 10px;
+  max-width: 460px;
+  border: 1px solid #535b63;
+  border-radius: 6px;
+  background: rgba(20, 24, 22, 0.84);
+  cursor: pointer;
+  user-select: none;
+  text-align: left;
+}
+
+.forge-leap-toggle.is-checked {
+  border-color: #f2c94c;
+  background: linear-gradient(90deg, rgba(42, 29, 36, 0.88), rgba(60, 44, 20, 0.62));
+}
+
+.forge-leap-toggle.is-empty {
+  opacity: 0.82;
+}
+
+.forge-leap-toggle input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: #f2c94c;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.forge-leap-toggle-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11.5px;
+  color: #e6dec8;
+}
+
+.forge-leap-toggle-copy strong {
+  color: #f2c94c;
+  font-weight: 800;
+}
+
+.forge-leap-toggle-copy span {
+  font-size: 10.5px;
+  color: #cfd8e3;
+}
+
+.craft-stat-chip.is-volatile {
+  border-color: #c9302c;
+  background: rgba(122, 28, 28, 0.34);
+  color: #fff7d6;
+}
+
+.world-clock-badge.phase-night {
+  border-color: #c9302c;
+  color: #fff7d6;
+  background: linear-gradient(90deg, rgba(122, 28, 28, 0.72), rgba(45, 53, 84, 0.86));
+}

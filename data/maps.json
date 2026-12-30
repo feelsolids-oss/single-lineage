@@ -354,6 +354,16 @@
           "toMap": "hellfire_plain",
           "toX": 6.5,
           "toY": 33.0
+        },
+        {
+          "id": "portal_valley_to_black_scale_canyon",
+          "name": "검은 비늘 협곡 진입로",
+          "subLabel": "[Lv.52~58 · 고위험 야외 협곡]",
+          "x": 33.0,
+          "y": 31.0,
+          "toMap": "black_scale_canyon",
+          "toX": 6.5,
+          "toY": 39.0
         }
       ]
     },
@@ -440,6 +450,16 @@
           "toMap": "forgotten_crypt_b1",
           "toX": 6.5,
           "toY": 29.5
+        },
+        {
+          "id": "portal_hellfire_to_black_scale_canyon",
+          "name": "검은 비늘 협곡 화산로",
+          "subLabel": "[Lv.52~58 · 고위험 야외 협곡]",
+          "x": 5.5,
+          "y": 6.0,
+          "toMap": "black_scale_canyon",
+          "toX": 6.5,
+          "toY": 7.0
         }
       ]
     },
@@ -826,6 +846,183 @@
           "toMap": "whisper_isle",
           "toX": 13.0,
           "toY": 6.4
+        }
+      ]
+    },
+    {
+      "id": "black_scale_canyon",
+      "name": "검은 비늘 협곡",
+      "type": "field",
+      "tileset": "basalt_canyon",
+      "width": 46,
+      "height": 46,
+      "safe": false,
+      "warZone": false,
+      "monsterSyncMode": "shared",
+      "hasBoss": true,
+      "bossSpawnX": 23.5,
+      "bossSpawnY": 23.0,
+      "bossMonsterId": "black_scale_overlord",
+      "killsForBoss": 18,
+      "recommendedLevel": "Lv.52~58",
+      "zoneTag": "고위험 야외 협곡 · Lv.52~58",
+      "sortOrder": 9,
+      "spawnX": 6.5,
+      "spawnY": 39.0,
+      "seed": 912052,
+      "bgm": "field_hellfire",
+      "ambient": "wind",
+      "props": [
+        { "type": "torch", "x": 4.0, "y": 37.8, "radius": 0.35 },
+        { "type": "torch", "x": 8.6, "y": 41.8, "radius": 0.35 },
+        { "type": "torch", "x": 4.0, "y": 8.4, "radius": 0.35 },
+        { "type": "torch", "x": 38.6, "y": 4.0, "radius": 0.35 },
+        { "type": "torch", "x": 42.2, "y": 8.6, "radius": 0.35 },
+        { "type": "ruin_pillar", "x": 19.5, "y": 19.5, "radius": 0.6 },
+        { "type": "ruin_pillar", "x": 27.5, "y": 19.5, "radius": 0.6 },
+        { "type": "ruin_pillar", "x": 19.5, "y": 26.5, "radius": 0.6 },
+        { "type": "ruin_pillar", "x": 27.5, "y": 26.5, "radius": 0.6 },
+        { "type": "wyrm_rib_fossil", "x": 15.5, "y": 29.0, "radius": 0.7 },
+        { "type": "wyrm_rib_fossil", "x": 31.5, "y": 17.0, "radius": 0.7 },
+        { "type": "wyrm_rib_fossil", "x": 26.0, "y": 11.5, "radius": 0.7 }
+      ],
+      "npcs": [],
+      "spawns": [
+        {
+          "monsterId": "canyon_ossified_lancer",
+          "count": 5,
+          "respawnSec": 7.5,
+          "area": { "cx": 13.0, "cy": 33.5, "spread": 4.8 }
+        },
+        {
+          "monsterId": "canyon_ossified_lancer",
+          "count": 3,
+          "respawnSec": 8.0,
+          "area": { "cx": 23.0, "cy": 36.0, "spread": 4.2 }
+        },
+        {
+          "monsterId": "crag_horn_crusher",
+          "count": 4,
+          "respawnSec": 8.0,
+          "area": { "cx": 14.5, "cy": 15.5, "spread": 4.8 }
+        },
+        {
+          "monsterId": "canyon_storm_sorcerer",
+          "count": 4,
+          "respawnSec": 8.0,
+          "area": { "cx": 32.0, "cy": 32.5, "spread": 4.8 }
+        },
+        {
+          "monsterId": "canyon_ember_wing",
+          "count": 5,
+          "respawnSec": 8.0,
+          "area": { "cx": 33.5, "cy": 14.5, "spread": 4.8 }
+        }
+      ],
+      "portals": [
+        {
+          "id": "portal_canyon_to_scale_valley",
+          "name": "비늘 골짜기 귀환로",
+          "subLabel": "[비늘 골짜기 이동]",
+          "x": 4.8,
+          "y": 40.5,
+          "toMap": "scale_valley",
+          "toX": 31.2,
+          "toY": 31.0
+        },
+        {
+          "id": "portal_canyon_to_hellfire",
+          "name": "업화 벌판 화산로",
+          "subLabel": "[업화 벌판 이동]",
+          "x": 4.8,
+          "y": 5.5,
+          "toMap": "hellfire_plain",
+          "toX": 7.3,
+          "toY": 6.4
+        },
+        {
+          "id": "portal_canyon_to_wyrm_lair",
+          "name": "잿빛 고룡의 둥지 균열",
+          "subLabel": "[Lv.58~60 · 최심층 고룡 보스 레어]",
+          "x": 41.0,
+          "y": 5.5,
+          "toMap": "ashen_wyrm_lair",
+          "toX": 6.8,
+          "toY": 33.5
+        }
+      ]
+    },
+    {
+      "id": "ashen_wyrm_lair",
+      "name": "잿빛 고룡의 둥지",
+      "type": "dungeon",
+      "tileset": "volcanic_lair",
+      "width": 40,
+      "height": 40,
+      "safe": false,
+      "warZone": false,
+      "monsterSyncMode": "shared",
+      "hasBoss": true,
+      "bossSpawnX": 27.0,
+      "bossSpawnY": 13.0,
+      "bossMonsterId": "ashen_archwyrm_velkor",
+      "killsForBoss": 18,
+      "recommendedLevel": "Lv.58~60",
+      "zoneTag": "최심층 화산 고룡 레어 · Lv.58~60",
+      "sortOrder": 10,
+      "spawnX": 6.8,
+      "spawnY": 33.5,
+      "seed": 912060,
+      "bgm": "boss",
+      "ambient": "ember",
+      "props": [
+        { "type": "torch", "x": 4.0, "y": 32.4, "radius": 0.35 },
+        { "type": "torch", "x": 8.4, "y": 36.6, "radius": 0.35 },
+        { "type": "torch", "x": 23.0, "y": 9.8, "radius": 0.35 },
+        { "type": "torch", "x": 31.0, "y": 9.8, "radius": 0.35 },
+        { "type": "torch", "x": 23.0, "y": 16.2, "radius": 0.35 },
+        { "type": "torch", "x": 31.0, "y": 16.2, "radius": 0.35 },
+        { "type": "ruin_pillar", "x": 22.0, "y": 13.0, "radius": 0.6 },
+        { "type": "ruin_pillar", "x": 32.0, "y": 13.0, "radius": 0.6 },
+        { "type": "wyrm_rib_fossil", "x": 16.0, "y": 21.5, "radius": 0.7 }
+      ],
+      "npcs": [],
+      "spawns": [
+        {
+          "monsterId": "canyon_storm_sorcerer",
+          "count": 4,
+          "respawnSec": 8.5,
+          "area": { "cx": 13.5, "cy": 26.5, "spread": 4.5 }
+        },
+        {
+          "monsterId": "canyon_ember_wing",
+          "count": 5,
+          "respawnSec": 8.5,
+          "area": { "cx": 14.5, "cy": 13.5, "spread": 4.6 }
+        },
+        {
+          "monsterId": "abyss_iron_guard",
+          "count": 5,
+          "respawnSec": 8.5,
+          "area": { "cx": 27.5, "cy": 27.5, "spread": 4.6 }
+        },
+        {
+          "monsterId": "canyon_ember_wing",
+          "count": 4,
+          "respawnSec": 8.5,
+          "area": { "cx": 20.5, "cy": 20.5, "spread": 4.4 }
+        }
+      ],
+      "portals": [
+        {
+          "id": "portal_wyrm_lair_to_canyon",
+          "name": "검은 비늘 협곡 출구",
+          "subLabel": "[Lv.52~58 · 검은 비늘 협곡]",
+          "x": 4.8,
+          "y": 35.0,
+          "toMap": "black_scale_canyon",
+          "toX": 39.2,
+          "toY": 6.8
         }
       ]
     }

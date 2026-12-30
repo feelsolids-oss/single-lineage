@@ -70,7 +70,7 @@ describe('[Phase C9] 다크 판타지 오브(Orb) HUD · 원형 미니맵 · 컬
 
   it('1) 결정론적 2.5D 절벽 비트마스크·환경 프롭 재현성 및 10개 전 맵 포탈·스폰·성소 제단 이동 가능(walkable) 무결성 검증', () => {
     const rawMaps = DEFAULT_CONTENT_DOCS.maps.maps;
-    expect(rawMaps.length).toBe(10);
+    expect(rawMaps.length).toBe(12);
 
     for (const mapDef of rawMaps) {
       const builtA = buildMapFromDefinition(mapDef);

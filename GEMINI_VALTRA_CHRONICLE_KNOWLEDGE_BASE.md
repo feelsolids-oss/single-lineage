@@ -1,4 +1,4 @@
-# 발트라 연대기 (Valtra Chronicle) — 제미나이(Gemini) 학습용 마스터 지식베이스 (Phase C7 완결 · 운영 GOWON 동기화 기준)
+# 발트라 연대기 (Valtra Chronicle) — 제미나이(Gemini) 학습용 마스터 지식베이스 (Phase C12 완결 · 운영 GOWON 동기화 기준)
 
 > **제미나이(Gemini Gems / Projects / NotebookLM / 채팅) 업로드 안내**
 > 이 문서를 제미나이에 업로드(또는 Gem 지침·지식 파일로 등록)한 뒤 **"이 지식베이스의 핵심 불변식 6원칙과 7대 검증 게이트를 준수해서 신규 기획 / 구현 프롬프트 / 밸런스 조정 / 버그 수정안을 작성해 줘"**라고 지시하면 프로젝트 전체 맥락과 운영 DB 제약을 정확히 이해하고 답변합니다.
@@ -28,7 +28,7 @@
 3. **불변식 ③ — 서버(`SECURITY DEFINER` RPC) vs 클라이언트 권위 분리 & 하위 호환**:
    - 재화 차감/지급, 상점 구매(`api_shop_buy`), 아이템 제작(`api_craft_item`), 비전 각인서 습득(`api_learn_skill_tome`), 동행 계약 해금(`api_unlock_companion`), 성향 속죄(`api_atone_alignment`), PvP/현상금(`api_pvp_attack`), 성소 각인 점수/확정(`api_submit_sanctuary_score`, `api_imprint_sanctuary`), 전설 드롭 쿨다운, 거래·우편·결의단 창고 입출고는 모두 **서버 `SECURITY DEFINER` RPC (`FOR UPDATE` 행 잠금)** 권위를 가진다.
    - **귀속 규칙 보호(`C1-B`)**: `bound: true` 아이템(특히 `bound_abyss_crystal`)은 개인 거래(`trade_items`), 우편(`mail_items`), 결의단 공용 창고(`guild_warehouse_items`) 입고가 DB CHECK 제약조건으로 차단된다. 결의단 창고 보급품은 반드시 **비귀속(`bound: false`) 아이템**만 지급한다.
-   - **기존 ID 및 컬럼 보존**: 이미 배포된 `items / monsters / maps / classes / companions / recipes`의 `id`는 절대 변경하지 않는다. `api_save_progress`, `api_shop_buy`, `api_social_snapshot`, `api_get_character` 수정 시 반드시 **최신 마이그레이션(`20261229130000_phase_c7_sanctuary_war_imprint.sql`)** 본문을 기반으로 증분 확장하여 `C1~C7` 품목·스킬·동행·성향·수호 결의단 로직이 유실되지 않게 한다.
+   - **기존 ID 및 컬럼 보존**: 이미 배포된 `items / monsters / maps / classes / companions / recipes`의 `id`는 절대 변경하지 않는다. `api_save_progress`, `api_shop_buy`, `api_craft_item`, `api_social_snapshot`, `api_get_character` 수정 시 반드시 **최신 마이그레이션(`20261229160000_phase_c12_canyon_and_archwyrm_lair.sql`)** 본문을 기반으로 증분 확장하여 `C1~C12` 품목·제작·스킬·동행·성향·수호 결의단·가속/전술 형상·불안정 무구·고룡 레어 로직이 유실되지 않게 한다.
 4. **불변식 ④ — 무증상 `localStorage` 폴백 금지**:
    - 서버 권위 RPC 실패 시 로컬 상태만 임의로 성공 처리하거나 덮어쓰지 않으며, 반드시 `showSaveAlertBanner` 경고 배너 및 명시적 에러 피드백(`RPC_NOT_DEPLOYED`, `NETWORK_ERROR`, `INVALID_SESSION` 등)을 반환한다.
 5. **불변식 ⑤ — 공유 Supabase(`GOWON`) 불가침 및 테이블 상한 고정**:
@@ -45,19 +45,19 @@
 
 ## 1. 프로젝트 개요 및 핵심 스펙
 
-| 항목 | 현재 운영 스펙 (Phase C7 완결 기준) |
+| 항목 | 현재 운영 스펙 (Phase C12 완결 기준) |
 | --- | --- |
 | 정식 명칭 | **발트라 연대기 (Valtra Chronicle)** |
 | 배포 URL | `https://feelsolids-oss.github.io/single-lineage/` (`main` 브랜치 푸시 시 GitHub Actions 자동 배포) |
 | 운영 Supabase | 프로젝트 **`GOWON`** (`https://jlxsngavjjsflsmuzryk.supabase.co`, 클라이언트에는 공개 `anon` 키만 사용) |
 | 동시접속 정원 | 월드(방 코드)당 **최대 20인** (`0013_capacity_20_and_ranking`, 활성 세션 TTL 90초 / 하트비트 25초) |
 | 인증 방식 | 비밀코드 + 닉네임(2~10자) + 4자리 PIN (서버 SHA-256 해시 검증, 5회 실패 시 60초 잠금) |
-| 레벨 / 강화 상한 | 캐릭터 **Lv.60** (`levelCurve.js` 3구간 곡선) / 장비 강화 **최대 +30** (무기 +6·방어구 +4 안전, +7부터 `결속의 심연 결정` 촉매 지원) |
-| 그래픽 규격 (트랙 A) | **외부 이미지 0건**, **`VALTRA_PALETTE_32` 기본 픽셀 톤 유지** + **오프스크린 다층 파츠·접지 그림자 베이킹**(아틀라스 시트 40종, 9-Slice UI, 16×16 아이콘) + **동적 알파/발광(`lighter`) 이펙트 합성 허용** |
+| 레벨 / 강화 상한 | 캐릭터 **Lv.60** (`levelCurve.js` 3구간 곡선) / 장비 강화 **최대 +30** (일반 무기 +6·방어구 +4 안전, 불안정 고대 무구 +1/+0 안전, +7부터 `결속의 심연 결정` 촉매 및 `+2 도약` `비전 도약 강화 서` 지원) |
+| 그래픽 규격 (트랙 A) | **외부 이미지 0건**, **`VALTRA_PALETTE_32` 기본 픽셀 톤 유지** + **오프스크린 다층 파츠·2.5D 절벽·현무암 협곡/화산 둥지·고룡 대형 실루엣·접지 그림자 베이킹**(아틀라스 시트 46종, 9-Slice UI, 16×16 아이콘, 오브 HUD) + **동적 알파/발광(`lighter`) 이펙트 합성 허용** |
 | 반응형 뷰포트 | `layoutMode.js` 3모드(`portrait` 세로 / `square` 정사각·폴더블 / `landscape` 가로) + 저높이(`<= 500px`) 2단 분할 모달 |
-| 사운드 규격 | `soundEngine.js` 100% Web Audio 절차적 합성 (BGM `town/field/boss` 3테마, 4직업 공격/스킬/치명타 레이어링, 동시 8채널·50ms 스로틀·3계층 음소거) |
-| 콘텐츠 볼륨 | **4개 클래스(총 18개 스킬)** · **10개 맵** · **22종 몬스터(보스 4종)** · **73종 아이템(상점 31종)** · **13개 제작 레시피** · **4종 동행** |
-| 검증 현황 | SQL 마이그레이션 **25개**(**활성 코어 테이블 18개(레거시 매핑 포함 물리 19개 상한 고정)** / RPC **50개**), Vitest 단위 테스트 전원 PASS |
+| 사운드 규격 | `soundEngine.js` 100% Web Audio 절차적 합성 (BGM `town/field/boss` 3테마, 4직업 공격/스킬/치명타·도약 강화·고룡 포효/화염 브레스 합성음, 동시 8채널·50ms 스로틀·3계층 음소거) |
+| 콘텐츠 볼륨 | **4개 클래스(총 18개 스킬)** · **12개 맵** · **28종 몬스터(보스 6종)** · **91종 아이템(상점 36종)** · **23개 제작 레시피** · **4종 동행** · **6단계 전술 형상** |
+| 검증 현황 | SQL 마이그레이션 **28개**(**활성 코어 테이블 18개(레거시 매핑 포함 물리 19개 상한 고정)** / RPC **50개**), Vitest 단위 테스트 **56개 파일 · 358개 케이스** 전원 PASS |
 
 ---
 
@@ -70,10 +70,10 @@ single-lineage/
 ├─ public/                        # sw.js (문서 no-cache 재검증), manifest.webmanifest, icons/
 ├─ data/                          # 무코드 확장 월드 데이터 (schemaVersion: 1)
 │  ├─ classes.json                # 4직업 초기 스탯·성장치·시작 장비·스킬 목록
-│  ├─ items.json                  # 73종 아이템 + enhanceRules + craftRecipes(13종) + companions 메타
-│  ├─ monsters.json               # 22종 몬스터 (종족·원소 tags, AI 아키타입, 보스 여부)
-│  ├─ drops.json                  # 22개 드롭 테이블 (drops_<monster_id>)
-│  ├─ maps.json                   # 10개 맵 (크기, 포탈, 스폰존, warZone, 성소 제단 좌표)
+│  ├─ items.json                  # 91종 아이템 + enhanceRules + craftRecipes(23종) + companions 메타
+│  ├─ monsters.json               # 28종 몬스터 (보스 6종, 종족·원소 tags, AI 아키타입, 복합 보스 패턴)
+│  ├─ drops.json                  # 28개 드롭 테이블 (drops_<monster_id>)
+│  ├─ maps.json                   # 12개 맵 (크기, 포탈, 스폰존, warZone, 성소 제단, 협곡·고룡 둥지)
 │  └─ talents.json                # 직업별 3티어 6노드 특성 트리 (최대 15포인트)
 ├─ src/
 │  ├─ main.js                     # 앱 부트스트랩, SW 업데이트 감지, preloadError 복구
@@ -93,6 +93,7 @@ single-lineage/
 │  │  ├─ worldClock.js            # 패킷 0건 UTC 결정론적 day/dusk/night(및 dawn) 시간대 위상 산출 SSOT
 │  │  ├─ alignment.js             # 성향 5단계·PvP 변동치·혼돈 현상금(20% 소각)·성소 속박·속죄 비용·각인전 면책
 │  │  ├─ companions.js            # 사역마·원소 정령 4종 오라·협동 타격·600초 소환 타이머·자동 재소환 규칙
+│  │  ├─ tacticalForms.js         # 1·2단 가속 도핑 및 레벨별 6단계 전술 형상 변신·비선공 경계·장판 감쇄 SSOT
 │  │  ├─ sanctuaryWar.js          # 패킷 0건 4시간 주기 성소 각인전 위상(standby/active/cooldown) 및 기여도 산식
 │  │  ├─ autoPolicy.js            # 스마트 오토 우선순위(위기 귀환 > 회복 > 버프/동행 > 스킬 > 타깃 탐색)
 │  │  ├─ autoSettingsStore.js     # 오토 세부 정책 로컬 저장·하위 호환 마이그레이션
@@ -119,15 +120,15 @@ single-lineage/
 │  │  ├─ monsterSnapshot.js       # 오픈필드 몬스터 상태 스냅샷 직렬화/보간
 │  │  ├─ social.js                # 파티·거래·우편·결의단·공용 창고·성소 각인전 스냅샷(0014 45s) 연동
 │  │  ├─ chat.js / session.js / interp.js
-│  ├─ gfx/                        # atlasManifest.js(40종 시트), combatFx.js(시그니처 VFX·플로터 풀), motionRenderer.js, uiAtlas.js
-│  ├─ render/                     # spriteBank.js (정적 오프스크린 파츠·접지 그림자 베이킹 캐시)
+│  ├─ gfx/                        # atlasManifest.js(46종 시트), combatFx.js(시그니처 VFX·플로터 풀), motionRenderer.js, uiAtlas.js
+│  ├─ render/                     # spriteBank.js (정적 오프스크린 파츠·2.5D 절벽·협곡/화산 타일·고룡 대형 실루엣·접지 그림자 베이킹 캐시)
 │  ├─ audio/                      # soundEngine.js
 │  ├─ ui/                         # uiController.js, craftingPanel.js, companionPanel.js, skillBookPanel.js,
 │  │                              # talentPanel.js, enhanceView.js, autoPolicyPanel.js, chatPanel.js,
 │  │                              # layoutMode.js, palette.js(VALTRA_PALETTE_32), *Sprites.js, style.css
-│  └─ world/                      # mapGen.js (절차적 지형·충돌 타일·제단 영역 생성)
+│  └─ world/                      # mapGen.js (절차적 지형·충돌 타일·2.5D 절벽 비트마스크·테마 데코 프롭·제단 영역 생성)
 ├─ scripts/                       # 7대 검증 및 운영 백업 스크립트 (하단 6장 참조)
-├─ supabase/migrations/           # 0001 ~ 20261229130000 총 25개 멱등 SQL 마이그레이션
+├─ supabase/migrations/           # 0001 ~ 20261229160000 총 28개 멱등 SQL 마이그레이션
 └─ tests/unit/                    # Vitest 단위·회귀 테스트 스위트
 ```
 
@@ -144,7 +145,7 @@ single-lineage/
 | **흑마법사** (`wizard`) | 광역 마도·치유 / 지팡이 | `meteor_strike`(유성 낙하), `mass_heal`, `mana_bolt`, `single_heal`, `mana_shield`, `mana_drain` | **`holy_light_judgment` (성광 심판)** ← `tome_holy_light_judgment` |
 | **그림자 암살자** (`dark`) | 초근접 폭딜 / 쌍검 | `shadow_strike`(그림자 강타), `shadow_evasion`(그림자 회피) | **`abyss_fang` (심연 송곳니)** ← `tome_abyss_fang` |
 
-### 3.2 전체 맵 10종 및 포탈 연결망 (`data/maps.json`)
+### 3.2 전체 맵 12종 및 포탈 연결망 (`data/maps.json`)
 
 | 맵 ID | 공식 명칭 | 유형 | 크기 | 권장 레벨 / 특징 | 연결 포탈 |
 | --- | --- | --- | --- | --- | --- |
@@ -152,14 +153,16 @@ single-lineage/
 | `dawn_meadow` | **새벽 수련 평원** | `field` | 32×32 | Lv.1~8 초보자 안전 파밍 (보스 없음) | `whisper_isle`, `ash_forest` |
 | `ash_forest` | **잿빛 숲** | `field` | 44×44 | 초중반 수인·언데드 사냥터 (필드 보스 강림) | `whisper_isle`, `scale_valley` |
 | `waveend_isle` | **파도끝 섬** | `field` | 34×34 | 해안 중급 사냥터 | `whisper_isle`, `ash_forest` |
-| `scale_valley` | **비늘 골짜기** | `field` | 38×38 | 중고급 골렘·반마족 협곡 | `ash_forest`, `hellfire_plain` |
-| `hellfire_plain` | **업화 벌판** | `field` | 40×40 | 상급 화염·강령 사냥터 (지하 던전 입구 보유) | `scale_valley`, `whisper_isle`, `forgotten_crypt_b1` |
+| `scale_valley` | **비늘 골짜기** | `field` | 38×38 | 중고급 골렘·반마족 협곡 | `ash_forest`, `hellfire_plain`, `black_scale_canyon` |
+| `hellfire_plain` | **업화 벌판** | `field` | 40×40 | 상급 화염·강령 사냥터 (지하 던전·협곡 입구 보유) | `scale_valley`, `whisper_isle`, `forgotten_crypt_b1`, `black_scale_canyon` |
 | `forgotten_crypt_b1` | **망각의 지하 묘지 1층** | `dungeon` | 36×36 | Lv.37~44 언데드·도굴꾼 던전 (`C1-Lite`) | `hellfire_plain`, `forgotten_crypt_b2` |
 | `forgotten_crypt_b2` | **망각의 지하 묘지 2층** | `dungeon` | 40×40 | Lv.45~52 중층 던전 · 보스 **납골당 수문장 모르가(Lv.49)** | `forgotten_crypt_b1`, `abyss_altar_b3` |
 | `abyss_altar_b3` | **심연의 제단 3층** | `dungeon` | 42×42 | Lv.53~60 심층 엔드 던전 · 보스 **심연의 패왕 발카르(Lv.60)** | `forgotten_crypt_b2` |
 | `sanctuary_citadel` | **결의의 성소** | `field` (`warZone: true`) | 38×38 | Lv.48~60 결의단 각인전 전장 · 중앙 **각인의 제단(반경 3.5타일)** · 보스 **성물 수호자 아르콘(Lv.58)** | `whisper_isle` |
+| `black_scale_canyon` | **검은 비늘 협곡** | `field` (`warZone: false`) | 46×46 | Lv.52~58 최상위 현무암 야외 오픈필드 (`C12`) · 야외 보스 **검은 비늘 패주 카르곤(Lv.58)** | `scale_valley`, `hellfire_plain`, `ashen_wyrm_lair` |
+| `ashen_wyrm_lair` | **잿빛 고룡의 둥지** | `dungeon` (`warZone: false`) | 40×40 | Lv.58~60 최심층 화산 고룡 보스 레어 (`C12`) · 최종 보스 **잿빛 고룡 벨코르(Lv.60)** | `black_scale_canyon` |
 
-### 3.3 몬스터 22종 및 종족·원소 태그 (`data/monsters.json`)
+### 3.3 몬스터 28종(보스 6종) 및 종족·원소 태그 (`data/monsters.json`)
 
 - **일반 필드 (11종)**:
   - `meadow_hound`(들판 들개, Lv.1, `beast`), `reed_boar`(갈대밭 멧돼지, Lv.2, `beast`), `orc_warrior`(오크 전사, Lv.2, `humanoid`), `skeleton_archer`(해골 병사 궁수, Lv.5, `undead`), `wolf_kin`(이리수인, Lv.9, `beast`), `bear_kin`(곰수인, Lv.13, `beast`), `hoof_archer`(반마족 궁수, Lv.17, `demon`), `stone_golem`(돌 골렘, Lv.22, `construct`), `flame_imp`(불꽃 임프, Lv.27, `fire`), `ash_necromancer`(잿빛 강령술사, Lv.36, `undead`)
@@ -171,10 +174,14 @@ single-lineage/
 - **결의의 성소 전장 (`C7`, 3종)**:
   - `sanctuary_sentinel`(성소 철갑 파수병, Lv.52, `melee`, `construct`), `sanctuary_arc_priest`(성소 비전 사제, Lv.55, `ranged`, `humanoid`)
   - **[성소 중심 보스]** `sanctuary_relic_warden` (**성물 수호자 아르콘**, Lv.58, HP 88,000, 원형+직선 2종 예고 장판, `construct`)
+- **검은 비늘 협곡 & 잿빛 고룡의 둥지 (`C12`, 6종)**:
+  - 협곡 일반 4종: `canyon_ossified_lancer`(협곡 골각 창기병, Lv.53, `melee`, `undead` — Lv.52 전술 형상 비선공 경계·야간 폭주 대상), `crag_horn_crusher`(암벽 거각 분쇄자, Lv.55, `melee`, `beast`), `canyon_storm_sorcerer`(협곡 흑뢰 마도사, Lv.56, `ranged`, `humanoid`+`undead` — 야간 폭주 대상), `canyon_ember_wing`(협곡 화염 비수, Lv.57, `ranged`, `fire`+`beast`)
+  - **[협곡 야외 보스]** `black_scale_overlord` (**검은 비늘 패주 카르곤**, Lv.58, HP 78,000, 직선 화염 브레스+근접 충격파 원형 장판, `fire`+`beast`)
+  - **[둥지 최종 보스]** `ashen_archwyrm_velkor` (**잿빛 고룡 벨코르**, Lv.60, HP 128,000, 광폭 직선 업화 브레스+3분화구 다중 화산 폭발 예고 장판, `fire`+`demon` — `정화의 성수` 대 `demon` 상성 유효)
 
 ---
 
-## 4. 클래식 업데이트 핵심 시스템 명세 (`#0` & `Phase C1 ~ C7`)
+## 4. 클래식 업데이트 핵심 시스템 명세 (`#0` & `Phase C1 ~ C12`)
 
 ### 4.1 성장 · 강화(+30) · 귀속 촉매 (`P-G2`, `0016`, `Phase C1-B`)
 - **레벨 곡선 (`levelCurve.js`)**: Lv.1~40 완만 성장, Lv.41~52 중반 정체 완화, Lv.53~60 엔드게임 3구간 곡선. Lv.60 도달 시 필요 경험치 0 고정.
@@ -238,6 +245,26 @@ single-lineage/
   2. **전투 수호 오라**: 수호 결의단원에게 **최대 HP `+3%`** 및 **보스·예고 장판 피해 `-4%`** 부여(`sim-balance.mjs` 기본 캐릭터는 `isSanctuaryHolder = false`이므로 기존 밸런스 밴드 무결성 유지).
   3. **황금 성소 휘장**: `presence` 경량 `isSanctuaryHolder` 플래그를 통해 수호 결의단원 이름표 옆에 32색 팔레트 내 황금빛 픽셀 성소 휘장을 렌더링한다(OLED 절전 시 생략).
 
+### 4.9 절차적 타격·피격 디테일 고도화 (`Phase C8`)
+- `combatContract.js`, `combatFx.js`, `renderer.js`를 확장해 외부 바이너리 0건으로 4클래스 무기 궤적, 치명타/약점 타격 플래시·히트스톱·마이크로 넉백·파티클 스파크, 피격 방향별 리액션을 통합 구현했다(OLED 절전 및 12타일 AOI 밖에서는 자동 생략).
+
+### 4.10 다크 판타지 오브 HUD · 원형 미니맵 · 2.5D 지형 (`Phase C9`)
+- **다크 판타지 오브 HUD**: 좌·우측 HP/MP 액체 수위 오브(위기 시 맥동), 10Hz 스로틀 원형 미니맵, 70줄 FIFO 컬러 전투로그, 4클래스 초상화 파티 카드를 3모드 반응형 뷰포트(`portrait/square/landscape`)로 정돈했다.
+- **2.5D 절벽·유적 지형 (`mapGen.js`, `spriteBank.js`)**: 결정론적 4방향 비트마스크(`cliff_front`, `cliff_ridge`, `cliff_edge`)와 테마별 비충돌 환경 데코 프롭(밀도 4~7%, 포탈/제단 금지 반경 보호)을 오프스크린 베이킹해 기존 `walkable` 충돌 격자를 단 1타일도 해치지 않으면서 입체감을 강화했다.
+
+### 4.11 2단 가속 도핑 & 6단계 전술 형상 변신 (`Phase C10`)
+- **1·2단 가속 도핑 (`tacticalForms.js`, 상점 36종 확장)**: 전 직업 공용 1단 가속 `swift_elixir`(신속의 비약)와 직업 전용 2단 가속 `valor_draught`(기사/암살자), `gale_essence`(엘프), `arcane_focus_tonic`(흑마법사)를 도입했다.
+- **6단계 전술 형상 변신 (`form_imprint_scroll`)**: Lv.1 `선봉 신병` → Lv.15 `강철 들개` → Lv.30 `잿빛 추적자` → Lv.45 `붉은 파수기사` → Lv.52 `심연 사신기사`(비선공 상한 Lv.53) → Lv.60 `발트라 집행관 화신`(비선공 상한 Lv.58)까지 공속·이속·장판 감쇄 및 일반 몬스터 비선공 규칙을 부여한다(보스·전쟁구역·선타 교전 대상은 항상 선공). 상태는 `characters.active_tempo_buffs` JSONB 컬럼에 서버 검증 후 영속화한다.
+
+### 4.12 패킷 0건 야간 언데드 폭주 & 불안정 고대 무구 · +2 도약 강화 (`Phase C11`)
+- **야간 언데드 폭주 (`rules.js`, `worldClock.js`)**: 서버 패킷 0건으로 `worldClock === 'night'` 구간에 `undead` 몬스터가 차등 폭주(일반/보스 공·방·이속 증가, 2px 진홍 안광 + 검붉은 아지랑이, 처치 보상 +15%)하며, `정화의 성수` 활성 시 야간 추가 피해 `+6%` 및 피격 `-10%` 카운터 시너지를 발동한다.
+- **불안정 고대 골각 무구 6종 & 비전 도약 강화 서(`arcane_leap_scroll`)**: `abyssal_bone_shard`(심연 골편)로 제작하는 저안전(무기 +1 / 방어구 +0)·고성능 무구 6종(실패 소멸 시 골편 환원·착용 중 파괴 Null-Safe 해제)과 강화 성공 시 `+2` 단계 즉시 도약(최대 `+30` 클램프)하는 `arcane_leap_scroll`을 추가했다(제작 레시피 20종 확장).
+
+### 4.13 검은 비늘 협곡 & 잿빛 고룡의 둥지 (`Phase C12` 최상위 엔드 확장)
+- **신규 최상위 지역 2종**: 현무암 절벽·고룡 화석 야외 오픈필드 `black_scale_canyon`(검은 비늘 협곡, 46×46, Lv.52~58, `비늘 골짜기`·`업화 벌판` 양방향 포탈 연결)과 화산 보스 레어 `ashen_wyrm_lair`(잿빛 고룡의 둥지, 40×40, Lv.58~60, 흑요석·용암 실금·따뜻한 바닥 반사광)를 추가해 총 12개 맵으로 확장했다.
+- **신규 몬스터 6종 & 고룡 복합 예고 장판**: 일반 협곡 4종(Lv.53 `협곡 골각 창기병`~Lv.57 `협곡 화염 비수`), 야외 보스 `검은 비늘 패주 카르곤`(Lv.58, 직선 화염 브레스+충격파), 최종 보스 `잿빛 고룡 벨코르`(Lv.60, HP 128,000, 대형 고룡 실루엣 베이킹 + 포효/화염 분사 합성음, 광폭 직선 업화 브레스 + 3분화구 다중 화산 폭발 예고 장판, `정화의 성수` 대 `demon` +15% 상성 유효)를 구현했다.
+- **고룡 재료·최상위 제작 방어구/수호부 5종 (`items` 91종 / 제작 23종)**: 비귀속·비상점 재료 `black_wyrm_scale`, `archwyrm_flame_heart`와 철루 제작 전설 방어구·수호부 3종(`wyrmscale_crest_helm` Lv.55+, `wyrmscale_plate_armor` Lv.56+ 보스 장판 피해 `-6%`, `archwyrm_heart_aegis` Lv.57+)을 추가하고 `api_craft_item`(23종)·`api_save_progress`(12개 맵 화이트리스트)를 멱등 동기화했다.
+
 ---
 
 ## 5. 공유 Supabase (`GOWON`) 데이터베이스 & RPC 레퍼런스
@@ -255,6 +282,7 @@ single-lineage/
   - `unlocked_skills jsonb NOT NULL DEFAULT '[]'::jsonb` (`C4`, 서버 전용 권위)
   - `unlocked_companions jsonb NOT NULL DEFAULT '[]'::jsonb` (`C6`, 서버 전용 권위)
   - `active_companion_id text DEFAULT NULL` (`C6`, 해금 목록 포함 여부 검증)
+  - `active_tempo_buffs jsonb NOT NULL DEFAULT '{}'::jsonb` (`C10`, 1·2단 가속 및 6단계 전술 형상 만료 시각·선호 형상 검증)
 - **`public.guilds` 주요 확장 컬럼**:
   - `sanctuary_cycle_id text DEFAULT NULL`, `sanctuary_score bigint NOT NULL DEFAULT 0`, `sanctuary_holder_until timestamptz DEFAULT NULL`, `sanctuary_reward_cycle text DEFAULT NULL` (`C7`)
 
@@ -262,9 +290,9 @@ single-lineage/
 
 | 분류 | RPC 함수명 | 핵심 역할 및 잠금/검증 규칙 |
 | --- | --- | --- |
-| 헬스/인증 | `api_health()`, `api_auth_character(p_room, p_name, p_pin)` | 스키마 버전(`20261229130000_phase_c7_sanctuary_war_imprint`), 20인 정원 및 PIN 잠금 검증 |
-| 로드/저장 | `api_get_character(p_token)`, `api_save_progress(p_token, p_patch)` | 10개 맵 화이트리스트, `bound_abyss_crystal` 귀속 강제, `unlocked_skills`/`unlocked_companions` 덮어쓰기 차단, 수호 결의단 HP `+3%` 반영 |
-| 상점/제작 | `api_shop_buy(p_token, p_item_id, p_qty)`, `api_craft_item(p_session_token, p_recipe_id, p_qty)` | 상점 31종 1:1 카탈로그, 혼돈 할증(`+20/+35%`) 우선 및 비혼돈 수호 결의단 `-5%` 감면, 13종 제작 원자 차감/지급 |
+| 헬스/인증 | `api_health()`, `api_auth_character(p_room, p_name, p_pin)` | 스키마 버전(`20261229160000_phase_c12_canyon_and_archwyrm_lair`), 20인 정원 및 PIN 잠금 검증 |
+| 로드/저장 | `api_get_character(p_token)`, `api_save_progress(p_token, p_patch)` | 12개 정규 맵 화이트리스트(`black_scale_canyon`, `ashen_wyrm_lair` 포함), `bound_abyss_crystal` 귀속 강제, `unlocked_skills`/`unlocked_companions` 덮어쓰기 차단, `active_tempo_buffs`·고룡/고대 장비 요구 레벨 검증, 수호 결의단 HP `+3%` 반영 |
+| 상점/제작 | `api_shop_buy(p_token, p_item_id, p_qty)`, `api_craft_item(p_session_token, p_recipe_id, p_qty)` | 상점 36종 1:1 카탈로그, 혼돈 할증(`+20/+35%`) 우선 및 비혼돈 수호 결의단 `-5%` 감면, 23종 제작 원자 차감/지급 |
 | 스킬/동행 | `api_learn_skill_tome(p_session_token, p_tome_item_id)`, `api_unlock_companion(p_session_token, p_contract_item_id)` | 비전 각인서 4종 / 동행 계약석 4종 소모 및 영구 해금 |
 | 성향/PvP | `api_alignment_get`, `api_alignment_recover`, `api_atone_alignment`, `api_pvp_attack` | `character_id` 오름차순 교착 방지 잠금, 20% 소각 현상금, 성소 속박, 각인전 `active` 결의단 교전 면책 |
 | 소셜/스냅샷 | `api_social_snapshot(p_session_token, p_mail_limit)` | 45초 단일 폴링으로 성향·파티·거래·우편·결의단·`sanctuary_war`(수호 결의단 & 상위 점수) 일괄 반환 |
@@ -307,9 +335,9 @@ npm run build
 제미나이에 작업을 지시할 때 아래 템플릿을 복사해 붙여넣으면 가장 정교한 설계안이나 구현 프롬프트를 얻을 수 있습니다.
 
 ### 템플릿 A — 코딩 에이전트(Antigravity) 전달용 구현 프롬프트 작성 요청
-> 업로드한 `발트라 연대기 마스터 지식베이스(Phase C7 기준)`의 **핵심 불변식 6원칙**을 100% 준수하여, `[원하는 신규 기능/개선 주제]`를 구현하기 위한 **코딩 에이전트 지시용 마스터 프롬프트**를 작성해 줘.
+> 업로드한 `발트라 연대기 마스터 지식베이스(Phase C12 기준)`의 **핵심 불변식 6원칙**을 100% 준수하여, `[원하는 신규 기능/개선 주제]`를 구현하기 위한 **코딩 에이전트 지시용 마스터 프롬프트**를 작성해 줘.
 > - Step 0(사전 스캔 파일 목록) → Step 1~4(데이터·순수 규칙 `src/core/*`·서버 `SECURITY DEFINER` RPC·32색 팔레트 UI 증분 설계) → Step 5(신규 Vitest 테스트 항목 및 7대 검증 게이트) 구조로 작성할 것.
-> - 20번째 신규 DB 테이블 생성 금지, 추가 백그라운드 폴링 금지, Realtime 6채널 및 솔로 무전송 게이트 유지, 귀속 아이템 창고 차단(`C1-B`) 및 `C1~C7` 기존 RPC 호환성 보호 조건을 반드시 명시해 줘.
+> - 20번째 신규 DB 테이블 생성 금지, 추가 백그라운드 폴링 금지, Realtime 6채널 및 솔로 무전송 게이트 유지, 귀속 아이템 창고 차단(`C1-B`) 및 `C1~C12` 기존 RPC 호환성 보호 조건을 반드시 명시해 줘.
 
 ### 템플릿 B — 무코드 콘텐츠(신규 사냥터 / 몬스터 / 제작 레시피) 확장 기획
 > 이 지식베이스 3장·4장 규격에 맞춰 `data/monsters.json`, `data/drops.json`, `data/items.json`(필요 시 `data/maps.json`, `src/gfx/atlasManifest.js`)만 증분 확장하는 기획안과 JSON 패치를 작성해 줘.
@@ -317,7 +345,7 @@ npm run build
 > - 타사 게임 고유명사가 0건인지 자체 점검하고, `sim-balance.mjs --check`의 기존 밸런스 밴드를 깨뜨리지 않는 수치 근거를 표로 함께 제시해 줘.
 
 ### 템플릿 C — Supabase(`GOWON`) 멱등 SQL 마이그레이션 작성
-> 이 지식베이스 5장과 `20261229130000_phase_c7_sanctuary_war_imprint.sql` 최신 스키마를 기준으로 `[원하는 DB 변경]`용 100% 멱등 SQL 마이그레이션을 작성해 줘.
+> 이 지식베이스 5장과 `20261229160000_phase_c12_canyon_and_archwyrm_lair.sql` 최신 스키마를 기준으로 `[원하는 DB 변경]`용 100% 멱등 SQL 마이그레이션을 작성해 줘.
 > - 신규 테이블 생성 금지(**활성 코어 테이블 18개(레거시 매핑 포함 물리 19개 상한 고정)** 내 `ADD COLUMN IF NOT EXISTS`만 허용), 타 앱 보호 테이블 8종 접근 금지.
 > - 모든 함수에 `SECURITY DEFINER`와 `SET search_path = public, extensions`를 명시하고, `character_id` 오름차순 `FOR UPDATE` 잠금, 파일 말미 `REVOKE ALL ... FROM PUBLIC; GRANT EXECUTE ... TO anon, authenticated; NOTIFY pgrst, 'reload schema';`를 빠짐없이 포함해 줘.
 

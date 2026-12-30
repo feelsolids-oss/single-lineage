@@ -97,6 +97,17 @@ export function normalizeBossPattern(raw, index = 0, bossTpl = null) {
     raw.maxHpRatio !== undefined && Number.isFinite(Number(raw.maxHpRatio))
       ? Math.max(0, Math.min(1, Number(raw.maxHpRatio)))
       : 1.0;
+  const rawMultiCount = Number(raw.multiCount);
+  const multiCount =
+    Number.isFinite(rawMultiCount) && rawMultiCount > 1
+      ? Math.max(1, Math.min(5, Math.floor(rawMultiCount)))
+      : 1;
+  const rawSpread = Number(raw.multiSpreadRadius);
+  const multiSpreadRadius =
+    Number.isFinite(rawSpread) && rawSpread > 0
+      ? rawSpread
+      : Math.max(2.6, Math.round(radius * 1.45 * 100) / 100);
+  const fxStyle = typeof raw.fxStyle === 'string' && raw.fxStyle.trim() ? raw.fxStyle.trim() : null;
 
   return {
     id: String(raw.id || `pattern_${index}`),
@@ -114,7 +125,10 @@ export function normalizeBossPattern(raw, index = 0, bossTpl = null) {
     triggerRange,
     damageMultiplier,
     fixedDamage,
-    maxHpRatio
+    maxHpRatio,
+    multiCount,
+    multiSpreadRadius,
+    fxStyle
   };
 }
 
@@ -162,6 +176,24 @@ export function buildLockedTelegraph(boss, pattern, target, castSeq = 1) {
   const originX = isTargetCircle ? tx : bx;
   const originY = isTargetCircle ? ty : by;
 
+  let zones = null;
+  if (pattern.shape === 'circle' && Number(pattern.multiCount) > 1) {
+    const count = Math.max(2, Math.min(5, Math.floor(Number(pattern.multiCount))));
+    const spread = Math.max(1.2, Number(pattern.multiSpreadRadius) || pattern.radius * 1.45);
+    const satRadius = Math.max(1.1, Math.round(pattern.radius * 0.92 * 100) / 100);
+    const seqPhase = ((Math.max(0, Math.floor(Number(castSeq) || 0)) % 6) * Math.PI) / 3;
+    zones = [{ x: originX, y: originY, radius: pattern.radius }];
+    const satCount = count - 1;
+    for (let i = 0; i < satCount; i += 1) {
+      const ang = angleRad + seqPhase + Math.PI / 6 + (i * Math.PI * 2) / satCount;
+      zones.push({
+        x: Math.round((originX + Math.cos(ang) * spread) * 1000) / 1000,
+        y: Math.round((originY + Math.sin(ang) * spread) * 1000) / 1000,
+        radius: satRadius
+      });
+    }
+  }
+
   return {
     id: `tg_${boss?.uid || 'boss'}_${castSeq}`,
     bossUid: boss?.uid || 'boss',
@@ -171,6 +203,8 @@ export function buildLockedTelegraph(boss, pattern, target, castSeq = 1) {
     anchor: pattern.anchor,
     x: originX,
     y: originY,
+    zones,
+    fxStyle: pattern.fxStyle || null,
     aimX: rawLen > 1e-5 ? tx : bx + dirX * 2.0,
     aimY: rawLen > 1e-5 ? ty : by + dirY * 2.0,
     dirX,
@@ -195,6 +229,16 @@ export function isPointInTelegraph(telegraph, px, py) {
   if (!telegraph || !Number.isFinite(px) || !Number.isFinite(py)) return false;
 
   if (telegraph.shape === 'circle') {
+    if (Array.isArray(telegraph.zones) && telegraph.zones.length > 0) {
+      for (let i = 0; i < telegraph.zones.length; i += 1) {
+        const z = telegraph.zones[i];
+        const zr = Number(z?.radius ?? telegraph.radius ?? 0);
+        if (Math.hypot(px - Number(z?.x ?? telegraph.x), py - Number(z?.y ?? telegraph.y)) <= zr + 1e-6) {
+          return true;
+        }
+      }
+      return false;
+    }
     const dist = Math.hypot(px - telegraph.x, py - telegraph.y);
     return dist <= Number(telegraph.radius || 0) + 1e-6;
   }
@@ -231,6 +275,16 @@ export function getTelegraphSignedDistance(telegraph, px, py) {
   if (!telegraph || !Number.isFinite(px) || !Number.isFinite(py)) return Infinity;
 
   if (telegraph.shape === 'circle') {
+    if (Array.isArray(telegraph.zones) && telegraph.zones.length > 0) {
+      let minSd = Infinity;
+      for (let i = 0; i < telegraph.zones.length; i += 1) {
+        const z = telegraph.zones[i];
+        const zr = Math.max(0, Number(z?.radius ?? telegraph.radius ?? 0));
+        const sd = Math.hypot(px - Number(z?.x ?? telegraph.x), py - Number(z?.y ?? telegraph.y)) - zr;
+        if (sd < minSd) minSd = sd;
+      }
+      return minSd;
+    }
     const r = Math.max(0, Number(telegraph.radius || 0));
     return Math.hypot(px - telegraph.x, py - telegraph.y) - r;
   }
@@ -379,8 +433,23 @@ export function computeTelegraphEscapePlan(telegraph, px, py, options = {}) {
   }
 
   if (telegraph.shape === 'circle') {
-    const dx = px - telegraph.x;
-    const dy = py - telegraph.y;
+    let centerX = telegraph.x;
+    let centerY = telegraph.y;
+    if (Array.isArray(telegraph.zones) && telegraph.zones.length > 1) {
+      let bestSd = Infinity;
+      for (let i = 0; i < telegraph.zones.length; i += 1) {
+        const z = telegraph.zones[i];
+        const zr = Math.max(0, Number(z?.radius ?? telegraph.radius ?? 0));
+        const sd = Math.hypot(px - Number(z?.x ?? telegraph.x), py - Number(z?.y ?? telegraph.y)) - zr;
+        if (sd < bestSd) {
+          bestSd = sd;
+          centerX = Number(z?.x ?? telegraph.x);
+          centerY = Number(z?.y ?? telegraph.y);
+        }
+      }
+    }
+    const dx = px - centerX;
+    const dy = py - centerY;
     const dist = Math.hypot(dx, dy);
     // 장판 중심과 완전히 겹칠 경우 결정론적 고정 기준축 (+X) 사용
     const rx = dist > 1e-5 ? dx / dist : 1;

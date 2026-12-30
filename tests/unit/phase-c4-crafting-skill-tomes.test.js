@@ -153,10 +153,10 @@ describe('[Phase C4] 대장장이 철루 제작 공방(crafting.js · api_craft_
       expect(sk.requiredTomeId).toBe(tomeId);
     }
 
-    expect(GameData.CRAFT_RECIPES).toHaveLength(13);
-    expect(listCraftRecipes(GameData.CRAFT_RECIPES, { category: 'weapon' })).toHaveLength(4);
-    expect(listCraftRecipes(GameData.CRAFT_RECIPES, { category: 'armor' })).toHaveLength(4);
-    expect(listCraftRecipes(GameData.CRAFT_RECIPES, { category: 'arcane' })).toHaveLength(5);
+    expect(GameData.CRAFT_RECIPES).toHaveLength(23);
+    expect(listCraftRecipes(GameData.CRAFT_RECIPES, { category: 'weapon' })).toHaveLength(8);
+    expect(listCraftRecipes(GameData.CRAFT_RECIPES, { category: 'armor' })).toHaveLength(9);
+    expect(listCraftRecipes(GameData.CRAFT_RECIPES, { category: 'arcane' })).toHaveLength(6);
 
     // 무기 공격력·DPS 위계 절대 보존: 제작 영웅 < 공용 교차 전설(업화의 마검 등) < 직업 시그니처 전설
     const weaponChecks = [

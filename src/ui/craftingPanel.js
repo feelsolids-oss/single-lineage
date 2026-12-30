@@ -81,10 +81,24 @@ function buildResultItemStatsHtml(item) {
     chips.push(`<span class="craft-stat-chip">거래·우편·결의단 창고 <strong>가능(습득 전)</strong></span>`);
     return chips.join('');
   }
+  if (item.kind === 'scroll_leap_enchant') {
+    chips.push(`<span class="craft-stat-chip">효과 <strong>강화 성공 시 +2 단계 즉시 도약</strong></span>`);
+    chips.push(`<span class="craft-stat-chip">안전 구간 <strong>100% 성공 도약</strong></span>`);
+    chips.push(`<span class="craft-stat-chip">거래·우편·결의단 창고 <strong>가능</strong></span>`);
+    return chips.join('');
+  }
   if (item.slot === 'material' || item.kind === 'material') {
     chips.push(`<span class="craft-stat-chip">분류 <strong>스택형 정련 재료</strong></span>`);
     chips.push(`<span class="craft-stat-chip">거래·우편·결의단 창고 <strong>가능</strong></span>`);
     return chips.join('');
+  }
+  if (item.volatile) {
+    chips.push(
+      `<span class="craft-stat-chip is-volatile">불안정 고대 무구 <strong>안전 +${item.safeEnhance ?? 0} · 실패 시 소멸(골편 1개 환원)</strong></span>`
+    );
+  }
+  if (Number.isInteger(item.requiredLevel) && item.requiredLevel > 1) {
+    chips.push(`<span class="craft-stat-chip">착용 요구 <strong>Lv.${item.requiredLevel}+</strong></span>`);
   }
   if (Number(item.atk) > 0) {
     chips.push(`<span class="craft-stat-chip">공격력 <strong>+${item.atk}</strong></span>`);
@@ -100,6 +114,9 @@ function buildResultItemStatsHtml(item) {
   }
   if (Number(item.critBonus) > 0) {
     chips.push(`<span class="craft-stat-chip">치명타 <strong>+${Math.round(item.critBonus * 100)}%</strong></span>`);
+  }
+  if (Number(item.hitBonus) > 0) {
+    chips.push(`<span class="craft-stat-chip">명중 <strong>+${Math.round(item.hitBonus * 100)}%p</strong></span>`);
   }
   if (item.vsTags && typeof item.vsTags === 'object') {
     for (const [tagKey, bonusVal] of Object.entries(item.vsTags)) {

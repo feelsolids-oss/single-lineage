@@ -360,6 +360,7 @@ function selectLoadoutForLevel(cls, level, itemsById, equipItems, talentsDoc = n
     const candidates = equipItems.filter((it) => {
       if (it.slot !== slot) return false;
       if (!policy.grades.includes(it.grade)) return false;
+      if (Number.isInteger(it.requiredLevel) && level < it.requiredLevel) return false;
       if (Array.isArray(it.classes) && it.classes.length > 0 && !it.classes.includes(cls.id)) {
         return false;
       }

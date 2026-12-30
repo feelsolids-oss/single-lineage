@@ -102,6 +102,8 @@ const OPTIONAL_ITEM_NUMBER_FIELDS = Object.freeze([
   'bonusHp',
   'bonusMp',
   'critBonus',
+  'hitBonus',
+  'bossTelegraphReduction',
   'sellPrice',
   'maxEnhance',
   'weight',
@@ -773,6 +775,22 @@ export function validateItemsDoc(
 
     if (item.bound !== undefined && typeof item.bound !== 'boolean') {
       fail('bound', 'Optional field "bound" must be boolean.');
+    }
+
+    if (item.volatile !== undefined && typeof item.volatile !== 'boolean') {
+      fail('volatile', 'Optional field "volatile" must be boolean.');
+    }
+
+    if (item.safeEnhance !== undefined) {
+      if (item.stackable === true) {
+        fail('safeEnhance', 'Optional field "safeEnhance" is only allowed on non-stackable equipment.');
+      } else if (
+        !Number.isInteger(item.safeEnhance) ||
+        item.safeEnhance < 0 ||
+        item.safeEnhance > 6
+      ) {
+        fail('safeEnhance', 'Optional field "safeEnhance" must be an integer in [0, 6].');
+      }
     }
 
     if (!isNonEmptyString(item.sprite)) {
