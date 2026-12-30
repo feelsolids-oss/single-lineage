@@ -134,15 +134,15 @@ export const ATLAS_CELL_PRESETS = Object.freeze({
     mirrorLeft: true
   }),
   bossEntity: Object.freeze({
-    cellWidth: 64,
-    cellHeight: 80,
-    anchorX: 32,
-    anchorY: 80,
-    renderScale: 2,
+    cellWidth: 160,
+    cellHeight: 160,
+    anchorX: 80,
+    anchorY: 146,
+    renderScale: 1,
     columns: STANDARD_SHEET_COLUMNS,
     rows: STANDARD_SHEET_ROWS,
-    sheetWidth: 64 * STANDARD_SHEET_COLUMNS,
-    sheetHeight: 80 * STANDARD_SHEET_ROWS,
+    sheetWidth: 160 * STANDARD_SHEET_COLUMNS,
+    sheetHeight: 160 * STANDARD_SHEET_ROWS,
     mirrorLeft: true
   })
 });
@@ -486,6 +486,10 @@ export const MONSTER_ATLAS_KEYS = Object.freeze(
   )
 );
 
+export const BOSS_ATLAS_KEYS = Object.freeze(
+  Object.keys(ALL_SHEETS).filter((k) => ALL_SHEETS[k].entityKind === 'boss')
+);
+
 export const NPC_ATLAS_KEYS = Object.freeze(
   Object.keys(ALL_SHEETS).filter((k) => ALL_SHEETS[k].entityKind === 'npc')
 );
@@ -508,6 +512,7 @@ export const ATLAS_MANIFEST = Object.freeze({
   polymorphKeys: POLYMORPH_ATLAS_KEYS,
   tacticalFormKeys: TACTICAL_FORM_ATLAS_KEYS,
   monsterKeys: MONSTER_ATLAS_KEYS,
+  bossKeys: BOSS_ATLAS_KEYS,
   npcKeys: NPC_ATLAS_KEYS,
   allKeys: ALL_ATLAS_KEYS,
   sheets: ALL_SHEETS

@@ -1729,6 +1729,7 @@ export function createRendererDomain(ctx = {}) {
     // 몬스터 공격 스윙 모션(windup -> strike -> recovery) 방향성 전진 오프셋
     let mobLungeX = 0;
     let mobLungeY = 0;
+    let mobAtkProgress = null;
     if (!isDying && ((Number(mob.attackAnimTimer) || 0) > 0 || mob.pose === 'attack')) {
       const playerRef = state.player;
       let tdx = dir === 'left' ? -1 : 1;
@@ -1748,6 +1749,7 @@ export function createRendererDomain(ctx = {}) {
         Number(mob.attackAnimTimer) > 0
           ? Math.max(0, Math.min(1, 1 - (Number(mob.attackAnimTimer) * 1000) / atkDurMs))
           : ((Number(mob.animTimer) || 0) * 3) % 1;
+      mobAtkProgress = atkProgress;
       const lungePhase = resolveAttackMotionPhase({
         progress: atkProgress,
         swingArchetype: tpl?.attackType === 'bow' ? 'bow_shot' : tpl?.attackType === 'magic' ? 'staff_cast' : 'heavy_slash',
@@ -1798,17 +1800,62 @@ export function createRendererDomain(ctx = {}) {
       gCtx.restore();
     }
 
-    // 2) Stage 11 외부 PNG 아틀라스 우선 → 미존재 시 32색 절차적 픽셀 스프라이트 폴백
+    // 2) Stage 11 / Track B 외부 PNG 아틀라스 우선 → 미존재 시 32색 절차적 픽셀 스프라이트 폴백
+    const isPowerSaveNow = Boolean(
+      state.powerSaveActive || PowerSaveManager.isPowerSaveActive()
+    );
     applyCrispPixelContext(gCtx);
     const mobAtlasKey = resolveEntityAtlasKey(mob);
-    const drawnByExternal = AtlasLoader.drawReadyEntityFrame(gCtx, mobAtlasKey, {
-      action: animState,
-      elapsedMs,
-      direction: dir,
-      dx: drawX,
-      dy: drawY,
-      alpha: isDying ? Math.max(0, 1 - elapsedMs / 280) : null
-    });
+    const isBossEntity = Boolean(arch.isBoss || mob.isBoss || tpl?.isBoss);
+    if (
+      isBossEntity &&
+      !isPowerSaveNow &&
+      (!state.player || isWithinAoiRadius(state.player, mob, AOI_RADIUS_TILES))
+    ) {
+      AtlasLoader.ensureLoaded?.(mobAtlasKey);
+    }
+
+    const isTelegraphing = !isDying && mob.patternState?.state === 'telegraph';
+    const extMobAction = isDying
+      ? 'idle'
+      : isTelegraphing
+        ? 'cast'
+        : mobAtkProgress !== null
+          ? 'attack'
+          : mob.pose === 'walk' || mob.pose === 'move'
+            ? 'move'
+            : 'idle';
+    const mobTrack = !isDying
+      ? atlasMotionTracker.advance(
+          `mob_${mob.uid || mob.monsterId || mob.id || '0'}`,
+          extMobAction,
+          Number(state.worldTime) || 0
+        )
+      : { elapsedMs: 0 };
+    let extMobProgress = isDying ? 0 : mobAtkProgress;
+    if (isTelegraphing && Number(mob.patternState?.windupSec) > 0) {
+      const rem = Number(mob.patternState?.windupRemaining ?? mob.patternState?.timer);
+      if (Number.isFinite(rem)) {
+        extMobProgress = Math.max(
+          0,
+          Math.min(0.999, 1 - rem / Number(mob.patternState.windupSec))
+        );
+      }
+    }
+
+    const drawnByExternal = !isPowerSaveNow
+      ? AtlasLoader.drawReadyEntityFrame(gCtx, mobAtlasKey, {
+          action: extMobAction,
+          elapsedMs: mobTrack.elapsedMs,
+          progress: extMobProgress,
+          direction: dir,
+          dx: drawX,
+          dy: drawY,
+          alpha: isDying ? Math.max(0, 1 - elapsedMs / 280) : null,
+          flashAlpha: !isDying && hitVisual.active ? hitVisual.flashAlpha : 0,
+          tintColor: hitVisual.tintColor || VALTRA_PALETTE_BY_KEY.holy_ivory
+        })
+      : false;
     const atlasOpts = hitVisual.active
       ? { ...(renderOpts.atlasOptions || {}), flashAlpha: hitVisual.flashAlpha }
       : renderOpts.atlasOptions || {};
@@ -1875,9 +1922,6 @@ export function createRendererDomain(ctx = {}) {
     }
 
     // 2.5) [Phase C11] 밤 시간대 12타일 가시 반경 내 폭주 언데드 2px 쌍둥이 진홍색 안광 & 검붉은 아지랑이 입자 (절전 활성 시 생략)
-    const isPowerSaveNow = Boolean(
-      state.powerSaveActive || PowerSaveManager.isPowerSaveActive()
-    );
     const activeMap = state.player ? GameData.MAPS[state.player.mapId] : null;
     if (
       !isPowerSaveNow &&
@@ -1892,7 +1936,13 @@ export function createRendererDomain(ctx = {}) {
       if (frenzyState.isFrenzied) {
         const wTime = Number(state.worldTime) || 0;
         const seedPhase = ((String(mob.uid || '').charCodeAt(0) || 0) % 7) * 0.9;
-        const headOffsetY = arch.isBoss ? 50 : tpl?.size === 'small' ? 25 : 34;
+        const headOffsetY = drawnByExternal && arch.isBoss
+          ? 106
+          : arch.isBoss
+            ? 50
+            : tpl?.size === 'small'
+              ? 25
+              : 34;
         const faceOffset = (dir === 'left' ? -1 : 1) * (arch.isBoss ? 2 : 1);
         const eyeBaseX = Math.round(drawX + faceOffset);
         const eyeBaseY = Math.round(drawY - headOffsetY);
@@ -1904,7 +1954,7 @@ export function createRendererDomain(ctx = {}) {
         for (let hIdx = 0; hIdx < 2; hIdx += 1) {
           const cycle = ((wTime * 1.45 + seedPhase + hIdx * 0.5) % 1 + 1) % 1;
           const hx = Math.round(
-            drawX + Math.sin(wTime * 3.2 + seedPhase + hIdx * 2.1) * (arch.isBoss ? 9 : 5)
+            drawX + Math.sin(wTime * 3.2 + seedPhase + hIdx * 2.1) * (arch.isBoss ? 14 : 5)
           );
           const hy = Math.round(eyeBaseY + 6 - cycle * (arch.isBoss ? 14 : 10));
           gCtx.fillStyle =
@@ -1914,17 +1964,19 @@ export function createRendererDomain(ctx = {}) {
           gCtx.fillRect(hx, hy, 2, 2);
         }
 
-        // 쌍둥이 2px 진홍색 안광 (외곽 잔광 + 2px 진홍 코어)
-        const pulseAlpha = 0.78 + 0.22 * Math.sin(wTime * 7.2 + seedPhase);
-        gCtx.globalAlpha = pulseAlpha * 0.45;
-        gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.blood_crimson;
-        gCtx.fillRect(eyeBaseX - eyeGap - 1, eyeBaseY - 1, 4, 4);
-        gCtx.fillRect(eyeBaseX + eyeGap - 2, eyeBaseY - 1, 4, 4);
+        // 외부 고디테일 보스 시트는 자체 안광이 내장되어 있으므로 저해상도 사각 점 오버레이는 절차적 폴백 시에만 표시
+        if (!drawnByExternal) {
+          const pulseAlpha = 0.78 + 0.22 * Math.sin(wTime * 7.2 + seedPhase);
+          gCtx.globalAlpha = pulseAlpha * 0.45;
+          gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.blood_crimson;
+          gCtx.fillRect(eyeBaseX - eyeGap - 1, eyeBaseY - 1, 4, 4);
+          gCtx.fillRect(eyeBaseX + eyeGap - 2, eyeBaseY - 1, 4, 4);
 
-        gCtx.globalAlpha = pulseAlpha;
-        gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.blood_scarlet;
-        gCtx.fillRect(eyeBaseX - eyeGap, eyeBaseY, 2, 2);
-        gCtx.fillRect(eyeBaseX + eyeGap - 1, eyeBaseY, 2, 2);
+          gCtx.globalAlpha = pulseAlpha;
+          gCtx.fillStyle = VALTRA_PALETTE_BY_KEY.blood_scarlet;
+          gCtx.fillRect(eyeBaseX - eyeGap, eyeBaseY, 2, 2);
+          gCtx.fillRect(eyeBaseX + eyeGap - 1, eyeBaseY, 2, 2);
+        }
         gCtx.restore?.();
       }
     }

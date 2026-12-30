@@ -233,17 +233,17 @@ describe('[P11-1] Stage 11 아틀라스 매니페스트 규격 및 무결성 폴
       passedCastKeyframe: true
     });
 
-    // 보스 셀 규격 (64x80)
+    // 보스 셀 규격 (Track B 고디테일 160x160, 960x640 시트)
     const bossFrame = computeAtlasActionFrame({
       atlasKey: 'boss_ember_tomb_lord',
       action: 'attack',
       elapsedMs: 180
     });
     expect(bossFrame).toMatchObject({
-      sw: 64,
-      sh: 80,
-      sx: 128,
-      sy: 160,
+      sw: 160,
+      sh: 160,
+      sx: 320,
+      sy: 320,
       isHitKeyframe: true
     });
   });
