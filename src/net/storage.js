@@ -7,6 +7,13 @@
    ========================================================================== */
 
 import { GameData } from '../data/gameData.js';
+import {
+  EQUIPMENT_SLOT_ORDER,
+  VALID_ITEM_EQUIP_SLOTS,
+  createEmptyEquipmentMap,
+  getCanonicalItemSlot,
+  resolveTargetEquipSlot
+} from '../core/equipmentSlots.js';
 
 import {
   MAX_LEVEL,
@@ -226,7 +233,7 @@ export const StorageService = (() => {
     const items = [];
     const gd = getGameDataRef();
     const itemsMap = gd?.ITEMS || null;
-    const equipSlots = ['weapon', 'helm', 'armor', 'sub'];
+    const equipSlots = EQUIPMENT_SLOT_ORDER;
 
     // 1. 장착 장비 (equipped: true, bag_slot: null)
     equipSlots.forEach((slot) => {
@@ -269,7 +276,8 @@ export const StorageService = (() => {
     (characterData.bagEquips || []).forEach((eq) => {
       const itemId = eq?.templateId || eq?.itemId;
       if (eq && itemId && bagSlot <= 99) {
-        const slot = ['weapon', 'helm', 'armor', 'sub'].includes(eq.slot) ? eq.slot : null;
+        const canonical = getCanonicalItemSlot(itemId, eq.slot);
+        const slot = VALID_ITEM_EQUIP_SLOTS.includes(canonical) ? canonical : null;
         items.push({
           item_id: String(itemId),
           enhance: clampInt(eq.enchant ?? eq.enhance ?? 0, 0, MAX_EQUIP_ENHANCE),
@@ -288,7 +296,8 @@ export const StorageService = (() => {
     (characterData.warehouse?.equips || []).forEach((eq) => {
       const itemId = eq?.templateId || eq?.itemId;
       if (eq && itemId && whSlot <= 199) {
-        const slot = ['weapon', 'helm', 'armor', 'sub'].includes(eq.slot) ? eq.slot : null;
+        const canonical = getCanonicalItemSlot(itemId, eq.slot);
+        const slot = VALID_ITEM_EQUIP_SLOTS.includes(canonical) ? canonical : null;
         items.push({
           item_id: String(itemId),
           enhance: clampInt(eq.enchant ?? eq.enhance ?? 0, 0, MAX_EQUIP_ENHANCE),
@@ -361,7 +370,10 @@ export const StorageService = (() => {
   function hydrateEquipItem(row, seq) {
     const gd = getGameDataRef();
     const tpl = gd?.EQUIP_TEMPLATES?.[row.item_id] || null;
-    const slot = row.equip_slot || tpl?.slot || 'weapon';
+    const rawSlot = row.equipped && (row.equip_slot === 'ring1' || row.equip_slot === 'ring2')
+      ? row.equip_slot
+      : getCanonicalItemSlot(row.item_id, row.equip_slot || tpl?.slot || 'weapon');
+    const slot = rawSlot;
     const equipCategory = tpl?.equipCategory || (slot === 'weapon' ? 'weapon' : 'armor');
     const enhanceVal = clampInt(row.enhance || 0, 0, MAX_EQUIP_ENHANCE);
 
@@ -396,12 +408,7 @@ export const StorageService = (() => {
     const curVal = Math.max(0, Number(c.cur ?? 5000));
     const whCurVal = Math.max(0, Number(c.warehouse_cur ?? 0));
 
-    const equipment = {
-      weapon: null,
-      helm: null,
-      armor: null,
-      sub: null
-    };
+    const equipment = createEmptyEquipmentMap();
     const consumables = {};
     const bagEquips = [];
     const warehouseEquips = [];
@@ -410,8 +417,14 @@ export const StorageService = (() => {
       if (!row || !row.item_id) return;
       if (row.equipped) {
         const inst = hydrateEquipItem(row, idx);
-        if (Object.prototype.hasOwnProperty.call(equipment, inst.slot)) {
-          equipment[inst.slot] = inst;
+        const pref = row.equip_slot === 'ring1' || row.equip_slot === 'ring2' ? row.equip_slot : null;
+        const targetSlot = resolveTargetEquipSlot(inst, equipment, pref);
+        if (Object.prototype.hasOwnProperty.call(equipment, targetSlot) && !equipment[targetSlot]) {
+          inst.slot = targetSlot;
+          equipment[targetSlot] = inst;
+        } else {
+          inst.slot = getCanonicalItemSlot(row.item_id, inst.slot);
+          bagEquips.push(inst);
         }
         return;
       }

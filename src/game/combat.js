@@ -30,6 +30,12 @@ import {
 } from '../core/partySynergy.js';
 import { SoundEngine } from '../audio/soundEngine.js';
 import { GameData } from '../data/gameData.js';
+import {
+  createEmptyEquipmentMap,
+  getCanonicalItemSlot,
+  normalizeEquipmentMap,
+  resolveTargetEquipSlot
+} from '../core/equipmentSlots.js';
 import { PowerSaveManager } from '../core/powerSave.js';
 import { RemotePlayers } from './remotePlayers.js';
 import { createPartyExpBatcher } from '../core/expBatcher.js';
@@ -5333,7 +5339,7 @@ export function createCombatDomain(ctx = {}) {
     };
   }
 
-  function equipItemFromBag(uid) {
+  function equipItemFromBag(uid, preferredSlot = null) {
     const player = state.player;
     const idx = player.bagEquips.findIndex((e) => e.uid === uid);
     if (idx < 0) return { ok: false, msg: '장비를 찾을 수 없습니다.' };
@@ -5353,27 +5359,36 @@ export function createCombatDomain(ctx = {}) {
       };
     }
 
-    const prev = player.equipment[item.slot];
+    player.equipment = normalizeEquipmentMap(player.equipment);
+    const targetSlot = resolveTargetEquipSlot(item, player.equipment, preferredSlot);
+    const prev = player.equipment[targetSlot];
     player.bagEquips.splice(idx, 1);
-    if (prev) player.bagEquips.push(prev);
-    player.equipment[item.slot] = item;
+    if (prev) {
+      prev.slot = getCanonicalItemSlot(prev.templateId || prev.itemId, prev.slot);
+      player.bagEquips.push(prev);
+    }
+    item.slot = targetSlot;
+    player.equipment[targetSlot] = item;
 
     recalcStats();
     SoundEngine.playItemDrop(item.rarity === 'legend');
     actions.log?.(`[${item.enchant > 0 ? '+' + item.enchant + ' ' : ''}${item.name}] 장비를 착용했습니다.`, 'info');
     actions.saveCurrentCharacter?.(true);
     state.callbacks?.onInventoryChanged?.();
-    return { ok: true };
+    return { ok: true, slot: targetSlot };
   }
 
   function unequipSlot(slot) {
     const player = state.player;
+    player.equipment = normalizeEquipmentMap(player.equipment);
     const cur = player.equipment[slot];
     if (!cur) return;
     player.equipment[slot] = null;
+    cur.slot = getCanonicalItemSlot(cur.templateId || cur.itemId, cur.slot);
     player.bagEquips.push(cur);
     recalcStats();
     actions.log?.(`[${cur.name}] 장착을 해제했습니다.`, 'info');
+    actions.saveCurrentCharacter?.(true);
     state.callbacks?.onInventoryChanged?.();
   }
 
@@ -5652,7 +5667,10 @@ export function createCombatDomain(ctx = {}) {
 
   function hydrateEquipFromRpcRow(row, seq) {
     const tpl = GameData.EQUIP_TEMPLATES[row.item_id] || null;
-    const slot = row.equip_slot || tpl?.slot || 'weapon';
+    const rawSlot = row.equip_slot || tpl?.slot || 'weapon';
+    const slot = getCanonicalItemSlot(row.item_id, rawSlot, {
+      equipped: Boolean(row.equipped)
+    });
     const equipCategory = tpl?.equipCategory || (slot === 'weapon' ? 'weapon' : 'armor');
     const enhanceVal = Math.max(0, Math.floor(Number(row.enhance ?? 0) || 0));
     return {
@@ -5763,7 +5781,7 @@ export function createCombatDomain(ctx = {}) {
       }
     }
 
-    const nextEquip = { weapon: null, helm: null, armor: null, sub: null };
+    const nextEquip = createEmptyEquipmentMap();
     const nextConsumables = {};
     const nextBagEquips = [];
     const nextWhEquips = [];
@@ -5772,8 +5790,13 @@ export function createCombatDomain(ctx = {}) {
       if (!row || !row.item_id) return;
       if (row.equipped) {
         const inst = hydrateEquipFromRpcRow(row, idx);
-        if (Object.prototype.hasOwnProperty.call(nextEquip, inst.slot)) {
-          nextEquip[inst.slot] = inst;
+        const targetSlot = resolveTargetEquipSlot(inst, nextEquip, inst.slot);
+        if (targetSlot && !nextEquip[targetSlot]) {
+          inst.slot = targetSlot;
+          nextEquip[targetSlot] = inst;
+        } else {
+          inst.slot = getCanonicalItemSlot(inst.templateId, inst.slot, { equipped: false });
+          nextBagEquips.push(inst);
         }
         return;
       }
@@ -5906,15 +5929,20 @@ export function createCombatDomain(ctx = {}) {
     }
 
     if (Array.isArray(items)) {
-      const nextEquip = { weapon: null, helm: null, armor: null, sub: null };
+      const nextEquip = createEmptyEquipmentMap();
       const nextConsumables = {};
       const nextBagEquips = [];
       items.forEach((row, idx) => {
         if (!row || !row.item_id) return;
         if (row.equipped) {
           const inst = hydrateEquipFromRpcRow(row, idx);
-          if (Object.prototype.hasOwnProperty.call(nextEquip, inst.slot)) {
-            nextEquip[inst.slot] = inst;
+          const targetSlot = resolveTargetEquipSlot(inst, nextEquip, inst.slot);
+          if (targetSlot && !nextEquip[targetSlot]) {
+            inst.slot = targetSlot;
+            nextEquip[targetSlot] = inst;
+          } else {
+            inst.slot = getCanonicalItemSlot(inst.templateId, inst.slot, { equipped: false });
+            nextBagEquips.push(inst);
           }
           return;
         }

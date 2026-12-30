@@ -15,7 +15,7 @@ export const ITEM_ICON_ROWS = 10;
 export const ITEM_ICON_SHEET_WIDTH = ITEM_ICON_COLUMNS * ITEM_ICON_CELL_SIZE;
 export const ITEM_ICON_SHEET_HEIGHT = ITEM_ICON_ROWS * ITEM_ICON_CELL_SIZE;
 export const ITEM_ICON_RELATIVE_PATH = 'sprites/items/item_icons_atlas.png';
-export const ITEM_ICON_CACHE_VERSION = 'tb7';
+export const ITEM_ICON_CACHE_VERSION = 'tb11';
 
 const MAX_TRACKED_LIVE_CANVASES = 320;
 

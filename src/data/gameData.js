@@ -5,6 +5,10 @@
 
 import { loadAllContent } from './loader.js';
 import {
+  createEmptyEquipmentMap,
+  resolveTargetEquipSlot
+} from '../core/equipmentSlots.js';
+import {
   MAX_LEVEL,
   LEVEL_GROWTH_RULES,
   MAX_ENHANCE_LEVEL,
@@ -632,16 +636,15 @@ export const GameData = (() => {
 
   function createNewCharacter(nickname, classId) {
     const cls = CLASSES[classId] || CLASSES.knight;
-    const equipment = {
-      weapon: null,
-      helm: null,
-      armor: null,
-      sub: null
-    };
+    const equipment = createEmptyEquipmentMap();
 
     (cls.starterEquip || []).forEach((tplId) => {
       const inst = instantiateEquip(tplId, 0);
-      if (inst) equipment[inst.slot] = inst;
+      if (inst) {
+        const targetSlot = resolveTargetEquipSlot(inst, equipment);
+        inst.slot = targetSlot;
+        equipment[targetSlot] = inst;
+      }
     });
 
     const consumables = {};

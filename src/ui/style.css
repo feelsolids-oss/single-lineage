@@ -7617,3 +7617,447 @@ html[data-low-height="true"] .orb-tempo-badge {
   color: #fff7d6;
   background: linear-gradient(90deg, rgba(122, 28, 28, 0.72), rgba(45, 53, 84, 0.86));
 }
+
+
+/* ==========================================================================
+   Phase C13: 10-슬롯 캐릭터 모형(페이퍼돌) 장비창 & 인벤토리 부위 칩 스타일
+   ========================================================================== */
+.inv-slot-chip {
+  display: inline-block;
+  padding: 1px 5px;
+  margin-right: 4px;
+  border-radius: 3px;
+  background: rgba(143, 111, 59, 0.22);
+  border: 1px solid rgba(180, 142, 78, 0.45);
+  color: #e6d3a7;
+  font-size: 10px;
+  font-weight: 800;
+  vertical-align: middle;
+}
+
+.equip-layout-paperdoll {
+  grid-template-columns: 1.25fr 1fr;
+  align-items: start;
+}
+
+.paperdoll-left-pane,
+.paperdoll-right-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.paperdoll-chamber {
+  background:
+    radial-gradient(ellipse at 50% 42%, rgba(72, 54, 30, 0.34), rgba(14, 12, 9, 0.96) 72%),
+    linear-gradient(180deg, #1b1611, #100d0a);
+  border: 1.5px solid #6b5434;
+  border-radius: 6px;
+  padding: 9px 10px 10px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 224, 150, 0.14),
+    inset 0 0 24px rgba(0, 0, 0, 0.72),
+    0 4px 14px rgba(0, 0, 0, 0.55);
+}
+
+.paperdoll-chamber-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #d9b46c;
+}
+
+.paperdoll-count-pill {
+  padding: 2px 7px;
+  border-radius: 10px;
+  background: rgba(16, 13, 10, 0.85);
+  border: 1px solid rgba(176, 138, 72, 0.55);
+  color: #f3dfad;
+  font-size: 10.5px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.paperdoll-stage {
+  position: relative;
+  display: grid;
+  grid-template-columns: 64px 1fr 64px;
+  align-items: center;
+  gap: 6px;
+  min-height: 312px;
+  padding: 4px 2px;
+}
+
+.paperdoll-connector-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.pd-conn-line {
+  stroke: rgba(140, 114, 74, 0.28);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+
+.pd-conn-line.equipped {
+  stroke: rgba(196, 156, 86, 0.55);
+  stroke-dasharray: none;
+}
+
+.pd-conn-line.active {
+  stroke: #f2c94c;
+  stroke-width: 1.6;
+  stroke-dasharray: none;
+  filter: drop-shadow(0 0 3px rgba(242, 201, 76, 0.7));
+}
+
+.pd-conn-line-dot {
+  fill: rgba(140, 114, 74, 0.42);
+}
+
+.pd-conn-line.equipped-dot {
+  fill: rgba(212, 170, 92, 0.8);
+}
+
+.pd-conn-line.active-dot {
+  fill: #fde047;
+}
+
+.paperdoll-col {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.paperdoll-slot-btn {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 62px;
+  height: 58px;
+  padding: 4px 2px 3px;
+  background: linear-gradient(180deg, #1b1712, #0f0d0a);
+  border: 1.5px solid #4e3f2b;
+  border-radius: 5px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 232, 176, 0.1),
+    inset 0 0 8px rgba(0, 0, 0, 0.75);
+  color: #cfc1a8;
+  cursor: pointer;
+  transition: border-color 0.14s, box-shadow 0.14s, transform 0.08s;
+}
+
+.paperdoll-slot-btn:hover {
+  border-color: #b79050;
+}
+
+.paperdoll-slot-btn:active {
+  transform: scale(0.96);
+}
+
+.paperdoll-slot-btn.is-empty .pd-slot-icon-box {
+  opacity: 0.32;
+  filter: grayscale(0.85) contrast(0.9);
+}
+
+.paperdoll-slot-btn.is-equipped {
+  background: linear-gradient(180deg, #272017, #15110c);
+  border-color: #8f6f3b;
+}
+
+.paperdoll-slot-btn.is-equipped.rarity-rare {
+  border-color: #4f8de6;
+  box-shadow: inset 0 0 10px rgba(79, 141, 230, 0.25);
+}
+
+.paperdoll-slot-btn.is-equipped.rarity-unique {
+  border-color: #a855f7;
+  box-shadow: inset 0 0 10px rgba(168, 85, 247, 0.28);
+}
+
+.paperdoll-slot-btn.is-equipped.rarity-legend {
+  border-color: #f59e0b;
+  box-shadow:
+    inset 0 0 12px rgba(245, 158, 11, 0.34),
+    0 0 8px rgba(245, 158, 11, 0.28);
+}
+
+.paperdoll-slot-btn.is-selected {
+  border-color: #fde047;
+  box-shadow:
+    0 0 0 1px rgba(253, 224, 71, 0.65),
+    0 0 12px rgba(242, 201, 76, 0.48);
+}
+
+.pd-slot-icon-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+}
+
+.pd-slot-label {
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #b7a688;
+  line-height: 1;
+  letter-spacing: -0.2px;
+  white-space: nowrap;
+}
+
+.paperdoll-slot-btn.is-equipped .pd-slot-label {
+  color: #f1e3c4;
+}
+
+.pd-enh-badge {
+  position: absolute;
+  top: 2px;
+  right: 3px;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: rgba(12, 10, 8, 0.88);
+  border: 1px solid rgba(212, 170, 92, 0.65);
+  color: #f6e1aa;
+  font-size: 9px;
+  font-weight: 900;
+  line-height: 1.25;
+  z-index: 3;
+}
+
+.pd-enh-badge.high {
+  border-color: #f59e0b;
+  color: #fde047;
+  box-shadow: 0 0 5px rgba(245, 158, 11, 0.55);
+}
+
+.paperdoll-hero-center {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.paperdoll-arch-frame {
+  width: 136px;
+  height: 176px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 68px 68px 10px 10px;
+  background:
+    radial-gradient(circle at 50% 35%, rgba(62, 48, 28, 0.42), rgba(10, 9, 7, 0.92) 78%);
+  border: 1.5px solid rgba(162, 126, 68, 0.65);
+  box-shadow:
+    inset 0 0 22px rgba(0, 0, 0, 0.85),
+    0 4px 12px rgba(0, 0, 0, 0.6);
+}
+
+.paperdoll-hero-canvas {
+  width: 128px;
+  height: 168px;
+  image-rendering: pixelated;
+  display: block;
+}
+
+.paperdoll-hero-caption {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 3px 10px;
+  border-radius: 4px;
+  background: rgba(14, 11, 8, 0.82);
+  border: 1px solid rgba(122, 96, 54, 0.45);
+  text-align: center;
+}
+
+.paperdoll-hero-caption strong {
+  font-size: 11.5px;
+  color: #f3dfad;
+  font-weight: 800;
+}
+
+.paperdoll-hero-caption span {
+  font-size: 10px;
+  color: #b7a688;
+}
+
+/* 선택 부위 인스펙터 & 가방 원클릭 교체 패널 */
+.paperdoll-inspector {
+  background: #13100c;
+  border: 1px solid #4d3e2b;
+  border-radius: 5px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.pd-inspector-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+  color: #c8b698;
+  border-bottom: 1px dashed rgba(143, 111, 59, 0.28);
+  padding-bottom: 5px;
+}
+
+.pd-inspector-head strong {
+  color: #f2c94c;
+}
+
+.pd-inspector-hint {
+  font-size: 10px;
+  color: #9b8c72;
+}
+
+.pd-inspector-current {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  background: rgba(25, 20, 14, 0.85);
+  border: 1px solid rgba(143, 111, 59, 0.42);
+  border-radius: 4px;
+}
+
+.pd-inspector-icon {
+  width: 34px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  background: #0e0c09;
+  border: 1px solid #6b5434;
+  flex-shrink: 0;
+}
+
+.pd-inspector-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.pd-inspector-name {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #f5ead6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pd-inspector-name.high-enchant {
+  color: #fde047;
+}
+
+.pd-inspector-stats {
+  font-size: 11px;
+  color: #86efac;
+  margin-top: 2px;
+}
+
+.pd-inspector-empty {
+  font-size: 11.5px;
+  color: #a99b84;
+  padding: 5px 4px;
+  line-height: 1.45;
+}
+
+.pd-bag-swap-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 148px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.pd-bag-swap-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 7px;
+  background: #17130e;
+  border: 1px solid #3f3323;
+  border-radius: 4px;
+}
+
+.pd-swap-icon {
+  width: 26px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #0e0c09;
+  border: 1px solid #4e3f2b;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+.pd-swap-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.pd-swap-name {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #f0e4cd;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pd-swap-sub {
+  font-size: 10.5px;
+  color: #a99b84;
+}
+
+.pd-bag-empty-hint {
+  font-size: 11px;
+  color: #8d7f68;
+  padding: 3px 2px;
+}
+
+@media (max-width: 720px) {
+  .equip-layout-paperdoll {
+    grid-template-columns: 1fr;
+  }
+  .paperdoll-stage {
+    grid-template-columns: 56px 1fr 56px;
+    min-height: 286px;
+  }
+  .paperdoll-slot-btn {
+    width: 54px;
+    height: 52px;
+  }
+  .paperdoll-arch-frame {
+    width: 118px;
+    height: 154px;
+  }
+  .paperdoll-hero-canvas {
+    width: 112px;
+    height: 148px;
+  }
+}

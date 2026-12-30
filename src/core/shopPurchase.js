@@ -14,6 +14,7 @@ import {
   resolveShopPriceModifier,
   calcShopEffectiveUnitPrice
 } from './alignment.js';
+import { EQUIPMENT_SLOT_ORDER } from './equipmentSlots.js';
 
 export const SHOP_MAX_BULK_QTY = 999;
 export const SHOP_CONSUMABLE_MAX_STACK = 9999;
@@ -24,7 +25,7 @@ export const SHOP_TOTAL_ITEM_ROWS_MAX = 150;
 export const SHOP_QUICK_DELTAS = Object.freeze([10, 50, 100]);
 
 /**
- * 도라의 잡화 상점 서버 권위 카탈로그 36종(소모품 18종 + 장비 18종) 기본 단가표 (data/items.json & api_shop_buy 1:1 동기화)
+ * 도라의 잡화 상점 서버 권위 카탈로그 44종(소모품 18종 + 장비 26종) 기본 단가표 (data/items.json & api_shop_buy 1:1 동기화)
  */
 export const CANONICAL_SHOP_CATALOG_PRICES = Object.freeze({
   // 중첩 가능 소모품 (18종: 기본 13종 + Phase C10 가속·전술 형상 5종)
@@ -46,7 +47,7 @@ export const CANONICAL_SHOP_CATALOG_PRICES = Object.freeze({
   gale_essence: 340,
   arcane_focus_tonic: 340,
   form_imprint_scroll: 420,
-  // 비중첩 장비 (18종)
+  // 비중첩 장비 (26종: 10-슬롯 전 부위 포함)
   wp_knight_1: 650,
   wp_elf_1: 650,
   wp_wiz_1: 650,
@@ -64,7 +65,15 @@ export const CANONICAL_SHOP_CATALOG_PRICES = Object.freeze({
   armor_warden: 4600,
   ar_shield_1: 500,
   ar_cloak_1: 500,
-  cloak_ward: 3400
+  cloak_ward: 3400,
+  ar_gloves_1: 480,
+  gloves_warden: 3200,
+  ar_boots_1: 500,
+  boots_warden: 3100,
+  ring_iron_oath: 620,
+  ring_ember_ruby: 3800,
+  neck_whisper_charm: 680,
+  neck_warden_pendant: 4200
 });
 
 export function resolveShopCatalogBasePrice(itemOrId) {
@@ -105,7 +114,7 @@ function toNonNegInt(val, fallback = 0) {
 function countTotalInventoryRows(player) {
   if (!player || typeof player !== 'object') return 0;
   let total = 0;
-  for (const slot of ['weapon', 'helm', 'armor', 'sub']) {
+  for (const slot of EQUIPMENT_SLOT_ORDER) {
     if (player.equipment?.[slot]) total += 1;
   }
   for (const count of Object.values(player.consumables || {})) {

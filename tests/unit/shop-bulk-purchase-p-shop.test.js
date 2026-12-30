@@ -362,7 +362,7 @@ describe('[P-Shop] Phase 2 상점 대량 구매 · 터치 숫자 키패드 · �
       .filter((txt) => /create\s+or\s+replace\s+function\s+public\.api_shop_buy\b/i.test(txt));
     expect(shopMigrations.length).toBeGreaterThanOrEqual(1);
     const latestShopSql = shopMigrations[shopMigrations.length - 1];
-    const catalogRowRx = /\('([a-z0-9_]+)',\s*(\d+)::bigint,\s*(true|false),\s*(null|'weapon'|'helm'|'armor'|'sub')::text\)/g;
+    const catalogRowRx = /\('([a-z0-9_]+)',\s*(\d+)::bigint,\s*(true|false),\s*(null|'weapon'|'sub'|'helm'|'armor'|'cloak'|'gloves'|'boots'|'ring'|'ring1'|'ring2'|'necklace')::text\)/g;
     const sqlCatalog = new Map();
     let m;
     while ((m = catalogRowRx.exec(latestShopSql)) !== null) {

@@ -1184,7 +1184,9 @@
       { "itemId": "cloak_ward", "min": 1, "max": 1, "chance": 0.013 },
       { "itemId": "tome_holy_light_judgment", "min": 1, "max": 1, "chance": 0.0065 },
       { "itemId": "soul_bond_stone", "min": 1, "max": 2, "chance": 0.09 },
-      { "itemId": "contract_wind_spirit", "min": 1, "max": 1, "chance": 0.0065 }
+      { "itemId": "contract_wind_spirit", "min": 1, "max": 1, "chance": 0.0065 },
+      { "itemId": "cloak_abyss_veil", "min": 1, "max": 1, "chance": 0.011 },
+      { "itemId": "ring_abyss_seal", "min": 1, "max": 1, "chance": 0.009 }
     ],
     "drops_sanctuary_relic_warden": [
       { "itemId": "cur", "min": 19000, "max": 30000, "chance": 1 },
@@ -1213,7 +1215,10 @@
       { "itemId": "contract_bone_sentinel", "min": 1, "max": 1, "chance": 0.05 },
       { "itemId": "contract_ember_spirit", "min": 1, "max": 1, "chance": 0.05 },
       { "itemId": "contract_ash_wolf", "min": 1, "max": 1, "chance": 0.04 },
-      { "itemId": "contract_wind_spirit", "min": 1, "max": 1, "chance": 0.04 }
+      { "itemId": "contract_wind_spirit", "min": 1, "max": 1, "chance": 0.04 },
+      { "itemId": "cloak_abyss_veil", "min": 1, "max": 1, "chance": 0.14 },
+      { "itemId": "ring_abyss_seal", "min": 1, "max": 1, "chance": 0.14 },
+      { "itemId": "neck_archwyrm_fang", "min": 1, "max": 1, "chance": 0.09 }
     ],
     "drops_canyon_ossified_lancer": [
       { "itemId": "cur", "min": 560, "max": 880, "chance": 1 },
@@ -1229,7 +1234,8 @@
       { "itemId": "abyssal_bone_shard", "min": 1, "max": 2, "chance": 0.14 },
       { "itemId": "arcane_parchment_scrap", "min": 1, "max": 2, "chance": 0.09 },
       { "itemId": "bound_abyss_crystal", "min": 1, "max": 2, "chance": 0.13 },
-      { "itemId": "soul_bond_stone", "min": 1, "max": 2, "chance": 0.08 }
+      { "itemId": "soul_bond_stone", "min": 1, "max": 2, "chance": 0.08 },
+      { "itemId": "boots_ash_strider", "min": 1, "max": 1, "chance": 0.012 }
     ],
     "drops_crag_horn_crusher": [
       { "itemId": "cur", "min": 610, "max": 950, "chance": 1 },
@@ -1243,7 +1249,8 @@
       { "itemId": "star_iron", "min": 1, "max": 2, "chance": 0.1 },
       { "itemId": "ancient_dragon_relic", "min": 1, "max": 2, "chance": 0.09 },
       { "itemId": "bound_abyss_crystal", "min": 1, "max": 2, "chance": 0.14 },
-      { "itemId": "soul_bond_stone", "min": 1, "max": 2, "chance": 0.085 }
+      { "itemId": "soul_bond_stone", "min": 1, "max": 2, "chance": 0.085 },
+      { "itemId": "gloves_wyrm_grip", "min": 1, "max": 1, "chance": 0.012 }
     ],
     "drops_canyon_storm_sorcerer": [
       { "itemId": "cur", "min": 640, "max": 990, "chance": 1 },
@@ -1301,7 +1308,11 @@
       { "itemId": "tome_spirit_pierce_arrow", "min": 1, "max": 1, "chance": 0.085 },
       { "itemId": "tome_holy_light_judgment", "min": 1, "max": 1, "chance": 0.085 },
       { "itemId": "tome_abyss_fang", "min": 1, "max": 1, "chance": 0.085 },
-      { "itemId": "soul_bond_stone", "min": 2, "max": 3, "chance": 0.65 }
+      { "itemId": "soul_bond_stone", "min": 2, "max": 3, "chance": 0.65 },
+      { "itemId": "gloves_wyrm_grip", "min": 1, "max": 1, "chance": 0.18 },
+      { "itemId": "boots_ash_strider", "min": 1, "max": 1, "chance": 0.18 },
+      { "itemId": "ring_abyss_seal", "min": 1, "max": 1, "chance": 0.15 },
+      { "itemId": "neck_archwyrm_fang", "min": 1, "max": 1, "chance": 0.12 }
     ],
     "drops_ashen_archwyrm_velkor": [
       { "itemId": "cur", "min": 30000, "max": 46000, "chance": 1 },
@@ -1329,7 +1340,12 @@
       { "itemId": "tome_spirit_pierce_arrow", "min": 1, "max": 1, "chance": 0.11 },
       { "itemId": "tome_holy_light_judgment", "min": 1, "max": 1, "chance": 0.11 },
       { "itemId": "tome_abyss_fang", "min": 1, "max": 1, "chance": 0.11 },
-      { "itemId": "soul_bond_stone", "min": 2, "max": 4, "chance": 0.72 }
+      { "itemId": "soul_bond_stone", "min": 2, "max": 4, "chance": 0.72 },
+      { "itemId": "cloak_abyss_veil", "min": 1, "max": 1, "chance": 0.2 },
+      { "itemId": "gloves_wyrm_grip", "min": 1, "max": 1, "chance": 0.2 },
+      { "itemId": "boots_ash_strider", "min": 1, "max": 1, "chance": 0.2 },
+      { "itemId": "ring_abyss_seal", "min": 1, "max": 1, "chance": 0.2 },
+      { "itemId": "neck_archwyrm_fang", "min": 1, "max": 1, "chance": 0.24 }
     ]
   }
 }

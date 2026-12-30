@@ -43,7 +43,19 @@ export const GRADE_TO_RARITY = Object.freeze({
   legendary: 'legend'
 });
 
-const VALID_RUNTIME_EQUIP_SLOTS = new Set(['weapon', 'helm', 'armor', 'sub']);
+const VALID_RUNTIME_EQUIP_SLOTS = new Set([
+  'weapon',
+  'sub',
+  'helm',
+  'armor',
+  'cloak',
+  'gloves',
+  'boots',
+  'ring',
+  'ring1',
+  'ring2',
+  'necklace'
+]);
 
 export function loadAllContent(
   docs = DEFAULT_CONTENT_DOCS,

@@ -15,14 +15,29 @@ export const VALID_ITEM_SLOTS = Object.freeze([
   'armor',
   'helm',
   'sub',
+  'cloak',
+  'gloves',
   'boots',
   'ring',
+  'necklace',
   'consumable',
   'material',
   'quest'
 ]);
 
-export const VALID_EQUIP_SLOTS = Object.freeze(['weapon', 'helm', 'armor', 'sub']);
+export const VALID_EQUIP_SLOTS = Object.freeze([
+  'weapon',
+  'sub',
+  'helm',
+  'armor',
+  'cloak',
+  'gloves',
+  'boots',
+  'ring',
+  'ring1',
+  'ring2',
+  'necklace'
+]);
 
 export const VALID_ITEM_GRADES = Object.freeze(['common', 'rare', 'unique', 'legendary']);
 

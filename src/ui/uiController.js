@@ -60,6 +60,24 @@ import { createCraftingPanelController, resolveCraftModalSplit } from './craftin
 import { createCompanionPanelController, resolveCompanionModalSplit } from './companionPanel.js';
 import { buildClassHeritageSummaryModel, createTitleGateAnimator } from './titleGateScene.js';
 import {
+  EQUIPMENT_SLOT_ORDER,
+  getEquipmentSlotLabel
+} from '../core/equipmentSlots.js';
+import {
+  captureModalScrollState,
+  restoreModalScrollState,
+  resetModalScrollToTop,
+  computeInventoryDomSignature,
+  tryPatchInventoryCurrencyOnly,
+  computeEquipmentDomSignature
+} from './inventoryScrollGuard.js';
+import {
+  PAPERDOLL_CONNECTOR_LINES,
+  buildPaperDollModel,
+  getCompatibleBagEquipsForSlot,
+  drawPaperDollHeroCanvas
+} from './paperDollView.js';
+import {
   createTacticalFormPanelController,
   formatTempoDurationMmSs
 } from './tacticalFormPanel.js';
@@ -188,6 +206,10 @@ export function initUI() {
   let activeModalType = null;
   let enchantPendingScrollId = null; // 두루마리 클릭 후 강화 대상 장비 선택 대기 상태
   let selectedInvUid = null;
+  let selectedEquipSlot = 'weapon';
+  let lastRenderedModalType = null;
+  let lastInventoryDomSig = '';
+  let lastEquipmentDomSig = '';
   let lastEnchantFeedback = null;
   let shopTab = 'consumables';
   let shopSelectedItemId = null;
@@ -2688,6 +2710,9 @@ export function initUI() {
 
   function closeModal() {
     activeModalType = null;
+    lastRenderedModalType = null;
+    lastInventoryDomSig = '';
+    lastEquipmentDomSig = '';
     talentPanel.close();
     skillBookPanel.close();
     craftingPanel.close();
@@ -2810,6 +2835,13 @@ export function initUI() {
       els.modalTabsSlot.classList.add('hidden');
     }
 
+    if (activeModalType !== lastRenderedModalType && activeModalType !== 'inventory' && activeModalType !== 'equipment') {
+      resetModalScrollToTop(els.modalBodyContent);
+      lastRenderedModalType = activeModalType;
+      lastInventoryDomSig = '';
+      lastEquipmentDomSig = '';
+    }
+
     switch (activeModalType) {
       case 'inventory':
         els.modalTitleText.textContent = '🎒 인벤토리 & 강화 두루마리';
@@ -2913,6 +2945,8 @@ export function initUI() {
     const p = st.player;
     const curVal = Math.floor(p.cur ?? p.gold ?? 0);
     const body = els.modalBodyContent;
+    const isSameModalRerender = lastRenderedModalType === 'inventory';
+    const scrollSnap = isSameModalRerender ? captureModalScrollState(body) : null;
     body.innerHTML = '';
 
     const split = createSplitModalContainer(document, {
@@ -2926,7 +2960,7 @@ export function initUI() {
     const goldBar = document.createElement('div');
     goldBar.className = 'inv-gold-bar';
     goldBar.innerHTML = `
-      <span>보유 크로니아: <strong>${curVal.toLocaleString()} 크로니아</strong></span>
+      <span>보유 크로니아: <strong data-inv-cur-display="true">${curVal.toLocaleString()} 크로니아</strong></span>
       <span style="font-size:11px; color:#cbb894;">💡 무기/방어구/축복 강화 두루마리 클릭 후 장비를 누르면 즉시 강화됩니다.</span>
     `;
     detailPane.appendChild(goldBar);
@@ -3129,11 +3163,12 @@ export function initUI() {
     listPane.appendChild(sec2Title);
 
     const allEquips = [];
-    Object.values(p.equipment).forEach((eq) => {
-      if (eq) allEquips.push({ item: eq, isEquipped: true });
+    EQUIPMENT_SLOT_ORDER.forEach((slotKey) => {
+      const eq = p.equipment?.[slotKey];
+      if (eq) allEquips.push({ item: eq, isEquipped: true, equippedSlot: slotKey });
     });
     p.bagEquips.forEach((eq) => {
-      allEquips.push({ item: eq, isEquipped: false });
+      allEquips.push({ item: eq, isEquipped: false, equippedSlot: null });
     });
 
     const eqGrid = document.createElement('div');
@@ -3197,11 +3232,12 @@ export function initUI() {
       const statText = item.equipCategory === 'weapon'
         ? `공격 +${(tpl.atk || 0) + bonus.atk}`
         : `방어 +${(tpl.def || 0) + bonus.def}`;
+      const slotTagLabel = getEquipmentSlotLabel(item.slot || tpl.slot || 'weapon');
 
       const info = document.createElement('div');
       info.innerHTML = `
         <div class="item-title ${titleCls}">${enchPrefix}${item.name}</div>
-        <div class="item-meta-line">${statText}</div>
+        <div class="item-meta-line"><span class="inv-slot-chip">${escapeHtml(slotTagLabel)}</span> ${statText}</div>
         ${rateHtml}
       `;
 
@@ -3328,19 +3364,42 @@ export function initUI() {
 
         const actWrap = detail.querySelector('#invDetailActions');
         if (!isEquipped) {
-          const btnEq = document.createElement('button');
-          btnEq.className = 'btn-classic gold';
-          btnEq.textContent = '장착하기';
-          btnEq.onclick = () => {
-            const r = GameEngine.equipItemFromBag(item.uid);
-            if (!r.ok) GameEngine.log(r.msg, 'warn');
-            renderInventoryModal(GameEngine.getState());
-          };
-          actWrap.appendChild(btnEq);
+          const isRingItem = item.slot === 'ring' || tpl.slot === 'ring';
+          if (isRingItem) {
+            const btnRing1 = document.createElement('button');
+            btnRing1.className = 'btn-classic gold';
+            btnRing1.textContent = '반지 1 장착';
+            btnRing1.onclick = () => {
+              const r = GameEngine.equipItemFromBag(item.uid, 'ring1');
+              if (!r.ok) GameEngine.log(r.msg, 'warn');
+              renderInventoryModal(GameEngine.getState());
+            };
+            actWrap.appendChild(btnRing1);
+
+            const btnRing2 = document.createElement('button');
+            btnRing2.className = 'btn-classic gold';
+            btnRing2.textContent = '반지 2 장착';
+            btnRing2.onclick = () => {
+              const r = GameEngine.equipItemFromBag(item.uid, 'ring2');
+              if (!r.ok) GameEngine.log(r.msg, 'warn');
+              renderInventoryModal(GameEngine.getState());
+            };
+            actWrap.appendChild(btnRing2);
+          } else {
+            const btnEq = document.createElement('button');
+            btnEq.className = 'btn-classic gold';
+            btnEq.textContent = `${getEquipmentSlotLabel(item.slot || tpl.slot)} 장착`;
+            btnEq.onclick = () => {
+              const r = GameEngine.equipItemFromBag(item.uid);
+              if (!r.ok) GameEngine.log(r.msg, 'warn');
+              renderInventoryModal(GameEngine.getState());
+            };
+            actWrap.appendChild(btnEq);
+          }
         } else {
           const btnUn = document.createElement('button');
           btnUn.className = 'btn-classic';
-          btnUn.textContent = '장착 해제';
+          btnUn.textContent = `${getEquipmentSlotLabel(item.slot)} 해제`;
           btnUn.onclick = () => {
             GameEngine.unequipSlot(item.slot);
             renderInventoryModal(GameEngine.getState());
@@ -3539,45 +3598,84 @@ export function initUI() {
         : '좌측 목록에서 장비를 선택하면 상세 능력치·장착·강화 조작이 이곳에 표시됩니다.';
       detailPane.appendChild(hint);
     }
+
+    lastRenderedModalType = 'inventory';
+    lastInventoryDomSig = computeInventoryDomSignature(p, {
+      selectedInvUid,
+      enchantPendingScrollId,
+      feedbackText: lastEnchantFeedback?.text || '',
+      isSplitModal: Boolean(currentLayoutState?.isSplitModal)
+    });
+    if (scrollSnap) {
+      restoreModalScrollState(body, scrollSnap);
+    } else {
+      resetModalScrollToTop(body);
+    }
   }
 
   // --------------------------------------------------------------------------
-  // [모달 2] 장비 장착창 & 상세 스탯
+  // [모달 2] 10-슬롯 캐릭터 모형(페이퍼돌) 장비창 & 상세 스탯
   // --------------------------------------------------------------------------
   function renderEquipmentModal(st) {
     const p = st.player;
     const d = st.derivedStats;
     const body = els.modalBodyContent;
+    const isSameModalRerender = lastRenderedModalType === 'equipment';
+    const scrollSnap = isSameModalRerender ? captureModalScrollState(body) : null;
 
-    const slotLabels = {
-      weapon: '무기',
-      helm: '투구',
-      armor: '갑옷',
-      sub: '보조'
-    };
-    const slotDefaultIcons = {
-      weapon: 'sword',
-      helm: 'helm',
-      armor: 'armor',
-      sub: 'shield'
-    };
+    if (!EQUIPMENT_SLOT_ORDER.includes(selectedEquipSlot)) {
+      selectedEquipSlot = 'weapon';
+    }
 
-    let slotsHtml = '';
-    Object.entries(slotLabels).forEach(([slot, label]) => {
-      const eq = p.equipment[slot];
-      const rarityCls = eq?.rarity ? `rarity-${escapeHtml(eq.rarity)}` : 'rarity-common';
-      const nameTxt = eq
-        ? `${eq.enchant > 0 ? '+' + eq.enchant + ' ' : ''}${escapeHtml(eq.name)}`
-        : '<span style="color:#6b7280;">미장착</span>';
-      slotsHtml += `
-        <div class="equip-slot-row">
-          <span class="equip-icon-frame ${rarityCls}" data-eq-slot-icon="${slot}"></span>
-          <span class="slot-type">${label}</span>
-          <span class="slot-item-name" style="color:${eq?.enchant >= 7 ? '#f2c94c' : '#e6dec8'}">${nameTxt}</span>
-          ${eq ? `<button class="btn-classic" data-unequip="${slot}" style="padding:4px 8px; font-size:11px;">해제</button>` : ''}
-        </div>
+    const doll = buildPaperDollModel(p, GameData.EQUIP_TEMPLATES, GameData.ENCHANT_RULES);
+    const activeSlotEntry = doll.bySlot[selectedEquipSlot] || doll.bySlot.weapon;
+    const compatibleBag = getCompatibleBagEquipsForSlot(
+      p.bagEquips,
+      activeSlotEntry.slot,
+      p,
+      GameData.EQUIP_TEMPLATES
+    );
+
+    const renderSlotButtonHtml = (entry) => {
+      const isSelected = entry.slot === activeSlotEntry.slot;
+      const cls = [
+        'paperdoll-slot-btn',
+        entry.equipped ? 'is-equipped' : 'is-empty',
+        entry.equipped ? `rarity-${escapeHtml(entry.rarity)}` : '',
+        isSelected ? 'is-selected' : ''
+      ]
+        .filter(Boolean)
+        .join(' ');
+      const enhBadge =
+        entry.equipped && entry.enchant > 0
+          ? `<span class="pd-enh-badge ${entry.enchant >= 7 ? 'high' : ''}">+${entry.enchant}</span>`
+          : '';
+      const titleTip = `${entry.label}: ${entry.displayName}`;
+      return `
+        <button
+          type="button"
+          class="${cls}"
+          data-pd-slot="${entry.slot}"
+          title="${escapeHtml(titleTip)}"
+          aria-pressed="${isSelected ? 'true' : 'false'}"
+        >
+          ${enhBadge}
+          <span class="pd-slot-icon-box" data-pd-slot-icon="${entry.slot}"></span>
+          <span class="pd-slot-label">${escapeHtml(entry.shortLabel)}</span>
+        </button>
       `;
-    });
+    };
+
+    const leftSlotsHtml = doll.leftSlots.map(renderSlotButtonHtml).join('');
+    const rightSlotsHtml = doll.rightSlots.map(renderSlotButtonHtml).join('');
+
+    const connectorLinesSvg = PAPERDOLL_CONNECTOR_LINES.map((ln) => {
+      const slotInfo = doll.bySlot[ln.slot];
+      const isSel = ln.slot === activeSlotEntry.slot;
+      const isEq = Boolean(slotInfo?.equipped);
+      const cls = isSel ? 'pd-conn-line active' : isEq ? 'pd-conn-line equipped' : 'pd-conn-line';
+      return `<line class="${cls}" x1="${ln.x1}" y1="${ln.y1}" x2="${ln.x2}" y2="${ln.y2}" /><circle class="${cls}-dot" cx="${ln.x2}" cy="${ln.y2}" r="${isSel ? 3 : 2}" />`;
+    }).join('');
 
     const safeModalLv = Math.max(1, Math.min(MAX_LEVEL, Math.floor(Number(p.level) || 1)));
     const atMaxModalLv = isMaxLevel(safeModalLv);
@@ -3589,6 +3687,76 @@ export function initUI() {
     const expSummaryText = atMaxModalLv
       ? 'MAX (100%)'
       : `${curExpModal.toLocaleString()} / ${expNeededModal.toLocaleString()} (${expPctModal.toFixed(1)}%)`;
+
+    // 선택 슬롯 인스펙터 HTML
+    const activeStatParts = [];
+    if (activeSlotEntry.totalAtk > 0) activeStatParts.push(`공격 +${activeSlotEntry.totalAtk}`);
+    if (activeSlotEntry.totalDef > 0) activeStatParts.push(`방어 +${activeSlotEntry.totalDef}`);
+    if (activeSlotEntry.totalHp > 0) activeStatParts.push(`HP +${activeSlotEntry.totalHp}`);
+    if (activeSlotEntry.totalMp > 0) activeStatParts.push(`MP +${activeSlotEntry.totalMp}`);
+    if (activeSlotEntry.critBonus > 0) {
+      activeStatParts.push(`치명 +${Math.round(activeSlotEntry.critBonus * 100)}%`);
+    }
+    if (activeSlotEntry.hitBonus > 0) {
+      activeStatParts.push(`명중 +${Math.round(activeSlotEntry.hitBonus * 100)}%`);
+    }
+    if (activeSlotEntry.bossTelegraphReduction > 0) {
+      activeStatParts.push(`보스장판 -${Math.round(activeSlotEntry.bossTelegraphReduction * 100)}%`);
+    }
+
+    const activeDetailHtml = activeSlotEntry.equipped
+      ? `
+        <div class="pd-inspector-current">
+          <span class="pd-inspector-icon rarity-${escapeHtml(activeSlotEntry.rarity)}" data-pd-inspector-icon="true"></span>
+          <div class="pd-inspector-meta">
+            <div class="pd-inspector-name ${activeSlotEntry.enchant >= 7 ? 'high-enchant' : ''}">
+              ${escapeHtml(activeSlotEntry.displayName)}
+            </div>
+            <div class="pd-inspector-stats">${escapeHtml(activeStatParts.join(' · ') || '기본 방어구')}</div>
+          </div>
+          <button type="button" class="btn-classic" data-unequip="${activeSlotEntry.slot}" style="padding:5px 10px; font-size:11px; flex-shrink:0;">해제</button>
+        </div>
+      `
+      : `
+        <div class="pd-inspector-empty">
+          현재 <strong>${escapeHtml(activeSlotEntry.label)}</strong> 부위가 비어 있습니다. 아래 가방 목록에서 클릭해 바로 착용할 수 있습니다.
+        </div>
+      `;
+
+    const bagOptionsHtml =
+      compatibleBag.length > 0
+        ? `
+          <div class="pd-bag-swap-list">
+            ${compatibleBag
+              .map(
+                (cand) => `
+                  <div class="pd-bag-swap-row rarity-${escapeHtml(cand.rarity)}">
+                    <span class="pd-swap-icon" data-pd-swap-icon="${escapeHtml(cand.item.uid)}"></span>
+                    <div class="pd-swap-info">
+                      <div class="pd-swap-name">${escapeHtml(cand.displayName)}</div>
+                      <div class="pd-swap-sub">${
+                        cand.canEquipNow
+                          ? `공격 +${cand.template?.atk || 0} · 방어 +${cand.template?.def || 0}`
+                          : escapeHtml(cand.blockReason)
+                      }</div>
+                    </div>
+                    <button
+                      type="button"
+                      class="btn-classic gold"
+                      data-pd-equip-uid="${escapeHtml(cand.item.uid)}"
+                      data-pd-equip-slot="${activeSlotEntry.slot}"
+                      ${cand.canEquipNow ? '' : 'disabled'}
+                      style="padding:4px 9px; font-size:11px; flex-shrink:0;"
+                    >
+                      ${activeSlotEntry.equipped ? '교체' : '장착'}
+                    </button>
+                  </div>
+                `
+              )
+              .join('')}
+          </div>
+        `
+        : `<div class="pd-bag-empty-hint">가방에 착용 가능한 ${escapeHtml(activeSlotEntry.label)} 장비가 없습니다. (도라 상점·사냥·제작 공방에서 획득)</div>`;
 
     const alignScore = clampAlignment(p.alignment ?? st.social?.alignmentScore ?? 500);
     const alignSummary = getAlignmentEffectSummary(alignScore, safeModalLv);
@@ -3612,16 +3780,63 @@ export function initUI() {
       : '할증 없음 (1.00x)';
 
     body.innerHTML = `
-      <div class="equip-layout">
-        <div>
-          <div style="font-size:12.5px; font-weight:800; color:#cfa863; margin-bottom:7px;">현재 착용 장비</div>
-          <div class="equip-slots-list">${slotsHtml}</div>
-          <div style="margin-top:12px; display:flex; flex-wrap:wrap; gap:8px;">
+      <div class="equip-layout equip-layout-paperdoll">
+        <div class="paperdoll-left-pane">
+          <div class="paperdoll-chamber" data-paperdoll-chamber="true">
+            <div class="paperdoll-chamber-head">
+              <span>⚔ 영웅 장비 착용도</span>
+              <span class="paperdoll-count-pill">장착 ${doll.equippedCount} / ${doll.totalSlotCount} · 합계 +${doll.totalEnhance}</span>
+            </div>
+            <div class="paperdoll-stage">
+              <svg class="paperdoll-connector-svg" viewBox="0 0 320 340" preserveAspectRatio="none" aria-hidden="true">
+                ${connectorLinesSvg}
+              </svg>
+              <div class="paperdoll-col left">${leftSlotsHtml}</div>
+              <div class="paperdoll-hero-center">
+                <div class="paperdoll-arch-frame">
+                  <canvas class="paperdoll-hero-canvas" id="paperDollHeroCanvas" width="128" height="168"></canvas>
+                </div>
+                <div class="paperdoll-hero-caption">
+                  <strong>Lv.${safeModalLv} ${escapeHtml(p.name)}</strong>
+                  <span>${escapeHtml(p.className)}</span>
+                </div>
+              </div>
+              <div class="paperdoll-col right">${rightSlotsHtml}</div>
+            </div>
+          </div>
+
+          <div class="paperdoll-inspector" data-selected-slot="${activeSlotEntry.slot}">
+            <div class="pd-inspector-head">
+              <span>선택 부위: <strong>${escapeHtml(activeSlotEntry.label)}</strong></span>
+              <span class="pd-inspector-hint">부위를 눌러 장비 확인·교체</span>
+            </div>
+            ${activeDetailHtml}
+            ${bagOptionsHtml}
+          </div>
+
+          <div style="margin-top:10px; display:flex; flex-wrap:wrap; gap:7px;">
             <button class="btn-classic gold" id="btnGoInvFromEq" style="flex:1;">인벤토리 / 두루마리 강화</button>
             <button class="btn-classic" id="btnGoForgeFromEq" style="flex:1;">대장간 모루 강화</button>
             <button class="btn-classic" id="btnGoCraftFromEq" style="flex:1;">⚒ 철루 제작 공방</button>
             <button class="btn-classic" id="btnGoTalentFromEq" style="flex:1;">✦ 직업 특성 트리 (${st.talents?.allocatedPoints ?? 0}/${st.talents?.earnedPoints ?? 0}pt)</button>
           </div>
+        </div>
+
+        <div class="paperdoll-right-pane">
+          <div style="font-size:12.5px; font-weight:800; color:#cfa863; margin-bottom:7px;">영웅 전투 능력치</div>
+          <div class="stats-summary-box">
+            <div class="stat-line"><span>직업 / 레벨</span><strong>${p.className} (Lv.${safeModalLv}${atMaxModalLv ? ' MAX' : ''})</strong></div>
+            <div class="stat-line"><span>경험치 (EXP)</span><strong>${expSummaryText}</strong></div>
+            <div class="stat-line"><span>최대 HP / MP</span><strong>${d.maxHp.toLocaleString()} / ${d.maxMp.toLocaleString()}</strong></div>
+            <div class="stat-line"><span>공격력 (ATK)</span><strong>${d.atk.toLocaleString()}</strong></div>
+            <div class="stat-line"><span>방어력 (AC)</span><strong>${d.def.toLocaleString()}</strong></div>
+            <div class="stat-line"><span>치명타 확률</span><strong>${Math.round(d.crit * 100)}%</strong></div>
+            <div class="stat-line"><span>공격 속도</span><strong>${d.atkSpeedMult.toFixed(2)}배</strong></div>
+            <div class="stat-line"><span>이동 속도</span><strong>${d.moveSpeedMult.toFixed(2)}배</strong></div>
+            <div class="stat-line"><span>몬스터 처치</span><strong>${(p.stats.kills || 0).toLocaleString()}마리</strong></div>
+            <div class="stat-line"><span>보스 토벌</span><strong>${(p.stats.bossKills || 0).toLocaleString()}회</strong></div>
+          </div>
+
           <div class="status-alignment-box ${alignSummary.group === 'chaos' ? 'is-chaos' : ''}" data-status-alignment-grade="${escapeHtml(alignSummary.grade)}">
             <div class="status-alignment-head">
               <span>⚖ 성향 등급 및 실효 보정</span>
@@ -3641,35 +3856,63 @@ export function initUI() {
             }
           </div>
         </div>
-        <div>
-          <div style="font-size:12.5px; font-weight:800; color:#cfa863; margin-bottom:7px;">영웅 전투 능력치</div>
-          <div class="stats-summary-box">
-            <div class="stat-line"><span>직업 / 레벨</span><strong>${p.className} (Lv.${safeModalLv}${atMaxModalLv ? ' MAX' : ''})</strong></div>
-            <div class="stat-line"><span>경험치 (EXP)</span><strong>${expSummaryText}</strong></div>
-            <div class="stat-line"><span>최대 HP / MP</span><strong>${d.maxHp.toLocaleString()} / ${d.maxMp.toLocaleString()}</strong></div>
-            <div class="stat-line"><span>공격력 (ATK)</span><strong>${d.atk.toLocaleString()}</strong></div>
-            <div class="stat-line"><span>방어력 (AC)</span><strong>${d.def.toLocaleString()}</strong></div>
-            <div class="stat-line"><span>치명타 확률</span><strong>${Math.round(d.crit * 100)}%</strong></div>
-            <div class="stat-line"><span>공격 속도</span><strong>${d.atkSpeedMult.toFixed(2)}배</strong></div>
-            <div class="stat-line"><span>이동 속도</span><strong>${d.moveSpeedMult.toFixed(2)}배</strong></div>
-            <div class="stat-line"><span>몬스터 처치</span><strong>${(p.stats.kills || 0).toLocaleString()}마리</strong></div>
-            <div class="stat-line"><span>보스 토벌</span><strong>${(p.stats.bossKills || 0).toLocaleString()}회</strong></div>
-          </div>
-        </div>
       </div>
     `;
 
-    body.querySelectorAll('[data-eq-slot-icon]').forEach((box) => {
-      const slot = box.dataset.eqSlotIcon;
-      const eq = p.equipment[slot];
-      const tpl = eq ? GameData.EQUIP_TEMPLATES[eq.templateId] : null;
-      const iconKey = eq?.iconType || tpl?.iconType || tpl?.sprite || slotDefaultIcons[slot] || 'ui_equipment';
-      mountPixelIconInElement(box, iconKey, 20);
+    // 중앙 캐릭터 모형 캔버스 렌더링
+    const heroCanvas = body.querySelector('#paperDollHeroCanvas');
+    if (heroCanvas) {
+      drawPaperDollHeroCanvas(heroCanvas, p, SpriteAtlas, SpriteBank);
+    }
+
+    // 10개 페이퍼돌 슬롯 아이콘 마운트
+    body.querySelectorAll('[data-pd-slot-icon]').forEach((box) => {
+      const slot = box.dataset.pdSlotIcon;
+      const entry = doll.bySlot[slot];
+      if (!entry) return;
+      mountPixelIconInElement(box, entry.iconKey, 28);
     });
 
+    // 인스펙터 현재 장비 아이콘 마운트
+    const inspIconBox = body.querySelector('[data-pd-inspector-icon]');
+    if (inspIconBox && activeSlotEntry?.equipped) {
+      mountPixelIconInElement(inspIconBox, activeSlotEntry.iconKey, 28);
+    }
+
+    // 가방 교체 후보 아이콘 마운트
+    compatibleBag.forEach((cand) => {
+      const box = body.querySelector(`[data-pd-swap-icon="${cand.item.uid}"]`);
+      if (box) mountPixelIconInElement(box, cand.iconKey, 24);
+    });
+
+    // 페이퍼돌 슬롯 클릭 선택
+    body.querySelectorAll('[data-pd-slot]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextSlot = btn.dataset.pdSlot;
+        if (nextSlot && EQUIPMENT_SLOT_ORDER.includes(nextSlot)) {
+          selectedEquipSlot = nextSlot;
+          renderEquipmentModal(GameEngine.getState());
+        }
+      });
+    });
+
+    // 가방 장비 1클릭 장착/교체
+    body.querySelectorAll('[data-pd-equip-uid]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const uid = btn.dataset.pdEquipUid;
+        const targetSlot = btn.dataset.pdEquipSlot;
+        const r = GameEngine.equipItemFromBag(uid, targetSlot);
+        if (!r.ok) GameEngine.log(r.msg, 'warn');
+        updateHud();
+        renderEquipmentModal(GameEngine.getState());
+      });
+    });
+
+    // 장착 해제
     body.querySelectorAll('[data-unequip]').forEach((btn) => {
       btn.addEventListener('click', () => {
         GameEngine.unequipSlot(btn.dataset.unequip);
+        updateHud();
         renderEquipmentModal(GameEngine.getState());
       });
     });
@@ -3682,6 +3925,14 @@ export function initUI() {
     if (btnGoTalent) btnGoTalent.onclick = () => openModal('talent');
     const btnOpenAtone = body.querySelector('#btnOpenAtonementFromEq');
     if (btnOpenAtone) btnOpenAtone.onclick = () => openModal('atonement');
+
+    lastRenderedModalType = 'equipment';
+    lastEquipmentDomSig = computeEquipmentDomSignature(p, d, { selectedEquipSlot });
+    if (scrollSnap) {
+      restoreModalScrollState(body, scrollSnap);
+    } else {
+      resetModalScrollToTop(body);
+    }
   }
 
   function renderAtonementModal(st) {
@@ -5270,12 +5521,15 @@ export function initUI() {
     const tradeable = [];
     const equipped = [];
     const bound = [];
-    const slots = { weapon: '무기', helm: '투구', armor: '갑옷', sub: '보조' };
-    ['weapon', 'helm', 'armor', 'sub'].forEach((s) => {
+    EQUIPMENT_SLOT_ORDER.forEach((s) => {
       const eq = player?.equipment?.[s];
       if (!eq) return;
       const enh = Math.max(0, Math.floor(Number(eq.enchant ?? eq.enhance ?? 0)));
-      equipped.push({ slot: s, slotLabel: slots[s], label: `${enh > 0 ? `+${enh} ` : ''}${eq.name || eq.itemId || s}` });
+      equipped.push({
+        slot: s,
+        slotLabel: getEquipmentSlotLabel(s),
+        label: `${enh > 0 ? `+${enh} ` : ''}${eq.name || eq.itemId || s}`
+      });
     });
     (player?.bagEquips || []).forEach((eq, idx) => {
       const itemId = String(eq?.templateId || eq?.itemId || '');
@@ -6561,9 +6815,37 @@ export function initUI() {
     onOpenModal: openModal,
     onInventoryChanged: () => {
       updateHud();
+      if (activeModalType === 'inventory') {
+        const liveSt = GameEngine.getState();
+        const liveP = liveSt?.player;
+        if (!liveP) return;
+        const nextSig = computeInventoryDomSignature(liveP, {
+          selectedInvUid,
+          enchantPendingScrollId,
+          feedbackText: lastEnchantFeedback?.text || '',
+          isSplitModal: Boolean(currentLayoutState?.isSplitModal)
+        });
+        if (lastRenderedModalType === 'inventory' && nextSig === lastInventoryDomSig) {
+          tryPatchInventoryCurrencyOnly(els.modalBodyContent, liveP.cur ?? liveP.gold ?? 0);
+          return;
+        }
+        renderActiveModal();
+        return;
+      }
+      if (activeModalType === 'equipment') {
+        const liveSt = GameEngine.getState();
+        const liveP = liveSt?.player;
+        if (!liveP) return;
+        const nextEqSig = computeEquipmentDomSignature(liveP, liveSt.derivedStats, {
+          selectedEquipSlot
+        });
+        if (lastRenderedModalType === 'equipment' && nextEqSig === lastEquipmentDomSig) {
+          return;
+        }
+        renderActiveModal();
+        return;
+      }
       if (
-        activeModalType === 'inventory' ||
-        activeModalType === 'equipment' ||
         activeModalType === 'tacticalform' ||
         (activeModalType === 'companion' && !companionPanel.isBusy()) ||
         (activeModalType === 'forge' && forgeModeTab === 'craft' && !craftingPanel.isBusy())
