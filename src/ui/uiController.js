@@ -4198,6 +4198,11 @@ export function initUI() {
     const p = st.player;
     const curVal = Math.max(0, Math.floor(Number(p.cur ?? p.gold ?? 0)));
     const body = els.modalBodyContent;
+    // 강화·대상 선택·주문서 전환 재렌더 시 보던 스크롤 위치 유지
+    const forgeScrollSnap =
+      lastRenderedModalType === 'forge' && body.childElementCount > 0
+        ? captureModalScrollState(body)
+        : null;
 
     const allEquips = [];
     Object.values(p.equipment).forEach((eq) => { if (eq) allEquips.push(eq); });
@@ -4368,6 +4373,10 @@ export function initUI() {
       };
       grid.appendChild(card);
     });
+
+    if (forgeScrollSnap) {
+      restoreModalScrollState(body, forgeScrollSnap);
+    }
 
     const strikeBtn = body.querySelector('#btnStrikeAnvil');
     if (strikeBtn) {

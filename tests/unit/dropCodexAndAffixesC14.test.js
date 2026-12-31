@@ -29,8 +29,12 @@ import { StorageService } from '../../src/net/storage.js';
 import { buildPaperDollModel, getCompatibleBagEquipsForSlot } from '../../src/ui/paperDollView.js';
 import {
   computeInventoryDomSignature,
-  computeEquipmentDomSignature
+  computeEquipmentDomSignature,
+  captureModalScrollState,
+  restoreModalScrollState,
+  MODAL_SCROLL_PANE_SELECTOR
 } from '../../src/ui/inventoryScrollGuard.js';
+import { MODAL_SPLIT_CLASSES } from '../../src/ui/layoutMode.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -314,6 +318,36 @@ describe('[Phase C14] 드랍처 도감·사냥터 바로가기 & 드랍 장비 �
     });
     expect(shackledWarp.canWarp).toBe(false);
     expect(shackledWarp.code).toBe('SANCTUARY_SHACKLED');
+  });
+
+  it('4-b) 분할 모달 실제 패널(.modal-split-left/right) 스크롤이 강화·선택 재렌더 후에도 유지되고 대장간 모루도 스크롤을 보존한다', () => {
+    expect(MODAL_SCROLL_PANE_SELECTOR).toContain(`.${MODAL_SPLIT_CLASSES.leftPane}`);
+    expect(MODAL_SCROLL_PANE_SELECTOR).toContain(`.${MODAL_SPLIT_CLASSES.rightPane}`);
+
+    const makeBody = (left, right) => {
+      const panes = [{ scrollTop: left }, { scrollTop: right }];
+      return {
+        scrollTop: 0,
+        panes,
+        querySelectorAll(sel) {
+          return sel === MODAL_SCROLL_PANE_SELECTOR ? panes : [];
+        }
+      };
+    };
+    const before = makeBody(640, 210);
+    const snap = captureModalScrollState(before);
+    expect(snap.paneScrollTops).toEqual([640, 210]);
+
+    // 재렌더로 패널이 새로 생성되어 0으로 초기화된 상황
+    const after = makeBody(0, 0);
+    restoreModalScrollState(after, snap);
+    expect(after.panes[0].scrollTop).toBe(640);
+    expect(after.panes[1].scrollTop).toBe(210);
+
+    const uiSrc = fs.readFileSync(path.join(REPO_ROOT, 'src', 'ui', 'uiController.js'), 'utf8');
+    const forgeFn = uiSrc.slice(uiSrc.indexOf('function renderForgeModal('));
+    expect(forgeFn).toContain('captureModalScrollState(body)');
+    expect(forgeFn).toContain('restoreModalScrollState(body, forgeScrollSnap)');
   });
 
   it('5) Phase C14 SQL 마이그레이션(20261231100000)이 character_items.affix_id 및 서버 스탯·RPC 동기화를 멱등 보장한다', () => {

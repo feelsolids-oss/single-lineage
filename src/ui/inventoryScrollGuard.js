@@ -9,6 +9,19 @@
 import { EQUIPMENT_SLOT_ORDER } from '../core/equipmentSlots.js';
 
 /**
+ * 모달 내부에서 독립적으로 스크롤되는 패널 셀렉터.
+ * - layoutMode.js createSplitModalContainer가 생성하는 실제 분할 패널(.modal-split-left / .modal-split-right) 포함
+ */
+export const MODAL_SCROLL_PANE_SELECTOR =
+  '.modal-split-left, .modal-split-right, .modal-split-pane, [data-preserve-scroll]';
+
+function queryScrollPanes(bodyEl) {
+  return typeof bodyEl?.querySelectorAll === 'function'
+    ? Array.from(bodyEl.querySelectorAll(MODAL_SCROLL_PANE_SELECTOR))
+    : [];
+}
+
+/**
  * 모달 본문과 내부 스크롤 패널들의 현재 scrollTop을 캡처한다.
  */
 export function captureModalScrollState(bodyEl) {
@@ -16,10 +29,7 @@ export function captureModalScrollState(bodyEl) {
     return { bodyScrollTop: 0, paneScrollTops: [] };
   }
   const bodyScrollTop = Math.max(0, Number(bodyEl.scrollTop || 0));
-  const panes =
-    typeof bodyEl.querySelectorAll === 'function'
-      ? Array.from(bodyEl.querySelectorAll('.modal-split-pane, [data-preserve-scroll]'))
-      : [];
+  const panes = queryScrollPanes(bodyEl);
   const paneScrollTops = panes.map((el) => Math.max(0, Number(el?.scrollTop || 0)));
   return { bodyScrollTop, paneScrollTops };
 }
@@ -35,10 +45,7 @@ export function restoreModalScrollState(bodyEl, snap) {
       bodyEl.scrollTop = snap.bodyScrollTop;
     }
     if (Array.isArray(snap.paneScrollTops) && snap.paneScrollTops.length > 0) {
-      const panes =
-        typeof bodyEl.querySelectorAll === 'function'
-          ? Array.from(bodyEl.querySelectorAll('.modal-split-pane, [data-preserve-scroll]'))
-          : [];
+      const panes = queryScrollPanes(bodyEl);
       for (let i = 0; i < panes.length && i < snap.paneScrollTops.length; i += 1) {
         const saved = snap.paneScrollTops[i];
         if (typeof saved === 'number' && saved > 0) {
@@ -60,11 +67,9 @@ export function restoreModalScrollState(bodyEl, snap) {
 export function resetModalScrollToTop(bodyEl) {
   if (!bodyEl) return;
   bodyEl.scrollTop = 0;
-  if (typeof bodyEl.querySelectorAll === 'function') {
-    bodyEl.querySelectorAll('.modal-split-pane, [data-preserve-scroll]').forEach((pane) => {
-      pane.scrollTop = 0;
-    });
-  }
+  queryScrollPanes(bodyEl).forEach((pane) => {
+    pane.scrollTop = 0;
+  });
 }
 
 /**
