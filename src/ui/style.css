@@ -8061,3 +8061,455 @@ html[data-low-height="true"] .orb-tempo-badge {
     height: 148px;
   }
 }
+
+/* ==========================================================================
+   Phase C14: 인게임 드랍처 도감 & 사냥터 바로가기 (.codex-*) + 감정 접두 옵션 배지
+   ========================================================================== */
+.affix-badge-line {
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 1.3;
+  margin-top: 2px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+}
+
+.affix-detail-callout {
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 5px 8px;
+  margin: 4px 0 6px;
+  border-radius: 4px;
+  border: 1px solid #c9a86a;
+  background: rgba(18, 14, 10, 0.88);
+}
+
+.pd-affix-dot {
+  position: absolute;
+  bottom: 4px;
+  right: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1px solid #0d0a07;
+  box-shadow: 0 0 6px currentColor;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.pd-affix-summary-box {
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border-radius: 5px;
+  border: 1px solid #5a462b;
+  background: linear-gradient(180deg, rgba(28, 22, 16, 0.92), rgba(16, 13, 9, 0.95));
+}
+
+.pd-affix-summary-head {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #f3d285;
+  margin-bottom: 6px;
+}
+
+.pd-affix-summary-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.codex-modal-root {
+  gap: 12px;
+}
+
+.codex-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 8px;
+  border-radius: 5px;
+  background: rgba(18, 14, 11, 0.92);
+  border: 1px solid #4d3d27;
+}
+
+.codex-search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.codex-search-input {
+  flex: 1;
+  min-width: 150px;
+  padding: 6px 9px;
+  font-size: 12px;
+  color: #f5ebd6;
+  background: #0d0b08;
+  border: 1px solid #6b5536;
+  border-radius: 4px;
+  outline: none;
+}
+
+.codex-search-input:focus {
+  border-color: #e2b857;
+  box-shadow: 0 0 0 1px rgba(226, 184, 87, 0.35);
+}
+
+.codex-droponly-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #f2c94c;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.codex-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.codex-filter-chip {
+  padding: 3px 8px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #cbb894;
+  background: #17130e;
+  border: 1px solid #463724;
+  border-radius: 3px;
+  cursor: pointer;
+  transition: border-color 0.14s, background 0.14s, color 0.14s;
+}
+
+.codex-filter-chip:hover {
+  border-color: #8f7248;
+  color: #fff2d4;
+}
+
+.codex-filter-chip.active {
+  color: #1b1307;
+  background: linear-gradient(180deg, #e7c267, #b98b32);
+  border-color: #f7db8a;
+  font-weight: 900;
+}
+
+.codex-list-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: #b7a585;
+  margin-bottom: 6px;
+  padding: 0 2px;
+}
+
+.codex-item-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 3px;
+}
+
+.codex-item-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: #15110c;
+  border: 1px solid #3d3121;
+  cursor: pointer;
+  color: #eee2ca;
+  transition: border-color 0.14s, background 0.14s;
+}
+
+.codex-item-row:hover {
+  background: #1e1811;
+  border-color: #7c623d;
+}
+
+.codex-item-row.is-selected {
+  background: linear-gradient(90deg, rgba(66, 49, 24, 0.85), rgba(26, 20, 14, 0.95));
+  border-color: #e6be63;
+  box-shadow: inset 0 0 8px rgba(230, 190, 99, 0.22);
+}
+
+.codex-item-icon {
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #0b0907;
+  border: 1px solid #53422c;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.codex-item-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.codex-item-name {
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rarity-text-legend { color: #fbbf24; }
+.rarity-text-unique { color: #c084fc; }
+.rarity-text-rare { color: #60a5fa; }
+.rarity-text-common { color: #e7dcc6; }
+
+.codex-item-sub {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 10.5px;
+  color: #a8987c;
+}
+
+.codex-mini-drop-only {
+  padding: 0 5px;
+  border-radius: 3px;
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #fcd34d;
+  background: rgba(120, 53, 15, 0.65);
+  border: 1px solid rgba(245, 158, 11, 0.55);
+}
+
+.codex-empty-list {
+  padding: 20px 12px;
+  text-align: center;
+  font-size: 12px;
+  color: #9e8f76;
+  background: rgba(15, 12, 9, 0.7);
+  border: 1px dashed #4a3b28;
+  border-radius: 5px;
+}
+
+.codex-detail-card {
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, #19140e 0%, #110e0a 100%);
+  border: 1px solid #5c482e;
+}
+
+.codex-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.codex-detail-icon {
+  width: 38px;
+  height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #0b0907;
+  border: 1.5px solid #7c623c;
+  border-radius: 5px;
+  flex-shrink: 0;
+}
+
+.codex-detail-name {
+  font-size: 14px;
+  font-weight: 900;
+}
+
+.codex-detail-sub {
+  font-size: 11px;
+  color: #b7a587;
+  margin-top: 2px;
+}
+
+.codex-tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 7px;
+}
+
+.codex-tag {
+  padding: 2px 7px;
+  border-radius: 3px;
+  font-size: 10.5px;
+  font-weight: 800;
+  border: 1px solid #53432c;
+  background: #1a150f;
+  color: #dfd1b7;
+}
+
+.codex-tag.drop-only {
+  color: #fde68a;
+  background: rgba(124, 45, 18, 0.65);
+  border-color: #f59e0b;
+}
+
+.codex-tag.shop {
+  color: #93c5fd;
+  border-color: #3b82f6;
+}
+
+.codex-tag.craft {
+  color: #86efac;
+  border-color: #22c55e;
+}
+
+.codex-stat-line {
+  font-size: 12px;
+  font-weight: 800;
+  color: #86efac;
+  margin-bottom: 6px;
+}
+
+.codex-desc {
+  font-size: 11.5px;
+  color: #d3c6af;
+  line-height: 1.45;
+  margin-bottom: 9px;
+}
+
+.codex-affix-guide {
+  padding: 8px 9px;
+  margin-bottom: 10px;
+  border-radius: 5px;
+  background: rgba(14, 11, 8, 0.9);
+  border: 1px solid #5e492c;
+}
+
+.codex-affix-guide-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 11px;
+  color: #f3d488;
+  margin-bottom: 6px;
+}
+
+.codex-affix-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.codex-affix-pill {
+  padding: 2px 6px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 700;
+  border: 1px solid #6b5638;
+  background: rgba(20, 16, 12, 0.92);
+}
+
+.codex-drops-section-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: #e2b857;
+  margin-bottom: 6px;
+}
+
+.codex-drops-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 250px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.codex-drop-mob-row {
+  padding: 7px 9px;
+  border-radius: 5px;
+  background: #14100b;
+  border: 1px solid #413423;
+}
+
+.codex-drop-mob-row.is-boss {
+  background: linear-gradient(90deg, rgba(64, 20, 20, 0.45), rgba(20, 16, 11, 0.95));
+  border-color: #991b1b;
+}
+
+.codex-drop-mob-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.codex-drop-mob-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #f5ead4;
+}
+
+.codex-mob-badge {
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.codex-mob-badge.boss {
+  color: #fecaca;
+  background: #7f1d1d;
+  border: 1px solid #ef4444;
+}
+
+.codex-mob-badge.mob {
+  color: #d6c7ad;
+  background: #292117;
+  border: 1px solid #574631;
+}
+
+.codex-mob-lv {
+  font-size: 10.5px;
+  color: #b7a487;
+}
+
+.codex-drop-chance {
+  font-size: 12px;
+  font-weight: 900;
+  color: #ffd86b;
+  font-variant-numeric: tabular-nums;
+}
+
+.codex-drop-map-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.codex-warp-btn {
+  padding: 4px 10px;
+  font-size: 11px;
+}
+
+.codex-no-map {
+  font-size: 11px;
+  color: #8c7d65;
+}

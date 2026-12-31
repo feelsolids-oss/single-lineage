@@ -40,6 +40,11 @@ import {
   isValidTacticalFormId,
   resolveHasteTier
 } from '../core/rules.js';
+import {
+  normalizeEquipAffixId,
+  formatAffixedEquipName,
+  formatEquipAffixBadgeText
+} from '../core/equipAffixes.js';
 
 export const PLAYER_COLLISION_RADIUS = 0.34;
 const COLLISION_SKIN_EPS = 0.025;
@@ -2160,6 +2165,7 @@ export function createEntitiesDomain(ctx = {}) {
         actions.tryClaimLegendaryDrop?.(tpl, d.monsterId || null)?.catch?.(() => {});
         return;
       }
+      const affixId = normalizeEquipAffixId(d.affixId);
       const newEquip = {
         uid: `eq_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         templateId: tpl.templateId,
@@ -2174,12 +2180,21 @@ export function createEntitiesDomain(ctx = {}) {
         safeEnhance: typeof tpl.safeEnhance === 'number' ? tpl.safeEnhance : undefined,
         requiredLevel: Number.isInteger(tpl.requiredLevel) ? tpl.requiredLevel : undefined,
         hitBonus: tpl.hitBonus ? Number(tpl.hitBonus) : undefined,
+        affixId,
         enchant: 0
       };
       player.bagEquips.push(newEquip);
-      PowerSaveManager.recordItemGain(tpl.name, 1);
-      SoundEngine.playItemDrop(false);
-      actions.log?.(`⚔ 장비 [${tpl.name}]을(를) 획득했습니다!`, 'drop');
+      const fullName = formatAffixedEquipName(tpl.name, affixId, 0);
+      PowerSaveManager.recordItemGain(fullName, 1);
+      SoundEngine.playItemDrop(Boolean(affixId));
+      if (affixId) {
+        actions.log?.(
+          `✨ [감정 옵션 발현] 장비 [${fullName}] 획득! (${formatEquipAffixBadgeText(affixId)})`,
+          'enchant-ok'
+        );
+      } else {
+        actions.log?.(`⚔ 장비 [${tpl.name}]을(를) 획득했습니다!`, 'drop');
+      }
     }
 
     actions.flushPriorityNetState?.('pickup');

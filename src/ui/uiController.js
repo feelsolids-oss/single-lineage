@@ -81,6 +81,12 @@ import {
   createTacticalFormPanelController,
   formatTempoDurationMmSs
 } from './tacticalFormPanel.js';
+import { createDropCodexPanelController } from './dropCodexPanel.js';
+import {
+  getEquipAffix,
+  formatAffixedEquipName,
+  formatEquipAffixBadgeText
+} from '../core/equipAffixes.js';
 import { buildEnhanceAttemptViewModel } from './enhanceView.js';
 import { evaluateCraftRecipe } from '../core/crafting.js';
 import {
@@ -332,6 +338,15 @@ export function initUI() {
       lastTacticalFormModalSignature = tacticalFormPanel.getLiveSignature();
       updateHud();
     }
+  });
+
+  const dropCodexPanel = createDropCodexPanelController({
+    getState: () => GameEngine.getState(),
+    getLayoutState: () => currentLayoutState,
+    enterMap: (mapId) => GameEngine.enterMap?.(mapId),
+    closeModal,
+    log: (msg, tone) => GameEngine.log?.(msg, tone),
+    playTeleportSound: () => SoundEngine.playTeleport?.()
   });
 
   // Stage 4: 소셜 패널 4종(파티 / 1:1 거래 / 우편 / 결의단·공용창고) 및 PvP UI 상태
@@ -907,6 +922,7 @@ export function initUI() {
       equipment: 'ui_equipment',
       talent: 'ui_talent',
       skills: 'ui_skill',
+      codex: 'ui_skill',
       companion: 'ui_companion',
       tacticalform: 'ui_tactical_form',
       shop: 'ui_shop',
@@ -2657,6 +2673,17 @@ export function initUI() {
       return;
     }
 
+    if (
+      type === 'codex' &&
+      activeModalType === 'codex' &&
+      !els.modalBackdrop.classList.contains('hidden') &&
+      extraParam
+    ) {
+      dropCodexPanel.openWithContext(extraParam);
+      renderActiveModal();
+      return;
+    }
+
     if (type !== 'enchant_select' && activeModalType === type && !els.modalBackdrop.classList.contains('hidden')) {
       closeModal();
       return;
@@ -2674,6 +2701,9 @@ export function initUI() {
         if (extraParam === 'craft' || extraParam === 'enhance') {
           forgeModeTab = extraParam;
         }
+      }
+      if (type === 'codex' && extraParam) {
+        dropCodexPanel.openWithContext(extraParam);
       }
       activeModalType = type;
       if (type !== 'inventory') {
@@ -2718,6 +2748,7 @@ export function initUI() {
     craftingPanel.close();
     companionPanel.close();
     tacticalFormPanel.close();
+    dropCodexPanel.close();
     lastTalentModalSignature = '';
     lastSkillBookModalSignature = '';
     lastCraftModalSignature = '';
@@ -2760,7 +2791,8 @@ export function initUI() {
     'skills',
     'companion',
     'tacticalform',
-    'atonement'
+    'atonement',
+    'codex'
   ]);
 
   function renderForgeModeTabs(st) {
@@ -2935,6 +2967,10 @@ export function initUI() {
         els.modalTitleText.textContent = '🕯 속삭임 섬 성소 · 속죄 기원';
         renderAtonementModal(st);
         break;
+      case 'codex':
+        els.modalTitleText.textContent = '📜 드랍처 도감 & 사냥터 바로가기';
+        dropCodexPanel.render(els.modalBodyContent);
+        break;
     }
   }
 
@@ -2961,9 +2997,16 @@ export function initUI() {
     goldBar.className = 'inv-gold-bar';
     goldBar.innerHTML = `
       <span>보유 크로니아: <strong data-inv-cur-display="true">${curVal.toLocaleString()} 크로니아</strong></span>
-      <span style="font-size:11px; color:#cbb894;">💡 무기/방어구/축복 강화 두루마리 클릭 후 장비를 누르면 즉시 강화됩니다.</span>
+      <span style="display:inline-flex; align-items:center; gap:8px; flex-wrap:wrap;">
+        <span style="font-size:11px; color:#cbb894;">💡 두루마리 클릭 후 장비 선택 시 즉시 강화</span>
+        <button type="button" class="btn-classic gold" id="btnOpenCodexFromInv" style="padding:3px 9px; font-size:11px;">📜 드랍 도감</button>
+      </span>
     `;
     detailPane.appendChild(goldBar);
+    const btnOpenCodexInv = goldBar.querySelector('#btnOpenCodexFromInv');
+    if (btnOpenCodexInv) {
+      btnOpenCodexInv.onclick = () => openModal('codex');
+    }
 
     // 직전 강화 결과 피드백 배너
     if (lastEnchantFeedback) {
@@ -3229,15 +3272,21 @@ export function initUI() {
             </div>`;
       }
 
+      const itemAffix = getEquipAffix(item.affixId);
       const statText = item.equipCategory === 'weapon'
-        ? `공격 +${(tpl.atk || 0) + bonus.atk}`
-        : `방어 +${(tpl.def || 0) + bonus.def}`;
+        ? `공격 +${(tpl.atk || 0) + bonus.atk + (itemAffix?.atk || 0)}`
+        : `방어 +${(tpl.def || 0) + bonus.def + (itemAffix?.def || 0)}`;
       const slotTagLabel = getEquipmentSlotLabel(item.slot || tpl.slot || 'weapon');
+      const fullEquipTitle = formatAffixedEquipName(item.name, item.affixId, item.enchant);
+      const affixLineHtml = itemAffix
+        ? `<div class="affix-badge-line" style="color:${itemAffix.color};">✦ ${escapeHtml(formatEquipAffixBadgeText(itemAffix.id))}</div>`
+        : '';
 
       const info = document.createElement('div');
       info.innerHTML = `
-        <div class="item-title ${titleCls}">${enchPrefix}${item.name}</div>
+        <div class="item-title ${titleCls}">${escapeHtml(fullEquipTitle)}</div>
         <div class="item-meta-line"><span class="inv-slot-chip">${escapeHtml(slotTagLabel)}</span> ${statText}</div>
+        ${affixLineHtml}
         ${rateHtml}
       `;
 
@@ -3345,15 +3394,22 @@ export function initUI() {
             ? `<div class="forge-disable-reason">⚠ ${escapeHtml(normalVm.disableReason)}</div>`
             : '';
 
+        const detailAffix = getEquipAffix(item.affixId);
+        const detailFullTitle = formatAffixedEquipName(item.name, item.affixId, item.enchant);
+        const detailAffixHtml = detailAffix
+          ? `<div class="affix-detail-callout" style="border-color:${detailAffix.color}; color:${detailAffix.color};">✦ 감정 접두 옵션: <strong>${escapeHtml(formatEquipAffixBadgeText(detailAffix.id))}</strong></div>`
+          : '';
+
         detail.innerHTML = `
           <div class="item-detail-header">
-            <strong style="color:#ffd86b; font-size:14px;">${enchPrefix}${item.name}</strong>
+            <strong style="color:#ffd86b; font-size:14px;">${escapeHtml(detailFullTitle)}</strong>
             <span style="font-size:11px; color:${normalVm.isVolatile ? '#f87171' : '#a99b84'};">안전 +${normalVm.effectiveSafeEnhance} · 상한 +${normalVm.maxEnhance}</span>
           </div>
           ${detailVolatileHtml}
+          ${detailAffixHtml}
           <div style="font-size:12px; color:#d6cfc2; margin-bottom:5px;">${tpl.desc}</div>
           <div style="font-size:11.5px; color:#86efac;">
-            공격력 +${(tpl.atk || 0) + bonus.atk} | 방어력 +${(tpl.def || 0) + bonus.def} | 추가 HP +${(tpl.bonusHp || 0) + bonus.hp}
+            공격력 +${(tpl.atk || 0) + bonus.atk + (detailAffix?.atk || 0)} | 방어력 +${(tpl.def || 0) + bonus.def + (detailAffix?.def || 0)} | 추가 HP +${(tpl.bonusHp || 0) + bonus.hp + (detailAffix?.bonusHp || 0)}
           </div>
           ${detailTierHtml}
           ${detailCatalystHtml}
@@ -3587,6 +3643,12 @@ export function initUI() {
           };
           actWrap.appendChild(btnSalvage);
         }
+
+        const btnCodexItem = document.createElement('button');
+        btnCodexItem.className = 'btn-classic';
+        btnCodexItem.textContent = '📍 획득처 도감';
+        btnCodexItem.onclick = () => openModal('codex', item.templateId);
+        actWrap.appendChild(btnCodexItem);
       }
     }
 
@@ -3650,7 +3712,13 @@ export function initUI() {
         entry.equipped && entry.enchant > 0
           ? `<span class="pd-enh-badge ${entry.enchant >= 7 ? 'high' : ''}">+${entry.enchant}</span>`
           : '';
-      const titleTip = `${entry.label}: ${entry.displayName}`;
+      const affixDot =
+        entry.equipped && entry.affix
+          ? `<span class="pd-affix-dot" style="background:${entry.affix.color};" title="${escapeHtml(entry.affixBadgeText)}"></span>`
+          : '';
+      const titleTip = entry.affixBadgeText
+        ? `${entry.label}: ${entry.displayName} (${entry.affixBadgeText})`
+        : `${entry.label}: ${entry.displayName}`;
       return `
         <button
           type="button"
@@ -3660,6 +3728,7 @@ export function initUI() {
           aria-pressed="${isSelected ? 'true' : 'false'}"
         >
           ${enhBadge}
+          ${affixDot}
           <span class="pd-slot-icon-box" data-pd-slot-icon="${entry.slot}"></span>
           <span class="pd-slot-label">${escapeHtml(entry.shortLabel)}</span>
         </button>
@@ -3713,13 +3782,18 @@ export function initUI() {
               ${escapeHtml(activeSlotEntry.displayName)}
             </div>
             <div class="pd-inspector-stats">${escapeHtml(activeStatParts.join(' · ') || '기본 방어구')}</div>
+            ${
+              activeSlotEntry.affix
+                ? `<div class="affix-badge-line" style="color:${activeSlotEntry.affix.color};">✦ ${escapeHtml(activeSlotEntry.affixBadgeText)}</div>`
+                : ''
+            }
           </div>
           <button type="button" class="btn-classic" data-unequip="${activeSlotEntry.slot}" style="padding:5px 10px; font-size:11px; flex-shrink:0;">해제</button>
         </div>
       `
       : `
         <div class="pd-inspector-empty">
-          현재 <strong>${escapeHtml(activeSlotEntry.label)}</strong> 부위가 비어 있습니다. 아래 가방 목록에서 클릭해 바로 착용할 수 있습니다.
+          현재 <strong>${escapeHtml(activeSlotEntry.label)}</strong> 부위가 비어 있습니다. 아래 가방 목록에서 착용하거나 <strong>[드랍 사냥터 찾기]</strong>로 획득 사냥터로 즉시 이동하세요.
         </div>
       `;
 
@@ -3736,9 +3810,14 @@ export function initUI() {
                       <div class="pd-swap-name">${escapeHtml(cand.displayName)}</div>
                       <div class="pd-swap-sub">${
                         cand.canEquipNow
-                          ? `공격 +${cand.template?.atk || 0} · 방어 +${cand.template?.def || 0}`
+                          ? `공격 +${(cand.template?.atk || 0) + (cand.affix?.atk || 0)} · 방어 +${(cand.template?.def || 0) + (cand.affix?.def || 0)}`
                           : escapeHtml(cand.blockReason)
                       }</div>
+                      ${
+                        cand.affix
+                          ? `<div class="affix-badge-line" style="color:${cand.affix.color};">✦ ${escapeHtml(cand.affixBadgeText)}</div>`
+                          : ''
+                      }
                     </div>
                     <button
                       type="button"
@@ -3756,7 +3835,7 @@ export function initUI() {
               .join('')}
           </div>
         `
-        : `<div class="pd-bag-empty-hint">가방에 착용 가능한 ${escapeHtml(activeSlotEntry.label)} 장비가 없습니다. (몬스터 사냥·보스 드롭으로 획득)</div>`;
+        : `<div class="pd-bag-empty-hint">가방에 착용 가능한 ${escapeHtml(activeSlotEntry.label)} 장비가 없습니다. 우측 상단 [드랍 사냥터 찾기]로 드랍 몬스터와 확률을 확인하세요.</div>`;
 
     const alignScore = clampAlignment(p.alignment ?? st.social?.alignmentScore ?? 500);
     const alignSummary = getAlignmentEffectSummary(alignScore, safeModalLv);
@@ -3785,7 +3864,10 @@ export function initUI() {
           <div class="paperdoll-chamber" data-paperdoll-chamber="true">
             <div class="paperdoll-chamber-head">
               <span>⚔ 영웅 장비 착용도</span>
-              <span class="paperdoll-count-pill">장착 ${doll.equippedCount} / ${doll.totalSlotCount} · 합계 +${doll.totalEnhance}</span>
+              <span style="display:inline-flex; align-items:center; gap:6px;">
+                <span class="paperdoll-count-pill">장착 ${doll.equippedCount} / ${doll.totalSlotCount} · 합계 +${doll.totalEnhance}</span>
+                <button type="button" class="btn-classic gold" id="btnOpenCodexFromPdHead" style="padding:2px 8px; font-size:10.5px;">📜 드랍 도감</button>
+              </span>
             </div>
             <div class="paperdoll-stage">
               <svg class="paperdoll-connector-svg" viewBox="0 0 320 340" preserveAspectRatio="none" aria-hidden="true">
@@ -3808,7 +3890,7 @@ export function initUI() {
           <div class="paperdoll-inspector" data-selected-slot="${activeSlotEntry.slot}">
             <div class="pd-inspector-head">
               <span>선택 부위: <strong>${escapeHtml(activeSlotEntry.label)}</strong></span>
-              <span class="pd-inspector-hint">부위를 눌러 장비 확인·교체</span>
+              <button type="button" class="btn-classic gold" id="btnFindSlotDropsCodex" style="padding:2px 8px; font-size:10.5px;">📍 ${escapeHtml(activeSlotEntry.label)} 드랍 사냥터 찾기</button>
             </div>
             ${activeDetailHtml}
             ${bagOptionsHtml}
@@ -3835,7 +3917,34 @@ export function initUI() {
             <div class="stat-line"><span>이동 속도</span><strong>${d.moveSpeedMult.toFixed(2)}배</strong></div>
             <div class="stat-line"><span>몬스터 처치</span><strong>${(p.stats.kills || 0).toLocaleString()}마리</strong></div>
             <div class="stat-line"><span>보스 토벌</span><strong>${(p.stats.bossKills || 0).toLocaleString()}회</strong></div>
+            ${
+              Number(d.lifeOnHit || 0) > 0
+                ? `<div class="stat-line"><span>적중 시 생명력 흡수</span><strong style="color:#f87171;">+${d.lifeOnHit} HP</strong></div>`
+                : ''
+            }
+            ${
+              Number(d.croniaGainBonus || 0) > 0
+                ? `<div class="stat-line"><span>처치 크로니아 보너스</span><strong style="color:#eab308;">+${Math.round(d.croniaGainBonus * 100)}%</strong></div>`
+                : ''
+            }
           </div>
+          ${
+            doll.affixSummary.count > 0
+              ? `
+                <div class="pd-affix-summary-box">
+                  <div class="pd-affix-summary-head">✦ 활성 감정 접두 옵션 (${doll.affixSummary.count}부위)</div>
+                  <div class="pd-affix-summary-pills">
+                    ${doll.affixSummary.entries
+                      .map(
+                        (af) =>
+                          `<span class="codex-affix-pill" style="border-color:${af.color}; color:${af.color};">${escapeHtml(getEquipmentSlotLabel(af.slot))}: ${escapeHtml(af.prefix)} (${escapeHtml(af.summary)})</span>`
+                      )
+                      .join('')}
+                  </div>
+                </div>
+              `
+              : ''
+          }
 
           <div class="status-alignment-box ${alignSummary.group === 'chaos' ? 'is-chaos' : ''}" data-status-alignment-grade="${escapeHtml(alignSummary.grade)}">
             <div class="status-alignment-head">
@@ -3925,6 +4034,14 @@ export function initUI() {
     if (btnGoTalent) btnGoTalent.onclick = () => openModal('talent');
     const btnOpenAtone = body.querySelector('#btnOpenAtonementFromEq');
     if (btnOpenAtone) btnOpenAtone.onclick = () => openModal('atonement');
+    const btnOpenCodexPdHead = body.querySelector('#btnOpenCodexFromPdHead');
+    if (btnOpenCodexPdHead) {
+      btnOpenCodexPdHead.onclick = () => openModal('codex', activeSlotEntry.slot);
+    }
+    const btnFindSlotDrops = body.querySelector('#btnFindSlotDropsCodex');
+    if (btnFindSlotDrops) {
+      btnFindSlotDrops.onclick = () => openModal('codex', activeSlotEntry.slot);
+    }
 
     lastRenderedModalType = 'equipment';
     lastEquipmentDomSig = computeEquipmentDomSignature(p, d, { selectedEquipSlot });
@@ -4162,7 +4279,7 @@ export function initUI() {
       `<button class="sub-tab-btn ${forgeScrollId === 'armor_scroll' ? 'active' : ''}" data-fscroll="armor_scroll">방어구 강화 두루마리 (${p.consumables.armor_scroll || 0})</button>` +
       `<button class="sub-tab-btn ${forgeScrollId === 'blessed_scroll' ? 'active' : ''}" data-fscroll="blessed_scroll">축복의 강화 서 (${p.consumables.blessed_scroll || 0})</button></div>` +
       `<div class="forge-box">${volatileBannerHtml}<div style="font-size:12px;color:#d6c39d">"일반 무기 +6·방어구 +4까진 안전 강화, 불안정 고대 무구는 저강화부터 소멸 위험 대신 심연 골편 1개가 남는다네!"</div>` +
-      `<div class="forge-slots"><div class="forge-slot ${scrollCnt > 0 ? 'filled' : ''}"><span class="equip-icon-frame rarity-rare" id="forgeScrollIconSlot"></span><strong style="color:#f2c94c">${scrollTpl.name}</strong><span>보유: ${scrollCnt}장 · ${forgeUseLeapScroll ? '비전 도약 +2 상승' : isBlessed ? '예상 +1~+3 도약' : '예상 +1 상승'}</span></div><span style="font-size:20px;color:#a66d46">+</span><div class="forge-slot ${targetItem ? 'filled' : ''}"><span class="equip-icon-frame rarity-${escapeHtml(targetItem?.rarity || 'common')}" id="forgeTargetIconSlot"></span><strong style="color:${forgeVm.isVolatile ? '#fca5a5' : '#fff7d6'}">${targetItem ? `+${curEnchant} ${targetItem.name}` : '대상 장비 없음'}</strong><span style="color:${forgeVm.isVolatile ? '#f87171' : '#9aa6b5'}">${targetItem ? `${targetItem.equipCategory === 'weapon' ? '무기' : '방어구'} (안전 +${forgeVm.effectiveSafeEnhance} · 상한 +${maxEnhance})` : '-'}</span></div></div>` +
+      `<div class="forge-slots"><div class="forge-slot ${scrollCnt > 0 ? 'filled' : ''}"><span class="equip-icon-frame rarity-rare" id="forgeScrollIconSlot"></span><strong style="color:#f2c94c">${scrollTpl.name}</strong><span>보유: ${scrollCnt}장 · ${forgeUseLeapScroll ? '비전 도약 +2 상승' : isBlessed ? '예상 +1~+3 도약' : '예상 +1 상승'}</span></div><span style="font-size:20px;color:#a66d46">+</span><div class="forge-slot ${targetItem ? 'filled' : ''}"><span class="equip-icon-frame rarity-${escapeHtml(targetItem?.rarity || 'common')}" id="forgeTargetIconSlot"></span><strong style="color:${forgeVm.isVolatile ? '#fca5a5' : '#fff7d6'}">${targetItem ? escapeHtml(formatAffixedEquipName(targetItem.name, targetItem.affixId, curEnchant)) : '대상 장비 없음'}</strong><span style="color:${forgeVm.isVolatile ? '#f87171' : '#9aa6b5'}">${targetItem ? `${targetItem.equipCategory === 'weapon' ? '무기' : '방어구'} (안전 +${forgeVm.effectiveSafeEnhance} · 상한 +${maxEnhance})` : '-'}</span></div></div>` +
       `${leapToggleHtml}${rateBadge}${statPreviewHtml}${feeLineHtml}${catalystLineHtml}${disableReason ? `<div class="forge-disable-reason">⚠ ${escapeHtml(disableReason)}</div>` : ''}` +
       `${lastEnchantFeedback ? `<div style="margin:8px 0;font-size:12.5px;font-weight:800;color:${lastEnchantFeedback.shattered ? '#fca5a5' : lastEnchantFeedback.vaporized ? '#93c5fd' : '#ffd86b'}">${escapeHtml(lastEnchantFeedback.text)}</div>` : ''}` +
       `<div><button class="btn-classic gold" id="btnStrikeAnvil" style="padding:10px 24px;font-size:14px" ${canStrike ? '' : 'disabled'}>${escapeHtml(forgeVm.buttonLabel)}</button></div></div>` +
@@ -4230,10 +4347,16 @@ export function initUI() {
       cvs.width = 32;
       cvs.height = 32;
       drawUiIconToCanvas(cvs, eq.iconType || eqTpl?.iconType || eqTpl?.sprite || 'sword');
+      const eqAffix = getEquipAffix(eq.affixId);
+      const eqFullTitle = formatAffixedEquipName(eq.name, eq.affixId, eqLv);
+      const eqAffixHtml = eqAffix
+        ? `<div class="affix-badge-line" style="color:${eqAffix.color};">✦ ${escapeHtml(formatEquipAffixBadgeText(eqAffix.id))}</div>`
+        : '';
       const txtBox = document.createElement('div');
       txtBox.innerHTML = `
-        <div class="item-title ${eqLv >= 7 ? 'high-enchant' : ''}">+${eqLv} ${escapeHtml(eq.name)}</div>
+        <div class="item-title ${eqLv >= 7 ? 'high-enchant' : ''}">${escapeHtml(eqFullTitle)}</div>
         <div class="item-meta-line">${eqVm.atCap ? escapeHtml(eqVm.tierLabel) : `${eqVm.chancePctText} · ${escapeHtml(eqVm.statDelta.primaryStatText)} · ${eqVm.fee.toLocaleString()} 크로니아${eqCatInline}`}</div>
+        ${eqAffixHtml}
       `;
       top.appendChild(cvs);
       top.appendChild(txtBox);

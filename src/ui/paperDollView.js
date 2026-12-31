@@ -14,6 +14,12 @@ import {
   canItemFitEquipSlot,
   getEquipmentSlotLabel
 } from '../core/equipmentSlots.js';
+import {
+  getEquipAffix,
+  formatAffixedEquipName,
+  formatEquipAffixBadgeText,
+  aggregateEquippedAffixModifiers
+} from '../core/equipAffixes.js';
 
 /**
  * 10개 슬롯과 중앙 캐릭터 모형 부위를 잇는 SVG 연결선 좌표(viewBox 0 0 320 340 기준)
@@ -58,6 +64,8 @@ function buildSingleSlotEntry(slot, side, item, equipTemplates, enchantRules) {
       iconKey: emptyIcon,
       rarity: 'empty',
       enchant: 0,
+      affix: null,
+      affixBadgeText: '',
       displayName: '미장착',
       totalAtk: 0,
       totalDef: 0,
@@ -71,18 +79,20 @@ function buildSingleSlotEntry(slot, side, item, equipTemplates, enchantRules) {
 
   const tpl = equipTemplates?.[item.templateId] || equipTemplates?.[item.itemId] || null;
   const enchant = Math.max(0, Math.floor(Number(item.enchant ?? item.enhance ?? 0)));
+  const affix = getEquipAffix(item.affixId ?? item.affix_id);
   const bonus =
     typeof enchantRules?.getBonusStats === 'function'
       ? enchantRules.getBonusStats({ ...item, enchant })
       : { atk: 0, def: 0, hp: 0 };
 
-  const totalAtk = Math.floor(Number(tpl?.atk || 0) + Number(bonus.atk || 0));
-  const totalDef = Math.floor(Number(tpl?.def || 0) + Number(bonus.def || 0));
-  const totalHp = Math.floor(Number(tpl?.bonusHp || 0) + Number(bonus.hp || 0));
-  const totalMp = Math.floor(Number(tpl?.bonusMp || 0));
-  const critBonus = Number(tpl?.critBonus || 0);
-  const hitBonus = Number(tpl?.hitBonus || item.hitBonus || 0);
-  const bossTelegraphReduction = Number(tpl?.bossTelegraphReduction || 0);
+  const totalAtk = Math.floor(Number(tpl?.atk || 0) + Number(bonus.atk || 0) + Number(affix?.atk || 0));
+  const totalDef = Math.floor(Number(tpl?.def || 0) + Number(bonus.def || 0) + Number(affix?.def || 0));
+  const totalHp = Math.floor(Number(tpl?.bonusHp || 0) + Number(bonus.hp || 0) + Number(affix?.bonusHp || 0));
+  const totalMp = Math.floor(Number(tpl?.bonusMp || 0) + Number(affix?.bonusMp || 0));
+  const critBonus = Number(tpl?.critBonus || 0) + Number(affix?.critBonus || 0);
+  const hitBonus = Number(tpl?.hitBonus || item.hitBonus || 0) + Number(affix?.hitBonus || 0);
+  const bossTelegraphReduction =
+    Number(tpl?.bossTelegraphReduction || 0) + Number(affix?.bossTelegraphReduction || 0);
   const baseName = item.name || tpl?.name || item.templateId || slot;
 
   return {
@@ -98,7 +108,9 @@ function buildSingleSlotEntry(slot, side, item, equipTemplates, enchantRules) {
     iconKey: item.iconType || tpl?.iconType || tpl?.sprite || emptyIcon,
     rarity: item.rarity || tpl?.rarity || 'common',
     enchant,
-    displayName: enchant > 0 ? `+${enchant} ${baseName}` : baseName,
+    affix,
+    affixBadgeText: affix ? formatEquipAffixBadgeText(affix.id) : '',
+    displayName: formatAffixedEquipName(baseName, affix?.id, enchant),
     totalAtk,
     totalDef,
     totalHp,
@@ -129,6 +141,7 @@ export function buildPaperDollModel(player, equipTemplates = {}, enchantRules = 
   const allSlots = EQUIPMENT_SLOT_ORDER.map((slot) => bySlot[slot]);
   const equippedCount = allSlots.filter((s) => s.equipped).length;
   const totalEnhance = allSlots.reduce((acc, s) => acc + (s.equipped ? s.enchant : 0), 0);
+  const affixSummary = aggregateEquippedAffixModifiers(equipment);
 
   return {
     leftSlots,
@@ -138,6 +151,7 @@ export function buildPaperDollModel(player, equipTemplates = {}, enchantRules = 
     equippedCount,
     totalSlotCount: EQUIPMENT_SLOT_ORDER.length,
     totalEnhance,
+    affixSummary,
     classId: player?.classId || 'knight',
     className: player?.className || '모험가',
     heroName: player?.name || '영웅',
@@ -177,6 +191,7 @@ export function getCompatibleBagEquipsForSlot(
     }
 
     const enchant = Math.max(0, Math.floor(Number(item.enchant ?? item.enhance ?? 0)));
+    const affix = getEquipAffix(item.affixId ?? item.affix_id);
     const baseName = item.name || tpl?.name || item.templateId;
     results.push({
       item,
@@ -184,7 +199,9 @@ export function getCompatibleBagEquipsForSlot(
       iconKey: item.iconType || tpl?.iconType || tpl?.sprite || 'ui_equipment',
       rarity: item.rarity || tpl?.rarity || 'common',
       enchant,
-      displayName: enchant > 0 ? `+${enchant} ${baseName}` : baseName,
+      affix,
+      affixBadgeText: affix ? formatEquipAffixBadgeText(affix.id) : '',
+      displayName: formatAffixedEquipName(baseName, affix?.id, enchant),
       canEquipNow,
       blockReason
     });

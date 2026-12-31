@@ -14,6 +14,7 @@ import {
   getCanonicalItemSlot,
   resolveTargetEquipSlot
 } from '../core/equipmentSlots.js';
+import { normalizeEquipAffixId } from '../core/equipAffixes.js';
 
 import {
   MAX_LEVEL,
@@ -248,7 +249,8 @@ export const StorageService = (() => {
           equip_slot: slot,
           equipped: true,
           durability: 100,
-          bound: Boolean(isBoundItem(eq, itemsMap) || isBoundItem(itemId, itemsMap))
+          bound: Boolean(isBoundItem(eq, itemsMap) || isBoundItem(itemId, itemsMap)),
+          affix_id: normalizeEquipAffixId(eq.affixId ?? eq.affix_id)
         });
       }
     });
@@ -266,7 +268,8 @@ export const StorageService = (() => {
           equip_slot: null,
           equipped: false,
           durability: 100,
-          bound: Boolean(isBoundItem(itemId, itemsMap))
+          bound: Boolean(isBoundItem(itemId, itemsMap)),
+          affix_id: null
         });
       }
     });
@@ -286,7 +289,8 @@ export const StorageService = (() => {
           equip_slot: slot,
           equipped: false,
           durability: 100,
-          bound: Boolean(isBoundItem(eq, itemsMap) || isBoundItem(itemId, itemsMap))
+          bound: Boolean(isBoundItem(eq, itemsMap) || isBoundItem(itemId, itemsMap)),
+          affix_id: normalizeEquipAffixId(eq.affixId ?? eq.affix_id)
         });
       }
     });
@@ -306,7 +310,8 @@ export const StorageService = (() => {
           equip_slot: slot,
           equipped: false,
           durability: 100,
-          bound: Boolean(isBoundItem(eq, itemsMap) || isBoundItem(itemId, itemsMap))
+          bound: Boolean(isBoundItem(eq, itemsMap) || isBoundItem(itemId, itemsMap)),
+          affix_id: normalizeEquipAffixId(eq.affixId ?? eq.affix_id)
         });
       }
     });
@@ -392,6 +397,7 @@ export const StorageService = (() => {
       requiredLevel: Number.isInteger(tpl?.requiredLevel) ? tpl.requiredLevel : undefined,
       hitBonus: tpl?.hitBonus ? Number(tpl.hitBonus) : undefined,
       vsTags: tpl?.vsTags ? { ...tpl.vsTags } : undefined,
+      affixId: normalizeEquipAffixId(row.affix_id ?? row.affixId),
       enchant: enhanceVal,
       enhance: enhanceVal
     };

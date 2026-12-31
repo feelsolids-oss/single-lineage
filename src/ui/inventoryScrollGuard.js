@@ -86,13 +86,13 @@ export function computeInventoryDomSignature(player, uiState = {}) {
   const eqEntries = EQUIPMENT_SLOT_ORDER.map((slot) => {
     const eq = player.equipment?.[slot];
     if (!eq) return `${slot}:-`;
-    return `${slot}:${eq.uid || ''}:${eq.templateId || eq.itemId || ''}:${Math.floor(Number(eq.enchant ?? eq.enhance ?? 0))}`;
+    return `${slot}:${eq.uid || ''}:${eq.templateId || eq.itemId || ''}:${Math.floor(Number(eq.enchant ?? eq.enhance ?? 0))}:${eq.affixId || eq.affix_id || ''}`;
   }).join(',');
 
   const bagEntries = (Array.isArray(player.bagEquips) ? player.bagEquips : [])
     .map(
       (eq) =>
-        `${eq?.uid || ''}:${eq?.templateId || eq?.itemId || ''}:${eq?.slot || ''}:${Math.floor(Number(eq?.enchant ?? eq?.enhance ?? 0))}`
+        `${eq?.uid || ''}:${eq?.templateId || eq?.itemId || ''}:${eq?.slot || ''}:${Math.floor(Number(eq?.enchant ?? eq?.enhance ?? 0))}:${eq?.affixId || eq?.affix_id || ''}`
     )
     .join(',');
 
@@ -139,13 +139,13 @@ export function computeEquipmentDomSignature(player, derivedStats, uiState = {})
   const eqEntries = EQUIPMENT_SLOT_ORDER.map((slot) => {
     const eq = player.equipment?.[slot];
     if (!eq) return `${slot}:-`;
-    return `${slot}:${eq.uid || ''}:${eq.templateId || eq.itemId || ''}:${Math.floor(Number(eq.enchant ?? eq.enhance ?? 0))}`;
+    return `${slot}:${eq.uid || ''}:${eq.templateId || eq.itemId || ''}:${Math.floor(Number(eq.enchant ?? eq.enhance ?? 0))}:${eq.affixId || eq.affix_id || ''}`;
   }).join(',');
 
   const bagEntries = (Array.isArray(player.bagEquips) ? player.bagEquips : [])
     .map(
       (eq) =>
-        `${eq?.uid || ''}:${eq?.templateId || eq?.itemId || ''}:${eq?.slot || ''}:${Math.floor(Number(eq?.enchant ?? eq?.enhance ?? 0))}`
+        `${eq?.uid || ''}:${eq?.templateId || eq?.itemId || ''}:${eq?.slot || ''}:${Math.floor(Number(eq?.enchant ?? eq?.enhance ?? 0))}:${eq?.affixId || eq?.affix_id || ''}`
     )
     .join(',');
 

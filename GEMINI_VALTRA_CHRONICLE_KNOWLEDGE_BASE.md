@@ -1,4 +1,4 @@
-# 발트라 연대기 (Valtra Chronicle) — 제미나이(Gemini) 학습용 마스터 지식베이스 (Phase C13 완결 · 운영 GOWON 동기화 기준)
+# 발트라 연대기 (Valtra Chronicle) — 제미나이(Gemini) 학습용 마스터 지식베이스 (Phase C14 완결 · 운영 GOWON 동기화 기준)
 
 > **제미나이(Gemini Gems / Projects / NotebookLM / 채팅) 업로드 안내**
 > 이 문서를 제미나이에 업로드(또는 Gem 지침·지식 파일로 등록)한 뒤 **"이 지식베이스의 핵심 불변식 6원칙과 7대 검증 게이트를 준수해서 신규 기획 / 구현 프롬프트 / 밸런스 조정 / 버그 수정안을 작성해 줘"**라고 지시하면 프로젝트 전체 맥락과 운영 DB 제약을 정확히 이해하고 답변합니다.
@@ -28,7 +28,7 @@
 3. **불변식 ③ — 서버(`SECURITY DEFINER` RPC) vs 클라이언트 권위 분리 & 하위 호환**:
    - 재화 차감/지급, 상점 구매(`api_shop_buy`), 아이템 제작(`api_craft_item`), 비전 각인서 습득(`api_learn_skill_tome`), 동행 계약 해금(`api_unlock_companion`), 성향 속죄(`api_atone_alignment`), PvP/현상금(`api_pvp_attack`), 성소 각인 점수/확정(`api_submit_sanctuary_score`, `api_imprint_sanctuary`), 전설 드롭 쿨다운, 거래·우편·결의단 창고 입출고는 모두 **서버 `SECURITY DEFINER` RPC (`FOR UPDATE` 행 잠금)** 권위를 가진다.
    - **귀속 규칙 보호(`C1-B`)**: `bound: true` 아이템(특히 `bound_abyss_crystal`)은 개인 거래(`trade_items`), 우편(`mail_items`), 결의단 공용 창고(`guild_warehouse_items`) 입고가 DB CHECK 제약조건으로 차단된다. 결의단 창고 보급품은 반드시 **비귀속(`bound: false`) 아이템**만 지급한다.
-   - **기존 ID 및 컬럼 보존**: 이미 배포된 `items / monsters / maps / classes / companions / recipes`의 `id`는 절대 변경하지 않는다. `api_save_progress`, `api_shop_buy`, `api_craft_item`, `api_social_snapshot`, `api_get_character` 수정 시 반드시 **최신 마이그레이션(`20261231090000_phase_c13b_drop_only_10slot_gear.sql` / `20261230180000_phase_c13_10slot_equipment_paperdoll.sql`)** 본문을 기반으로 증분 확장하여 `C1~C13` 품목·제작·스킬·동행·성향·수호 결의단·가속/전술 형상·불안정 무구·고룡 레어·10슬롯 장비 로직이 유실되지 않게 한다.
+   - **기존 ID 및 컬럼 보존**: 이미 배포된 `items / monsters / maps / classes / companions / recipes`의 `id`는 절대 변경하지 않는다. `api_save_progress`, `api_shop_buy`, `api_craft_item`, `api_social_snapshot`, `api_get_character` 수정 시 반드시 **최신 마이그레이션(`20261231100000_phase_c14_drop_codex_and_equip_affixes.sql` / `20261231090000_phase_c13b_drop_only_10slot_gear.sql`)** 본문을 기반으로 증분 확장하여 `C1~C14` 품목·제작·스킬·동행·성향·수호 결의단·가속/전술 형상·불안정 무구·고룡 레어·10슬롯 장비·감정 접두 옵션(`affix_id`) 로직이 유실되지 않게 한다.
 4. **불변식 ④ — 무증상 `localStorage` 폴백 금지**:
    - 서버 권위 RPC 실패 시 로컬 상태만 임의로 성공 처리하거나 덮어쓰지 않으며, 반드시 `showSaveAlertBanner` 경고 배너 및 명시적 에러 피드백(`RPC_NOT_DEPLOYED`, `NETWORK_ERROR`, `INVALID_SESSION` 등)을 반환한다.
 5. **불변식 ⑤ — 공유 Supabase(`GOWON`) 불가침 및 테이블 상한 고정**:
@@ -45,7 +45,7 @@
 
 ## 1. 프로젝트 개요 및 핵심 스펙
 
-| 항목 | 현재 운영 스펙 (Phase C13 완결 기준) |
+| 항목 | 현재 운영 스펙 (Phase C14 완결 기준) |
 | --- | --- |
 | 정식 명칭 | **발트라 연대기 (Valtra Chronicle)** |
 | 배포 URL | `https://feelsolids-oss.github.io/single-lineage/` (`main` 브랜치 푸시 시 GitHub Actions 자동 배포) |
@@ -56,8 +56,8 @@
 | 그래픽 규격 (트랙 B 하이브리드) | **고전 성채 타이틀 표지(`640×360` + 실시간 쌍횃불·불씨·검문장) + 엔티티 아틀라스 58종 중 43종 + 통합 아이템 아이콘 155종(`512×320`) + 10바이옴 월드 지형·2.5D 절벽(`1344×1140`) & 환경 프롭(`960×640`) 고디테일 PNG 완비**(전술 형상 6종 `768×512` 전 단계 2관절 교차 보행 리깅 + 보스 6종 `960×640` + 일반 몬스터 22종 `672×448` + 동행 4종 `480×320` + 마을 NPC 3종 `672×448` + 포탈·성소 제단 2종 + `item_icons_atlas.png` + `world_terrain_tiles_atlas.png` + `world_env_props_atlas.png` + `title_citadel_cover.png`, 미로드/오프라인 시 절차적 폴백) · **영웅/전설 드롭 다층 빛기둥 & +7~+30 5단계 직업별 무기 검기 오라** · **궁극기 4종·18종 스킬 & 6보스 예고 장판/폭발 다크 판타지 VFX** · **`VALTRA_PALETTE_32` 다크 판타지 톤** · 석판·청동 리벳 로그인 성문·10슬롯 캐릭터 페이퍼돌 장비창·9-Slice UI·오브 HUD |
 | 반응형 뷰포트 | `layoutMode.js` 3모드(`portrait` 세로 / `square` 정사각·폴더블 / `landscape` 가로) + 저높이(`<= 500px`) 2단 분할 성문·모달 |
 | 사운드 규격 | `soundEngine.js` 100% Web Audio 절차적 합성 (BGM `title/town/field/boss` 4테마, 성문 석판 걸쇠·석문 개방 뿔피리·4직업 공격/스킬/궁극기 4종/치명타·도약 강화·고룡 포효/화염 브레스 합성음, 동시 8채널·50ms 스로틀·3계층 음소거) |
-| 콘텐츠 볼륨 | **4개 클래스(총 18개 스킬)** · **10개 장비 슬롯(무기·보조·투구·갑옷·망토·장갑·부츠·반지1·반지2·목걸이)** · **12개 맵** · **28종 몬스터(보스 6종)** · **103종 아이템(상점 36종 · 신규 장갑/부츠/반지/목걸이 드랍 전용)** · **23개 제작 레시피** · **4종 동행** · **6단계 전술 형상** |
-| 검증 현황 | SQL 마이그레이션 **30개**(**활성 코어 테이블 18개(레거시 매핑 포함 물리 19개 상한 고정)** / RPC **50개**), Vitest 단위 테스트 **65개 파일 · 388개 케이스** 전원 PASS |
+| 콘텐츠 볼륨 | **4개 클래스(총 18개 스킬)** · **10개 장비 슬롯(무기·보조·투구·갑옷·망토·장갑·부츠·반지1·반지2·목걸이)** · **8종 드랍 장비 감정 접두 옵션** · **인게임 드랍처 도감 & 사냥터 바로가기(`G`)** · **12개 맵** · **28종 몬스터(보스 6종)** · **103종 아이템(상점 36종 · 신규 장갑/부츠/반지/목걸이 드랍 전용)** · **23개 제작 레시피** · **4종 동행** · **6단계 전술 형상** |
+| 검증 현황 | SQL 마이그레이션 **31개**(**활성 코어 테이블 18개(레거시 매핑 포함 물리 19개 상한 고정)** / RPC **50개**), Vitest 단위 테스트 **66개 파일 · 393개 케이스** 전원 PASS |
 
 ---
 
@@ -80,6 +80,8 @@ single-lineage/
 │  ├─ core/                       # [순수 규칙 SSOT — DOM/Canvas/네트워크 의존 0건]
 │  │  ├─ gameEngine.js            # <= 200줄 엔진 조립 파사드 (window.GameEngine 노출, 시그니처 불변)
 │  │  ├─ equipmentSlots.js        # 10-슬롯 장비 SSOT(무기·보조·투구·갑옷·망토·장갑·부츠·반지1/2·목걸이) & 레거시 이관
+│  │  ├─ equipAffixes.js          # 드랍 장비 감정 접두 옵션 8종(예리/맹공/견고/생명/비전/흡혈/탐욕/결계) 롤링·스탯 합산 SSOT
+│  │  ├─ dropCodex.js             # 인게임 드랍처 도감 카탈로그·부위/등급/드랍전용 필터·사냥터 원클릭 이동 검증 SSOT
 │  │  ├─ rules.js                 # 전투 데미지·명중·회피·강화·종족/원소 상성·수호 결의단 오라 통합 수식
 │  │  ├─ levelCurve.js            # Lv.1~60 3구간 필요 경험치 및 고레벨 스탯 스케일링
 │  │  ├─ combatContract.js        # 공격 모션 FSM(windup/strike/recovery)·다단 히트·피격 리액션 계약
@@ -124,12 +126,13 @@ single-lineage/
 │  ├─ gfx/                        # atlasManifest.js(58종 시트), itemIconAtlas.js(148종 32x32 통합 아이콘), worldTerrainAtlas.js(10바이옴 지형·2.5D 절벽·환경 프롭), lootAndAuraFx.js(빛기둥·검기), skillAndBossVfx.js(18스킬·6보스 장판 VFX), combatFx.js, motionRenderer.js, uiAtlas.js
 │  ├─ render/                     # spriteBank.js (정적 오프스크린 파츠·2.5D 절벽·협곡/화산 타일·고룡 대형 실루엣·접지 그림자 베이킹 캐시)
 │  ├─ audio/                      # soundEngine.js
-│  ├─ ui/                         # uiController.js, titleGateScene.js(고전 성채 오프닝 표지·쌍횃불/불씨·검문장), craftingPanel.js,
+│  ├─ ui/                         # uiController.js, titleGateScene.js(고전 성채 오프닝 표지·쌍횃불/불씨·검문장), paperDollView.js,
+│  │                              # dropCodexPanel.js(인게임 드랍 도감 & 사냥터 즉시 이동), inventoryScrollGuard.js, craftingPanel.js,
 │  │                              # companionPanel.js, skillBookPanel.js, talentPanel.js, enhanceView.js, autoPolicyPanel.js,
 │  │                              # chatPanel.js, layoutMode.js, palette.js(VALTRA_PALETTE_32), *Sprites.js, style.css
 │  └─ world/                      # mapGen.js (절차적 지형·충돌 타일·2.5D 절벽 비트마스크·테마 데코 프롭·제단 영역 생성)
 ├─ scripts/                       # 7대 검증 및 운영 백업 스크립트 (하단 6장 참조)
-├─ supabase/migrations/           # 0001 ~ 20261229160000 총 28개 멱등 SQL 마이그레이션
+├─ supabase/migrations/           # 0001 ~ 20261231100000 총 31개 멱등 SQL 마이그레이션
 └─ tests/unit/                    # Vitest 단위·회귀 테스트 스위트
 ```
 
@@ -271,6 +274,10 @@ single-lineage/
 - **인벤토리 1~2초 스크롤 리셋 수정 (`inventoryScrollGuard.js`, `uiController.js`)**: 자동사냥 중 크로니아 획득·전투 틱으로 `onInventoryChanged`가 발화할 때 구조 시그니처(`computeInventoryDomSignature`)가 불변이면 보유 크로니아 텍스트만 인플레이스 패치(`tryPatchInventoryCurrencyOnly`)해 DOM 재구축을 원천 차단하고, 실제 아이템 증감·선택 재렌더 시에도 `#modalBodyContent` 및 `.modal-split-pane`의 `scrollTop`을 캡처·복원해 스크롤 위치를 고정한다.
 - **캐릭터 모형(페이퍼돌) 장비창 (`paperDollView.js`, `style.css`)**: 중앙 석실 아치 대좌 위의 영웅 픽셀 모형(`128×168` 2x 정수 배율 + 장비 합산 공명 오라) 좌·우에 10개 리벳 사각 슬롯(좌: 투구·목걸이·무기·장갑·반지1 / 우: 망토·갑옷·보조·부츠·반지2)과 SVG 신체 부위 연결선, 선택 부위 인스펙터 및 가방 1클릭 장착·교체 패널을 배치했다.
 
+### 4.15 인게임 드랍처 도감 · 사냥터 바로가기 & 드랍 장비 감정 접두 옵션 8종 (`Phase C14`)
+- **인게임 드랍처 도감 & 사냥터 원클릭 이동 (`dropCodex.js`, `dropCodexPanel.js`, 단축키 `G`)**: 드랍 전용 10-슬롯 장비(장갑·부츠·반지·목걸이·영웅 망토)와 무기·방어구·제작 재료·비전 각인서·동행 계약석의 몬스터별 드랍 확률(`%`), 보스 여부, 출현 사냥터를 11개 부위 탭·5개 등급 탭·`드랍 전용만` 필터·실시간 검색(포커스/한글 IME 보존 인플레이스 갱신)으로 조회하고, 현재 위치·성소 속박 여부를 검증해 `[🌀 사냥터 이동]` 버튼 1클릭으로 목표 파밍 사냥터에 즉시 진입할 수 있다(메뉴 팝오버, 인벤토리 상단/아이템 상세 `[획득처 도감]`, 페이퍼돌 장비창 부위별 `[드랍 사냥터 찾기]` 양방향 연동).
+- **드랍 장비 감정(랜덤 추가 접두 옵션 8종) (`equipAffixes.js`, `character_items.affix_id`)**: 몬스터·보스가 드랍하는 장비에 등급 비례 확률(일반 `28%`, 희귀 `45%`, 영웅 `65%`, 전설 `85%`, 보스 처치 시 `+15%p` 가산 — Web Crypto CSPRNG 사용으로 `Math.random` 시뮬레이션 시드 무교란)로 8종의 다크 판타지 접두사(`예리한` `keen` 치명+2%·명중+1%, `맹공의` `fierce` 공격+3, `견고한` `sturdy` 방어+3, `생명의` `vital` 최대 HP+45, `비전의` `arcane` 최대 MP+35·공격+1, `흡혈의` `vampiric` 적중 시 HP+3 회복, `탐욕의` `avarice` 처치 크로니아+6%[합산 상한 +36%], `결계의` `warding` 보스 예고 장판 피해-3%·방어+1)가 부여된다. 신규 테이블 추가 없이 `public.character_items.affix_id` 컬럼과 `CHECK` 제약, `calc_character_combat_stats`, `api_get_character`, `api_save_progress`에 100% 멱등 동기화했다.
+
 ---
 
 ## 5. 공유 Supabase (`GOWON`) 데이터베이스 & RPC 레퍼런스
@@ -289,6 +296,8 @@ single-lineage/
   - `unlocked_companions jsonb NOT NULL DEFAULT '[]'::jsonb` (`C6`, 서버 전용 권위)
   - `active_companion_id text DEFAULT NULL` (`C6`, 해금 목록 포함 여부 검증)
   - `active_tempo_buffs jsonb NOT NULL DEFAULT '{}'::jsonb` (`C10`, 1·2단 가속 및 6단계 전술 형상 만료 시각·선호 형상 검증)
+- **`public.character_items` 주요 확장 컬럼**:
+  - `affix_id text DEFAULT NULL` (`C14`, 8종 감정 접두 옵션 `keen/fierce/sturdy/vital/arcane/vampiric/avarice/warding` `CHECK` 제약 및 비장비 아이템 부여 차단)
 - **`public.guilds` 주요 확장 컬럼**:
   - `sanctuary_cycle_id text DEFAULT NULL`, `sanctuary_score bigint NOT NULL DEFAULT 0`, `sanctuary_holder_until timestamptz DEFAULT NULL`, `sanctuary_reward_cycle text DEFAULT NULL` (`C7`)
 
@@ -296,8 +305,8 @@ single-lineage/
 
 | 분류 | RPC 함수명 | 핵심 역할 및 잠금/검증 규칙 |
 | --- | --- | --- |
-| 헬스/인증 | `api_health()`, `api_auth_character(p_room, p_name, p_pin)` | 스키마 버전(`20261231090000_phase_c13b_drop_only_10slot_gear`), `equip_slot_count = 10`, `shop_catalog_count = 36`, 20인 정원 및 PIN 잠금 검증 |
-| 로드/저장 | `api_get_character(p_token)`, `api_save_progress(p_token, p_patch)` | 12개 정규 맵 화이트리스트, 10-슬롯 `equip_slot` 검증(장착 시 `ring1`/`ring2` 분리 강제), `bound_abyss_crystal` 귀속 강제, `unlocked_skills`/`unlocked_companions` 덮어쓰기 차단, `active_tempo_buffs`·고룡/고대/10슬롯 장비 요구 레벨 검증, 수호 결의단 HP `+3%` 반영 |
+| 헬스/인증 | `api_health()`, `api_auth_character(p_room, p_name, p_pin)` | 스키마 버전(`20261231100000_phase_c14_drop_codex_and_equip_affixes`), `equip_slot_count = 10`, `equip_affix_count = 8`, `drop_codex_enabled = true`, `shop_catalog_count = 36`, 20인 정원 및 PIN 잠금 검증 |
+| 로드/저장 | `api_get_character(p_token)`, `api_save_progress(p_token, p_patch)` | 12개 정규 맵 화이트리스트, 10-슬롯 `equip_slot` 검증(장착 시 `ring1`/`ring2` 분리 강제), `affix_id` 8종 화이트리스트 검증 및 서버 `calc_character_combat_stats` 스탯 동기화, `bound_abyss_crystal` 귀속 강제, `unlocked_skills`/`unlocked_companions` 덮어쓰기 차단, `active_tempo_buffs`·고룡/고대/10슬롯 장비 요구 레벨 검증, 수호 결의단 HP `+3%` 반영 |
 | 상점/제작 | `api_shop_buy(p_token, p_item_id, p_qty)`, `api_craft_item(p_session_token, p_recipe_id, p_qty)` | 상점 36종 1:1 카탈로그(신규 장갑/부츠/반지/목걸이 드랍 전용), 혼돈 할증(`+20/+35%`) 우선 및 비혼돈 수호 결의단 `-5%` 감면, 23종 제작 원자 차감/지급 |
 | 스킬/동행 | `api_learn_skill_tome(p_session_token, p_tome_item_id)`, `api_unlock_companion(p_session_token, p_contract_item_id)` | 비전 각인서 4종 / 동행 계약석 4종 소모 및 영구 해금 |
 | 성향/PvP | `api_alignment_get`, `api_alignment_recover`, `api_atone_alignment`, `api_pvp_attack` | `character_id` 오름차순 교착 방지 잠금, 20% 소각 현상금, 성소 속박, 각인전 `active` 결의단 교전 면책 |

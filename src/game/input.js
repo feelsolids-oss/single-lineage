@@ -226,6 +226,9 @@ export function createInputDomain(ctx = {}) {
         } else if (k === 'v' && !e.ctrlKey && !e.metaKey && !e.altKey) {
           e.preventDefault();
           state.callbacks?.onOpenModal?.('tacticalform');
+        } else if (k === 'g' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault();
+          state.callbacks?.onOpenModal?.('codex');
         }
       });
 

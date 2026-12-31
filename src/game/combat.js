@@ -36,6 +36,14 @@ import {
   normalizeEquipmentMap,
   resolveTargetEquipSlot
 } from '../core/equipmentSlots.js';
+import {
+  normalizeEquipAffixId,
+  getEquipAffix,
+  formatAffixedEquipName,
+  formatEquipAffixBadgeText,
+  rollDropEquipAffix,
+  aggregateEquippedAffixModifiers
+} from '../core/equipAffixes.js';
 import { PowerSaveManager } from '../core/powerSave.js';
 import { RemotePlayers } from './remotePlayers.js';
 import { createPartyExpBatcher } from '../core/expBatcher.js';
@@ -511,6 +519,11 @@ export function createCombatDomain(ctx = {}) {
           syncedAtMs: Date.now()
         };
 
+        const rolledAffixId = rollDropEquipAffix({
+          rarity: 'legend',
+          isBossDrop: true,
+          slot: eTpl.slot
+        });
         const newEquip = {
           uid: `eq_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           templateId: itemId,
@@ -521,10 +534,12 @@ export function createCombatDomain(ctx = {}) {
           iconType: eTpl.iconType,
           rarity: eTpl.rarity || 'legend',
           grade: eTpl.grade || 'legendary',
+          affixId: rolledAffixId,
           enchant: 0
         };
         player.bagEquips.push(newEquip);
-        PowerSaveManager.recordItemGain(eTpl.name, 1);
+        const fullLegendName = formatAffixedEquipName(eTpl.name, rolledAffixId, 0);
+        PowerSaveManager.recordItemGain(fullLegendName, 1);
 
         SoundEngine.playItemDrop(true);
         actions.triggerScreenFlash?.('rgba(255, 215, 70, 1)', 0.28);
@@ -546,7 +561,8 @@ export function createCombatDomain(ctx = {}) {
           });
         }
 
-        const notice = `★ [전설 획득] ${player.nickname}님이 전설 장비 [${eTpl.name}]을(를) 획득했습니다! ★`;
+        const affixSuffix = rolledAffixId ? ` (✦ ${formatEquipAffixBadgeText(rolledAffixId)})` : '';
+        const notice = `★ [전설 획득] ${player.nickname}님이 전설 장비 [${fullLegendName}]을(를) 획득했습니다!${affixSuffix} ★`;
         actions.log?.(notice, 'legend');
         if (state.session) {
           StorageService.pushGlobalNotice(state.session.secretCode, notice, 'gold');
@@ -608,6 +624,7 @@ export function createCombatDomain(ctx = {}) {
     let def = baseStats.def;
     let crit = cls.critChance;
     let weaponEnchant = 0;
+    let equipHitBonus = 0;
     let equipTelegraphReduction = 0;
 
     Object.values(player.equipment).forEach((inst) => {
@@ -620,11 +637,21 @@ export function createCombatDomain(ctx = {}) {
       maxHp += (tpl.bonusHp || 0) + bonus.hp;
       maxMp += tpl.bonusMp || 0;
       crit += tpl.critBonus || 0;
+      equipHitBonus += Number(tpl.hitBonus || 0);
       equipTelegraphReduction += Math.max(0, Number(tpl.bossTelegraphReduction) || 0);
       if (inst.slot === 'weapon') {
         weaponEnchant = inst.enchant || 0;
       }
     });
+
+    const affixModifiers = aggregateEquippedAffixModifiers(player.equipment);
+    atk += affixModifiers.atk;
+    def += affixModifiers.def;
+    maxHp += affixModifiers.bonusHp;
+    maxMp += affixModifiers.bonusMp;
+    crit += affixModifiers.critBonus;
+    equipHitBonus += affixModifiers.hitBonus;
+    equipTelegraphReduction += affixModifiers.bossTelegraphReduction;
 
     let atkSpeedMult = 1.0;
     let moveSpeedMult = 1.0;
@@ -732,6 +759,7 @@ export function createCombatDomain(ctx = {}) {
       companionAura.active && isRangedClass ? companionAura.rangedHitBonus : 0;
 
     const totalHitBonus =
+      equipHitBonus +
       (talentModifiers.hitBonus || 0) +
       galeHitBonus +
       companionHitBonus +
@@ -785,6 +813,9 @@ export function createCombatDomain(ctx = {}) {
         0.25,
         (Number(tempoModifiers.bossTelegraphReduction) || 0) + equipTelegraphReduction
       ),
+      lifeOnHit: affixModifiers.lifeOnHit,
+      croniaGainBonus: affixModifiers.croniaGainBonus,
+      affixModifiers,
       unbuffedAttackInterval: speedProfile.unbuffedIntervalSec,
       attackRange: speedProfile.attackRange,
       attackInterval: speedProfile.attackInterval,
@@ -1623,6 +1654,23 @@ export function createCombatDomain(ctx = {}) {
     });
     const ownerHitDmg = dmgRes.damage;
     const isWeaknessHit = dmgRes.isWeaknessHit;
+
+    // [Phase C14] 흡혈의(vampiric) 장비 감정 옵션: 주 공격 적중 시 HP 즉시 흡수 회복
+    if (
+      !opts.isSplash &&
+      Number(derivedStats.lifeOnHit) > 0 &&
+      state.player &&
+      state.player.hp > 0 &&
+      state.player.hp < derivedStats.maxHp
+    ) {
+      const healGain = Math.min(
+        derivedStats.maxHp - state.player.hp,
+        Math.max(1, Math.floor(Number(derivedStats.lifeOnHit)))
+      );
+      if (healGain > 0) {
+        state.player.hp += healGain;
+      }
+    }
 
     // [Phase C6] 동행체 보조 타격: 별도 네트워크 패킷 0건 원칙 — 주인 유효 타격 및 mob_hit_batch 누적 피해량에 즉시 합산
     const assistRes = !opts.isSplash
@@ -3951,7 +3999,8 @@ export function createCombatDomain(ctx = {}) {
       inSafeZone: Boolean(curMap?.isSafeZone)
     });
     const rewardExp = frenzyRewards.exp;
-    const goldAmt = frenzyRewards.cur;
+    const croniaMult = 1 + Math.min(0.36, Math.max(0, Number(state.derivedStats?.croniaGainBonus || 0)));
+    const goldAmt = croniaMult > 1 ? Math.round(frenzyRewards.cur * croniaMult) : frenzyRewards.cur;
 
     const activePartyCount = Number(
       state.socialState.party?.member_count || state.socialState.partyMembers?.length || 0
@@ -3995,10 +4044,16 @@ export function createCombatDomain(ctx = {}) {
           return;
         }
         droppedAnyItem = true;
+        const rolledAffixId = rollDropEquipAffix({
+          rarity: eTpl.rarity,
+          isBossDrop: Boolean(mobTpl.isBoss),
+          slot: eTpl.slot
+        });
         actions.spawnGroundDrop?.({
           kind: 'equip',
           templateId: eTpl.templateId,
-          name: eTpl.name,
+          affixId: rolledAffixId,
+          name: formatAffixedEquipName(eTpl.name, rolledAffixId, 0),
           iconType: eTpl.iconType,
           rarity: eTpl.rarity,
           x: dropX + (Math.random() - 0.5) * 0.9,
@@ -5689,6 +5744,7 @@ export function createCombatDomain(ctx = {}) {
       safeEnhance: typeof tpl?.safeEnhance === 'number' ? tpl.safeEnhance : undefined,
       requiredLevel: Number.isInteger(tpl?.requiredLevel) ? tpl.requiredLevel : undefined,
       hitBonus: tpl?.hitBonus ? Number(tpl.hitBonus) : undefined,
+      affixId: normalizeEquipAffixId(row.affix_id ?? row.affixId),
       enchant: enhanceVal,
       enhance: enhanceVal
     };

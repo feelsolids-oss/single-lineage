@@ -9,6 +9,10 @@ import {
   resolveTargetEquipSlot
 } from '../core/equipmentSlots.js';
 import {
+  normalizeEquipAffixId,
+  aggregateEquippedAffixModifiers
+} from '../core/equipAffixes.js';
+import {
   MAX_LEVEL,
   LEVEL_GROWTH_RULES,
   MAX_ENHANCE_LEVEL,
@@ -414,10 +418,11 @@ export const GameData = (() => {
   }
 
   let uidCounter = Date.now();
-  function instantiateEquip(templateId, enchant = 0) {
+  function instantiateEquip(templateId, enchant = 0, affixId = null) {
     const tpl = EQUIP_TEMPLATES[templateId];
     if (!tpl) return null;
     uidCounter += 1;
+    const normAffix = normalizeEquipAffixId(affixId);
     return {
       uid: `eq_${uidCounter}_${Math.random().toString(36).slice(2, 6)}`,
       templateId: tpl.templateId,
@@ -433,6 +438,7 @@ export const GameData = (() => {
       requiredLevel: Number.isInteger(tpl.requiredLevel) ? tpl.requiredLevel : undefined,
       hitBonus: tpl.hitBonus ? Number(tpl.hitBonus) : undefined,
       vsTags: tpl.vsTags ? { ...tpl.vsTags } : undefined,
+      affixId: normAffix,
       enchant: Math.max(0, Math.floor(Number(enchant) || 0))
     };
   }
@@ -448,6 +454,7 @@ export const GameData = (() => {
     let def = baseStats.def;
     let crit = cls.critChance;
     let equipHitBonus = 0;
+    let equipTelegraphReduction = 0;
     let weaponEnchant = 0;
 
     Object.values(player?.equipment || {}).forEach((inst) => {
@@ -461,10 +468,20 @@ export const GameData = (() => {
       maxMp += tpl.bonusMp || 0;
       crit += tpl.critBonus || 0;
       equipHitBonus += Number(tpl.hitBonus || 0);
+      equipTelegraphReduction += Math.max(0, Number(tpl.bossTelegraphReduction) || 0);
       if (inst.slot === 'weapon') {
         weaponEnchant = inst.enchant || 0;
       }
     });
+
+    const affixModifiers = aggregateEquippedAffixModifiers(player?.equipment);
+    atk += affixModifiers.atk;
+    def += affixModifiers.def;
+    maxHp += affixModifiers.bonusHp;
+    maxMp += affixModifiers.bonusMp;
+    crit += affixModifiers.critBonus;
+    equipHitBonus += affixModifiers.hitBonus;
+    equipTelegraphReduction += affixModifiers.bossTelegraphReduction;
 
     let atkSpeedMult = 1.0;
     let moveSpeedMult = 1.0;
@@ -599,7 +616,13 @@ export const GameData = (() => {
       doubleHitChance,
       evasionBonus: tempoModifiers.evasionBonus,
       mpRegenBonus: tempoModifiers.mpRegenBonus,
-      bossTelegraphReduction: tempoModifiers.bossTelegraphReduction,
+      bossTelegraphReduction: Math.min(
+        0.25,
+        (Number(tempoModifiers.bossTelegraphReduction) || 0) + equipTelegraphReduction
+      ),
+      lifeOnHit: affixModifiers.lifeOnHit,
+      croniaGainBonus: affixModifiers.croniaGainBonus,
+      affixModifiers,
       unbuffedAttackInterval: speedProfile.unbuffedIntervalSec,
       attackRange: speedProfile.attackRange,
       attackInterval: speedProfile.attackInterval,
