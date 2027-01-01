@@ -158,6 +158,22 @@ describe('[Realtime Quota Saver] 솔로 무전송·고빈도 쿨다운·절전 �
       tpl: { id: 'orc_warrior', name: '오크 전사', def: 5, exp: 10, drops: [] }
     };
     combat.performNormalAttack(dummyMob);
+
+    // 솔로 맵에서 몬스터 결정타 처치(handleMonsterDeath)가 발생해도 스냅샷 강제 송신(force)이 0건이어야 함
+    state.derivedStats.hitRate = 1;
+    state.actorState.attackCooldown = 0;
+    const killingMob = {
+      slotId: 1,
+      monsterId: 'orc_warrior',
+      x: 14.5,
+      y: 10,
+      hp: 1,
+      def: 0,
+      tpl: { id: 'orc_warrior', name: '오크 전사', def: 0, exp: 10, drops: [] }
+    };
+    combat.performNormalAttack(killingMob);
+    expect(killingMob.hp).toBe(0);
+
     state.player.consumables.random_leap_scroll = 2;
     expect(combat.useConsumableItem('random_leap_scroll', false)).toBe(true);
 

@@ -4230,7 +4230,12 @@ export function createCombatDomain(ctx = {}) {
 
     if (mob.isSummonedMinion) {
       actions.spawnBurstParticles?.(mob.x, mob.y, '#a855f7', 10);
-      if (sharedMode.isHost) {
+      if (
+        sharedMode.isHost &&
+        (!actions.isLiveRealtimeQuotaGateActive?.() ||
+          !actions.hasOtherPeersOnMap ||
+          actions.hasOtherPeersOnMap(player.mapId))
+      ) {
         actions.broadcastOpenFieldSnapshotIfDue?.(Date.now(), { force: true });
       }
       return;
@@ -4334,7 +4339,12 @@ export function createCombatDomain(ctx = {}) {
       tryClaimLegendaryDrop(legendaryCandidateTpl, mob.tpl.id, { x: mob.x, y: mob.y }).catch(() => {});
     }
 
-    if (sharedMode.isHost) {
+    if (
+      sharedMode.isHost &&
+      (!actions.isLiveRealtimeQuotaGateActive?.() ||
+        !actions.hasOtherPeersOnMap ||
+        actions.hasOtherPeersOnMap(player.mapId))
+    ) {
       actions.broadcastOpenFieldSnapshotIfDue?.(Date.now(), { force: true });
     }
   }
