@@ -159,7 +159,19 @@ async function callSocialRpc(fnName, params = {}, opts = {}) {
     const txt = await res.text();
     let p = null;
     if (txt) try { p = JSON.parse(txt); } catch (_) {}
-    if (!res.ok) return { ok: false, code: p?.code || `HTTP_${res.status}`, error: p?.message || p?.error || `RPC_${res.status}`, offlineEligible: res.status >= 500 };
+    if (!res.ok) {
+      const rawErr = String(p?.message || p?.error || '');
+      if (rawErr.includes('GM_ISOLATION_FORBIDDEN')) {
+        return {
+          ok: false,
+          code: 'GM_ISOLATION_FORBIDDEN',
+          reason: 'GM_ISOLATION_FORBIDDEN',
+          error: rawErr.replace(/^GM_ISOLATION_FORBIDDEN:\s*/i, '').trim() || '운영자 캐릭터 격리 보호',
+          offlineEligible: false
+        };
+      }
+      return { ok: false, code: p?.code || `HTTP_${res.status}`, error: p?.message || p?.error || `RPC_${res.status}`, offlineEligible: res.status >= 500 };
+    }
     if (p?.code === 'INVALID_SESSION' && !explicit) {
       if (SessionManager?.clearSession) SessionManager.clearSession();
       else StorageService?.clearSession?.();

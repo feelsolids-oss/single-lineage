@@ -222,6 +222,7 @@
             <span id="hudNickname" class="profile-nickname">영웅</span>
             <span id="hudClassName" class="profile-class-tag">철갑기사</span>
             <span id="hudSanctuaryHolderBadge" class="sanctuary-crest-pill hidden" title="성소 수호 결의단">⚜수호</span>
+            <button type="button" id="hudGmConsoleBtn" class="gm-console-hud-pill hidden" data-modal="gmconsole" title="테스트 운영자 콘솔 열기 (F9)">👑 GM</button>
           </div>
           <div class="profile-sub-line">
             <span id="hudAlignment" class="alignment-tag neutral" title="성향 등급 및 실효 보정 확인">중립 500</span>
@@ -352,6 +353,9 @@
 
         <!-- 보조 환경/시스템 통합 팝오버 -->
         <div id="hud-settings-popover" class="hud-settings-popover stone-panel hidden" role="menu" aria-label="환경 및 시스템 메뉴">
+          <button type="button" id="btnPopoverGmConsole" class="popover-menu-item gm-popover-item hidden" data-modal="gmconsole" title="테스트 운영자 전용 통합 콘솔 열기 (F9)">
+            <span class="p-ico">👑</span><span>운영자 테스트 콘솔 (F9)</span>
+          </button>
           <button type="button" class="popover-menu-item" data-modal="prooftower" title="증명의 탑 1~20단계 도전 · 주간 도달 정산 · 단계 랭킹 (U)">
             <span class="p-ico">🗼</span><span>증명의 탑 1~20단계 (U)</span>
           </button>

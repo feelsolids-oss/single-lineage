@@ -178,7 +178,9 @@ function assembleGameEngine() {
     startProofTowerStage: { value: combat.startProofTowerStage },
     forfeitProofTowerRun: { value: combat.forfeitProofTowerRun },
     claimProofTowerWeeklyReward: { value: combat.claimProofTowerWeeklyReward },
-    fetchProofTowerRankings: { value: combat.fetchProofTowerRankings }
+    fetchProofTowerRankings: { value: combat.fetchProofTowerRankings },
+    getGmState: { value: combat.getGmState },
+    executeGmCommand: { value: combat.executeGmCommand }
   });
 }
 

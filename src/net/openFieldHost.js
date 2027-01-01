@@ -43,6 +43,7 @@ function normalizeCandidate(raw, expectedMapId = '') {
   const characterId = String(raw.characterId ?? raw.character_id ?? raw.id ?? '').trim();
   if (!characterId) return null;
   if (raw.left === true || raw.connected === false) return null;
+  if (raw.isGm === true || raw.is_gm === true) return null;
 
   const rawMap = raw.map ?? raw.mapId ?? '';
   const map = rawMap ? normalizeMapChannelId(rawMap) : expectedMapId;

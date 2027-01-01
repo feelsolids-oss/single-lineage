@@ -84,6 +84,14 @@ import {
 } from '../core/consignmentMarket.js';
 import { validatePinChangeInput } from '../core/pinChange.js';
 import {
+  isGmCharacter,
+  createDefaultGmRuntimeState,
+  normalizeGmDamageMultiplier,
+  normalizeGmWorldClockMode,
+  checkGmEconomyActionAllowed,
+  buildAllCollectionSealsList
+} from '../core/gmConsole.js';
+import {
   PROOF_TOWER_MAP_ID,
   PROOF_TOWER_MAX_STAGE,
   PROOF_TOWER_STAGES,
@@ -359,6 +367,9 @@ export function createCombatDomain(ctx = {}) {
   }
 
   function resolveCurrentSharedCombatMode() {
+    if (isGmCharacter(state.player)) {
+      return { isShared: false, isHost: false, isFollower: false };
+    }
     const map = state.player ? GameData.MAPS[state.player.mapId] : null;
     if (!map || map.isSafeZone || map.safe) {
       return { isShared: false, isHost: false, isFollower: false };
@@ -605,6 +616,7 @@ export function createCombatDomain(ctx = {}) {
           identified: explicitPreIdentified,
           randomStats: {},
           affixId: rolledAffixId,
+          bound: Boolean(isGmCharacter(player)),
           enchant: 0
         };
         const fullLegendName = formatAffixedEquipName(eTpl.name, rolledAffixId, 0, {
@@ -665,7 +677,7 @@ export function createCombatDomain(ctx = {}) {
             : '';
         const notice = `★ [전설 획득] ${player.nickname}님이 전설 장비 [${fullLegendName}]을(를) 획득했습니다!${affixSuffix} ★`;
         actions.log?.(notice, 'legend');
-        if (state.session) {
+        if (state.session && !isGmCharacter(player)) {
           StorageService.pushGlobalNotice(state.session.secretCode, notice, 'gold');
         }
 
@@ -912,6 +924,13 @@ export function createCombatDomain(ctx = {}) {
         (1 + galeAtkSpeedBonus) * (1 + partyAtkSpeedBonus) * (1 + compAtkSpeedBonus) - 1,
       tempoSpeedMult: tempoModifiers.speedMultiplier
     });
+
+    const gmMult = isGmCharacter(player)
+      ? normalizeGmDamageMultiplier(state.gmRuntime?.damageMultiplier)
+      : 1;
+    if (gmMult > 1) {
+      atk = Math.max(1, Math.round(atk * gmMult));
+    }
 
     state.derivedStats = {
       maxHp,
@@ -3565,6 +3584,10 @@ export function createCombatDomain(ctx = {}) {
     const player = state.player;
     const derivedStats = state.derivedStats;
     if (!player || !derivedStats || GameData.MAPS[player.mapId]?.isSafeZone) return;
+    if (isGmCharacter(player) && state.gmRuntime?.godMode === true) {
+      actions.addFloatingText?.(player.x, player.y, '무적 0', 'miss', null, { preserveRawText: true });
+      return { evaded: false, damage: 0, countered: false, counterDamage: 0 };
+    }
 
     const attackKind = hitOpts?.attackKind || 'melee';
     const attacker = hitOpts?.attacker || null;
@@ -3931,6 +3954,11 @@ export function createCombatDomain(ctx = {}) {
         shieldActive: true,
         damageReduction: Number(roarSk?.damageReduction ?? 0.2)
       }).finalIncomingDamage;
+    }
+
+    if (isGmCharacter(player) && state.gmRuntime?.godMode === true) {
+      actions.addFloatingText?.(player.x, player.y, '무적 0', 'miss', null, { preserveRawText: true });
+      return;
     }
 
     player.hp = Math.max(0, player.hp - dmg);
@@ -4301,7 +4329,7 @@ export function createCombatDomain(ctx = {}) {
 
       const bossMsg = `★ [보스 토벌] ${player.nickname}님이 필드 보스 '${mobTpl.name}'를 처치하였습니다! ★`;
       actions.log?.(bossMsg, 'legend');
-      if (state.session) {
+      if (state.session && !isGmCharacter(player)) {
         StorageService.pushGlobalNotice(state.session.secretCode, bossMsg, 'gold');
       }
       SoundEngine.playEnchantSuccess(8);
@@ -5529,7 +5557,7 @@ export function createCombatDomain(ctx = {}) {
           );
         }
         const globalMsg = `★ [강화 성공] ${player.nickname}님이 +${targetItem.enchant} ${targetItem.name} 강화에 성공하였습니다! ★`;
-        if (state.session) {
+        if (state.session && !isGmCharacter(player)) {
           StorageService.pushGlobalNotice(state.session.secretCode, globalMsg, 'gold');
         }
       }
@@ -5628,7 +5656,7 @@ export function createCombatDomain(ctx = {}) {
       const shatterMsg = `💥 불안정 고대 무구 강화 실패로 [${lostName}]이(가) 붉은 균열과 함께 소멸하고 [${salvageName}] +${salvageQty}개가 환원되었습니다. (수수료 -${fee.toLocaleString()} 뎅)`;
       actions.log?.(shatterMsg, 'enchant-vapor');
 
-      if (oldEnchant >= 4 && state.session) {
+      if (oldEnchant >= 4 && state.session && !isGmCharacter(player)) {
         const globalShatter = `☠ [고대 무구 소멸] ${player.nickname}님의 불안정 고대 무구 ${lostName}이(가) 붉은 파편으로 산산조각 났습니다...`;
         StorageService.pushGlobalNotice(state.session.secretCode, globalShatter, 'red');
       }
@@ -5664,7 +5692,7 @@ export function createCombatDomain(ctx = {}) {
     const vaporMsg = `💠 강화에 실패하여 장비가 푸른 빛을 내며 증발했습니다! (${lostName}, 수수료 -${fee.toLocaleString()} 뎅)`;
     actions.log?.(vaporMsg, 'enchant-vapor');
 
-    if (oldEnchant >= 6 && state.session) {
+    if (oldEnchant >= 6 && state.session && !isGmCharacter(player)) {
       const globalVapor = `☠ [장비 증발] ${player.nickname}님의 ${lostName}이(가) 푸른 빛을 내며 증발했습니다...`;
       StorageService.pushGlobalNotice(state.session.secretCode, globalVapor, 'red');
     }
@@ -6140,6 +6168,7 @@ export function createCombatDomain(ctx = {}) {
         identified: isEquipIdentified(row)
       }),
       affixId: isEquipIdentified(row) ? normalizeEquipAffixId(row.affix_id ?? row.affixId) : null,
+      bound: Boolean(row.bound === true || isGmCharacter(state.player)),
       locked: Boolean(row.locked === true || row.is_locked === true),
       enchant: enhanceVal,
       enhance: enhanceVal
@@ -6164,6 +6193,17 @@ export function createCombatDomain(ctx = {}) {
     }
 
     const c = rpcRes.character;
+    const prevClassId = player.classId;
+    if (c.is_gm !== undefined) {
+      player.isGm = Boolean(c.is_gm === true);
+    }
+    if (c.class_id && GameData.CLASSES?.[c.class_id]) {
+      player.classId = c.class_id;
+      player.className = GameData.CLASSES[c.class_id]?.name || player.className;
+    }
+    if (c.proof_tower !== undefined) {
+      player.proofTower = sanitizeProofTowerProgress(c.proof_tower);
+    }
     const newLevel = Math.max(1, Math.min(MAX_LEVEL, Math.floor(Number(c.level) || player.level)));
     const newExp = isMaxLevel(newLevel) ? 0 : Math.max(0, Math.floor(Number(c.exp) || 0));
     const needed = Math.max(1, calcExpNeeded(newLevel));
@@ -6217,24 +6257,11 @@ export function createCombatDomain(ctx = {}) {
       if (!player.buffs || typeof player.buffs !== 'object') {
         player.buffs = { hasteRemainSec: 0 };
       }
-      player.buffs.hasteStage1RemainSec = Math.max(
-        Number(player.buffs.hasteStage1RemainSec || 0),
-        normTempo.stage1RemainSec
-      );
-      if (normTempo.stage2ItemId && normTempo.stage2RemainSec > 0) {
-        player.buffs.hasteStage2ItemId = normTempo.stage2ItemId;
-        player.buffs.hasteStage2RemainSec = Math.max(
-          Number(player.buffs.hasteStage2RemainSec || 0),
-          normTempo.stage2RemainSec
-        );
-      }
-      if (normTempo.activeFormId && normTempo.formRemainSec > 0) {
-        player.buffs.tacticalFormId = normTempo.activeFormId;
-        player.buffs.tacticalFormRemainSec = Math.max(
-          Number(player.buffs.tacticalFormRemainSec || 0),
-          normTempo.formRemainSec
-        );
-      }
+      player.buffs.hasteStage1RemainSec = normTempo.stage1RemainSec;
+      player.buffs.hasteStage2ItemId = normTempo.stage2ItemId || null;
+      player.buffs.hasteStage2RemainSec = normTempo.stage2RemainSec;
+      player.buffs.tacticalFormId = normTempo.activeFormId || null;
+      player.buffs.tacticalFormRemainSec = normTempo.formRemainSec;
     }
 
     const nextEquip = createEmptyEquipmentMap();
@@ -6286,6 +6313,12 @@ export function createCombatDomain(ctx = {}) {
       );
     } else {
       player.talents = sanitizePlayerTalents(player, GameData.TALENT_TREES);
+    }
+
+    if (player.classId !== prevClassId) {
+      player.talents = {};
+      player.skillBook = undefined;
+      applyStoredSkillBookToPlayer(player);
     }
 
     recalcStats();
@@ -7318,6 +7351,11 @@ export function createCombatDomain(ctx = {}) {
       targetCharacterId = null
     } = {}
   ) {
+    const gmCheck = checkGmEconomyActionAllowed(state.player, '소셜·거래·결의단');
+    if (!gmCheck.allowed) {
+      actions.log?.(gmCheck.error, 'warn');
+      return { ok: false, code: gmCheck.code, error: gmCheck.error };
+    }
     state.socialMutationLockCount += 1;
     emitSocialStateEvent();
     try {
@@ -7799,6 +7837,11 @@ export function createCombatDomain(ctx = {}) {
   async function imprintSanctuary() {
     const player = state.player;
     if (!player) return { ok: false, code: 'NO_PLAYER', error: '활성 캐릭터가 없습니다.' };
+    const gmCheck = checkGmEconomyActionAllowed(player, '성소 각인전');
+    if (!gmCheck.allowed) {
+      actions.log?.(gmCheck.error, 'warn');
+      return { ok: false, code: gmCheck.code, error: gmCheck.error };
+    }
 
     const warState = getSanctuaryWarState(Date.now());
     if (!warState.imprintEligibility.canImprint) {
@@ -7956,6 +7999,11 @@ export function createCombatDomain(ctx = {}) {
   async function attackPlayerTarget(targetCharacterId, targetMeta = null) {
     const player = state.player;
     if (!player) return { ok: false, code: 'NO_PLAYER', message: '접속 중인 캐릭터가 없습니다.' };
+    const gmCheck = checkGmEconomyActionAllowed(player, '필드 PvP');
+    if (!gmCheck.allowed) {
+      actions.log?.(gmCheck.error, 'warn');
+      return { ok: false, code: gmCheck.code, message: gmCheck.error, error: gmCheck.error };
+    }
     const cleanTargetId = String(targetCharacterId || '').trim();
     if (!cleanTargetId) {
       return { ok: false, code: 'INVALID_TARGET', message: '공격할 대상 캐릭터를 선택해주세요.' };
@@ -9135,6 +9183,11 @@ export function createCombatDomain(ctx = {}) {
     if (!player) {
       return { ok: false, code: 'NO_PLAYER', error: '활성 캐릭터가 없습니다.' };
     }
+    const gmCheck = checkGmEconomyActionAllowed(player, '무인 위탁 등록');
+    if (!gmCheck.allowed) {
+      actions.log?.(gmCheck.error, 'warn');
+      return { ok: false, code: gmCheck.code, error: gmCheck.error };
+    }
 
     const mbs = ensureMarketBoardState();
     const bagGroups = collectMarketListableBagEntries(
@@ -9310,6 +9363,11 @@ export function createCombatDomain(ctx = {}) {
     const player = state.player;
     if (!player) {
       return { ok: false, code: 'NO_PLAYER', error: '활성 캐릭터가 없습니다.' };
+    }
+    const gmBuyCheck = checkGmEconomyActionAllowed(player, '무인 위탁 구매');
+    if (!gmBuyCheck.allowed) {
+      actions.log?.(gmBuyCheck.error, 'warn');
+      return { ok: false, code: gmBuyCheck.code, error: gmBuyCheck.error };
     }
     const cleanId = String(listingId || '').trim();
     if (!cleanId) {
@@ -10235,6 +10293,252 @@ export function createCombatDomain(ctx = {}) {
     };
   }
 
+  function ensureGmRuntimeState() {
+    if (!state.gmRuntime || typeof state.gmRuntime !== 'object') {
+      state.gmRuntime = createDefaultGmRuntimeState();
+    }
+    return state.gmRuntime;
+  }
+
+  function getGmState() {
+    const player = state.player;
+    const isGm = isGmCharacter(player);
+    const rt = ensureGmRuntimeState();
+    const curMap = player ? GameData.MAPS[player.mapId] : null;
+    const bossTpl = curMap?.bossMonsterId ? GameData.MONSTERS[curMap.bossMonsterId] : null;
+    const aliveBossCount = (state.monsters || []).filter((m) => m?.tpl?.isBoss && m.hp > 0).length;
+    const aliveRegularCount = (state.monsters || []).filter((m) => m && !m.tpl?.isBoss && m.hp > 0).length;
+    return {
+      isGm,
+      godMode: isGm ? Boolean(rt.godMode) : false,
+      damageMultiplier: isGm ? normalizeGmDamageMultiplier(rt.damageMultiplier) : 1,
+      worldClockMode: isGm ? normalizeGmWorldClockMode(rt.worldClockMode) : 'auto',
+      worldPhaseId: state.worldClock?.phaseId || 'day',
+      currentMapId: player?.mapId || 'whisper_isle',
+      currentMapName: curMap?.name || '속삭임 섬',
+      isSafeZone: Boolean(curMap?.isSafeZone),
+      mapBossId: bossTpl?.id || null,
+      mapBossName: bossTpl?.name || null,
+      aliveBossCount,
+      aliveRegularCount
+    };
+  }
+
+  async function executeGmCommand(rawAction, rawPayload = {}) {
+    const player = state.player;
+    if (!isGmCharacter(player)) {
+      return {
+        ok: false,
+        code: 'FORBIDDEN_NOT_GM',
+        error: '운영자 권한이 없는 캐릭터입니다.'
+      };
+    }
+    const action = String(rawAction || '').trim().toLowerCase();
+    const payload = rawPayload && typeof rawPayload === 'object' ? { ...rawPayload } : {};
+    const rt = ensureGmRuntimeState();
+
+    if (action === 'toggle_god_mode') {
+      rt.godMode = typeof payload.enabled === 'boolean' ? payload.enabled : !rt.godMode;
+      recalcStats();
+      if (rt.godMode && state.derivedStats) {
+        player.hp = state.derivedStats.maxHp;
+        player.mp = state.derivedStats.maxMp;
+        if (state.actorState) state.actorState.sanctuaryShackleTimer = 0;
+      }
+      const msg = rt.godMode
+        ? '🛡 [GM 무적 ON] 모든 일반·보스 장판 피해가 0으로 무효화됩니다.'
+        : '⚔ [GM 무적 OFF] 일반 피격 판정으로 복귀했습니다.';
+      actions.log?.(msg, 'gold');
+      state.callbacks?.onHudUpdate?.();
+      return { ok: true, gmState: getGmState(), summary: msg };
+    }
+
+    if (action === 'set_damage_multiplier') {
+      rt.damageMultiplier = normalizeGmDamageMultiplier(payload.multiplier);
+      recalcStats();
+      const msg = `⚡ [GM 공격 배율] 공격력 배율이 ${rt.damageMultiplier}배로 적용되었습니다. (현재 공격력: ${state.derivedStats?.atk?.toLocaleString() || 0})`;
+      actions.log?.(msg, 'gold');
+      state.callbacks?.onHudUpdate?.();
+      return { ok: true, gmState: getGmState(), summary: msg };
+    }
+
+    if (action === 'full_heal') {
+      recalcStats();
+      player.hp = state.derivedStats?.maxHp || player.hp;
+      player.mp = state.derivedStats?.maxMp || player.mp;
+      if (state.actorState) {
+        state.actorState.primarySkillCd = 0;
+        state.actorState.secondarySkillCd = 0;
+        state.actorState.skillCooldowns = {};
+        state.actorState.potionCd = 0;
+        state.actorState.sanctuaryShackleTimer = 0;
+      }
+      const msg = '✨ [GM 완전 회복] HP/MP 100% 회복 및 모든 스킬·물약 재사용 대기시간을 초기화했습니다.';
+      actions.log?.(msg, 'gold');
+      state.callbacks?.onHudUpdate?.();
+      return { ok: true, gmState: getGmState(), summary: msg };
+    }
+
+    if (action === 'set_world_clock') {
+      const mode = normalizeGmWorldClockMode(payload.mode);
+      rt.worldClockMode = mode;
+      actions.setWorldClockOverride?.(mode === 'auto' ? null : mode);
+      const labelMap = { auto: '실시간(자동)', day: '낮', dusk: '황혼', night: '밤(언데드 폭주)' };
+      const msg = `🌙 [GM 월드 시간대] 로컬 테스트 시간대를 '${labelMap[mode] || mode}'(으)로 전환했습니다.`;
+      actions.log?.(msg, 'gold');
+      state.callbacks?.onHudUpdate?.();
+      return { ok: true, gmState: getGmState(), summary: msg };
+    }
+
+    if (action === 'spawn_boss') {
+      const spawnRes = actions.gmSpawnBossNow?.({
+        bossId: payload.bossId || null,
+        allowDuplicate: Boolean(payload.allowDuplicate)
+      });
+      state.callbacks?.onHudUpdate?.();
+      return spawnRes
+        ? { ...spawnRes, gmState: getGmState(), summary: spawnRes.ok ? `보스 '${spawnRes.bossName}' 소환 완료` : spawnRes.error }
+        : { ok: false, code: 'SPAWN_UNAVAILABLE', error: '보스 소환 모듈을 찾을 수 없습니다.' };
+    }
+
+    if (action === 'kill_nearby_mobs') {
+      const curMap = GameData.MAPS[player.mapId];
+      if (!curMap || curMap.isSafeZone) {
+        return { ok: false, code: 'SAFE_ZONE', error: '안전지대에는 처치할 몬스터가 없습니다.' };
+      }
+      const includeBoss = Boolean(payload.includeBoss);
+      const targets = (state.monsters || []).filter(
+        (m) => m && m.hp > 0 && (includeBoss || !m.tpl?.isBoss)
+      );
+      if (targets.length === 0) {
+        return { ok: false, code: 'NO_TARGETS', error: '현재 맵에 처치할 생존 몬스터가 없습니다.' };
+      }
+      for (const mob of targets) {
+        mob.hp = 0;
+        handleMonsterDeath(mob);
+      }
+      const msg = `💥 [GM 일괄 처치] 현재 맵 몬스터 ${targets.length}마리를 즉시 토벌했습니다.`;
+      actions.log?.(msg, 'gold');
+      state.callbacks?.onHudUpdate?.();
+      return { ok: true, killedCount: targets.length, gmState: getGmState(), summary: msg };
+    }
+
+    if (action === 'jump_proof_tower_stage') {
+      const targetStage = Math.max(1, Math.min(20, Math.floor(Number(payload.stage) || 1)));
+      if (state.proofTowerRun?.active) {
+        forfeitProofTowerRun({ silent: true });
+      }
+      if (state.actorState) {
+        state.actorState.sanctuaryShackleTimer = 0;
+      }
+      if (player.mapId !== 'whisper_isle') {
+        actions.enterMap?.('whisper_isle', 13.0, 14.8, true);
+      }
+      const preStage = Math.max(targetStage - 1, Number(player.proofTower?.highestStage || 0));
+      const token = SessionManager.getToken() || StorageService.getSession()?.token || '';
+      if (token) {
+        if (Number(player.level || 1) < 20) {
+          const lvRes = await StorageService.executeGmAction('set_level', { level: 20 });
+          if (!lvRes?.ok) return lvRes;
+        }
+        if (preStage > Number(player.proofTower?.highestStage || 0)) {
+          const preRes = await StorageService.executeGmAction('set_proof_tower', {
+            highest_stage: preStage,
+            reset: false
+          });
+          if (!preRes?.ok) return preRes;
+        }
+        await reloadAuthoritativeCharacter({ preserveLocalPosition: true });
+      } else {
+        if (Number(player.level || 1) < 20) player.level = 20;
+        player.proofTower = sanitizeProofTowerProgress({
+          ...(player.proofTower || {}),
+          highest_stage: preStage
+        });
+      }
+      recalcStats();
+      player.hp = state.derivedStats?.maxHp || player.hp;
+      player.mp = state.derivedStats?.maxMp || player.mp;
+      const enterRes = startProofTowerStage(targetStage);
+      if (!enterRes?.ok) return enterRes;
+      return {
+        ok: true,
+        stage: targetStage,
+        gmState: getGmState(),
+        summary: `🗼 증명의 탑 ${targetStage}단계 테스트 도전을 즉시 시작했습니다.`
+      };
+    }
+
+    if (action === 'unlock_all_mastery' && payload.include_collection) {
+      payload.collection_seals = buildAllCollectionSealsList(GameData.ITEMS);
+    }
+
+    if (action === 'teleport_map') {
+      const targetMapId = String(payload.map_id || 'whisper_isle').trim();
+      const mapDef = GameData.MAPS[targetMapId];
+      if (!mapDef) {
+        return { ok: false, code: 'INVALID_MAP_ID', error: '존재하지 않는 지역입니다.' };
+      }
+      if (state.proofTowerRun?.active) {
+        forfeitProofTowerRun({ silent: true });
+      }
+      payload.x = Number.isFinite(Number(payload.x)) ? Number(payload.x) : Math.round(Number(mapDef.spawnX ?? 13));
+      payload.y = Number.isFinite(Number(payload.y)) ? Number(payload.y) : Math.round(Number(mapDef.spawnY ?? 15));
+    }
+
+    const token = SessionManager.getToken() || StorageService.getSession()?.token || '';
+    if (!token) {
+      return {
+        ok: false,
+        code: 'INVALID_SESSION',
+        error: '서버 인증 세션이 없어 운영자 DB 명령을 실행할 수 없습니다.'
+      };
+    }
+
+    await flushDirtyProgressBeforeAuthorityRpc();
+    const rpcRes = await StorageService.executeGmAction(action, payload);
+    if (!rpcRes || rpcRes.ok !== true) {
+      const errMsg = rpcRes?.error || '운영자 서버 명령 처리에 실패했습니다.';
+      actions.log?.(`⚠ [GM 명령 실패] ${errMsg}`, 'warn');
+      return {
+        ok: false,
+        code: rpcRes?.code || 'GM_ACTION_FAILED',
+        error: errMsg
+      };
+    }
+
+    if (action === 'teleport_map') {
+      const destMap = GameData.MAPS[payload.map_id] || GameData.MAPS.whisper_isle;
+      if (state.actorState) state.actorState.sanctuaryShackleTimer = 0;
+      actions.enterMap?.(destMap.id, Number(destMap.spawnX ?? payload.x), Number(destMap.spawnY ?? payload.y));
+    }
+
+    await reloadAuthoritativeCharacter({ preserveLocalPosition: action !== 'teleport_map' });
+
+    if (action === 'set_level' || action === 'set_class') {
+      recalcStats();
+      player.hp = state.derivedStats?.maxHp || player.hp;
+      player.mp = state.derivedStats?.maxMp || player.mp;
+    }
+
+    if (action === 'unlock_all_mastery' && player.activeCompanionId) {
+      player.companionSummonRemainingSec = Math.max(600, Number(player.companionSummonRemainingSec || 0));
+      if (player.buffs) player.buffs.companionRemainSec = player.companionSummonRemainingSec;
+      recalcStats();
+    }
+
+    const summary = rpcRes.gm_summary || `운영자 명령(${action})이 적용되었습니다.`;
+    actions.log?.(`👑 [GM 콘솔] ${summary}`, 'gold');
+    state.callbacks?.onInventoryChanged?.();
+    state.callbacks?.onHudUpdate?.();
+    return {
+      ok: true,
+      action,
+      summary,
+      gmState: getGmState()
+    };
+  }
+
   return {
     getLiveLegendaryCooldown,
     emitLegendaryCooldownEvent,
@@ -10327,6 +10631,8 @@ export function createCombatDomain(ctx = {}) {
     attackPlayerTarget,
     getTalentState,
     allocateTalent,
-    resetTalents
+    resetTalents,
+    getGmState,
+    executeGmCommand
   };
 }

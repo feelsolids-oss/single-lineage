@@ -552,9 +552,82 @@ export function createEntitiesDomain(ctx = {}) {
 
     const msg = `☠ [필드 보스 출현] ${map.name}에 '${tpl.name}'가 강림했습니다! 미니맵의 노란 해골 표식을 확인하세요!`;
     actions.log?.(msg, 'warn');
-    if (state.session) {
+    if (state.session && !state.player?.isGm) {
       StorageService.pushGlobalNotice(state.session.secretCode, msg, 'red');
     }
+  }
+
+  function gmSpawnBossNow({ bossId = null, allowDuplicate = false } = {}) {
+    const player = state.player;
+    const map = GameData.MAPS[player?.mapId];
+    if (!player || !player.isGm) {
+      return { ok: false, code: 'FORBIDDEN_NOT_GM', error: '운영자 권한이 없습니다.' };
+    }
+    if (!map || map.isSafeZone) {
+      return {
+        ok: false,
+        code: 'SAFE_ZONE_NO_SPAWN',
+        error: '안전지대(속삭임 섬)에서는 보스를 소환할 수 없습니다. 사냥터로 먼저 이동해주세요.'
+      };
+    }
+    const targetBossId = String(bossId || map.bossMonsterId || 'ember_tomb_lord').trim();
+    const tpl = GameData.MONSTERS[targetBossId];
+    if (!tpl) {
+      return { ok: false, code: 'INVALID_BOSS_ID', error: '유효하지 않은 보스 ID입니다.' };
+    }
+    if (!allowDuplicate && state.monsters.some((m) => m?.tpl?.id === tpl.id && m.hp > 0)) {
+      return {
+        ok: false,
+        code: 'BOSS_ALREADY_ALIVE',
+        error: `이미 맵에 '${tpl.name}' 보스가 출현해 있습니다. (중복 소환 옵션으로 추가 소환 가능)`
+      };
+    }
+
+    const maxW = map.width || map.size;
+    const maxH = map.height || map.size;
+    const pos = findWalkablePointNear(
+      map,
+      Math.min(maxW - 3.5, Math.max(3.5, player.x + 3.8)),
+      Math.min(maxH - 3.5, Math.max(3.5, player.y + 3.8)),
+      3.5
+    );
+    const bx = pos.x;
+    const by = pos.y;
+
+    const boss = createMonsterState(
+      tpl,
+      { x: bx, y: by, homeX: bx, homeY: by },
+      `gm_boss_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      {
+        facing: -1,
+        attackCd: 0.5,
+        idleTimer: 0.8
+      }
+    );
+    boss.slotId = BOSS_SLOT_BASE + (state.monsters.filter((m) => m?.tpl?.isBoss).length % 50);
+    boss.zoneIdx = -1;
+    boss.spawnSeq = ++state.monsterSpawnSeq;
+    boss.gmLocalOnly = true;
+    boss.targetActorId = null;
+    boss.firstAttackerId = null;
+    boss.threatByActor = new Map();
+
+    state.monsters.push(boss);
+    SoundEngine.playBossSpawn();
+    actions.triggerShake?.(10, 0.4);
+    actions.triggerScreenFlash?.('rgba(220, 38, 38, 0.9)', 0.3);
+    spawnBurstParticles(bx, by, '#ef4444', 36);
+    state.groundEffects.push({
+      type: 'meteor_ring',
+      x: bx,
+      y: by,
+      radius: 3.2,
+      life: 0.8,
+      maxLife: 0.8,
+      color: '#ef4444'
+    });
+    actions.log?.(`⚡ [GM 보스 소환] 로컬 격리 테스트 보스 '${tpl.name}' (Lv.${tpl.level}) 소환 완료!`, 'warn');
+    return { ok: true, bossId: tpl.id, bossName: tpl.name, x: bx, y: by };
   }
 
   function findPropOverlap(map, wx, wy, actorRadius = PLAYER_COLLISION_RADIUS) {
@@ -2051,6 +2124,7 @@ export function createEntitiesDomain(ctx = {}) {
         identified: isIdentifiedDrop,
         randomStats: {},
         affixId,
+        bound: Boolean(player.isGm),
         enchant: 0
       };
       player.bagEquips.push(newEquip);
@@ -2400,6 +2474,7 @@ export function createEntitiesDomain(ctx = {}) {
     spawnMonsterInZone,
     spawnProofTowerMonster,
     spawnFieldBoss,
+    gmSpawnBossNow,
     hydrateWorldFromSharedSnapshot,
     findPropOverlap,
     isBlockedByProp,

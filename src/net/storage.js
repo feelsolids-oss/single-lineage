@@ -234,6 +234,16 @@ export const StorageService = (() => {
         return parsed;
       }
 
+      const rawMsg = String(parsed?.message || parsed?.error || '');
+      if (rawMsg.includes('GM_ISOLATION_FORBIDDEN')) {
+        const cleanMsg = rawMsg.replace(/^GM_ISOLATION_FORBIDDEN:\s*/i, '').trim();
+        return {
+          ok: false,
+          code: 'GM_ISOLATION_FORBIDDEN',
+          error: cleanMsg || '운영자 테스트 캐릭터는 일반 유저 경제·소셜 시스템과 격리되어 있습니다.'
+        };
+      }
+
       const pgCode = String(parsed?.code || '').toUpperCase();
       if (attempt < maxAttempts && response.status >= 500 && TRANSIENT_PG_CODES.has(pgCode)) {
         const delayMs = 250 + Math.floor(Math.random() * 300);
@@ -268,6 +278,7 @@ export const StorageService = (() => {
     const gd = getGameDataRef();
     const itemsMap = gd?.ITEMS || null;
     const equipSlots = EQUIPMENT_SLOT_ORDER;
+    const forceGmBound = Boolean(characterData?.isGm === true || characterData?.is_gm === true);
 
     // 1. 장착 장비 (equipped: true, bag_slot: null)
     equipSlots.forEach((slot) => {
@@ -283,7 +294,7 @@ export const StorageService = (() => {
           equip_slot: slot,
           equipped: true,
           durability: 100,
-          bound: Boolean(isBoundItem(eq, itemsMap) || isBoundItem(itemId, itemsMap)),
+          bound: Boolean(forceGmBound || isBoundItem(eq, itemsMap) || isBoundItem(itemId, itemsMap)),
           affix_id: identified ? normalizeEquipAffixId(eq.affixId ?? eq.affix_id) : null,
           identified,
           random_stats: sanitizeEquipRandomStats(eq.randomStats ?? eq.random_stats, {
@@ -311,7 +322,7 @@ export const StorageService = (() => {
           equip_slot: null,
           equipped: false,
           durability: 100,
-          bound: Boolean(isBoundItem(itemId, itemsMap)),
+          bound: Boolean(forceGmBound || isBoundItem(itemId, itemsMap)),
           affix_id: null,
           identified: true,
           random_stats: {},
@@ -360,7 +371,7 @@ export const StorageService = (() => {
           equip_slot: slot,
           equipped: false,
           durability: 100,
-          bound: Boolean(isBoundItem(eq, itemsMap) || isBoundItem(itemId, itemsMap)),
+          bound: Boolean(forceGmBound || isBoundItem(eq, itemsMap) || isBoundItem(itemId, itemsMap)),
           affix_id: identified ? normalizeEquipAffixId(eq.affixId ?? eq.affix_id) : null,
           identified,
           random_stats: sanitizeEquipRandomStats(eq.randomStats ?? eq.random_stats, {
@@ -389,7 +400,7 @@ export const StorageService = (() => {
           equip_slot: slot,
           equipped: false,
           durability: 100,
-          bound: Boolean(isBoundItem(eq, itemsMap) || isBoundItem(itemId, itemsMap)),
+          bound: Boolean(forceGmBound || isBoundItem(eq, itemsMap) || isBoundItem(itemId, itemsMap)),
           affix_id: identified ? normalizeEquipAffixId(eq.affixId ?? eq.affix_id) : null,
           identified,
           random_stats: sanitizeEquipRandomStats(eq.randomStats ?? eq.random_stats, {
@@ -507,6 +518,7 @@ export const StorageService = (() => {
         identified: isEquipIdentified(row)
       }).affix_tier,
       affixId: isEquipIdentified(row) ? normalizeEquipAffixId(row.affix_id ?? row.affixId) : null,
+      bound: Boolean(row.bound === true),
       locked: Boolean(row.locked === true || row.is_locked === true),
       enchant: enhanceVal,
       enhance: enhanceVal
@@ -601,6 +613,7 @@ export const StorageService = (() => {
 
     return {
       id: c.id,
+      isGm: Boolean(c.is_gm === true),
       nickname: c.name,
       name: c.name,
       classId,
@@ -2902,6 +2915,54 @@ export const StorageService = (() => {
     }
   }
 
+  async function executeGmAction(action, payload = {}) {
+    const sess = getSession();
+    const token = String(sess?.token || '').trim();
+    if (!token) {
+      return {
+        ok: false,
+        code: 'INVALID_SESSION',
+        error: '활성 세션이 없습니다. 다시 로그인해주세요.'
+      };
+    }
+    const cleanAction = String(action || '').trim().toLowerCase();
+    if (!cleanAction) {
+      return {
+        ok: false,
+        code: 'INVALID_ACTION',
+        error: '실행할 운영자 명령이 지정되지 않았습니다.'
+      };
+    }
+    try {
+      const res = await callRpc('api_gm_action', {
+        p_session_token: token,
+        p_action: cleanAction,
+        p_payload: payload && typeof payload === 'object' ? payload : {}
+      });
+      if (res?.ok === false && res?.code === 'INVALID_SESSION') {
+        clearSession();
+        showSaveAlertBanner('INVALID_SESSION', '');
+      }
+      if (!res || res.ok !== true) {
+        return {
+          ok: false,
+          code: res?.code || 'GM_ACTION_FAILED',
+          error: res?.error || '운영자 명령 실행에 실패했습니다.'
+        };
+      }
+      return res;
+    } catch (err) {
+      const missingRpc = err?.status === 404 || err?.code === 'PGRST202';
+      return {
+        ok: false,
+        code: missingRpc ? 'RPC_NOT_DEPLOYED' : (err?.code || 'NETWORK_ERROR'),
+        error: missingRpc
+          ? '서버 DB에 운영자 전용 RPC(api_gm_action)가 아직 배포되지 않았습니다.'
+          : (err?.message || '서버와 통신할 수 없어 운영자 명령을 실행하지 못했습니다.')
+      };
+    }
+  }
+
   return {
     MAX_CHARACTER_LEVEL,
     MAX_PLAYERS_PER_ROOM,
@@ -2942,9 +3003,12 @@ export const StorageService = (() => {
     changeCharacterPin,
     completeProofTowerStage,
     claimProofTowerWeekly,
-    getProofTowerRankings
+    getProofTowerRankings,
+    executeGmAction
   };
 })();
+
+export const executeGmAction = StorageService.executeGmAction;
 
 export const getLegendaryCooldown = StorageService.getLegendaryCooldown;
 export const claimLegendaryDrop = StorageService.claimLegendaryDrop;

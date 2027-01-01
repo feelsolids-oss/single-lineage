@@ -98,6 +98,8 @@ import { createDropCodexPanelController } from './dropCodexPanel.js';
 import { createHuntingReportPanelController } from './huntingReportPanel.js';
 import { createConsignmentMarketPanelController } from './consignmentMarketPanel.js';
 import { createProofTowerPanelController } from './proofTowerPanel.js';
+import { createGmConsolePanelController } from './gmConsolePanel.js';
+import { isGmCharacter } from '../core/gmConsole.js';
 import { sanitizePinDigits, validatePinChangeInput } from '../core/pinChange.js';
 import {
   makeCollectionKey,
@@ -486,6 +488,13 @@ export function initUI() {
     }
   });
 
+  const gmConsolePanel = createGmConsolePanelController({
+    getState: () => GameEngine.getState(),
+    getGmState: () => GameEngine.getGmState?.(),
+    executeGmCommand: (act, payload) => GameEngine.executeGmCommand?.(act, payload),
+    onCloseModal: () => closeModal()
+  });
+
   // Stage 4: 소셜 패널 4종(파티 / 1:1 거래 / 우편 / 결의단·공용창고) 및 PvP UI 상태
   const SOCIAL_MODAL_TYPES = new Set(['party', 'trade', 'mail', 'guild']);
   let socialFeedback = null; // { tone: 'ok'|'warn'|'err', text: string }
@@ -579,6 +588,8 @@ export function initUI() {
     hudAtonementBtn: document.getElementById('hudAtonementBtn'),
     hudBasicReplaceBadge: document.getElementById('hudBasicReplaceBadge'),
     hudSanctuaryHolderBadge: document.getElementById('hudSanctuaryHolderBadge'),
+    hudGmConsoleBtn: document.getElementById('hudGmConsoleBtn'),
+    btnPopoverGmConsole: document.getElementById('btnPopoverGmConsole'),
     hudPartyFrames: document.getElementById('hudPartyFrames'),
     hudLegendaryBadge: document.getElementById('hudLegendaryBadge'),
     deathPenaltyToast: document.getElementById('deathPenaltyToast'),
@@ -2467,6 +2478,20 @@ export function initUI() {
       );
       els.hudSanctuaryHolderBadge.classList.toggle('hidden', !isHolder);
     }
+    const isGm = isGmCharacter(p);
+    if (els.hudGmConsoleBtn) {
+      els.hudGmConsoleBtn.classList.toggle('hidden', !isGm);
+      if (isGm) {
+        const gmSt = GameEngine.getGmState?.();
+        const flags = [];
+        if (gmSt?.godMode) flags.push('무적');
+        if ((gmSt?.damageMultiplier || 1) > 1) flags.push(`${gmSt.damageMultiplier}x`);
+        els.hudGmConsoleBtn.textContent = flags.length > 0 ? `👑 GM · ${flags.join(' ')}` : '👑 GM 콘솔';
+      }
+    }
+    if (els.btnPopoverGmConsole) {
+      els.btnPopoverGmConsole.classList.toggle('hidden', !isGm);
+    }
     renderTopLeftPartyFrames(st);
 
     // 성향치 5단계 (고결한 질서 850~1000 / 질서 700~849 / 중립 300~699 / 혼돈 150~299 / 심연의 혼돈 0~149)
@@ -3038,6 +3063,9 @@ export function initUI() {
     }
     const st = GameEngine.getState();
     if (!st.player) return;
+    if (type === 'gmconsole' && !isGmCharacter(st.player)) {
+      return;
+    }
 
     if (
       type === 'forge' &&
@@ -3120,6 +3148,9 @@ export function initUI() {
       if (type === 'identifyrange') {
         identifyRangePanel.openWithContext(extraParam);
       }
+      if (type === 'gmconsole') {
+        gmConsolePanel.openWithContext(extraParam);
+      }
       activeModalType = type;
       if (type !== 'inventory') {
         setEnchantPendingMode(null);
@@ -3174,6 +3205,7 @@ export function initUI() {
     consignmentMarketPanel.close();
     proofTowerPanel.close();
     identifyRangePanel.close();
+    gmConsolePanel.close();
     lastTalentModalSignature = '';
     lastSkillBookModalSignature = '';
     lastCraftModalSignature = '';
@@ -3284,6 +3316,9 @@ export function initUI() {
     if (!activeModalType) return;
     const st = GameEngine.getState();
     if (!st.player) return;
+    if (type === 'gmconsole' && !isGmCharacter(st.player)) {
+      return;
+    }
 
     syncAdaptiveLayoutMode();
     if (els.classicModalBox) {
@@ -3429,6 +3464,10 @@ export function initUI() {
       case 'identifyrange':
         els.modalTitleText.textContent = '📊 감정 접두 5단계 (최소 ~ 최대) 능력치 수치표';
         identifyRangePanel.render(els.modalBodyContent);
+        break;
+      case 'gmconsole':
+        els.modalTitleText.textContent = `👑 테스트 운영자 전용 콘솔 — ${st.player.nickname} (철저 격리 모드)`;
+        gmConsolePanel.render(els.modalBodyContent);
         break;
     }
   }
@@ -7844,6 +7883,14 @@ export function initUI() {
     );
 
     window.addEventListener('keydown', (e) => {
+      if (e.key === 'F9') {
+        const curSt = GameEngine.getState();
+        if (isGmCharacter(curSt?.player)) {
+          e.preventDefault();
+          openModal('gmconsole');
+          return;
+        }
+      }
       if (e.key === 'Escape') {
         if (els.hudSettingsPopover && !els.hudSettingsPopover.classList.contains('hidden')) {
           setSettingsPopoverOpen(false);

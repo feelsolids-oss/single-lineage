@@ -247,6 +247,7 @@ export function createLoopDomain(ctx = {}) {
     );
     return {
       ...base,
+      isGm: Boolean(state.player?.isGm),
       align: alignCode,
       companionId,
       isSanctuaryHolder,
@@ -264,6 +265,7 @@ export function createLoopDomain(ctx = {}) {
   }
 
   function isRealtimeSharedMapActive(map) {
+    if (state.player?.isGm) return false;
     if (isUltraLowQuotaMode() && ULTRA_LOW_QUOTA_POLICY.localMonsterHunting) return false;
     if (!map || resolveEffectiveMonsterSyncMode(map) !== 'shared') return false;
     if (!state.activeCharacterId) return false;
@@ -1403,7 +1405,7 @@ export function createLoopDomain(ctx = {}) {
         }
         if (pkt.type === 'monster_snapshot') {
           const curMap = GameData.MAPS[state.player?.mapId];
-          if (!curMap || resolveEffectiveMonsterSyncMode(curMap) !== 'shared') return;
+          if (!curMap || resolveEffectiveMonsterSyncMode(curMap) !== 'shared' || state.player?.isGm) return;
           const snapRes = state.openFieldCoordinator.receiveSnapshot(pkt, Date.now());
           if (snapRes.accepted && snapRes.snapshot) {
             const mapCount = Math.max(1, getPresence()?.getOnlineCount?.() || 1);
@@ -1631,8 +1633,11 @@ export function createLoopDomain(ctx = {}) {
     state.session = { secretCode, nickname, pin };
     state.saveGate = createSaveGate();
     state.autoSaveIntervalSec = autosaveIntervalSec(`${secretCode}:${nickname}`);
+    state.gmRuntime = { godMode: false, damageMultiplier: 1, worldClockMode: 'auto' };
+    state.worldClockOverride = null;
     state.player = characterData;
     const player = state.player;
+    player.isGm = Boolean(player.isGm === true || player.is_gm === true);
 
     player.level = Math.max(1, Math.min(MAX_LEVEL, Math.floor(Number(player.level) || 1)));
     player.exp = isMaxLevel(player.level)

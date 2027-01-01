@@ -57,7 +57,7 @@
 | 반응형 뷰포트 | `layoutMode.js` 3모드(`portrait` 세로 / `square` 정사각·폴더블 / `landscape` 가로) + 저높이(`<= 500px`) 2단 분할 성문·모달 |
 | 사운드 규격 | `soundEngine.js` 100% Web Audio 절차적 합성 (BGM `title/town/field/boss` 4테마, 성문 석판 걸쇠·석문 개방 뿔피리·4직업 공격/스킬/궁극기 4종/치명타·도약 강화·고룡 포효/화염 브레스 합성음, 동시 8채널·50ms 스로틀·3계층 음소거) |
 | 콘텐츠 볼륨 | **4개 클래스(총 18개 스킬)** · **10개 장비 슬롯(무기·보조·투구·갑옷·망토·장갑·부츠·반지1·반지2·목걸이)** · **8종 감정 접두 각인 × 5단계 티어 단일화(예리한·맹공의·견고한·회복의·정화의·흡혈의·탐욕의·결계의 1~5단계, 중복 부옵션 제거) + 영웅 이상 미감정 드롭(`identify_scroll` 상점 전용 100 뎅 · 감정 완료 전용 결과 팝업 · 8×5 최소~최대 수치표) + 엔드 감정 재연마(영웅 10만 / 전설 50만 뎅)** · **인게임 드랍처 도감 & 사냥터 바로가기(`G`)** · **12개 맵(보스 출현 잡몹 500마리당 1회)** · **28종 몬스터(보스 6종 · 전 보스 18패턴 광역 공격 & 카이팅 방지 충격파)** · **103종 아이템(상점 32종 · 감정 주문서 100 뎅 상점 단독 판매 · 정화의 성수 제거 · 축복의 강화 서 및 신규 장갑/부츠/반지/목걸이 드랍/보상 전용)** · **23개 제작 레시피** · **4종 동행** · **6단계 전술 형상** · **좌상단 통합 버프창 & 전투 화면 집중(전체 UI 숨김/펼치기) 토글** |
-| 검증 현황 | SQL 마이그레이션 **44개**(**활성 코어 테이블 18개(레거시 매핑 포함 물리 19개 상한 고정)** / RPC **61개**), Vitest 단위 테스트 **79개 파일 · 450개 케이스** 전원 PASS |
+| 검증 현황 | SQL 마이그레이션 **45개**(**활성 코어 테이블 18개(레거시 매핑 포함 물리 19개 상한 고정)** / RPC **62개**), Vitest 단위 테스트 **80개 파일 · 455개 케이스** 전원 PASS |
 
 ---
 
@@ -308,6 +308,10 @@ single-lineage/
 - **감정 완료 전용 결과 팝업 & 고가독성 8×5 수치표 (`equipIdentifyRangePanel.js`, `uiController.js`, `style.css`)**: 감정 완료 직후 화면 중앙에 **전용 감정 결과 팝업**을 띄워 발현된 접두명·단계·확정 능력치와 함께 **`최소 수치(1단계) ~ 최대 수치(5단계)`** 및 5단계 전체 구간표를 큼직한 타이포그래피로 즉시 보여주며, 별도 수치표 모달(`identifyrange`)도 단일 `8종 × 5단계` 고가독성 표 한 장으로 정돈했다.
 - **엔드 콘텐츠 감정 재연마 (`equipLockAndReforge.js`, `api_reforge_equip_affix`)**: Lv.60 경제 시뮬레이션(만렙 순여유 자금 `~870만 뎅`, 시간당 순수익 `~12.4~15.4만 뎅`, 소각률 `54% -> ~74%` 목표 밴드 안착)에 맞춰 재연마 비용을 **영웅 `100,000 뎅` / 전설 `500,000 뎅`**(일반 `1,200` / 희귀 `3,800 뎅` 유지 + 사냥 재료)으로 개편하고, 재연마 시 기존 접두를 제외한 새 접두와 1~5단계 티어를 동시에 새로 추첨한다.
 
+### 4.22 테스트 운영자(`is_gm`) 전용 통합 콘솔 & 9중 물리 경제·소셜·랭킹 격리 (`Phase C30`)
+- **서버 권위 운영자 콘솔 (`gmConsole.js`, `gmConsolePanel.js`, `api_gm_action`, `20270102004500_phase_c30_gm_operator_console_and_isolation.sql`)**: 신규 테이블 추가 없이 `public.characters.is_gm` 플래그가 활성화된 캐릭터 로그인 시에만 HUD `[👑 GM 콘솔]`(`F9`)을 노출한다. 레벨(`Lv.1~60`)·직업 즉시 변경, 무적 모드·공격력 배율(`1x/5x/20x/100x`)·완전 회복, 뎅/성향치 조절, 비전 각인서 4종·동행 4종·수집 도감 130인장·1·2단 가속·6단계 전술 형상 즉시 해금/적용, 전 아이템 강화(`+0~+30`)·미감정/감정 접두(`8종 × 1~5단계`) 지정 지급 및 보급 세트 지급, 12맵 텔레포트, 6대 보스 로컬 격리 즉시 소환, 시간대 프리뷰 전환, 증명의 탑 단계 점프, 전역 공지 발송을 지원한다.
+- **9중 물리 격리 불변식**: 운영자 보유·획득·생성 전 아이템은 DB 트리거(`trg_gm_force_bound_character_items`)로 `bound = true`가 강제되며, 1:1 거래(`trades`/`trade_items`), 무인 위탁 거래소(등록·구매 양방향), 우편(`mails`), 결의단·공용 창고(`guilds`/`guild_members`/`guild_warehouse_items`), 파티(`parties`/`party_members`), PvP·혼돈 현상금(`api_pvp_attack`), 전투력·증명의 탑 랭킹(`api_ranking_top`, `api_proof_tower_rankings`), 오픈필드 몬스터 호스트/스냅샷 및 자동 전광판 알림에서 일반 유저와 100% 물리 분리된다.
+
 ---
 
 ## 5. 공유 Supabase (`GOWON`) 데이터베이스 & RPC 레퍼런스
@@ -328,6 +332,7 @@ single-lineage/
   - `active_tempo_buffs jsonb NOT NULL DEFAULT '{}'::jsonb` (`C10`, 1·2단 가속 및 6단계 전술 형상 만료 시각·선호 형상 검증)
   - `equip_collection jsonb NOT NULL DEFAULT '[]'::jsonb` (`C20`, 장비 수집 도감 130인장 영구 보너스)
   - `proof_tower jsonb NOT NULL DEFAULT '{}'::jsonb` (`C23`, 증명의 탑 최고 단계·최단 기록·수령 단계·주간 정산 회차)
+  - `is_gm boolean NOT NULL DEFAULT false` (`C30`, 서버 권위 테스트 운영자 식별 및 경제·소셜·랭킹 격리 플래그)
 - **`public.character_items` (및 `guild_warehouse_items`, `mail_items`, `trade_items`) 주요 확장 컬럼**:
   - `affix_id text DEFAULT NULL` (`C14/C18`, 8종 감정 접두 옵션 `keen/fierce/sturdy/vital/arcane/vampiric/avarice/warding` `CHECK` 제약 및 비장비 아이템 부여 차단)
   - `locked boolean NOT NULL DEFAULT false` (`C19`, `character_items` 장비 잠금 보호)
@@ -340,7 +345,8 @@ single-lineage/
 
 | 분류 | RPC 함수명 | 핵심 역할 및 잠금/검증 규칙 |
 | --- | --- | --- |
-| 헬스/인증 | `api_health()`, `api_auth_character(p_room, p_name, p_pin)` | 스키마 버전(`20270101233500_phase_c29_tiered_affix_identify_and_endgame_reforge`), `equip_slot_count = 10`, `equip_affix_count = 8`, `equip_affix_tier_max = 5`, `hero_reforge_cronia_cost = 100000`, `legend_reforge_cronia_cost = 500000`, `unidentified_hero_gear_enabled = true`, `identify_scroll_shop_only = true`, `shop_catalog_count = 32`, `holy_water_removed = true`, `boss_kills_threshold = 500`, 20인 정원 및 PIN 잠금 검증 |
+| 헬스/인증 | `api_health()`, `api_auth_character(p_room, p_name, p_pin)` | 스키마 버전(`20270102004500_phase_c30_gm_operator_console_and_isolation`), `gm_console_enabled = true`, `gm_strict_economy_isolation = true`, `equip_slot_count = 10`, `equip_affix_count = 8`, `equip_affix_tier_max = 5`, `hero_reforge_cronia_cost = 100000`, `legend_reforge_cronia_cost = 500000`, `unidentified_hero_gear_enabled = true`, `identify_scroll_shop_only = true`, `shop_catalog_count = 32`, `holy_water_removed = true`, `boss_kills_threshold = 500`, 20인 정원 및 PIN 잠금 검증 |
+| 운영자 콘솔 | `api_gm_action(p_session_token, p_action, p_payload)` | `characters FOR UPDATE` 잠금 및 `is_gm = true` 서버 재검증, 전 지급 아이템 `bound = true` 강제 및 `audit_log` 기록 |
 | 장비 감정/재연마 | `api_identify_equip(p_session_token, p_target)`, `api_reforge_equip_affix(p_session_token, p_target)` | 상점 전용 `identify_scroll` 1장 원자 차감 후 미감정 영웅·전설 장비에 8종 접두 + 1~5단계(`affix_tier`) CSPRNG 확정 저장(리세마라 차단); 재연마는 영웅 10만 / 전설 50만 뎅을 차감해 새 접두 + 1~5단계를 동시 재추첨 |
 | 로드/저장 | `api_get_character(p_token)`, `api_save_progress(p_token, p_patch)` | 12개 정규 맵 화이트리스트, 10-슬롯 `equip_slot` 검증(장착 시 `ring1`/`ring2` 분리 강제), `affix_id` 8종 화이트리스트 검증 및 서버 `calc_character_combat_stats` 스탯 동기화, `bound_abyss_crystal` 귀속 강제, `unlocked_skills`/`unlocked_companions` 덮어쓰기 차단, `active_tempo_buffs`·고룡/고대/10슬롯 장비 요구 레벨 검증, 수호 결의단 HP `+3%` 반영 |
 | 상점/제작 | `api_shop_buy(p_token, p_item_id, p_qty)`, `api_craft_item(p_session_token, p_recipe_id, p_qty)` | 상점 31종 1:1 카탈로그(`정화의 성수` 제거, `축복의 강화 서` 및 신규 장갑/부츠/반지/목걸이 드랍·보상 전용, 중복 주문서 통합), 혼돈 할증(`+20/+35%`) 우선 및 비혼돈 수호 결의단 `-5%` 감면, 23종 제작 원자 차감/지급 |
