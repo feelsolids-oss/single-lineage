@@ -20,6 +20,8 @@ import {
 } from '../net/openFieldHost.js';
 import { RemotePlayers } from './remotePlayers.js';
 import { PowerSaveManager } from '../core/powerSave.js';
+import { HuntingReportTracker } from '../core/huntingReport.js';
+import { sanitizeEquipCollection } from '../core/equipCollection.js';
 import { SocialService } from '../net/social.js';
 import {
   autosaveIntervalSec,
@@ -1669,6 +1671,11 @@ export function createLoopDomain(ctx = {}) {
     player.companionSummonRemainingSec = player.activeCompanionId
       ? Math.max(0, Number(getPlayerSummonRemainingSec(player)) || 0)
       : 0;
+    player.equipCollection = sanitizeEquipCollection(
+      player.equipCollection ?? player.equip_collection,
+      GameData.ITEMS
+    );
+    HuntingReportTracker.resetSession();
     applyStoredAutoSettings(player); // [P12-2] 로컬 저장 오토 정책(버전 키) 복원, 손상 시 기본값 폴백
     applyStoredSkillBookToPlayer(player, { cls: GameData.CLASSES[player.classId] }); // [P-Skill-2] 캐릭터·클래스별 스킬 퀵슬롯/오토 설정 로컬 복원
     player.talents = sanitizePlayerTalents(player, GameData.TALENT_TREES);
@@ -1875,6 +1882,12 @@ export function createLoopDomain(ctx = {}) {
       const nextSyncedAt = res.serverState?.synced_at || res.syncedAt || null;
       if (nextSyncedAt && state.player) {
         state.player.serverSyncedAt = nextSyncedAt;
+      }
+      if (Array.isArray(res.serverState?.equip_collection) && state.player) {
+        state.player.equipCollection = sanitizeEquipCollection(
+          res.serverState.equip_collection,
+          GameData.ITEMS
+        );
       }
       state.autoSaveTimer = 0;
       if (gateSig !== null) {

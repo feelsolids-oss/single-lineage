@@ -22,6 +22,9 @@ export function buildAutoPolicyPanelHtml(cfg = {}) {
   const s = sanitizeAutoSettings(cfg);
   const rMp = AUTO_SETTING_RANGES.mpReservePct;
   const rRet = AUTO_SETTING_RANGES.autoReturnHpPct;
+  const rPotQty = AUTO_SETTING_RANGES.autoRestockPotionTargetQty;
+  const rScrQty = AUTO_SETTING_RANGES.autoRestockKeepReturnScrolls;
+  const rMinGold = AUTO_SETTING_RANGES.autoRestockMinReserveGold;
   const formOptionsHtml = [
     `<option value="${PREFERRED_FORM_AUTO_HIGHEST}" ${s.preferredFormId === PREFERRED_FORM_AUTO_HIGHEST ? 'selected' : ''}>최상위 해금 형상 자동 (권장)</option>`,
     ...TACTICAL_FORMS.map(
@@ -71,6 +74,36 @@ export function buildAutoPolicyPanelHtml(cfg = {}) {
         <input type="range" id="rngAutoReturnHpPct" min="${rRet.min}" max="${rRet.max}" step="${rRet.step}" value="${s.autoReturnHpPct}" />
       </div>
       ${checkRow('chkAutoLeapOnDanger', '위기 무작위 도약 (무작위 도약 서 자동 사용)', s.autoLeapOnDanger)}
+
+      <div class="ap-title">🧪 위기 귀환 후 물약·귀환서 자동 보급 & 사냥터 복귀 루프</div>
+      ${checkRow('chkAutoRestockEnabled', '위기 귀환 시 속삭임 섬 상점에서 회복약·귀환서 자동 보충 실행', s.autoRestockEnabled)}
+      ${checkRow('chkAutoRestockReturnToMap', '보급 완료 후 직전 사냥터로 자동 복귀하여 사냥 재개 (3분 내 3회 위기 시 안전 대기)', s.autoRestockReturnToMap)}
+      <div class="ap-row">
+        <span class="ap-label">자동 보급 주력 회복약 품목</span>
+        <select id="selAutoRestockPotionId" class="social-select" aria-label="자동 보급 회복약 선택">
+          <option value="red_potion" ${s.autoRestockPotionId === 'red_potion' ? 'selected' : ''}>붉은 회복약 (기본 45 크로니아)</option>
+          <option value="conc_potion" ${s.autoRestockPotionId === 'conc_potion' ? 'selected' : ''}>농축 회복약 (기본 140 크로니아)</option>
+        </select>
+      </div>
+      <div class="ap-row ap-slider">
+        <span class="ap-label">회복약 목표 보충 수량 <strong id="lblAutoRestockPotionQty">${s.autoRestockPotionTargetQty}개</strong> (${rPotQty.min}~${rPotQty.max}개)</span>
+        <input type="range" id="rngAutoRestockPotionQty" min="${rPotQty.min}" max="${rPotQty.max}" step="${rPotQty.step}" value="${s.autoRestockPotionTargetQty}" />
+      </div>
+      <div class="ap-row ap-slider">
+        <span class="ap-label">속삭임 귀환 서 최소 유지 수량 <strong id="lblAutoRestockScrollQty">${s.autoRestockKeepReturnScrolls}장</strong> (${rScrQty.min}~${rScrQty.max}장)</span>
+        <input type="range" id="rngAutoRestockScrollQty" min="${rScrQty.min}" max="${rScrQty.max}" step="${rScrQty.step}" value="${s.autoRestockKeepReturnScrolls}" />
+      </div>
+      <div class="ap-row ap-slider">
+        <span class="ap-label">최소 비상 보존 크로니아 <strong id="lblAutoRestockMinGold">${s.autoRestockMinReserveGold.toLocaleString()}</strong></span>
+        <input type="range" id="rngAutoRestockMinGold" min="${rMinGold.min}" max="${rMinGold.max}" step="${rMinGold.step}" value="${s.autoRestockMinReserveGold}" />
+      </div>
+      <div class="ap-row">
+        <span class="ap-label">밤새 사냥 결산 리포트 & 안전지대 즉시 보급</span>
+        <span class="ap-inline-btns">
+          <button type="button" class="btn-classic" id="btnAutoRunRestockNow">🧪 지금 보급 실행</button>
+          <button type="button" class="btn-classic gold" id="btnAutoOpenHuntReport">📊 방치 사냥 리포트 (H)</button>
+        </span>
+      </div>
 
       <div class="ap-title">⚔ 대인(PvP) 피습 대응 정책 (오토 비선공 고정)</div>
       <div class="ap-row">
@@ -157,6 +190,56 @@ export function bindAutoPolicyPanel(root, onChange, hooks = {}) {
   const leapOn = root?.querySelector('#chkAutoLeapOnDanger');
   if (leapOn) {
     leapOn.onchange = (e) => onChange({ autoLeapOnDanger: Boolean(e.target.checked) });
+  }
+  const restockOn = root?.querySelector('#chkAutoRestockEnabled');
+  if (restockOn) {
+    restockOn.onchange = (e) => onChange({ autoRestockEnabled: Boolean(e.target.checked) });
+  }
+  const restockRet = root?.querySelector('#chkAutoRestockReturnToMap');
+  if (restockRet) {
+    restockRet.onchange = (e) => onChange({ autoRestockReturnToMap: Boolean(e.target.checked) });
+  }
+  const selRestockPot = root?.querySelector('#selAutoRestockPotionId');
+  if (selRestockPot) {
+    selRestockPot.onchange = (e) => {
+      const v = sanitizeAutoSettings({ autoRestockPotionId: String(e.target.value || '') }).autoRestockPotionId;
+      onChange({ autoRestockPotionId: v });
+    };
+  }
+  const rngPotQty = root?.querySelector('#rngAutoRestockPotionQty');
+  const lblPotQty = root?.querySelector('#lblAutoRestockPotionQty');
+  if (rngPotQty) {
+    rngPotQty.oninput = () => {
+      const v = sanitizeAutoSettings({ autoRestockPotionTargetQty: Number(rngPotQty.value) }).autoRestockPotionTargetQty;
+      if (lblPotQty) lblPotQty.textContent = `${v}개`;
+      onChange({ autoRestockPotionTargetQty: v });
+    };
+  }
+  const rngScrQty = root?.querySelector('#rngAutoRestockScrollQty');
+  const lblScrQty = root?.querySelector('#lblAutoRestockScrollQty');
+  if (rngScrQty) {
+    rngScrQty.oninput = () => {
+      const v = sanitizeAutoSettings({ autoRestockKeepReturnScrolls: Number(rngScrQty.value) }).autoRestockKeepReturnScrolls;
+      if (lblScrQty) lblScrQty.textContent = `${v}장`;
+      onChange({ autoRestockKeepReturnScrolls: v });
+    };
+  }
+  const rngMinGold = root?.querySelector('#rngAutoRestockMinGold');
+  const lblMinGold = root?.querySelector('#lblAutoRestockMinGold');
+  if (rngMinGold) {
+    rngMinGold.oninput = () => {
+      const v = sanitizeAutoSettings({ autoRestockMinReserveGold: Number(rngMinGold.value) }).autoRestockMinReserveGold;
+      if (lblMinGold) lblMinGold.textContent = v.toLocaleString();
+      onChange({ autoRestockMinReserveGold: v });
+    };
+  }
+  const btnRestockNow = root?.querySelector('#btnAutoRunRestockNow');
+  if (btnRestockNow && typeof hooks?.onRunRestockNow === 'function') {
+    btnRestockNow.onclick = () => hooks.onRunRestockNow();
+  }
+  const btnOpenReport = root?.querySelector('#btnAutoOpenHuntReport');
+  if (btnOpenReport && typeof hooks?.onOpenHuntReport === 'function') {
+    btnOpenReport.onclick = () => hooks.onOpenHuntReport();
   }
   const pvpDef = root?.querySelector('#selAutoPvpDefensePolicy');
   if (pvpDef) {

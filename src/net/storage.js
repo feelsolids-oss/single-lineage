@@ -15,6 +15,7 @@ import {
   resolveTargetEquipSlot
 } from '../core/equipmentSlots.js';
 import { normalizeEquipAffixId } from '../core/equipAffixes.js';
+import { sanitizeEquipCollection } from '../core/equipCollection.js';
 
 import {
   MAX_LEVEL,
@@ -415,7 +416,8 @@ export const StorageService = (() => {
             : 0
         },
         stats: d.stats || { kills: 0, bossKills: 0, maxEnchantReached: 0 },
-        talents: sanitizePlayerTalents(d, gd?.TALENT_TREES)
+        talents: sanitizePlayerTalents(d, gd?.TALENT_TREES),
+        equipCollection: sanitizeEquipCollection(d.equipCollection ?? d.equip_collection, gd?.ITEMS)
       },
       items: serializeCharacterItems(d)
     };
@@ -589,6 +591,10 @@ export const StorageService = (() => {
       unlockedCompanions,
       activeCompanionId,
       companionSummonRemainingSec,
+      equipCollection: sanitizeEquipCollection(
+        c.equip_collection ?? prefs.equipCollection,
+        gd?.ITEMS
+      ),
       stats: prefs.stats || {
         kills: 0,
         bossKills: 0,
@@ -2013,6 +2019,86 @@ export const StorageService = (() => {
     }
   }
 
+  // ---- 공개 API 14: 서버 권위 장비 도감 영구 등록(소모) (Phase C20) ----
+  async function registerEquipCollection(targetPayload = {}) {
+    if (!targetPayload || typeof targetPayload !== 'object') {
+      return {
+        ok: false,
+        source: 'validation',
+        code: 'INVALID_TARGET',
+        error: '도감 등록 대상 정보가 유효하지 않습니다.'
+      };
+    }
+
+    const activeToken = currentSession?.token || readSessionStorage()?.token || null;
+    if (!activeToken) {
+      return {
+        ok: false,
+        source: 'offline',
+        code: 'NO_SESSION',
+        error: '서버 세션이 없습니다.'
+      };
+    }
+
+    try {
+      const res = await callRpc('api_register_equip_collection', {
+        p_session_token: activeToken,
+        p_target: targetPayload
+      });
+
+      if (res?.ok === false && res?.code === 'INVALID_SESSION') {
+        clearSession();
+        showSaveAlertBanner('INVALID_SESSION', '');
+      }
+
+      if (!res || res.ok !== true) {
+        return {
+          ok: false,
+          source: 'remote',
+          code: res?.code || 'COLLECTION_REGISTER_FAILED',
+          error: res?.error || '장비 도감 등록 처리에 실패했습니다.',
+          required_enhance: res?.required_enhance,
+          current_enhance: res?.current_enhance
+        };
+      }
+
+      hideSaveAlertBanner();
+      const gd = getGameDataRef();
+      return {
+        ok: true,
+        source: 'remote',
+        collection_key: res.collection_key || null,
+        item_id: res.item_id || null,
+        tier: res.tier || 'base',
+        required_enhance: Number(res.required_enhance ?? 0),
+        consumed_row_id: res.consumed_row_id ?? null,
+        consumed_enhance: Number(res.consumed_enhance ?? 0),
+        consumed_affix_id: normalizeEquipAffixId(res.consumed_affix_id),
+        equip_collection: sanitizeEquipCollection(res.equip_collection, gd?.ITEMS),
+        total_registered: Number(res.total_registered ?? 0),
+        max_hp: Number(res.max_hp ?? 0),
+        hp: Number(res.hp ?? 0),
+        cur: Number(res.cur ?? 0),
+        items: Array.isArray(res.items) ? res.items : null,
+        warehouse: Array.isArray(res.warehouse) ? res.warehouse : null
+      };
+    } catch (err) {
+      const missingRpc = err?.status === 404 || err?.code === 'PGRST202';
+      const msg = showSaveAlertBanner(
+        missingRpc ? 'RPC_NOT_DEPLOYED' : 'NETWORK_ERROR',
+        missingRpc
+          ? '서버 DB에 장비 수집 도감 기능(api_register_equip_collection)이 아직 배포되지 않았습니다. 최신 마이그레이션 적용 상태를 확인해주세요.'
+          : `서버와 통신할 수 없어 장비 도감 등록을 완료하지 못했습니다. 연결 상태를 확인해주세요.${err?.status ? ` (HTTP ${err.status})` : ''}`
+      );
+      return {
+        ok: false,
+        source: 'remote',
+        code: missingRpc ? 'RPC_NOT_DEPLOYED' : (err?.code || 'NETWORK_ERROR'),
+        error: msg
+      };
+    }
+  }
+
   return {
     MAX_CHARACTER_LEVEL,
     MAX_PLAYERS_PER_ROOM,
@@ -2043,7 +2129,8 @@ export const StorageService = (() => {
     unlockCompanion,
     submitSanctuaryScore,
     imprintSanctuary,
-    reforgeEquipAffix
+    reforgeEquipAffix,
+    registerEquipCollection
   };
 })();
 
@@ -2057,3 +2144,4 @@ export const unlockCompanion = StorageService.unlockCompanion;
 export const submitSanctuaryScore = StorageService.submitSanctuaryScore;
 export const imprintSanctuary = StorageService.imprintSanctuary;
 export const reforgeEquipAffix = StorageService.reforgeEquipAffix;
+export const registerEquipCollection = StorageService.registerEquipCollection;

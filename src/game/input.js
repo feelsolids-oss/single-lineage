@@ -229,6 +229,9 @@ export function createInputDomain(ctx = {}) {
         } else if (k === 'g' && !e.ctrlKey && !e.metaKey && !e.altKey) {
           e.preventDefault();
           state.callbacks?.onOpenModal?.('codex');
+        } else if (k === 'h' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault();
+          state.callbacks?.onOpenModal?.('huntreport');
         }
       });
 

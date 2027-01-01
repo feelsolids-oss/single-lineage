@@ -108,6 +108,7 @@ export function computeInventoryDomSignature(player, uiState = {}) {
 
   const as = player.autoSettings || {};
   const autoSellKey = `${as.autoSellCommon ? 1 : 0}${as.autoSellRare ? 1 : 0}${as.autoSellHero ? 1 : 0}${as.autoSellProtectAffixed !== false ? 1 : 0}`;
+  const colKey = Array.isArray(player.equipCollection) ? player.equipCollection.length : 0;
 
   return [
     `lv:${Math.floor(Number(player.level || 1))}`,
@@ -116,6 +117,7 @@ export function computeInventoryDomSignature(player, uiState = {}) {
     `b:${bagEntries}`,
     `sk:${skillsKey}`,
     `cp:${compKey}:${player.activeCompanionId || ''}`,
+    `col:${colKey}`,
     `as:${autoSellKey}`,
     `sel:${uiState.selectedInvUid || ''}`,
     `pend:${uiState.enchantPendingScrollId || ''}`,
@@ -166,6 +168,7 @@ export function computeEquipmentDomSignature(player, derivedStats, uiState = {})
     `map:${player.mapId || ''}`,
     `e:${eqEntries}`,
     `b:${bagEntries}`,
+    `col:${Array.isArray(player.equipCollection) ? player.equipCollection.length : 0}`,
     `st:${Math.floor(Number(d.atk || 0))}:${Math.floor(Number(d.def || 0))}:${Math.floor(Number(d.maxHp || 0))}:${Math.floor(Number(d.maxMp || 0))}:${Math.round(Number(d.crit || 0) * 100)}`,
     `sel:${uiState.selectedEquipSlot || 'weapon'}`
   ].join('|');

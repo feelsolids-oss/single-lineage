@@ -241,9 +241,35 @@ export function normalizeAutoSettings(raw) {
     'autoSellCommon',
     'autoSellRare',
     'autoSellHero',
-    'autoSellProtectAffixed'
+    'autoSellProtectAffixed',
+    'autoRestockEnabled',
+    'autoRestockReturnToMap'
   ]) {
     if (typeof src[key] === 'boolean') normalized[key] = src[key];
+  }
+  if (
+    typeof src.autoRestockPotionId === 'string' &&
+    (src.autoRestockPotionId === 'red_potion' || src.autoRestockPotionId === 'conc_potion')
+  ) {
+    normalized.autoRestockPotionId = src.autoRestockPotionId;
+  }
+  if (src.autoRestockPotionTargetQty !== undefined && typeof src.autoRestockPotionTargetQty !== 'boolean') {
+    const q = Number(src.autoRestockPotionTargetQty);
+    if (Number.isFinite(q) && q >= 20 && q <= 500) {
+      normalized.autoRestockPotionTargetQty = Math.round(q / 10) * 10;
+    }
+  }
+  if (src.autoRestockKeepReturnScrolls !== undefined && typeof src.autoRestockKeepReturnScrolls !== 'boolean') {
+    const sQty = Number(src.autoRestockKeepReturnScrolls);
+    if (Number.isFinite(sQty) && sQty >= 0 && sQty <= 30) {
+      normalized.autoRestockKeepReturnScrolls = Math.round(sQty);
+    }
+  }
+  if (src.autoRestockMinReserveGold !== undefined && typeof src.autoRestockMinReserveGold !== 'boolean') {
+    const minG = Number(src.autoRestockMinReserveGold);
+    if (Number.isFinite(minG) && minG >= 0 && minG <= 100000) {
+      normalized.autoRestockMinReserveGold = Math.round(minG / 1000) * 1000;
+    }
   }
   if (typeof src.preferredFormId === 'string' && src.preferredFormId.trim().length > 0) {
     const cleanPref = src.preferredFormId.trim();

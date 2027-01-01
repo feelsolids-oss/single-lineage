@@ -16,8 +16,14 @@ export const AUTO_SETTING_RANGES = Object.freeze({
   autoPotionPct: Object.freeze({ min: 20, max: 90, step: 5, def: 70 }),
   autoReturnPct: Object.freeze({ min: 0, max: 50, step: 5, def: 25 }),
   autoReturnHpPct: Object.freeze({ min: 15, max: 45, step: 5, def: 25 }),
-  mpReservePct: Object.freeze({ min: 0, max: 60, step: 5, def: 20 })
+  mpReservePct: Object.freeze({ min: 0, max: 60, step: 5, def: 20 }),
+  autoRestockPotionTargetQty: Object.freeze({ min: 20, max: 500, step: 10, def: 150 }),
+  autoRestockKeepReturnScrolls: Object.freeze({ min: 0, max: 30, step: 1, def: 5 }),
+  autoRestockMinReserveGold: Object.freeze({ min: 0, max: 100000, step: 1000, def: 2000 })
 });
+
+export const AUTO_RESTOCK_POTION_CHOICES = Object.freeze(['red_potion', 'conc_potion']);
+export const DEFAULT_AUTO_RESTOCK_POTION_CHOICE = 'red_potion';
 
 export const PVP_DEFENSE_POLICIES = Object.freeze([
   'emergency_return',
@@ -44,7 +50,9 @@ export const AUTO_SETTING_BOOL_DEFAULTS = Object.freeze({
   autoSellCommon: false,
   autoSellRare: false,
   autoSellHero: false,
-  autoSellProtectAffixed: true
+  autoSellProtectAffixed: true,
+  autoRestockEnabled: false,
+  autoRestockReturnToMap: true
 });
 
 function clampNumber(raw, range) {
@@ -95,7 +103,19 @@ export function sanitizeAutoSettings(raw) {
     autoPotionPct: clampNumber(src.autoPotionPct, AUTO_SETTING_RANGES.autoPotionPct),
     autoReturnPct,
     autoReturnHpPct,
-    mpReservePct: clampNumber(src.mpReservePct, AUTO_SETTING_RANGES.mpReservePct)
+    mpReservePct: clampNumber(src.mpReservePct, AUTO_SETTING_RANGES.mpReservePct),
+    autoRestockPotionTargetQty: clampNumber(
+      src.autoRestockPotionTargetQty,
+      AUTO_SETTING_RANGES.autoRestockPotionTargetQty
+    ),
+    autoRestockKeepReturnScrolls: clampNumber(
+      src.autoRestockKeepReturnScrolls,
+      AUTO_SETTING_RANGES.autoRestockKeepReturnScrolls
+    ),
+    autoRestockMinReserveGold: clampNumber(
+      src.autoRestockMinReserveGold,
+      AUTO_SETTING_RANGES.autoRestockMinReserveGold
+    )
   };
   for (const [key, def] of Object.entries(AUTO_SETTING_BOOL_DEFAULTS)) {
     out[key] = coerceBool(src[key], def);
@@ -125,6 +145,13 @@ export function sanitizeAutoSettings(raw) {
   out.preferredFormId = normalizePreferredFormId(
     src.preferredFormId ?? PREFERRED_FORM_AUTO_HIGHEST
   );
+
+  // [Phase C20] 자동 물약 보급 품목 (기본값: red_potion)
+  const rawRestockPot =
+    typeof src.autoRestockPotionId === 'string' ? src.autoRestockPotionId.trim() : '';
+  out.autoRestockPotionId = AUTO_RESTOCK_POTION_CHOICES.includes(rawRestockPot)
+    ? rawRestockPot
+    : DEFAULT_AUTO_RESTOCK_POTION_CHOICE;
 
   // 레거시 필드 호환: 공격/생존 스킬 중 하나라도 켜져 있으면 autoUseSkill 유지
   out.autoUseSkill = out.autoAttackSkill || out.autoSurvivalSkill;

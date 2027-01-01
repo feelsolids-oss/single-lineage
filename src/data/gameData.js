@@ -13,6 +13,10 @@ import {
   aggregateEquippedAffixModifiers
 } from '../core/equipAffixes.js';
 import {
+  sanitizeEquipCollection,
+  computeEquipCollectionModifiers
+} from '../core/equipCollection.js';
+import {
   MAX_LEVEL,
   LEVEL_GROWTH_RULES,
   MAX_ENHANCE_LEVEL,
@@ -483,6 +487,20 @@ export const GameData = (() => {
     equipHitBonus += affixModifiers.hitBonus;
     equipTelegraphReduction += affixModifiers.bossTelegraphReduction;
 
+    const collectionModifiers = computeEquipCollectionModifiers(
+      player?.equipCollection ?? player?.equip_collection,
+      ITEMS
+    );
+    if (collectionModifiers.active) {
+      atk += collectionModifiers.atk;
+      def += collectionModifiers.def;
+      maxHp += collectionModifiers.bonusHp;
+      maxMp += collectionModifiers.bonusMp;
+      crit += collectionModifiers.critBonus;
+      equipHitBonus += collectionModifiers.hitBonus;
+      equipTelegraphReduction += collectionModifiers.bossTelegraphReduction;
+    }
+
     let atkSpeedMult = 1.0;
     let moveSpeedMult = 1.0;
 
@@ -621,8 +639,12 @@ export const GameData = (() => {
         (Number(tempoModifiers.bossTelegraphReduction) || 0) + equipTelegraphReduction
       ),
       lifeOnHit: affixModifiers.lifeOnHit,
-      croniaGainBonus: affixModifiers.croniaGainBonus,
+      croniaGainBonus: Math.min(
+        0.5,
+        affixModifiers.croniaGainBonus + collectionModifiers.croniaGainBonus
+      ),
       affixModifiers,
+      collectionModifiers,
       unbuffedAttackInterval: speedProfile.unbuffedIntervalSec,
       attackRange: speedProfile.attackRange,
       attackInterval: speedProfile.attackInterval,
@@ -730,6 +752,7 @@ export const GameData = (() => {
       unlockedCompanions: [],
       activeCompanionId: null,
       companionSummonRemainingSec: 0,
+      equipCollection: [],
       stats: {
         kills: 0,
         bossKills: 0,

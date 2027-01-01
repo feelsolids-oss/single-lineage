@@ -53,6 +53,18 @@ import {
   isEquipLocked,
   evaluateEquipReforge
 } from '../core/equipLockAndReforge.js';
+import {
+  COLLECTION_TIER_LABELS,
+  sanitizeEquipCollection,
+  computeEquipCollectionModifiers,
+  evaluateCollectionRegistration,
+  formatCollectionRewardSummary
+} from '../core/equipCollection.js';
+import { HuntingReportTracker } from '../core/huntingReport.js';
+import {
+  planAutoRestockPurchases,
+  evaluateAutoReturnToHuntingMap
+} from '../core/autoRestock.js';
 import { PowerSaveManager } from '../core/powerSave.js';
 import { RemotePlayers } from './remotePlayers.js';
 import { createPartyExpBatcher } from '../core/expBatcher.js';
@@ -580,6 +592,14 @@ export function createCombatDomain(ctx = {}) {
           player.bagEquips.push(newEquip);
         }
         PowerSaveManager.recordItemGain(fullLegendName, 1);
+        HuntingReportTracker.recordEquipPickup({
+          itemId,
+          fullName: fullLegendName,
+          rarity: 'legend',
+          affixId: rolledAffixId,
+          affixSummary: rolledAffixId ? formatEquipAffixBadgeText(rolledAffixId) : '',
+          mapName: GameData.MAPS?.[player.mapId]?.name || player.mapId || ''
+        });
 
         SoundEngine.playItemDrop(true);
         actions.triggerScreenFlash?.('rgba(255, 215, 70, 1)', 0.28);
@@ -692,6 +712,20 @@ export function createCombatDomain(ctx = {}) {
     crit += affixModifiers.critBonus;
     equipHitBonus += affixModifiers.hitBonus;
     equipTelegraphReduction += affixModifiers.bossTelegraphReduction;
+
+    const collectionModifiers = computeEquipCollectionModifiers(
+      player.equipCollection ?? player.equip_collection,
+      GameData.ITEMS
+    );
+    if (collectionModifiers.active) {
+      atk += collectionModifiers.atk;
+      def += collectionModifiers.def;
+      maxHp += collectionModifiers.bonusHp;
+      maxMp += collectionModifiers.bonusMp;
+      crit += collectionModifiers.critBonus;
+      equipHitBonus += collectionModifiers.hitBonus;
+      equipTelegraphReduction += collectionModifiers.bossTelegraphReduction;
+    }
 
     let atkSpeedMult = 1.0;
     let moveSpeedMult = 1.0;
@@ -854,8 +888,12 @@ export function createCombatDomain(ctx = {}) {
         (Number(tempoModifiers.bossTelegraphReduction) || 0) + equipTelegraphReduction
       ),
       lifeOnHit: affixModifiers.lifeOnHit,
-      croniaGainBonus: affixModifiers.croniaGainBonus,
+      croniaGainBonus: Math.min(
+        0.5,
+        affixModifiers.croniaGainBonus + collectionModifiers.croniaGainBonus
+      ),
       affixModifiers,
+      collectionModifiers,
       unbuffedAttackInterval: speedProfile.unbuffedIntervalSec,
       attackRange: speedProfile.attackRange,
       attackInterval: speedProfile.attackInterval,
@@ -4039,8 +4077,9 @@ export function createCombatDomain(ctx = {}) {
       inSafeZone: Boolean(curMap?.isSafeZone)
     });
     const rewardExp = frenzyRewards.exp;
-    const croniaMult = 1 + Math.min(0.36, Math.max(0, Number(state.derivedStats?.croniaGainBonus || 0)));
+    const croniaMult = 1 + Math.min(0.5, Math.max(0, Number(state.derivedStats?.croniaGainBonus || 0)));
     const goldAmt = croniaMult > 1 ? Math.round(frenzyRewards.cur * croniaMult) : frenzyRewards.cur;
+    HuntingReportTracker.recordMonsterKill({ isBoss: Boolean(mobTpl.isBoss) });
 
     const activePartyCount = Number(
       state.socialState.party?.member_count || state.socialState.partyMembers?.length || 0
@@ -4535,12 +4574,14 @@ export function createCombatDomain(ctx = {}) {
 
     player.exp = Math.max(0, Math.floor((player.exp || 0) + gain));
     PowerSaveManager.recordExpGain(gain);
+    HuntingReportTracker.recordExpGain(gain);
     let needed = calcExpNeeded(player.level);
     actions.log?.(`${mobName} 처치! 경험치 +${gain.toLocaleString()} 획득`, 'exp');
 
     while (!isMaxLevel(player.level) && player.exp >= needed) {
       player.exp -= needed;
       player.level = Math.min(MAX_LEVEL, player.level + 1);
+      HuntingReportTracker.recordLevelUp(1);
       recalcStats();
       player.hp = state.derivedStats.maxHp;
       player.mp = state.derivedStats.maxMp;
@@ -4646,6 +4687,8 @@ export function createCombatDomain(ctx = {}) {
     const derivedStats = state.derivedStats;
     const actorState = state.actorState;
     const prevMap = GameData.MAPS[player.mapId];
+    const originMapId = prevMap?.id || player.mapId;
+    const originMapName = prevMap?.name || player.mapId;
     const destMap = GameData.MAPS.whisper_isle;
     const wasAuto = Boolean(actorState.autoHunt);
 
@@ -4661,14 +4704,25 @@ export function createCombatDomain(ctx = {}) {
       const record = PowerSaveManager.recordEmergencyReturn({
         itemId,
         itemName: tpl?.name || '속삭임 귀환 서',
-        fromMapId: prevMap?.id || player.mapId,
-        fromMapName: prevMap?.name || player.mapId,
+        fromMapId: originMapId,
+        fromMapName: originMapName,
         toMapId: destMap?.id || 'whisper_isle',
         toMapName: destMap?.name || '속삭임 섬',
         reason: crisisReason || 'CRISIS_HP',
         hpPct
       });
       actorState.lastEmergencyReturn = record;
+      HuntingReportTracker.recordEmergencyReturn({
+        fromMapName: originMapName,
+        reason: crisisReason || 'CRISIS_HP'
+      });
+      if (!Array.isArray(state.recentEmergencyReturnTimestamps)) {
+        state.recentEmergencyReturnTimestamps = [];
+      }
+      state.recentEmergencyReturnTimestamps.push(Date.now());
+      if (state.recentEmergencyReturnTimestamps.length > 10) {
+        state.recentEmergencyReturnTimestamps.shift();
+      }
     }
 
     actorState.targetMonster = null;
@@ -4681,6 +4735,14 @@ export function createCombatDomain(ctx = {}) {
     actions.enterMap?.('whisper_isle', destMap?.spawnX, destMap?.spawnY);
     state.saveGate?.markDirty?.('MAP_RETURN');
     actions.saveCurrentCharacter?.(true);
+
+    if (isAuto && player.autoSettings?.autoRestockEnabled === true) {
+      void executeAutoRestockAndResume({
+        originMapId,
+        crisisReason: crisisReason || 'CRISIS_HP',
+        manualOnly: false
+      });
+    }
   }
 
   function useConsumableItem(itemId, isAuto = false, extraOpts = null) {
@@ -5863,6 +5925,9 @@ export function createCombatDomain(ctx = {}) {
         GameData.COMPANIONS_BY_ID
       );
     }
+    if (c.equip_collection !== undefined) {
+      player.equipCollection = sanitizeEquipCollection(c.equip_collection, GameData.ITEMS);
+    }
     if (c.active_tempo_buffs && typeof c.active_tempo_buffs === 'object') {
       const normTempo = normalizeActiveTempoBuffs(c.active_tempo_buffs, {
         nowMs: Date.now(),
@@ -6029,6 +6094,7 @@ export function createCombatDomain(ctx = {}) {
     unlockedSkills = null,
     unlockedCompanions = null,
     activeCompanionId = undefined,
+    equipCollection = null,
     preserveUidHint = null
   } = {}) {
     const player = state.player;
@@ -6037,6 +6103,9 @@ export function createCombatDomain(ctx = {}) {
     if (cur !== null && cur !== undefined && Number.isFinite(Number(cur))) {
       player.cur = Math.max(0, Math.floor(Number(cur)));
       player.gold = player.cur;
+    }
+    if (equipCollection !== null && equipCollection !== undefined) {
+      player.equipCollection = sanitizeEquipCollection(equipCollection, GameData.ITEMS);
     }
 
     if (unlockedSkills !== null && unlockedSkills !== undefined) {
@@ -7810,6 +7879,10 @@ export function createCombatDomain(ctx = {}) {
     player.cur = Math.max(0, Math.floor((player.cur ?? player.gold ?? 0) + part.totalGold));
     player.gold = player.cur;
     PowerSaveManager.recordGoldGain(part.totalGold);
+    HuntingReportTracker.recordBatchSell({
+      count: part.soldCount,
+      gold: part.totalGold
+    });
     SoundEngine.playGoldDrop();
 
     const summaryParts = ['common', 'rare', 'hero']
@@ -8056,6 +8129,409 @@ export function createCombatDomain(ctx = {}) {
     }
   }
 
+  function getEquipCollectionState() {
+    const player = state.player;
+    return computeEquipCollectionModifiers(player?.equipCollection, GameData.ITEMS);
+  }
+
+  async function registerEquipCollection(itemId, tier = 'base', targetUid = null) {
+    const player = state.player;
+    if (!player) {
+      return { ok: false, code: 'NO_PLAYER', error: '활성 캐릭터가 없습니다.' };
+    }
+
+    const cleanId = String(itemId || '').trim();
+    const cleanTier = tier === 'master' ? 'master' : 'base';
+    const preEval = evaluateCollectionRegistration({
+      player,
+      itemId: cleanId,
+      tier: cleanTier,
+      targetUid,
+      itemsById: GameData.ITEMS
+    });
+
+    if (!preEval.canRegister) {
+      actions.log?.(`⚠ [수집 도감 등록 불가] ${preEval.reason}`, 'warn');
+      return {
+        ok: false,
+        code: preEval.code,
+        error: preEval.reason,
+        evaluation: preEval
+      };
+    }
+
+    const cand = preEval.candidate;
+    const tpl = GameData.ITEMS?.[cleanId] || GameData.EQUIP_TEMPLATES?.[cleanId] || null;
+    const consumedName = formatAffixedEquipName(
+      cand.item.name || tpl?.name || cleanId,
+      cand.item.affixId,
+      cand.enhance
+    );
+    const prevMilestones = computeEquipCollectionModifiers(player.equipCollection, GameData.ITEMS)
+      .activeMilestones.length;
+
+    state.socialMutationLockCount += 1;
+    emitSocialStateEvent();
+    try {
+      const activeToken = SessionManager.getToken() || StorageService.getSession()?.token || '';
+      if (activeToken) {
+        const flushRes = await flushDirtyProgressBeforeAuthorityRpc();
+        if (!flushRes.ok) {
+          actions.log?.(`⚠ [수집 도감 등록 중단] ${flushRes.error}`, 'warn');
+          return flushRes;
+        }
+
+        const liveEval = evaluateCollectionRegistration({
+          player,
+          itemId: cleanId,
+          tier: cleanTier,
+          targetUid: cand.item.uid,
+          itemsById: GameData.ITEMS
+        });
+        const liveCand = liveEval.canRegister ? liveEval.candidate : cand;
+
+        const targetPayload = {
+          ...(liveCand.item.rowId ? { character_item_id: liveCand.item.rowId } : {}),
+          item_id: cleanId,
+          tier: cleanTier,
+          bag_slot: 50 + Math.max(0, liveCand.bagIndex)
+        };
+
+        const rpcRes = await StorageService.registerEquipCollection(targetPayload);
+        if (!rpcRes || rpcRes.ok !== true) {
+          const failMsg = rpcRes?.error || '서버에서 장비 도감 등록 요청이 거부되었습니다.';
+          actions.log?.(`⚠ [수집 도감 등록 실패] ${failMsg}`, 'warn');
+          return {
+            ok: false,
+            code: rpcRes?.code || 'COLLECTION_REGISTER_FAILED',
+            error: failMsg
+          };
+        }
+
+        if (Array.isArray(rpcRes.items)) {
+          applyAuthoritativeInventorySnapshot({
+            cur: rpcRes.cur,
+            items: rpcRes.items,
+            warehouse: rpcRes.warehouse,
+            equipCollection: rpcRes.equip_collection
+          });
+        } else {
+          player.equipCollection = sanitizeEquipCollection(rpcRes.equip_collection, GameData.ITEMS);
+          await reloadAuthoritativeCharacter({ preserveLocalPosition: true });
+        }
+
+        recalcStats();
+        if (Number.isFinite(Number(rpcRes.hp)) && rpcRes.hp > 0) {
+          player.hp = Math.min(state.derivedStats.maxHp, Math.max(player.hp, Math.round(rpcRes.hp)));
+        }
+      } else {
+        // 오프라인/로컬 테스트 모드 (세션 토큰 미보유 시에만 동작)
+        const bagIdx = player.bagEquips.findIndex((eq) => eq && eq.uid === cand.item.uid);
+        if (bagIdx < 0) {
+          return { ok: false, code: 'ITEM_NOT_IN_BAG', error: '가방에서 대상 장비를 찾을 수 없습니다.' };
+        }
+        player.bagEquips.splice(bagIdx, 1);
+        player.equipCollection = sanitizeEquipCollection(
+          [...(player.equipCollection || []), preEval.key],
+          GameData.ITEMS
+        );
+        const prevMaxHp = state.derivedStats?.maxHp || player.hp;
+        recalcStats();
+        const hpDelta = Math.max(0, (state.derivedStats?.maxHp || prevMaxHp) - prevMaxHp);
+        if (player.hp > 0 && hpDelta > 0) {
+          player.hp = Math.min(state.derivedStats.maxHp, player.hp + hpDelta);
+        }
+        state.saveGate?.markDirty?.('EQUIP_COLLECTION');
+        actions.saveCurrentCharacter?.(true);
+      }
+
+      const nextMod = computeEquipCollectionModifiers(player.equipCollection, GameData.ITEMS);
+      const tierLabel = COLLECTION_TIER_LABELS[cleanTier] || cleanTier;
+      const rewardSummary = formatCollectionRewardSummary(preEval.reward);
+
+      SoundEngine.playEnchantSuccess?.(cleanTier === 'master' ? 8 : 6);
+      actions.spawnBurstParticles?.(
+        player.x,
+        player.y,
+        VALTRA_PALETTE_BY_KEY.gold_legend,
+        22
+      );
+      actions.addFloatingText?.(
+        player.x,
+        player.y - 0.28,
+        `🏛 도감 각인! (${nextMod.totalCount}/${nextMod.maxCount})`,
+        'crit'
+      );
+      actions.log?.(
+        `🏛 [수집 도감 각인] [${consumedName}] 소모 ➔ ${tierLabel} 완료! (영구 보너스: ${rewardSummary} · 총 ${nextMod.totalCount}/${nextMod.maxCount} 인장)`,
+        'enchant-ok'
+      );
+
+      if (nextMod.activeMilestones.length > prevMilestones) {
+        const latestMs = nextMod.activeMilestones[nextMod.activeMilestones.length - 1];
+        if (latestMs) {
+          actions.log?.(
+            `★ [수집 마일스톤 달성] '${latestMs.title}' (${latestMs.requiredCount}인장) 해금! 추가 영구 보너스: ${latestMs.summary}`,
+            'legend'
+          );
+        }
+      }
+
+      state.callbacks?.onInventoryChanged?.();
+      state.callbacks?.onHudUpdate?.();
+      return {
+        ok: true,
+        key: preEval.key,
+        itemId: cleanId,
+        tier: cleanTier,
+        consumedName,
+        rewardSummary,
+        collectionModifiers: nextMod
+      };
+    } finally {
+      state.socialMutationLockCount = Math.max(0, state.socialMutationLockCount - 1);
+      emitSocialStateEvent();
+      state.callbacks?.onHudUpdate?.();
+    }
+  }
+
+  async function executeAutoRestockAndResume({
+    originMapId = '',
+    manualOnly = false
+  } = {}) {
+    if (state.autoRestockInFlight) {
+      return { ok: false, code: 'IN_FLIGHT', error: '이미 자동 보급이 진행 중입니다.' };
+    }
+    const player = state.player;
+    const actorState = state.actorState;
+    if (!player || !actorState || !(player.hp > 0)) {
+      return { ok: false, code: 'INVALID_PLAYER', error: '보급 가능한 캐릭터 상태가 아닙니다.' };
+    }
+
+    const curMap = GameData.MAPS?.[player.mapId];
+    if (!curMap || !(curMap.isSafeZone || curMap.safe || curMap.id === 'whisper_isle')) {
+      return {
+        ok: false,
+        code: 'NOT_IN_SAFE_ZONE',
+        error: '안전지대(속삭임 섬)에서만 물약 자동 보급을 실행할 수 있습니다.'
+      };
+    }
+
+    state.autoRestockInFlight = true;
+    try {
+      const settings = player.autoSettings || {};
+      const plan = planAutoRestockPurchases({
+        player,
+        settings,
+        itemsById: GameData.ITEMS
+      });
+
+      let spentGold = 0;
+      const purchasedItems = [];
+      const activeToken = SessionManager.getToken() || StorageService.getSession()?.token || '';
+
+      if (plan.purchases.length > 0) {
+        if (activeToken && typeof StorageService.buyShopItem === 'function') {
+          const flushRes = await flushDirtyProgressBeforeAuthorityRpc();
+          if (!flushRes.ok) {
+            actions.log?.(`⚠ [자동 보급 중단] ${flushRes.error}`, 'warn');
+            return flushRes;
+          }
+
+          let buyFailed = null;
+          for (const line of plan.purchases) {
+            const buyRes = await StorageService.buyShopItem(line.itemId, line.buyQty);
+            if (!buyRes || buyRes.ok !== true) {
+              buyFailed = buyRes || { code: 'SHOP_BUY_FAILED', error: '상점 구매 실패' };
+              break;
+            }
+            const actualQty = Math.max(0, Math.floor(Number(buyRes.qty ?? line.buyQty)));
+            const actualCost = Math.max(0, Math.floor(Number(buyRes.total_cost ?? line.estimatedCost)));
+            spentGold += actualCost;
+            purchasedItems.push({ itemId: line.itemId, name: line.name, qty: actualQty, cost: actualCost });
+          }
+
+          await reloadAuthoritativeCharacter({ preserveLocalPosition: true });
+
+          if (buyFailed) {
+            actions.log?.(
+              `⚠ [자동 보급 부분 중단] ${buyFailed.error || buyFailed.code} — 안전을 위해 속삭임 섬에서 대기합니다.`,
+              'warn'
+            );
+            return { ok: false, code: buyFailed.code || 'SHOP_BUY_FAILED', error: buyFailed.error };
+          }
+        } else {
+          // 오프라인/로컬 모드
+          for (const line of plan.purchases) {
+            const nowCur = Math.max(0, Math.floor(Number(player.cur ?? player.gold ?? 0)));
+            if (nowCur < line.estimatedCost) break;
+            player.cur = nowCur - line.estimatedCost;
+            player.gold = player.cur;
+            player.consumables[line.itemId] = (player.consumables[line.itemId] || 0) + line.buyQty;
+            spentGold += line.estimatedCost;
+            purchasedItems.push({
+              itemId: line.itemId,
+              name: line.name,
+              qty: line.buyQty,
+              cost: line.estimatedCost
+            });
+          }
+          if (purchasedItems.length > 0) {
+            state.saveGate?.markDirty?.('AUTO_RESTOCK');
+            actions.saveCurrentCharacter?.(true);
+          }
+        }
+      }
+
+      if (purchasedItems.length > 0) {
+        SoundEngine.playGoldDrop?.();
+        const itemSummary = purchasedItems.map((it) => `${it.name} +${it.qty}개`).join(' · ');
+        actions.log?.(
+          `🧪 [자동 보급 완료] ${itemSummary} 구매 (-${spentGold.toLocaleString()} 크로니아)`,
+          'gold'
+        );
+      }
+
+      const totalPotionsNow =
+        Math.max(0, Math.floor(Number(player.consumables?.red_potion || 0))) +
+        Math.max(0, Math.floor(Number(player.consumables?.conc_potion || 0)));
+
+      if (manualOnly) {
+        HuntingReportTracker.recordAutoRestock({
+          spentGold,
+          purchasedItems,
+          returnedMapName: ''
+        });
+        state.callbacks?.onInventoryChanged?.();
+        state.callbacks?.onHudUpdate?.();
+        return {
+          ok: true,
+          spentGold,
+          purchasedItems,
+          returnedToMap: false,
+          totalPotionsAfter: totalPotionsNow
+        };
+      }
+
+      const retEval = evaluateAutoReturnToHuntingMap({
+        settings: { ...settings, autoRestockEnabled: true },
+        originMapId,
+        maps: GameData.MAPS,
+        sanctuaryShackleSec: Number(actorState.sanctuaryShackleTimer || 0),
+        totalPotionsAfter: totalPotionsNow,
+        recentReturnTimestamps: state.recentEmergencyReturnTimestamps || [],
+        lastAutoReturnAtMs: Number(state.lastAutoReturnAtMs || 0),
+        nowMs: Date.now()
+      });
+
+      if (!retEval.shouldReturn) {
+        HuntingReportTracker.recordAutoRestock({
+          spentGold,
+          purchasedItems,
+          returnedMapName: ''
+        });
+        actorState.autoSafeStandby = true;
+        actorState.autoHunt = false;
+        PowerSaveManager.setAutoHuntActive(false);
+        actions.log?.(`🛡 [자동 보급 후 마을 대기] ${retEval.reason}`, 'info');
+        state.callbacks?.onInventoryChanged?.();
+        state.callbacks?.onHudUpdate?.();
+        return {
+          ok: true,
+          spentGold,
+          purchasedItems,
+          returnedToMap: false,
+          haltCode: retEval.code,
+          haltReason: retEval.reason,
+          totalPotionsAfter: totalPotionsNow
+        };
+      }
+
+      // 복귀 전 체력이 낮으면 보유 회복약을 최대 3개까지 실제 복용해 안전 체력(80%+) 확보
+      const maxHp = Math.max(1, Number(state.derivedStats?.maxHp) || 1);
+      let guardDrinks = 0;
+      while (player.hp < maxHp * 0.8 && guardDrinks < 3) {
+        const drinkId =
+          (player.consumables?.conc_potion || 0) > 0
+            ? 'conc_potion'
+            : (player.consumables?.red_potion || 0) > 0
+              ? 'red_potion'
+              : null;
+        if (!drinkId) break;
+        const pTpl = GameData.CONSUMABLES?.[drinkId];
+        const healVal = Math.max(35, Number(pTpl?.healAmount || pTpl?.heal || 65));
+        player.consumables[drinkId] -= 1;
+        player.hp = Math.min(maxHp, player.hp + healVal);
+        guardDrinks += 1;
+      }
+
+      const moved = actions.enterMap?.(retEval.targetMapId);
+      if (moved === false) {
+        HuntingReportTracker.recordAutoRestock({
+          spentGold,
+          purchasedItems,
+          returnedMapName: ''
+        });
+        return {
+          ok: false,
+          code: 'WARP_BLOCKED',
+          spentGold,
+          purchasedItems,
+          returnedToMap: false
+        };
+      }
+
+      state.lastAutoReturnAtMs = Date.now();
+      actorState.autoSafeStandby = false;
+      actorState.autoHunt = true;
+      PowerSaveManager.setAutoHuntActive(true);
+      PowerSaveManager.clearEmergencyReturn?.();
+      HuntingReportTracker.recordAutoRestock({
+        spentGold,
+        purchasedItems,
+        returnedMapName: retEval.targetMapName
+      });
+      actions.log?.(
+        `🔄 [자동 보급·사냥 재개] 물약 보충을 마치고 [${retEval.targetMapName}] 사냥터로 복귀하여 자동사냥을 재개합니다! (보유 회복약 ${
+          Math.max(0, Number(player.consumables?.red_potion || 0)) +
+          Math.max(0, Number(player.consumables?.conc_potion || 0))
+        }개)`,
+        'exp'
+      );
+      state.saveGate?.markDirty?.('AUTO_RESTOCK_RETURN');
+      actions.saveCurrentCharacter?.(true);
+      state.callbacks?.onInventoryChanged?.();
+      state.callbacks?.onHudUpdate?.();
+      return {
+        ok: true,
+        spentGold,
+        purchasedItems,
+        returnedToMap: true,
+        targetMapId: retEval.targetMapId,
+        targetMapName: retEval.targetMapName
+      };
+    } finally {
+      state.autoRestockInFlight = false;
+    }
+  }
+
+  function runAutoRestockNow(opts = {}) {
+    return executeAutoRestockAndResume({
+      originMapId: opts?.originMapId || '',
+      manualOnly: opts?.returnToMap !== true
+    });
+  }
+
+  function getHuntingReportSnapshot() {
+    return HuntingReportTracker.getSnapshot();
+  }
+
+  function resetHuntingReport() {
+    const snap = HuntingReportTracker.resetSession();
+    actions.log?.('📊 [방치 사냥 리포트] 누적 사냥 측정 기록을 초기화하고 새 측정을 시작합니다.', 'info');
+    return snap;
+  }
+
   function resetTalents() {
     const player = state.player;
     if (!player) return { ok: false, code: 'INVALID_PLAYER' };
@@ -8112,6 +8588,11 @@ export function createCombatDomain(ctx = {}) {
     batchSellBagEquips,
     toggleEquipLock,
     reforgeEquipAffix,
+    getEquipCollectionState,
+    registerEquipCollection,
+    runAutoRestockNow,
+    getHuntingReportSnapshot,
+    resetHuntingReport,
     applyPolymorph,
     getTacticalFormState,
     setPreferredTacticalForm,

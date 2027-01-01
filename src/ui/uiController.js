@@ -90,6 +90,11 @@ import {
   formatTempoDurationMmSs
 } from './tacticalFormPanel.js';
 import { createDropCodexPanelController } from './dropCodexPanel.js';
+import { createHuntingReportPanelController } from './huntingReportPanel.js';
+import {
+  makeCollectionKey,
+  sanitizeEquipCollection
+} from '../core/equipCollection.js';
 import {
   normalizeEquipAffixId,
   getEquipAffix,
@@ -355,9 +360,18 @@ export function initUI() {
     getState: () => GameEngine.getState(),
     getLayoutState: () => currentLayoutState,
     enterMap: (mapId) => GameEngine.enterMap?.(mapId),
+    registerEquipCollection: (itemId, tier, uid) =>
+      GameEngine.registerEquipCollection?.(itemId, tier, uid),
     closeModal,
     log: (msg, tone) => GameEngine.log?.(msg, tone),
     playTeleportSound: () => SoundEngine.playTeleport?.()
+  });
+
+  const huntingReportPanel = createHuntingReportPanelController({
+    getState: () => GameEngine.getState(),
+    getReportSnapshot: () => GameEngine.getHuntingReportSnapshot?.(),
+    resetReport: () => GameEngine.resetHuntingReport?.(),
+    openAutoSettings: () => openModal('autosetting')
   });
 
   // Stage 4: 소셜 패널 4종(파티 / 1:1 거래 / 우편 / 결의단·공용창고) 및 PvP UI 상태
@@ -934,6 +948,7 @@ export function initUI() {
       talent: 'ui_talent',
       skills: 'ui_skill',
       codex: 'ui_skill',
+      huntreport: 'ui_ranking',
       companion: 'ui_companion',
       tacticalform: 'ui_tactical_form',
       shop: 'ui_shop',
@@ -2713,6 +2728,9 @@ export function initUI() {
       if (activeModalType === 'talent' && type !== 'talent') {
         talentPanel.close();
       }
+      if (activeModalType === 'huntreport' && type !== 'huntreport') {
+        huntingReportPanel.close();
+      }
       if (type === 'forge') {
         if (extraParam === 'craft' || extraParam === 'enhance') {
           forgeModeTab = extraParam;
@@ -2765,6 +2783,7 @@ export function initUI() {
     companionPanel.close();
     tacticalFormPanel.close();
     dropCodexPanel.close();
+    huntingReportPanel.close();
     lastTalentModalSignature = '';
     lastSkillBookModalSignature = '';
     lastCraftModalSignature = '';
@@ -2983,9 +3002,17 @@ export function initUI() {
         els.modalTitleText.textContent = '🕯 속삭임 섬 성소 · 속죄 기원';
         renderAtonementModal(st);
         break;
-      case 'codex':
-        els.modalTitleText.textContent = '📜 드랍처 도감 & 사냥터 바로가기';
+      case 'codex': {
+        const colSt = GameEngine.getEquipCollectionState?.();
+        const colSuffix = colSt ? ` · 수집 ${colSt.totalCount}/${colSt.maxCount}` : '';
+        els.modalTitleText.textContent = `📜 드랍처 & 장비 수집 도감${colSuffix}`;
         dropCodexPanel.render(els.modalBodyContent);
+        break;
+      }
+      case 'huntreport':
+        els.modalTitleText.textContent = '📊 방치 사냥 결산 리포트';
+        huntingReportPanel.render(els.modalBodyContent);
+        huntingReportPanel.startAutoRefresh(els.modalBodyContent);
         break;
     }
   }
@@ -3015,7 +3042,7 @@ export function initUI() {
       <span>보유 크로니아: <strong data-inv-cur-display="true">${curVal.toLocaleString()} 크로니아</strong></span>
       <span style="display:inline-flex; align-items:center; gap:8px; flex-wrap:wrap;">
         <span style="font-size:11px; color:#cbb894;">💡 두루마리 클릭 후 장비 선택 시 즉시 강화</span>
-        <button type="button" class="btn-classic gold" id="btnOpenCodexFromInv" style="padding:3px 9px; font-size:11px;">📜 드랍 도감</button>
+        <button type="button" class="btn-classic gold" id="btnOpenCodexFromInv" style="padding:3px 9px; font-size:11px;">📜 드랍·수집 도감</button>
       </span>
     `;
     detailPane.appendChild(goldBar);
@@ -3826,6 +3853,17 @@ export function initUI() {
           };
           actWrap.appendChild(btnSalvage);
         }
+
+        const regColSet = new Set(sanitizeEquipCollection(p.equipCollection, GameData.ITEMS));
+        const colSealCnt =
+          (regColSet.has(makeCollectionKey(item.templateId, 'base')) ? 1 : 0) +
+          (regColSet.has(makeCollectionKey(item.templateId, 'master')) ? 1 : 0);
+        const btnColJump = document.createElement('button');
+        btnColJump.className = colSealCnt < 2 ? 'btn-classic gold' : 'btn-classic';
+        btnColJump.textContent =
+          colSealCnt >= 2 ? '🏅 수집 도감 (2/2)' : `🏛 수집 도감 (${colSealCnt}/2)`;
+        btnColJump.onclick = () => openModal('codex', `collection:${item.templateId}`);
+        actWrap.appendChild(btnColJump);
 
         const btnCodexItem = document.createElement('button');
         btnCodexItem.className = 'btn-classic';
@@ -5883,6 +5921,16 @@ export function initUI() {
           GameEngine.batchSellBagEquips();
           updateHud();
           renderAutoSettingModal(GameEngine.getState());
+        },
+        onRunRestockNow: async () => {
+          await GameEngine.runAutoRestockNow?.({ returnToMap: false });
+          updateHud();
+          if (activeModalType === 'autosetting') {
+            renderAutoSettingModal(GameEngine.getState());
+          }
+        },
+        onOpenHuntReport: () => {
+          openModal('huntreport');
         }
       }
     );
@@ -7262,8 +7310,20 @@ export function initUI() {
     if (els.powerSaveOverlay) els.powerSaveOverlay.classList.add('hidden');
     if (els.btnPowerSaveMode) els.btnPowerSaveMode.classList.remove('active');
 
+    const psSnapBeforeExit = PowerSaveManager.getSnapshot();
     PowerSaveManager.exitPowerSave();
     SoundEngine.setPowerSaveMute?.(false);
+    if (
+      psSnapBeforeExit &&
+      (psSnapBeforeExit.expGained > 0 ||
+        psSnapBeforeExit.goldGained > 0 ||
+        psSnapBeforeExit.itemsGained > 0)
+    ) {
+      GameEngine.log?.(
+        `📊 [절전 해제 요약] 누적 EXP +${psSnapBeforeExit.expGained.toLocaleString()} · 크로니아 +${psSnapBeforeExit.goldGained.toLocaleString()} · 전리품 ${psSnapBeforeExit.itemsGained}개 — [방치 사냥 리포트(H)]에서 전체 결산 내역을 확인하세요.`,
+        'exp'
+      );
+    }
     updateHud();
   }
 

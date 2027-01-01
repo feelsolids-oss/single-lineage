@@ -8721,3 +8721,462 @@ html[data-low-height="true"] .orb-tempo-badge {
   justify-content: space-between;
   gap: 6px;
 }
+
+/* ==========================================================================
+   Phase C20: 장비 수집 도감(컬렉션 영구 보너스) & 방치 사냥 결산 리포트 UI
+   ========================================================================== */
+.codex-mode-tabs-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.col-summary-banner {
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(212, 175, 55, 0.42);
+  background: linear-gradient(180deg, rgba(36, 28, 18, 0.92), rgba(20, 15, 10, 0.94));
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.col-summary-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  color: #f3e6cc;
+}
+
+.col-summary-top strong {
+  color: #ffd86b;
+}
+
+.col-summary-next {
+  font-size: 11px;
+  color: #cbb894;
+}
+
+.col-progress-track {
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(12, 9, 6, 0.85);
+  border: 1px solid rgba(120, 92, 48, 0.5);
+  overflow: hidden;
+}
+
+.col-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #b45309, #f59e0b, #fde047);
+  transition: width 0.25s ease;
+}
+
+.col-summary-bonuses {
+  font-size: 11.5px;
+  color: #d8cbb3;
+}
+
+.col-summary-bonuses strong {
+  color: #86efac;
+}
+
+.col-row-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  background: rgba(51, 41, 28, 0.85);
+  border: 1px solid rgba(148, 125, 86, 0.45);
+  color: #d6c5a3;
+}
+
+.col-row-badge.ready {
+  background: rgba(20, 83, 45, 0.72);
+  border-color: rgba(74, 222, 128, 0.65);
+  color: #bbf7d0;
+}
+
+.col-row-badge.done {
+  background: rgba(120, 82, 20, 0.68);
+  border-color: rgba(250, 204, 21, 0.65);
+  color: #fef08a;
+}
+
+.codex-collection-jump-row {
+  margin: 6px 0;
+  padding: 7px 9px;
+  border-radius: 5px;
+  border: 1px solid rgba(212, 175, 55, 0.36);
+  background: rgba(31, 24, 15, 0.85);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: #eadbc0;
+}
+
+.col-stages-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-bottom: 10px;
+}
+
+.col-stage-card {
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid #4a3c29;
+  background: rgba(22, 18, 13, 0.9);
+}
+
+.col-stage-card.is-registered {
+  border-color: rgba(250, 204, 21, 0.55);
+  background: linear-gradient(180deg, rgba(54, 41, 16, 0.55), rgba(24, 19, 12, 0.9));
+}
+
+.col-stage-card.is-ready {
+  border-color: rgba(74, 222, 128, 0.58);
+  background: linear-gradient(180deg, rgba(18, 52, 31, 0.52), rgba(18, 22, 16, 0.92));
+}
+
+.col-stage-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.col-stage-title {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #fff3c4;
+}
+
+.col-stage-reward {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: #d7c9b0;
+}
+
+.col-stage-reward strong {
+  color: #86efac;
+}
+
+.col-stage-cand {
+  margin-top: 3px;
+  font-size: 11px;
+  color: #fde68a;
+}
+
+.col-stage-missing {
+  margin-top: 3px;
+  font-size: 11px;
+  color: #9ca3af;
+}
+
+.col-stage-status.done {
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  color: #fef08a;
+  background: rgba(120, 82, 20, 0.6);
+  border: 1px solid rgba(250, 204, 21, 0.55);
+}
+
+.col-affix-warn {
+  margin-top: 6px;
+  padding: 4px 7px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fde68a;
+  background: rgba(120, 53, 15, 0.5);
+  border: 1px solid rgba(251, 146, 60, 0.5);
+}
+
+.col-milestones-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.col-milestone-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  color: #9c8f7a;
+  background: rgba(18, 15, 11, 0.8);
+  border: 1px solid rgba(75, 62, 43, 0.45);
+}
+
+.col-milestone-row.is-unlocked {
+  color: #fef08a;
+  background: rgba(66, 48, 18, 0.58);
+  border-color: rgba(250, 204, 21, 0.52);
+}
+
+.col-feedback-banner {
+  margin: 6px 0;
+  padding: 6px 9px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.col-feedback-banner.is-ok {
+  color: #bbf7d0;
+  background: rgba(20, 83, 45, 0.65);
+  border: 1px solid rgba(74, 222, 128, 0.55);
+}
+
+.col-feedback-banner.is-err {
+  color: #fecaca;
+  background: rgba(127, 29, 29, 0.65);
+  border: 1px solid rgba(248, 113, 113, 0.55);
+}
+
+.ap-inline-btns {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+/* ---- 방치 사냥 결산 리포트 ---- */
+.hunting-report-root {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hr-header-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid #4e3f2a;
+  background: rgba(22, 18, 13, 0.92);
+}
+
+.hr-header-left,
+.hr-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.hr-time-pill,
+.hr-state-pill {
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  background: rgba(38, 30, 20, 0.85);
+  border: 1px solid rgba(138, 110, 68, 0.45);
+  color: #e6d7bd;
+}
+
+.hr-time-pill strong {
+  color: #ffd86b;
+}
+
+.hr-state-pill.is-on {
+  background: rgba(20, 83, 45, 0.68);
+  border-color: rgba(74, 222, 128, 0.58);
+  color: #bbf7d0;
+}
+
+.hr-state-pill.is-restock {
+  background: rgba(30, 58, 138, 0.62);
+  border-color: rgba(96, 165, 250, 0.55);
+  color: #dbeafe;
+}
+
+.hr-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 8px;
+}
+
+.hr-kpi-card {
+  padding: 9px 11px;
+  border-radius: 6px;
+  border: 1px solid #4a3c29;
+  background: linear-gradient(180deg, rgba(29, 23, 16, 0.95), rgba(17, 13, 9, 0.95));
+}
+
+.hr-kpi-label {
+  font-size: 11px;
+  color: #bda988;
+}
+
+.hr-kpi-value {
+  margin: 4px 0 2px;
+  font-size: 16px;
+  font-weight: 900;
+  color: #fff3c4;
+}
+
+.hr-kpi-value.exp {
+  color: #93c5fd;
+}
+
+.hr-kpi-value.gold {
+  color: #fde047;
+}
+
+.hr-kpi-value.kills {
+  color: #fca5a5;
+}
+
+.hr-kpi-value.sell {
+  color: #86efac;
+}
+
+.hr-kpi-sub {
+  font-size: 11px;
+  color: #cbb894;
+}
+
+.hr-restock-banner {
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(96, 165, 250, 0.38);
+  background: rgba(17, 25, 40, 0.78);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  color: #dbeafe;
+}
+
+.hr-restock-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.hr-restock-items {
+  font-size: 11px;
+  color: #93c5fd;
+}
+
+.hr-two-col {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 8px;
+}
+
+.hr-section-box {
+  padding: 9px 10px;
+  border-radius: 6px;
+  border: 1px solid #4a3c29;
+  background: rgba(19, 15, 11, 0.92);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.hr-section-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: #ffd86b;
+}
+
+.hr-loot-list {
+  max-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.hr-loot-row {
+  padding: 6px 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(110, 90, 58, 0.45);
+  background: rgba(28, 22, 15, 0.86);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.hr-loot-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+}
+
+.hr-loot-badge {
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 800;
+  background: rgba(55, 45, 31, 0.9);
+  color: #f3e6cc;
+}
+
+.hr-loot-affix {
+  font-size: 10.5px;
+  color: #c4b5fd;
+}
+
+.hr-loot-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10.5px;
+  color: #a99b84;
+}
+
+.hr-mat-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.hr-mat-chip {
+  padding: 3px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  color: #e6d7bd;
+  background: rgba(33, 26, 18, 0.9);
+  border: 1px solid rgba(126, 100, 62, 0.48);
+}
+
+.hr-mat-chip strong {
+  color: #86efac;
+}
+
+.hr-empty-box {
+  padding: 12px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  color: #9c8f7a;
+  background: rgba(14, 11, 8, 0.75);
+  border: 1px dashed rgba(110, 90, 58, 0.4);
+}

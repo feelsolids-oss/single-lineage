@@ -170,7 +170,12 @@ function assembleGameEngine() {
     applyTacticalForm: { value: combat.applyTacticalForm },
     batchSellBagEquips: { value: combat.batchSellBagEquips },
     toggleEquipLock: { value: combat.toggleEquipLock },
-    reforgeEquipAffix: { value: combat.reforgeEquipAffix }
+    reforgeEquipAffix: { value: combat.reforgeEquipAffix },
+    getEquipCollectionState: { value: combat.getEquipCollectionState },
+    registerEquipCollection: { value: combat.registerEquipCollection },
+    runAutoRestockNow: { value: combat.runAutoRestockNow },
+    getHuntingReportSnapshot: { value: combat.getHuntingReportSnapshot },
+    resetHuntingReport: { value: combat.resetHuntingReport }
   });
 }
 

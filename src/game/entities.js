@@ -28,6 +28,7 @@ import {
   computeTelegraphEscapePlan
 } from '../ai/bossPattern.js';
 import { PowerSaveManager } from '../core/powerSave.js';
+import { HuntingReportTracker } from '../core/huntingReport.js';
 import { RemotePlayers } from './remotePlayers.js';
 import {
   classifyMonsterTargetRelation,
@@ -2202,12 +2203,17 @@ export function createEntitiesDomain(ctx = {}) {
       player.cur = Math.max(0, Math.floor((player.cur ?? player.gold ?? 0) + d.amount));
       player.gold = player.cur;
       PowerSaveManager.recordGoldGain(d.amount);
+      HuntingReportTracker.recordGoldLoot(d.amount);
       SoundEngine.playGoldDrop();
       actions.log?.(`💰 ${d.amount.toLocaleString()} 크로니아를 획득했습니다.`, 'gold');
     } else if (d.kind === 'consumable' || d.kind === 'material') {
       const qty = Math.max(1, Math.floor(Number(d.amount ?? d.count ?? 1)));
       player.consumables[d.itemId] = (player.consumables[d.itemId] || 0) + qty;
       PowerSaveManager.recordItemGain(d.name || d.itemId, qty);
+      HuntingReportTracker.recordMaterialGain(
+        GameData.CONSUMABLES?.[d.itemId]?.name || d.name || d.itemId,
+        qty
+      );
       SoundEngine.playItemDrop(false);
       actions.log?.(`📦 [${d.name}] ${qty}개를 획득했습니다.`, 'drop');
     } else if (d.kind === 'equip') {
@@ -2228,6 +2234,11 @@ export function createEntitiesDomain(ctx = {}) {
         player.cur = Math.max(0, Math.floor((player.cur ?? player.gold ?? 0) + sellVal));
         player.gold = player.cur;
         PowerSaveManager.recordGoldGain(sellVal);
+        HuntingReportTracker.recordAutoSell({
+          rarity: tpl.rarity || tpl.grade || 'common',
+          gold: sellVal,
+          count: 1
+        });
         SoundEngine.playGoldDrop();
         const rarityLabel = getEquipSellRarityLabel(tpl);
         actions.log?.(
@@ -2258,6 +2269,14 @@ export function createEntitiesDomain(ctx = {}) {
       player.bagEquips.push(newEquip);
       state.saveGate?.markDirty?.('EQUIP_PICKUP');
       PowerSaveManager.recordItemGain(fullName, 1);
+      HuntingReportTracker.recordEquipPickup({
+        itemId: tpl.templateId,
+        fullName,
+        rarity: tpl.rarity || tpl.grade || 'common',
+        affixId,
+        affixSummary: affixId ? formatEquipAffixBadgeText(affixId) : '',
+        mapName: GameData.MAPS?.[player.mapId]?.name || player.mapId || ''
+      });
       SoundEngine.playItemDrop(Boolean(affixId));
       if (affixId) {
         actions.log?.(
