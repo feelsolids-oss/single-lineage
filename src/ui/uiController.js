@@ -1558,10 +1558,11 @@ export function initUI() {
       displayMarqueeNotice(notices[0].message, notices[0].tone);
     }
     if (noticePollTimer) noticePollTimer.stop();
-    // [P12-3] 공지 안전망 폴링: 60초(백그라운드·절전 중 180초) ±지터, 즉시 전달은 global:notice 실시간 채널이 담당
+    // [P12-3 / C15] 공지 안전망 폴링: 초저전송 180초(백그라운드·절전 중 540초) ±지터
     noticePollTimer = createJitteredPoller({
       kind: 'notice',
       seed: `${secretCode}:${els.hudNickname?.textContent || ''}`,
+      intervalMultiplier: 3,
       getMode: () =>
         resolvePollMode({
           hidden: typeof document !== 'undefined' && document.hidden === true,

@@ -118,6 +118,7 @@ export function createRealtimeClient(customConfig = {}) {
   let currentProfile = null;
   let currentRoomChannelNames = null;
   let currentMapChannelNames = null;
+  let skipMapEnterSnapshot = false;
 
   const lastSnapshotReplyByPeer = new Map();
   const txTimestamps = [];
@@ -678,7 +679,11 @@ export function createRealtimeClient(customConfig = {}) {
       }
 
       emit('combat', { ...data, map: targetMapId });
-      if (data && MAP_LOCAL_STATE_TYPES.has(data.type)) {
+      if (
+        data &&
+        (MAP_LOCAL_STATE_TYPES.has(data.type) ||
+          (data.type === 'social_sync' && data.domain === 'party_exp'))
+      ) {
         emit('state', { ...data, map: targetMapId });
       }
     });
@@ -747,7 +752,7 @@ export function createRealtimeClient(customConfig = {}) {
 
               Promise.resolve(presenceCh.track(snapshotProfile)).catch(() => {});
 
-              if (currentProfile && typeof combatCh.send === 'function') {
+              if (!skipMapEnterSnapshot && currentProfile && typeof combatCh.send === 'function') {
                 combatCh
                   .send({
                     type: 'broadcast',
@@ -989,7 +994,13 @@ export function createRealtimeClient(customConfig = {}) {
     };
   }
 
-  async function connectRoom({ roomCode, mapId, characterId, profile = {} } = {}) {
+  async function connectRoom({
+    roomCode,
+    mapId,
+    characterId,
+    profile = {},
+    skipMapEnterSnapshot: skipSnap = false
+  } = {}) {
     if (!characterId) {
       return { ok: false, code: 'INVALID_CHARACTER_ID' };
     }
@@ -1002,6 +1013,7 @@ export function createRealtimeClient(customConfig = {}) {
     clearReconnectTimer();
     reconnectAttempts = 0;
     isReconnectCycle = false;
+    skipMapEnterSnapshot = Boolean(skipSnap);
 
     currentRoomCode = sanitizeRoomCode(roomCode);
     currentCharacterId = String(characterId);
@@ -1169,7 +1181,10 @@ export function createRealtimeClient(customConfig = {}) {
 
   function sendState(payload) {
     if (!payload) return false;
-    if (MAP_LOCAL_STATE_TYPES.has(payload.type)) {
+    if (
+      MAP_LOCAL_STATE_TYPES.has(payload.type) ||
+      (payload.type === 'social_sync' && payload.domain === 'party_exp' && payload.map)
+    ) {
       return sendCombat(payload);
     }
     if (!roomConnected || !roomChannels.state) return false;

@@ -26,6 +26,13 @@ import {
   createJitteredPoller,
   resolvePollMode
 } from '../core/pollPolicy.js';
+import {
+  QUOTA_PROFILE_ULTRA_LOW,
+  ULTRA_LOW_QUOTA_POLICY,
+  calcUltraLowMoveIntervalMs,
+  isUltraLowPrioritySuppressed,
+  getUltraLowPriorityCooldownMs
+} from '../core/quotaBudget.js';
 import { buildSaveSignature, createSaveGate } from '../core/saveGate.js';
 import {
   calcMpRegenPerSec,
@@ -250,7 +257,12 @@ export function createLoopDomain(ctx = {}) {
     };
   }
 
+  function isUltraLowQuotaMode() {
+    return state.quotaSaverProfile === QUOTA_PROFILE_ULTRA_LOW;
+  }
+
   function isRealtimeSharedMapActive(map) {
+    if (isUltraLowQuotaMode() && ULTRA_LOW_QUOTA_POLICY.localMonsterHunting) return false;
     if (!map || resolveEffectiveMonsterSyncMode(map) !== 'shared') return false;
     if (!state.activeCharacterId) return false;
     const rt = getRealtime();
@@ -492,6 +504,10 @@ export function createLoopDomain(ctx = {}) {
     const activity = readSelfActivityFlags();
     const res = state.openFieldCoordinator.setSelfActivity(activity, now);
     if (!res.changed || !state.player || !state.activeCharacterId) return;
+
+    if (isUltraLowQuotaMode() && ULTRA_LOW_QUOTA_POLICY.suppressActivityPresenceSync) {
+      return;
+    }
 
     if (res.wasHost && map && isRealtimeSharedMapActive(map)) {
       broadcastOpenFieldSnapshotIfDue(now, { force: true, targetMap: map });
@@ -841,11 +857,18 @@ export function createLoopDomain(ctx = {}) {
   function flushPriorityNetState(reason = 'priority', extra = null, nowMs = Date.now()) {
     if (!state.player || !state.activeCharacterId) return false;
     const normReason = String(reason || 'priority').trim().toLowerCase();
-    const cooldownMs = PRIORITY_COOLDOWN_MS_BY_REASON[normReason] || 0;
+    const ultraLow = isUltraLowQuotaMode();
+    const cooldownMs = ultraLow
+      ? getUltraLowPriorityCooldownMs(normReason)
+      : PRIORITY_COOLDOWN_MS_BY_REASON[normReason] || 0;
     const quotaGateActive = isLiveRealtimeQuotaGateActive();
     if (quotaGateActive) {
       // 솔로 무전송 게이트: 동일 맵에 타 유저가 0명이면 도약(leap)을 포함한 모든 move 브로드캐스트 0건 유지
       if (!hasOtherPeersOnMap(state.player.mapId)) {
+        return false;
+      }
+      // 초저전송 모드: 사냥 중 고빈도 전투·드롭 우선송신 전면 억제, 도약은 15초 쿨다운
+      if (ultraLow && isUltraLowPrioritySuppressed(normReason)) {
         return false;
       }
       // 솔로 맵 외 고빈도 전투/드롭 우선송신은 절전·백그라운드 상태에서 생략 및 사유별 쿨다운 적용
@@ -905,15 +928,29 @@ export function createLoopDomain(ctx = {}) {
 
         syncAdaptiveDensity();
         if (!isLiveRealtimeQuotaGateActive() || hasOtherPeersOnMap(player.mapId)) {
+          const mapPlayerCount = Math.max(
+            1,
+            getPresence()?.getOnlineCount?.() || 1,
+            getSameMapRemotePeers(player.mapId).length + 1
+          );
           const minQuotaMoveMs = !isLiveRealtimeQuotaGateActive()
             ? 0
-            : isRealtimeQuotaDormant()
-              ? 2500
-              : state.actorState?.autoHunt
-                ? 750
-                : 450;
+            : isUltraLowQuotaMode()
+              ? calcUltraLowMoveIntervalMs({
+                  mapPlayerCount,
+                  autoHunt: Boolean(state.actorState?.autoHunt),
+                  dormant: isRealtimeQuotaDormant()
+                })
+              : isRealtimeQuotaDormant()
+                ? 2500
+                : state.actorState?.autoHunt
+                  ? 750
+                  : 450;
           const lastMoveTx = Number(state.lastLoopMoveTxAt || 0);
-          if (minQuotaMoveMs === 0 || lastMoveTx === 0 || wallNow - lastMoveTx >= minQuotaMoveMs) {
+          if (
+            Number.isFinite(minQuotaMoveMs) &&
+            (minQuotaMoveMs === 0 || lastMoveTx === 0 || wallNow - lastMoveTx >= minQuotaMoveMs)
+          ) {
             if (getRealtime()?.sendMove(actions.buildPresenceProfile?.(), wallNow)) {
               state.lastLoopMoveTxAt = wallNow;
             }
@@ -1168,8 +1205,15 @@ export function createLoopDomain(ctx = {}) {
   function startPollers() {
     stopPollers();
     const seed = getPollSeed();
+    const ultraLow = isUltraLowQuotaMode();
     const make = (kind, task) =>
-      createJitteredPoller({ kind, seed, getMode: getCurrentPollMode, task });
+      createJitteredPoller({
+        kind,
+        seed,
+        getMode: getCurrentPollMode,
+        intervalMultiplier: ultraLow ? ULTRA_LOW_QUOTA_POLICY.pollMultiplier[kind] || 1 : 1,
+        task
+      });
     state.pollers = [
       make('heartbeat', async () => {
         if (state.player && SessionManager.getToken()) await SocialService.sessionHeartbeat();
@@ -1422,8 +1466,9 @@ export function createLoopDomain(ctx = {}) {
         if (pkt.type === 'social_sync') {
           if (pkt.domain === 'party_exp') {
             actions.applyIncomingPartyExpSyncPacket?.(pkt);
+            return;
           }
-          if (!pkt.targetId || String(pkt.targetId) === characterId || ['party_exp', 'party', 'guild', 'trade'].includes(pkt.domain)) {
+          if (!pkt.targetId || String(pkt.targetId) === characterId || ['party', 'guild', 'trade'].includes(pkt.domain)) {
             (pkt.reloadChar ? actions.reloadAuthoritativeCharacter({ preserveLocalPosition: true }) : Promise.resolve())
               .then(() => actions.refreshSocialState({ silent: true }))
               .catch(() => {});
@@ -1526,7 +1571,8 @@ export function createLoopDomain(ctx = {}) {
       roomCode: state.session.secretCode,
       mapId: player.mapId,
       characterId,
-      profile: initialProfile
+      profile: initialProfile,
+      skipMapEnterSnapshot: isUltraLowQuotaMode() && ULTRA_LOW_QUOTA_POLICY.suppressMapEnterSnapshot
     });
 
     if (seq !== state.mpConnectSeq || !state.player) return;
@@ -1555,11 +1601,13 @@ export function createLoopDomain(ctx = {}) {
       }
       state.callbacks?.onHudUpdate?.();
 
-      state.presenceHeartbeatTimer = setInterval(() => {
-        if (state.player && hasOtherPeersOnMap(state.player.mapId)) {
-          pr.updateState(buildPresenceTrackMeta());
-        }
-      }, 30000);
+      if (!(isUltraLowQuotaMode() && ULTRA_LOW_QUOTA_POLICY.disablePresenceHeartbeat)) {
+        state.presenceHeartbeatTimer = setInterval(() => {
+          if (state.player && hasOtherPeersOnMap(state.player.mapId)) {
+            pr.updateState(buildPresenceTrackMeta());
+          }
+        }, 30000);
+      }
     }
   }
 
@@ -1942,6 +1990,7 @@ export function createLoopDomain(ctx = {}) {
     getOpenFieldHostState,
     syncAdaptiveDensity,
     buildPresenceTrackMeta,
+    isUltraLowQuotaMode,
     isLiveRealtimeQuotaGateActive,
     hasOtherPeersOnMap,
     getSameMapRemotePeers,

@@ -286,14 +286,39 @@ export function createPresenceManager(rtClient = RealtimeClient) {
     return existed;
   }
 
+  function getLivePresenceIds() {
+    const rawState = rtClient.getPresenceState?.() || {};
+    const liveIds = new Set();
+    for (const [key, metas] of Object.entries(rawState)) {
+      if (!Array.isArray(metas) || metas.length === 0) continue;
+      for (const meta of metas) {
+        const cid = String(meta?.character_id ?? meta?.id ?? key ?? '').trim();
+        if (!cid || cid === selfId) continue;
+        const normMap = normalizeMapChannelId(
+          meta?.map ?? meta?.mapId ?? currentMapId ?? DEFAULT_MAP_ID
+        );
+        if (currentMapId && normMap !== currentMapId) continue;
+        liveIds.add(cid);
+      }
+    }
+    return liveIds;
+  }
+
   function pruneStale(nowMs = Date.now()) {
+    const liveIds = attached ? getLivePresenceIds() : new Set();
     const removed = [];
     for (const [cid, peer] of peers.entries()) {
       if (cid === selfId) continue;
-      if (
-        (currentMapId && peer.map !== currentMapId) ||
-        nowMs - peer.lastSeenAt > NET_CONFIG.PRESENCE_STALE_MS
-      ) {
+      if (currentMapId && peer.map !== currentMapId) {
+        peers.delete(cid);
+        removed.push(cid);
+        continue;
+      }
+      if (liveIds.has(cid)) {
+        peer.lastSeenAt = Math.max(peer.lastSeenAt, nowMs);
+        continue;
+      }
+      if (nowMs - peer.lastSeenAt > NET_CONFIG.PRESENCE_STALE_MS) {
         peers.delete(cid);
         removed.push(cid);
       }
@@ -525,6 +550,7 @@ export function createPresenceManager(rtClient = RealtimeClient) {
 
   function getOnlineList(nowMs = Date.now()) {
     if (!attached) return [];
+    const liveIds = getLivePresenceIds();
     const byId = new Map();
     if (selfProfile && selfId) {
       byId.set(selfId, { ...selfProfile, map: currentMapId, isSelf: true });
@@ -532,7 +558,7 @@ export function createPresenceManager(rtClient = RealtimeClient) {
     for (const [cid, peer] of peers.entries()) {
       if (cid === selfId) continue;
       if (currentMapId && peer.map !== currentMapId) continue;
-      if (nowMs - peer.lastSeenAt > NET_CONFIG.PRESENCE_STALE_MS) continue;
+      if (!liveIds.has(cid) && nowMs - peer.lastSeenAt > NET_CONFIG.PRESENCE_STALE_MS) continue;
       byId.set(cid, { ...peer, isSelf: false });
     }
     return Array.from(byId.values());

@@ -88,10 +88,12 @@ export function createJitteredPoller({
   seed,
   getMode = () => 'foreground',
   task,
+  intervalMultiplier = 1,
   setTimer = (fn, ms) => setTimeout(fn, ms),
   clearTimer = (id) => clearTimeout(id),
   isEnabled = () => true
 }) {
+  const mult = Math.max(0.25, Number(intervalMultiplier) || 1);
   let timerId = null;
   let stopped = false;
   let tick = 0;
@@ -100,7 +102,7 @@ export function createJitteredPoller({
 
   const arm = (delayMs) => {
     if (stopped) return;
-    timerId = setTimer(run, delayMs);
+    timerId = setTimer(run, Math.max(100, Math.round(delayMs * mult)));
     if (timerId && typeof timerId.unref === 'function') timerId.unref();
   };
 

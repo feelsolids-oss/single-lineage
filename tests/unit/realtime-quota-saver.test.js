@@ -10,6 +10,12 @@ import { createInputDomain } from '../../src/game/input.js';
 import { createLoopDomain } from '../../src/game/loop.js';
 import { RemotePlayers } from '../../src/game/remotePlayers.js';
 import { PowerSaveManager } from '../../src/core/powerSave.js';
+import {
+  QUOTA_PROFILE_ULTRA_LOW,
+  SUPABASE_FREE_REALTIME_MONTHLY_LIMIT,
+  calcUltraLowMoveIntervalMs,
+  estimateMonthlyRealtimeMessages
+} from '../../src/core/quotaBudget.js';
 
 function createMockRealtimeBroker() {
   const sentMessages = [];
@@ -46,7 +52,7 @@ function createMockRealtimeBroker() {
   return { sentMessages, trackCalls, createClientFn };
 }
 
-function buildTestEngine({ broker, onlineList }) {
+function buildTestEngine({ broker, onlineList, quotaSaverProfile } = {}) {
   if (!SoundEngine.isMuted()) SoundEngine.toggleMute();
   vi.spyOn(StorageService, 'saveGame').mockResolvedValue({ ok: true, remote: false });
   vi.spyOn(StorageService, 'getLegendaryCooldown').mockResolvedValue({
@@ -69,6 +75,7 @@ function buildTestEngine({ broker, onlineList }) {
   };
 
   const state = {
+    ...(quotaSaverProfile ? { quotaSaverProfile } : {}),
     net: { RealtimeClient: rt, PresenceManager: mockPr, ready: Promise.resolve() },
     callbacks: { onLog: () => {}, onHudUpdate: () => {}, onOpenModal: () => {}, onInventoryChanged: () => {} }
   };
@@ -233,5 +240,223 @@ describe('[Realtime Quota Saver] 솔로 무전송·고빈도 쿨다운·절전 �
 
     pr.detach();
     await rt.disconnectRoom();
+  });
+
+  it('4) [Phase C15 초저전송] 20인 상시 사냥 예산 추정치가 무료 플랜 월 200만 건 미만이며, 다인 맵 사냥 중 스냅샷/FX/전투우선송신/30초 Presence 하트비트가 0건이어야 한다', async () => {
+    // 20인 24시간×30일 풀가동(만렙 사냥 + 5맵 분산, 포그라운드 50%) 및 1맵 20인 집중 모두 200만 건 미만
+    const est24hMaxLv = estimateMonthlyRealtimeMessages({
+      players: 20,
+      mapsCount: 5,
+      hoursPerDay: 24,
+      daysPerMonth: 30,
+      foregroundRatio: 0.5,
+      allMaxLevel: true
+    });
+    expect(est24hMaxLv.withinFreeLimit).toBe(true);
+    expect(est24hMaxLv.totalMonthly).toBeLessThan(SUPABASE_FREE_REALTIME_MONTHLY_LIMIT);
+
+    const est8hLeveling = estimateMonthlyRealtimeMessages({
+      players: 20,
+      mapsCount: 5,
+      hoursPerDay: 8,
+      daysPerMonth: 30,
+      foregroundRatio: 0.5,
+      allMaxLevel: false
+    });
+    expect(est8hLeveling.withinFreeLimit).toBe(true);
+    expect(est8hLeveling.totalMonthly).toBeLessThan(SUPABASE_FREE_REALTIME_MONTHLY_LIMIT * 0.5);
+
+    // 밀집도 제곱 비례 자동사냥 이동 간격 및 절전/솔로 0건 검증
+    expect(calcUltraLowMoveIntervalMs({ mapPlayerCount: 1, autoHunt: true })).toBe(Infinity);
+    expect(calcUltraLowMoveIntervalMs({ mapPlayerCount: 10, autoHunt: true, dormant: true })).toBe(Infinity);
+    expect(calcUltraLowMoveIntervalMs({ mapPlayerCount: 2, autoHunt: true })).toBe(60_000);
+    expect(calcUltraLowMoveIntervalMs({ mapPlayerCount: 4, autoHunt: true })).toBe(240_000);
+    expect(calcUltraLowMoveIntervalMs({ mapPlayerCount: 20, autoHunt: true })).toBe(6_000_000);
+
+    // 실제 엔진 ultra_low 모드: 다인 맵(4명)에서도 로컬 사냥 전환 + 전투 우선송신/FX/스냅샷/하트비트/map_enter_snapshot 0건
+    const broker = createMockRealtimeBroker();
+    const party4Online = [
+      { character_id: 'hero_u1', map: 'hellfire_plain', x: 10, y: 10 },
+      { character_id: 'hero_u2', map: 'hellfire_plain', x: 12, y: 10 },
+      { character_id: 'hero_u3', map: 'hellfire_plain', x: 13, y: 10 },
+      { character_id: 'hero_u4', map: 'hellfire_plain', x: 14, y: 10 }
+    ];
+    const { rt, loop, combat, entities, state } = buildTestEngine({
+      broker,
+      onlineList: party4Online,
+      quotaSaverProfile: QUOTA_PROFILE_ULTRA_LOW
+    });
+
+    loop.startSession('1234', '초저전송기사', '1234', {
+      id: 'hero_u1',
+      nickname: '초저전송기사',
+      classId: 'knight',
+      className: '철갑기사',
+      level: 60,
+      exp: 0,
+      cur: 5000,
+      hp: 800,
+      mp: 200,
+      mapId: 'hellfire_plain',
+      x: 10,
+      y: 10,
+      equipment: { weapon: null, helm: null, armor: null, sub: null },
+      bagEquips: [],
+      consumables: { red_potion: 5 }
+    });
+    loop.stopLoop();
+    await waitForRealtimeActive(rt);
+
+    // map_enter_snapshot 미송신 및 30초 Presence 하트비트 타이머 비활성 확인
+    expect(broker.sentMessages.filter((m) => m.payload?.type === 'map_enter_snapshot')).toHaveLength(0);
+    expect(state.presenceHeartbeatTimer).toBeNull();
+
+    broker.sentMessages.length = 0;
+
+    // 자동사냥 ON + 전투/드롭/스냅샷 실행 -> 로컬 몬스터 시뮬레이션 유지, 전투 우선송신·FX·스냅샷 모두 0건
+    state.actorState.autoHunt = true;
+    expect(loop.broadcastOpenFieldSnapshotIfDue(5000)).toBe(false);
+    expect(loop.flushPriorityNetState('attack', { anim: 'attack' }, 10000)).toBe(false);
+    expect(loop.flushPriorityNetState('skill', { anim: 'cast' }, 10000)).toBe(false);
+    expect(loop.flushPriorityNetState('hit', null, 10000)).toBe(false);
+    expect(loop.flushPriorityNetState('pickup', null, 10000)).toBe(false);
+
+    entities.spawnGroundDrop({ kind: 'gold', amount: 100, x: 10, y: 10 }, 'hellfire_plain');
+    entities.collectDrop(state.groundDrops.length - 1);
+    const dummyMob = {
+      slotId: 0,
+      monsterId: 'orc_warrior',
+      x: 10.5,
+      y: 10,
+      hp: 200,
+      def: 5,
+      tpl: { id: 'orc_warrior', name: '오크 전사', def: 5, exp: 10, drops: [] }
+    };
+    combat.performNormalAttack(dummyMob);
+    expect(broker.sentMessages).toHaveLength(0);
+
+    // 전원 Lv.60 파티 사냥 시 api_party_distribute_exp RPC 생략 확인
+    state.socialState.party = { id: 'party-max' };
+    state.socialState.partyMembers = [
+      { character_id: 'hero_u1', name: '초저전송기사', class_id: 'knight', level: 60 },
+      { character_id: 'hero_u2', name: '만렙요정', class_id: 'elf', level: 60 }
+    ];
+    const distSkip = await combat.distributePartyKillExp({ id: 'orc_warrior', name: '오크 전사', exp: 100 });
+    expect(distSkip).toMatchObject({ ok: true, skipped: 'ALL_MAX_LEVEL' });
+
+    await loop.disconnectMultiplayer();
+  });
+
+  it('5) PresenceManager.pruneStale은 Realtime Presence에 생존 중인 피어를 30초 경과 후에도 유령 제거하지 않아야 한다', () => {
+    const mockRt = {
+      on: () => () => {},
+      getCurrentMapId: () => 'ash_forest',
+      trackPresence: async () => true,
+      disconnectRoom: async () => {},
+      getPresenceState: () => ({
+        peer_alive: [{ character_id: 'peer_alive', name: '생존동료', map: 'ash_forest', x: 15, y: 15, ts: 1000 }]
+      })
+    };
+    const pr = createPresenceManager(mockRt);
+    pr.attach({
+      roomCode: '1234',
+      mapId: 'ash_forest',
+      characterId: 'hero_self',
+      initialProfile: { name: '본인', map: 'ash_forest', x: 10, y: 10 }
+    });
+
+    // 10분 뒤 pruneStale 호출 시에도 Realtime Presence에 생존 중인 피어는 유지됨
+    const removed = pr.pruneStale(Date.now() + 600_000);
+    expect(removed).toEqual([]);
+    expect(pr.getOnlineList(Date.now() + 600_000).some((p) => p.character_id === 'peer_alive')).toBe(true);
+    pr.detach();
+  });
+
+  it('6) StorageService.saveGame은 일시 DB 데드락(40P01) 시 1회 자동 재시도로 복구하고, HTTP 402 시 요금제 제한 안내를 반환해야 한다', async () => {
+    StorageService.setSession?.({ roomCode: '1234', nickname: '재시도기사', token: 'tok_retry', characterId: 'cid-r' });
+    const sessionSpy = vi.spyOn(StorageService, 'getSession');
+    // fetch 모킹: 1회차 500(40P01 deadlock) -> 2회차 200 ok
+    let attempts = 0;
+    vi.stubGlobal('fetch', async (url) => {
+      const fn = String(url).split('/rpc/')[1] || '';
+      if (fn === 'api_auth_character') {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ ok: true, session_token: 'tok_retry', character: { id: 'cid-r', name: '재시도기사' } })
+        };
+      }
+      if (fn === 'api_get_character') {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ ok: true, character: { id: 'cid-r', name: '재시도기사', class_id: 'knight', level: 10 }, items: [] })
+        };
+      }
+      if (fn === 'api_save_progress') {
+        attempts += 1;
+        if (attempts === 1) {
+          return {
+            ok: false,
+            status: 500,
+            text: async () => JSON.stringify({ code: '40P01', message: 'deadlock detected' })
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ ok: true, accepted: ['exp'], rejected: [] })
+        };
+      }
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
+    });
+
+    await StorageService.loadGame('1234', '재시도기사', '1234');
+    const retryRes = await StorageService.saveGame('1234', '재시도기사', '1234', {
+      nickname: '재시도기사',
+      classId: 'knight',
+      level: 10,
+      exp: 50,
+      cur: 1000,
+      hp: 300,
+      mp: 100,
+      mapId: 'ash_forest',
+      x: 10,
+      y: 10,
+      equipment: {},
+      consumables: {},
+      bagEquips: []
+    });
+    expect(retryRes.ok).toBe(true);
+    expect(attempts).toBe(2);
+
+    // HTTP 402 응답 시 QUOTA_RESTRICTED 코드 및 한도 초과 안내 문구 반환
+    vi.stubGlobal('fetch', async () => ({
+      ok: false,
+      status: 402,
+      text: async () => JSON.stringify({ message: 'Payment Required' })
+    }));
+    const quotaRes = await StorageService.saveGame('1234', '재시도기사', '1234', {
+      nickname: '재시도기사',
+      classId: 'knight',
+      level: 10,
+      exp: 60,
+      cur: 1000,
+      hp: 300,
+      mp: 100,
+      mapId: 'ash_forest',
+      x: 10,
+      y: 10,
+      equipment: {},
+      consumables: {},
+      bagEquips: []
+    });
+    expect(quotaRes.ok).toBe(false);
+    expect(quotaRes.code).toBe('QUOTA_RESTRICTED');
+    expect(quotaRes.error).toContain('402');
+
+    sessionSpy.mockRestore();
+    StorageService.clearSession();
+    vi.unstubAllGlobals();
   });
 });

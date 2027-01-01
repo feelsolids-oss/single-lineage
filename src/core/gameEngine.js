@@ -10,6 +10,7 @@ import { createRendererDomain } from '../game/renderer.js';
 import { createInputDomain } from '../game/input.js';
 import { createLoopDomain } from '../game/loop.js';
 import { resolveWorldClock } from './worldClock.js';
+import { QUOTA_PROFILE_ULTRA_LOW } from './quotaBudget.js';
 
 function assembleGameEngine() {
   const net = {
@@ -57,6 +58,7 @@ function assembleGameEngine() {
 
   const state = {
     net,
+    quotaSaverProfile: QUOTA_PROFILE_ULTRA_LOW,
     worldClockProvider: resolveWorldClock,
     worldClock: resolveWorldClock(Date.now()),
     callbacks: {

@@ -183,36 +183,55 @@ export const StorageService = (() => {
     emitStorageStatus({ ok: true });
   }
 
-  // ---- RPC 전용 HTTP 호출기 ----
+  const RETRYABLE_RPC_NAMES = new Set([
+    'api_save_progress',
+    'api_get_character',
+    'api_room_summary',
+    'api_notice_list',
+    'api_ranking_top'
+  ]);
+  const TRANSIENT_PG_CODES = new Set(['40P01', '57014']);
+
+  // ---- RPC 전용 HTTP 호출기 (일시 데드락/타임아웃 1회 자동 재시도) ----
   async function callRpc(fnName, payload = {}) {
-    const response = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fnName}`, {
-      method: 'POST',
-      headers: {
-        apikey: SUPABASE_KEY,
-        Authorization: `Bearer ${SUPABASE_KEY}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(payload)
-    });
+    const maxAttempts = RETRYABLE_RPC_NAMES.has(fnName) ? 2 : 1;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      const response = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fnName}`, {
+        method: 'POST',
+        headers: {
+          apikey: SUPABASE_KEY,
+          Authorization: `Bearer ${SUPABASE_KEY}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(payload)
+      });
 
-    const rawText = await response.text();
-    let parsed = null;
-    if (rawText) {
-      try {
-        parsed = JSON.parse(rawText);
-      } catch (_) {
-        parsed = null;
+      const rawText = await response.text();
+      let parsed = null;
+      if (rawText) {
+        try {
+          parsed = JSON.parse(rawText);
+        } catch (_) {
+          parsed = null;
+        }
       }
-    }
 
-    if (!response.ok) {
+      if (response.ok) {
+        return parsed;
+      }
+
+      const pgCode = String(parsed?.code || '').toUpperCase();
+      if (attempt < maxAttempts && response.status >= 500 && TRANSIENT_PG_CODES.has(pgCode)) {
+        const delayMs = 250 + Math.floor(Math.random() * 300);
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        continue;
+      }
+
       const err = new Error(parsed?.message || `RPC ${fnName} HTTP ${response.status}`);
       err.status = response.status;
       err.code = parsed?.code || `HTTP_${response.status}`;
       throw err;
     }
-
-    return parsed;
   }
 
   // ---- 캐릭터 직렬화 / 역직렬화 (Lv.40 및 Stage 3 수식 정합성) ----
@@ -847,12 +866,21 @@ export const StorageService = (() => {
         rejected: saveRes.rejected || [],
         serverState: saveRes.server_state || null
       };
-    } catch (_) {
+    } catch (err) {
+      const isQuotaBlocked = Number(err?.status) === 402 || err?.code === 'HTTP_402';
       const msg = showSaveAlertBanner(
-        'NETWORK_ERROR',
-        '서버와 통신할 수 없어 진행도가 저장되지 않았습니다. 연결 상태를 확인해주세요.'
+        isQuotaBlocked ? 'QUOTA_RESTRICTED' : 'NETWORK_ERROR',
+        isQuotaBlocked
+          ? '서버 무료 요금제 한도 초과(HTTP 402)로 저장이 일시 제한되었습니다. 잠시 후 다시 시도하거나 Supabase 사용량을 확인해주세요.'
+          : '서버와 통신할 수 없어 진행도가 저장되지 않았습니다. 연결 상태를 확인해주세요.'
       );
-      return { ok: false, remote: false, code: 'NETWORK_ERROR', error: msg };
+      return {
+        ok: false,
+        remote: false,
+        code: isQuotaBlocked ? 'QUOTA_RESTRICTED' : 'NETWORK_ERROR',
+        status: err?.status,
+        error: msg
+      };
     }
   }
 

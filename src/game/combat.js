@@ -50,6 +50,10 @@ import { createPartyExpBatcher } from '../core/expBatcher.js';
 import { buildSaveSignature } from '../core/saveGate.js';
 import { POLL_POLICY } from '../core/pollPolicy.js';
 import {
+  QUOTA_PROFILE_ULTRA_LOW,
+  ULTRA_LOW_QUOTA_POLICY
+} from '../core/quotaBudget.js';
+import {
   decideAutoActions,
   evaluateAutoCrisisEscape,
   evaluateAutoHolyWater,
@@ -273,6 +277,12 @@ export function createCombatDomain(ctx = {}) {
   let lastRealtimeFxTxAt = 0;
   function emitRealtimeFx(payload, { force = false } = {}) {
     if (!state.activeCharacterId || !state.player || !payload) return false;
+    if (
+      (actions.isUltraLowQuotaMode?.() || state.quotaSaverProfile === QUOTA_PROFILE_ULTRA_LOW) &&
+      ULTRA_LOW_QUOTA_POLICY.suppressCombatFx
+    ) {
+      return false;
+    }
     const quotaGate = Boolean(actions.isLiveRealtimeQuotaGateActive?.());
     const mapId = payload.map || state.player.mapId;
     if (quotaGate && actions.hasOtherPeersOnMap && !actions.hasOtherPeersOnMap(mapId)) {
@@ -6996,18 +7006,33 @@ export function createCombatDomain(ctx = {}) {
           `🤝 [파티 협동 ${activeCnt}인 · ${distRes.bonus_pct}%] ${label} 처치 경험치 +${share.toLocaleString()} EXP 분배!`,
           'exp'
         );
-        state.net?.RealtimeClient?.sendState({
-          type: 'social_sync',
-          domain: 'party_exp',
-          fromId: state.activeCharacterId,
-          partyId: partyId || state.socialState?.party?.id || null,
-          shareExp: Number(distRes.exp_per_member || share || 0),
-          distributions: Array.isArray(distRes.distributions) ? distRes.distributions : null,
-          label,
-          batchId: effectiveBatchKey,
-          reloadChar: false,
-          ts: Date.now()
-        });
+        const ultraLow = Boolean(
+          actions.isUltraLowQuotaMode?.() || state.quotaSaverProfile === QUOTA_PROFILE_ULTRA_LOW
+        );
+        const peerGainedExp = Array.isArray(distRes.distributions)
+          ? distRes.distributions.some(
+              (d) =>
+                d &&
+                String(d.character_id) !== selfId &&
+                d.active !== false &&
+                Number(d.gained_exp ?? d.exp_share ?? 0) > 0
+            )
+          : activeCnt >= 2 && Number(distRes.exp_per_member || share || 0) > 0;
+        if (!ultraLow || (activeCnt >= 2 && peerGainedExp)) {
+          state.net?.RealtimeClient?.sendState({
+            type: 'social_sync',
+            domain: 'party_exp',
+            map: state.player.mapId,
+            fromId: state.activeCharacterId,
+            partyId: partyId || state.socialState?.party?.id || null,
+            shareExp: Number(distRes.exp_per_member || share || 0),
+            distributions: Array.isArray(distRes.distributions) ? distRes.distributions : null,
+            label,
+            batchId: effectiveBatchKey,
+            reloadChar: false,
+            ts: Date.now()
+          });
+        }
         return distRes;
       }
       grantExp(baseExp, label);
@@ -7018,15 +7043,45 @@ export function createCombatDomain(ctx = {}) {
     }
   }
 
+  const partyBatchConfig =
+    state.quotaSaverProfile === QUOTA_PROFILE_ULTRA_LOW
+      ? ULTRA_LOW_QUOTA_POLICY.partyExpBatch
+      : POLL_POLICY.partyExpBatch;
+
   const partyExpBatcher = createPartyExpBatcher({
-    ...POLL_POLICY.partyExpBatch,
+    ...partyBatchConfig,
     keyPrefix: () => `pexp_${resolveSelfCharacterId() || 'local'}_${partyBatchEpoch}`,
     flushFn: flushPartyExpBatch
   });
 
+  function areAllActivePartyMembersMaxLevel(activeMemberIds = null) {
+    if (!state.player || !isMaxLevel(state.player.level)) return false;
+    const members = state.socialState?.partyMembers;
+    if (!Array.isArray(members) || members.length === 0) return true;
+    const selfId = resolveSelfCharacterId();
+    const filterSet =
+      Array.isArray(activeMemberIds) && activeMemberIds.length > 0
+        ? new Set(activeMemberIds.map((id) => String(id)))
+        : null;
+    for (const m of members) {
+      const cid = String(m?.character_id ?? '').trim();
+      if (!cid || cid === selfId) continue;
+      if (filterSet && !filterSet.has(cid)) continue;
+      if (!isMaxLevel(Number(m?.level || 1))) return false;
+    }
+    return true;
+  }
+
   async function distributePartyKillExp(mobTpl, mob = null) {
     if (!state.player || !mobTpl) return null;
     const ctx = resolvePartyKillBatchContext(mob);
+    const ultraLow = Boolean(
+      actions.isUltraLowQuotaMode?.() || state.quotaSaverProfile === QUOTA_PROFILE_ULTRA_LOW
+    );
+    if (ultraLow && areAllActivePartyMembersMaxLevel(ctx.activeMemberIds)) {
+      grantExp(0, mobTpl.name || mobTpl.id || '몬스터');
+      return { ok: true, skipped: 'ALL_MAX_LEVEL' };
+    }
     partyExpBatcher.add({
       baseExp: mobTpl.exp,
       monsterId: mobTpl.id,
