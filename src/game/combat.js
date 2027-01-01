@@ -44,6 +44,11 @@ import {
   rollDropEquipAffix,
   aggregateEquippedAffixModifiers
 } from '../core/equipAffixes.js';
+import {
+  EQUIP_SELL_RARITY_LABELS,
+  resolveEnabledAutoSellRarities,
+  partitionBagEquipsForBatchSell
+} from '../core/equipAutoSell.js';
 import { PowerSaveManager } from '../core/powerSave.js';
 import { RemotePlayers } from './remotePlayers.js';
 import { createPartyExpBatcher } from '../core/expBatcher.js';
@@ -7718,6 +7723,68 @@ export function createCombatDomain(ctx = {}) {
     return res;
   }
 
+  function batchSellBagEquips({ rarities = null, protectAffixed = null } = {}) {
+    const player = state.player;
+    if (!player) return { ok: false, code: 'NO_PLAYER', soldCount: 0, totalGold: 0 };
+
+    const activeRarities = Array.isArray(rarities)
+      ? rarities
+      : resolveEnabledAutoSellRarities(player.autoSettings);
+    if (activeRarities.length === 0) {
+      const msg = '자동 판매할 장비 등급(일반·희귀·영웅)을 먼저 1개 이상 선택해주세요.';
+      actions.log?.(`⚠ ${msg}`, 'warn');
+      return { ok: false, code: 'NO_RARITY_SELECTED', soldCount: 0, totalGold: 0, msg };
+    }
+
+    const effProtectAffixed =
+      typeof protectAffixed === 'boolean'
+        ? protectAffixed
+        : player.autoSettings?.autoSellProtectAffixed !== false;
+
+    const part = partitionBagEquipsForBatchSell(player.bagEquips, {
+      rarities: activeRarities,
+      protectAffixed: effProtectAffixed,
+      maxEnhance: 0,
+      equipTemplates: GameData.EQUIP_TEMPLATES,
+      itemsById: GameData.ITEMS
+    });
+
+    if (part.soldCount === 0) {
+      const msg = '가방에 선택 등급 조건(미강화 +0 · 비전설)에 해당하는 판매 가능 장비가 없습니다.';
+      actions.log?.(`ℹ ${msg}`, 'info');
+      return {
+        ok: true,
+        soldCount: 0,
+        totalGold: 0,
+        byRarityCounts: part.byRarityCounts,
+        msg
+      };
+    }
+
+    player.bagEquips = part.keptItems;
+    player.cur = Math.max(0, Math.floor((player.cur ?? player.gold ?? 0) + part.totalGold));
+    player.gold = player.cur;
+    PowerSaveManager.recordGoldGain(part.totalGold);
+    SoundEngine.playGoldDrop();
+
+    const summaryParts = ['common', 'rare', 'hero']
+      .filter((r) => (part.byRarityCounts[r] || 0) > 0)
+      .map((r) => `${EQUIP_SELL_RARITY_LABELS[r]} ${part.byRarityCounts[r]}개`);
+    const msg = `💰 [일괄 판매] 미강화(+0) 가방 장비 ${part.soldCount}개(${summaryParts.join(' · ')}) 매각 완료 ➔ +${part.totalGold.toLocaleString()} 크로니아`;
+    actions.log?.(msg, 'gold');
+
+    actions.saveCurrentCharacter?.(true);
+    state.callbacks?.onInventoryChanged?.();
+    state.callbacks?.onHudUpdate?.();
+    return {
+      ok: true,
+      soldCount: part.soldCount,
+      totalGold: part.totalGold,
+      byRarityCounts: part.byRarityCounts,
+      msg
+    };
+  }
+
   function resetTalents() {
     const player = state.player;
     if (!player) return { ok: false, code: 'INVALID_PLAYER' };
@@ -7771,6 +7838,7 @@ export function createCombatDomain(ctx = {}) {
     performEnchant,
     equipItemFromBag,
     unequipSlot,
+    batchSellBagEquips,
     applyPolymorph,
     getTacticalFormState,
     setPreferredTacticalForm,

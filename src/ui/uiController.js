@@ -25,6 +25,10 @@ import {
 import { PowerSaveManager } from '../core/powerSave.js';
 import { resolveAutoAlerts } from '../core/autoPolicy.js';
 import { sanitizeAutoSettings, saveStoredAutoSettings } from '../core/autoSettingsStore.js';
+import {
+  resolveEnabledAutoSellRarities,
+  partitionBagEquipsForBatchSell
+} from '../core/equipAutoSell.js';
 import { POLL_POLICY, createJitteredPoller, resolvePollMode } from '../core/pollPolicy.js';
 import { buildAutoPolicyPanelHtml, bindAutoPolicyPanel } from './autoPolicyPanel.js';
 import {
@@ -3204,11 +3208,71 @@ export function initUI() {
 
     // 2) 장비 목록 (장착 중 장비 + 가방 보유 장비 모두 강화/착용 가능!)
     const sec2Title = document.createElement('div');
-    sec2Title.style.cssText = 'font-size:12px; font-weight:800; color:#cfa863; margin: 14px 0 6px;';
-    sec2Title.textContent = enchantPendingScrollId
-      ? '⚡ 강화할 대상 장비를 클릭하세요! (무기 +6, 방어구 +4까지 100% 안전 강화)'
-      : '⚔ 보유 장비 (착용 중 장비 및 가방 장비)';
+    sec2Title.style.cssText = 'display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; font-size:12px; font-weight:800; color:#cfa863; margin: 14px 0 6px;';
+    sec2Title.innerHTML = `
+      <span>${
+        enchantPendingScrollId
+          ? '⚡ 강화할 대상 장비를 클릭하세요! (무기 +6, 방어구 +4까지 100% 안전 강화)'
+          : '⚔ 보유 장비 (착용 중 장비 및 가방 장비)'
+      }</span>
+      <span style="font-size:11px; color:${p.bagEquips.length >= 50 ? '#fca5a5' : '#cbd5e1'};">미장착 가방: <strong>${p.bagEquips.length} / 50칸</strong></span>
+    `;
     listPane.appendChild(sec2Title);
+
+    // 등급별 드롭 자동 판매 & 현재 가방 미강화(+0) 일괄 판매 컨트롤 바
+    p.autoSettings = { ...(p.autoSettings || {}), ...sanitizeAutoSettings(p.autoSettings) };
+    const invAutoCfg = p.autoSettings;
+    const enabledAutoSellRarities = resolveEnabledAutoSellRarities(invAutoCfg);
+    const invBatchPreview = partitionBagEquipsForBatchSell(p.bagEquips, {
+      rarities: enabledAutoSellRarities,
+      protectAffixed: invAutoCfg.autoSellProtectAffixed !== false,
+      maxEnhance: 0,
+      equipTemplates: GameData.EQUIP_TEMPLATES,
+      itemsById: GameData.ITEMS
+    });
+
+    const autoSellBar = document.createElement('div');
+    autoSellBar.className = 'inv-autosell-bar';
+    autoSellBar.innerHTML = `
+      <div class="inv-autosell-checks">
+        <span class="inv-autosell-title">💰 드롭 자동판매:</span>
+        <label class="inv-autosell-chip rarity-chip-common"><input type="checkbox" data-inv-autosell="autoSellCommon" ${invAutoCfg.autoSellCommon ? 'checked' : ''} />일반</label>
+        <label class="inv-autosell-chip rarity-chip-rare"><input type="checkbox" data-inv-autosell="autoSellRare" ${invAutoCfg.autoSellRare ? 'checked' : ''} />희귀</label>
+        <label class="inv-autosell-chip rarity-chip-hero"><input type="checkbox" data-inv-autosell="autoSellHero" ${invAutoCfg.autoSellHero ? 'checked' : ''} />영웅</label>
+        <label class="inv-autosell-chip rarity-chip-affix" title="맹공·흡혈·예리 등 감정 옵션이 붙은 장비는 자동 판매에서 제외합니다"><input type="checkbox" data-inv-autosell="autoSellProtectAffixed" ${invAutoCfg.autoSellProtectAffixed !== false ? 'checked' : ''} />✦감정보호</label>
+        <span class="inv-autosell-guard">전설 영구보호</span>
+      </div>
+      <button type="button" class="btn-classic gold inv-autosell-btn" id="btnInvBatchSellNow" ${enabledAutoSellRarities.length === 0 || invBatchPreview.soldCount === 0 ? 'disabled' : ''}>
+        ${
+          enabledAutoSellRarities.length === 0
+            ? '등급 선택 시 +0 일괄판매'
+            : `선택등급(+0) 일괄판매 (${invBatchPreview.soldCount}개 · +${invBatchPreview.totalGold.toLocaleString()})`
+        }
+      </button>
+    `;
+    listPane.appendChild(autoSellBar);
+
+    autoSellBar.querySelectorAll('[data-inv-autosell]').forEach((chk) => {
+      chk.addEventListener('change', (ev) => {
+        const field = chk.dataset.invAutosell;
+        if (!field) return;
+        p.autoSettings[field] = Boolean(ev.target.checked);
+        saveStoredAutoSettings(p.autoSettings);
+        GameEngine.saveCurrentCharacter(true);
+        renderInventoryModal(GameEngine.getState());
+      });
+    });
+    const btnInvBatch = autoSellBar.querySelector('#btnInvBatchSellNow');
+    if (btnInvBatch) {
+      btnInvBatch.addEventListener('click', () => {
+        const res = GameEngine.batchSellBagEquips();
+        if (res?.soldCount > 0) {
+          lastEnchantFeedback = { vaporized: false, text: res.msg };
+        }
+        updateHud();
+        renderInventoryModal(GameEngine.getState());
+      });
+    }
 
     const allEquips = [];
     EQUIPMENT_SLOT_ORDER.forEach((slotKey) => {
@@ -5001,6 +5065,54 @@ export function initUI() {
       if (p.bagEquips.length === 0) {
         listEl.innerHTML = `<div style="padding:20px; text-align:center; color:#9ca3af;">판매할 수 있는 미장착 가방 장비가 없습니다.</div>`;
       } else {
+        const prevCommon = partitionBagEquipsForBatchSell(p.bagEquips, {
+          rarities: ['common'],
+          protectAffixed: true,
+          maxEnhance: 0,
+          equipTemplates: GameData.EQUIP_TEMPLATES,
+          itemsById: GameData.ITEMS
+        });
+        const prevRareDown = partitionBagEquipsForBatchSell(p.bagEquips, {
+          rarities: ['common', 'rare'],
+          protectAffixed: true,
+          maxEnhance: 0,
+          equipTemplates: GameData.EQUIP_TEMPLATES,
+          itemsById: GameData.ITEMS
+        });
+        const prevHeroDown = partitionBagEquipsForBatchSell(p.bagEquips, {
+          rarities: ['common', 'rare', 'hero'],
+          protectAffixed: true,
+          maxEnhance: 0,
+          equipTemplates: GameData.EQUIP_TEMPLATES,
+          itemsById: GameData.ITEMS
+        });
+        const quickSellBar = document.createElement('div');
+        quickSellBar.className = 'inv-autosell-bar';
+        quickSellBar.style.marginBottom = '8px';
+        quickSellBar.innerHTML = `
+          <span class="inv-autosell-title">⚡ 미강화(+0 · 감정제외) 일괄 매각:</span>
+          <div style="display:flex; flex-wrap:wrap; gap:5px;">
+            <button type="button" class="btn-classic" data-shop-batch="common" ${prevCommon.soldCount === 0 ? 'disabled' : ''}>일반 (${prevCommon.soldCount}개)</button>
+            <button type="button" class="btn-classic" data-shop-batch="rare" ${prevRareDown.soldCount === 0 ? 'disabled' : ''}>희귀 이하 (${prevRareDown.soldCount}개)</button>
+            <button type="button" class="btn-classic gold" data-shop-batch="hero" ${prevHeroDown.soldCount === 0 ? 'disabled' : ''}>영웅 이하 (${prevHeroDown.soldCount}개)</button>
+          </div>
+        `;
+        quickSellBar.querySelectorAll('[data-shop-batch]').forEach((btn) => {
+          btn.onclick = () => {
+            const tier = btn.dataset.shopBatch;
+            const rarities =
+              tier === 'hero'
+                ? ['common', 'rare', 'hero']
+                : tier === 'rare'
+                  ? ['common', 'rare']
+                  : ['common'];
+            GameEngine.batchSellBagEquips({ rarities, protectAffixed: true });
+            updateHud();
+            renderShopModal(GameEngine.getState());
+          };
+        });
+        listEl.appendChild(quickSellBar);
+
         p.bagEquips.forEach((eq, idx) => {
           const tpl = GameData.EQUIP_TEMPLATES[eq.templateId];
           const sellVal = (tpl?.sellPrice || 100) + (eq.enchant || 0) * 250;
@@ -5516,12 +5628,22 @@ export function initUI() {
       };
     }
 
-    bindAutoPolicyPanel(body, (patch) => {
-      Object.assign(cfg, patch);
-      cfg.autoUseSkill = cfg.autoAttackSkill !== false || cfg.autoSurvivalSkill !== false;
-      persistAuto();
-      GameEngine.saveCurrentCharacter(true);
-    });
+    bindAutoPolicyPanel(
+      body,
+      (patch) => {
+        Object.assign(cfg, patch);
+        cfg.autoUseSkill = cfg.autoAttackSkill !== false || cfg.autoSurvivalSkill !== false;
+        persistAuto();
+        GameEngine.saveCurrentCharacter(true);
+      },
+      {
+        onBatchSellNow: () => {
+          GameEngine.batchSellBagEquips();
+          updateHud();
+          renderAutoSettingModal(GameEngine.getState());
+        }
+      }
+    );
 
     body.querySelector('#chkAutoGreenPotion').onchange = (e) => {
       cfg.autoGreenPotion = Boolean(e.target.checked);

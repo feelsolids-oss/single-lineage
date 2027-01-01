@@ -8513,3 +8513,76 @@ html[data-low-height="true"] .orb-tempo-badge {
   font-size: 11px;
   color: #8c7d65;
 }
+
+/* 등급별 드롭 장비 자동 판매 & +0 일괄 판매 바 */
+.inv-autosell-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  margin-bottom: 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(196, 154, 78, 0.38);
+  background: linear-gradient(180deg, rgba(32, 26, 18, 0.92), rgba(20, 16, 12, 0.96));
+}
+
+.inv-autosell-checks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.inv-autosell-title {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #ffd86b;
+}
+
+.inv-autosell-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid #483b29;
+  background: #17130e;
+  font-size: 11px;
+  font-weight: 700;
+  color: #e6dac3;
+  cursor: pointer;
+  user-select: none;
+}
+
+.inv-autosell-chip.rarity-chip-rare {
+  color: #93c5fd;
+  border-color: rgba(96, 165, 250, 0.4);
+}
+
+.inv-autosell-chip.rarity-chip-hero {
+  color: #d8b4fe;
+  border-color: rgba(192, 132, 252, 0.42);
+}
+
+.inv-autosell-chip.rarity-chip-affix {
+  color: #86efac;
+  border-color: rgba(74, 222, 128, 0.4);
+}
+
+.inv-autosell-guard {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #fbbf24;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.inv-autosell-btn {
+  padding: 4px 10px;
+  font-size: 11px;
+  white-space: nowrap;
+}

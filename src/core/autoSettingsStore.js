@@ -40,7 +40,11 @@ export const AUTO_SETTING_BOOL_DEFAULTS = Object.freeze({
   autoSummonCompanion: true,
   autoHasteStage1: false,
   autoHasteStage2: false,
-  autoTacticalForm: false
+  autoTacticalForm: false,
+  autoSellCommon: false,
+  autoSellRare: false,
+  autoSellHero: false,
+  autoSellProtectAffixed: true
 });
 
 function clampNumber(raw, range) {

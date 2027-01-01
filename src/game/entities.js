@@ -45,6 +45,11 @@ import {
   formatAffixedEquipName,
   formatEquipAffixBadgeText
 } from '../core/equipAffixes.js';
+import {
+  calcEquipSellPrice,
+  getEquipSellRarityLabel,
+  shouldAutoSellDroppedEquip
+} from '../core/equipAutoSell.js';
 
 export const PLAYER_COLLISION_RADIUS = 0.34;
 const COLLISION_SKIN_EPS = 0.025;
@@ -1543,7 +1548,13 @@ export function createEntitiesDomain(ctx = {}) {
           const tpl = GameData.EQUIP_TEMPLATES[d.templateId];
           const isLegendDrop = Boolean(tpl && (tpl.rarity === 'legend' || tpl.grade === 'legendary'));
           const hasWhSpace = (player.warehouse?.equips?.length || 0) < 100;
-          if (!isLegendDrop || !hasWhSpace) return;
+          const willAutoSell = shouldAutoSellDroppedEquip({
+            tpl,
+            affixId: d.affixId,
+            settings: player.autoSettings,
+            isBound: Boolean(GameData.isBoundItem?.(d.templateId))
+          });
+          if (!willAutoSell && (!isLegendDrop || !hasWhSpace)) return;
         }
         if (
           liveTelegraphs.length > 0 &&
@@ -2154,6 +2165,7 @@ export function createEntitiesDomain(ctx = {}) {
     if (!d || !player) return false;
 
     const MAX_EQUIP_BAG_SLOTS = 50;
+    let autoSoldDrop = false;
     if (d.kind === 'equip') {
       const tpl = GameData.EQUIP_TEMPLATES[d.templateId];
       if (!tpl) {
@@ -2161,14 +2173,22 @@ export function createEntitiesDomain(ctx = {}) {
         return false;
       }
       const isLegend = tpl.rarity === 'legend' || tpl.grade === 'legendary';
+      autoSoldDrop =
+        !isLegend &&
+        shouldAutoSellDroppedEquip({
+          tpl,
+          affixId: d.affixId,
+          settings: player.autoSettings,
+          isBound: Boolean(GameData.isBoundItem?.(d.templateId))
+        });
       const bagFull = (player.bagEquips?.length || 0) >= MAX_EQUIP_BAG_SLOTS;
       const whHasSpace = (player.warehouse?.equips?.length || 0) < 100;
-      if (bagFull && (!isLegend || !whHasSpace)) {
+      if (!autoSoldDrop && bagFull && (!isLegend || !whHasSpace)) {
         const nowMs = Date.now();
         if (!state.lastEquipBagFullLogAt || nowMs - state.lastEquipBagFullLogAt >= 10000) {
           state.lastEquipBagFullLogAt = nowMs;
           actions.log?.(
-            `⚠ 장비 가방(${MAX_EQUIP_BAG_SLOTS}/${MAX_EQUIP_BAG_SLOTS}칸)이 가득 차 [${tpl.name}]을(를) 획득할 수 없습니다. 불필요한 장비를 판매하거나 창고에 보관해주세요.`,
+            `⚠ 장비 가방(${MAX_EQUIP_BAG_SLOTS}/${MAX_EQUIP_BAG_SLOTS}칸)이 가득 차 [${tpl.name}]을(를) 획득할 수 없습니다. 불필요한 장비를 판매하거나 등급별 자동 판매를 켜주세요.`,
             'warn'
           );
         }
@@ -2192,13 +2212,32 @@ export function createEntitiesDomain(ctx = {}) {
       actions.log?.(`📦 [${d.name}] ${qty}개를 획득했습니다.`, 'drop');
     } else if (d.kind === 'equip') {
       const tpl = GameData.EQUIP_TEMPLATES[d.templateId];
-      if (!tpl) return;
+      if (!tpl) return false;
       const isLegend = tpl.rarity === 'legend' || tpl.grade === 'legendary';
       if (isLegend) {
         actions.tryClaimLegendaryDrop?.(tpl, d.monsterId || null)?.catch?.(() => {});
-        return;
+        return true;
       }
       const affixId = normalizeEquipAffixId(d.affixId);
+      const fullName = formatAffixedEquipName(tpl.name, affixId, 0);
+      if (autoSoldDrop) {
+        const sellVal = calcEquipSellPrice(
+          { templateId: tpl.templateId, enchant: 0 },
+          GameData.EQUIP_TEMPLATES
+        );
+        player.cur = Math.max(0, Math.floor((player.cur ?? player.gold ?? 0) + sellVal));
+        player.gold = player.cur;
+        PowerSaveManager.recordGoldGain(sellVal);
+        SoundEngine.playGoldDrop();
+        const rarityLabel = getEquipSellRarityLabel(tpl);
+        actions.log?.(
+          `💰 [자동 판매] [${fullName}] (${rarityLabel}) 즉시 매각 ➔ +${sellVal.toLocaleString()} 크로니아`,
+          'gold'
+        );
+        actions.flushPriorityNetState?.('pickup');
+        state.callbacks?.onHudUpdate?.();
+        return true;
+      }
       const newEquip = {
         uid: `eq_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         templateId: tpl.templateId,
@@ -2217,7 +2256,6 @@ export function createEntitiesDomain(ctx = {}) {
         enchant: 0
       };
       player.bagEquips.push(newEquip);
-      const fullName = formatAffixedEquipName(tpl.name, affixId, 0);
       PowerSaveManager.recordItemGain(fullName, 1);
       SoundEngine.playItemDrop(Boolean(affixId));
       if (affixId) {
@@ -2232,6 +2270,7 @@ export function createEntitiesDomain(ctx = {}) {
 
     actions.flushPriorityNetState?.('pickup');
     state.callbacks?.onInventoryChanged?.();
+    return true;
   }
 
   function spawnProjectile(p) {

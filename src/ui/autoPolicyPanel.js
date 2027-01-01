@@ -54,6 +54,16 @@ export function buildAutoPolicyPanelHtml(cfg = {}) {
       <div class="ap-title">🐾 사역마·원소 정령 동행 자동 정책</div>
       ${checkRow('chkAutoSummonCompanion', '사냥터 동행 자동 재소환 (만료 시 영혼 결속석 1개 자동 소모 · 안전지대 미소모)', s.autoSummonCompanion)}
 
+      <div class="ap-title">💰 드롭 장비 등급별 자동 판매 (가방 50칸 포화 방지 · 전설 영구 보호)</div>
+      ${checkRow('chkAutoSellCommon', '일반(Common) 등급 드롭 장비 즉시 자동 판매', s.autoSellCommon)}
+      ${checkRow('chkAutoSellRare', '희귀(Rare) 등급 드롭 장비 즉시 자동 판매', s.autoSellRare)}
+      ${checkRow('chkAutoSellHero', '영웅(Hero) 등급 드롭 장비 즉시 자동 판매', s.autoSellHero)}
+      ${checkRow('chkAutoSellProtectAffixed', '✦ 감정 옵션(맹공·흡혈·예리 등) 부여 장비는 자동 판매 제외 (보호)', s.autoSellProtectAffixed)}
+      <div class="ap-row">
+        <span class="ap-label">이미 가방에 쌓인 선택 등급 미강화(+0) 장비 정리</span>
+        <button type="button" class="btn-classic gold" id="btnAutoSellBagNow">💰 선택 등급(+0) 즉시 일괄 판매</button>
+      </div>
+
       <div class="ap-title">🛡 위기 탈출 자동 정책</div>
       ${checkRow('chkAutoReturnEnabled', '위기 자동 귀환 (속삭임 귀환 서 · 물약 소진 또는 HP 15% 이하)', s.autoReturnEnabled)}
       <div class="ap-row ap-slider">
@@ -75,7 +85,7 @@ export function buildAutoPolicyPanelHtml(cfg = {}) {
 }
 
 /** onChange(partialSettings) 로 변경분만 전달 — 저장·적용은 호출측 책임. */
-export function bindAutoPolicyPanel(root, onChange) {
+export function bindAutoPolicyPanel(root, onChange, hooks = {}) {
   const rng = root?.querySelector('#rngAutoMpReserve');
   const lbl = root?.querySelector('#lblAutoMpReserve');
   if (rng) {
@@ -109,6 +119,26 @@ export function bindAutoPolicyPanel(root, onChange) {
   const compAuto = root?.querySelector('#chkAutoSummonCompanion');
   if (compAuto) {
     compAuto.onchange = (e) => onChange({ autoSummonCompanion: Boolean(e.target.checked) });
+  }
+  const asCommon = root?.querySelector('#chkAutoSellCommon');
+  if (asCommon) {
+    asCommon.onchange = (e) => onChange({ autoSellCommon: Boolean(e.target.checked) });
+  }
+  const asRare = root?.querySelector('#chkAutoSellRare');
+  if (asRare) {
+    asRare.onchange = (e) => onChange({ autoSellRare: Boolean(e.target.checked) });
+  }
+  const asHero = root?.querySelector('#chkAutoSellHero');
+  if (asHero) {
+    asHero.onchange = (e) => onChange({ autoSellHero: Boolean(e.target.checked) });
+  }
+  const asProtAffix = root?.querySelector('#chkAutoSellProtectAffixed');
+  if (asProtAffix) {
+    asProtAffix.onchange = (e) => onChange({ autoSellProtectAffixed: Boolean(e.target.checked) });
+  }
+  const btnBatchNow = root?.querySelector('#btnAutoSellBagNow');
+  if (btnBatchNow && typeof hooks?.onBatchSellNow === 'function') {
+    btnBatchNow.onclick = () => hooks.onBatchSellNow();
   }
 
   const retOn = root?.querySelector('#chkAutoReturnEnabled');

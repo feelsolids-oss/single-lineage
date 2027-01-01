@@ -106,6 +106,9 @@ export function computeInventoryDomSignature(player, uiState = {}) {
     ? player.unlockedCompanions.join(',')
     : '';
 
+  const as = player.autoSettings || {};
+  const autoSellKey = `${as.autoSellCommon ? 1 : 0}${as.autoSellRare ? 1 : 0}${as.autoSellHero ? 1 : 0}${as.autoSellProtectAffixed !== false ? 1 : 0}`;
+
   return [
     `lv:${Math.floor(Number(player.level || 1))}`,
     `c:${consEntries}`,
@@ -113,6 +116,7 @@ export function computeInventoryDomSignature(player, uiState = {}) {
     `b:${bagEntries}`,
     `sk:${skillsKey}`,
     `cp:${compKey}:${player.activeCompanionId || ''}`,
+    `as:${autoSellKey}`,
     `sel:${uiState.selectedInvUid || ''}`,
     `pend:${uiState.enchantPendingScrollId || ''}`,
     `fb:${uiState.feedbackText || ''}`,

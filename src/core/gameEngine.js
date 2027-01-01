@@ -167,7 +167,8 @@ function assembleGameEngine() {
     imprintSanctuary: { value: combat.imprintSanctuary },
     getTacticalFormState: { value: combat.getTacticalFormState },
     setPreferredTacticalForm: { value: combat.setPreferredTacticalForm },
-    applyTacticalForm: { value: combat.applyTacticalForm }
+    applyTacticalForm: { value: combat.applyTacticalForm },
+    batchSellBagEquips: { value: combat.batchSellBagEquips }
   });
 }
 

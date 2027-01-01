@@ -237,7 +237,11 @@ export function normalizeAutoSettings(raw) {
     'autoSummonCompanion',
     'autoHasteStage1',
     'autoHasteStage2',
-    'autoTacticalForm'
+    'autoTacticalForm',
+    'autoSellCommon',
+    'autoSellRare',
+    'autoSellHero',
+    'autoSellProtectAffixed'
   ]) {
     if (typeof src[key] === 'boolean') normalized[key] = src[key];
   }
