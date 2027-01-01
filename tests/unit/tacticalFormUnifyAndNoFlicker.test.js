@@ -293,7 +293,7 @@ describe('전술 형상·변신 통합 및 형상 탭 깜빡임 방지 검증', 
     const detailCanvasBefore = host.querySelector('#tfDetailPortraitCanvas');
     const rowCanvasesBefore = host.querySelectorAll('canvas[data-tf-canvas]');
     expect(splitWrapBefore.className).toContain('is-split');
-    expect(rowCanvasesBefore).toHaveLength(6);
+    expect(rowCanvasesBefore).toHaveLength(7);
     expect(detailCanvasBefore).toBeTruthy();
 
     // 1초씩 버프 타이머가 줄고 전리품으로 서판 수량이 3 -> 5로 늘어나도 구조 시그니처는 불변이어야 함 (innerHTML 초기화 0회)

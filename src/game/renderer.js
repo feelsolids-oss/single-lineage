@@ -23,7 +23,8 @@ import {
   resolveSanctuaryWarClock,
   normalizeSanctuaryAltar,
   isWithinSanctuaryAltar,
-  isValidTacticalFormId
+  isValidTacticalFormId,
+  resolveVisualTacticalFormId
 } from '../core/rules.js';
 import { PowerSaveManager } from '../core/powerSave.js';
 import {
@@ -2344,6 +2345,7 @@ export function createRendererDomain(ctx = {}) {
       isValidTacticalFormId(player.buffs?.tacticalFormId)
         ? player.buffs.tacticalFormId
         : null;
+    const visualTacticalFormId = resolveVisualTacticalFormId(activeTacticalFormId);
 
     if (!isPowerSaveNow && localHasteTier > 0 && typeof SpriteBank.drawHasteVisualEffects === 'function') {
       const trailScreenPoints = (prevPlayerRenderTrack.trail || []).map((pt) => worldToScreen(pt.x, pt.y));
@@ -2387,8 +2389,8 @@ export function createRendererDomain(ctx = {}) {
     const hitTintColor = hitVisual.tintColor || VALTRA_PALETTE_BY_KEY.holy_ivory;
 
     let drawnByExternalTacticalForm = false;
-    if (activeTacticalFormId) {
-      AtlasLoader.ensureLoaded?.(activeTacticalFormId);
+    if (visualTacticalFormId) {
+      AtlasLoader.ensureLoaded?.(visualTacticalFormId);
       const tfDy =
         motionDesc.actionKey === 'move'
           ? snapY + hitVisual.offsetY + 10
@@ -2396,7 +2398,7 @@ export function createRendererDomain(ctx = {}) {
       const tfDraw = drawActorAtlasFrame(
         gCtx,
         AtlasLoader,
-        activeTacticalFormId,
+        visualTacticalFormId,
         playerFrameReq,
         {
           direction: visual.direction,
@@ -2412,10 +2414,10 @@ export function createRendererDomain(ctx = {}) {
 
     const drawnByTacticalForm =
       drawnByExternalTacticalForm ||
-      (activeTacticalFormId && typeof SpriteBank.drawTacticalFormActor === 'function'
+      (visualTacticalFormId && typeof SpriteBank.drawTacticalFormActor === 'function'
         ? SpriteBank.drawTacticalFormActor(
             gCtx,
-            activeTacticalFormId,
+            visualTacticalFormId,
             activeSpriteState,
             syncedFrameIdx,
             drawX,
@@ -2538,7 +2540,7 @@ export function createRendererDomain(ctx = {}) {
         weaponEnchant: wpEnchant,
         classId: visual.classId,
         isPolymorphed: visual.isPolymorphed,
-        tacticalFormId: activeTacticalFormId,
+        tacticalFormId: visualTacticalFormId,
         drawX,
         drawY,
         facing: visual.facing,

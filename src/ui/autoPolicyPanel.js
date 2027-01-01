@@ -27,10 +27,11 @@ export function buildAutoPolicyPanelHtml(cfg = {}) {
   const rMinGold = AUTO_SETTING_RANGES.autoRestockMinReserveGold;
   const formOptionsHtml = [
     `<option value="${PREFERRED_FORM_AUTO_HIGHEST}" ${s.preferredFormId === PREFERRED_FORM_AUTO_HIGHEST ? 'selected' : ''}>최상위 해금 형상 자동 (권장)</option>`,
-    ...TACTICAL_FORMS.map(
-      (f) =>
-        `<option value="${f.id}" ${s.preferredFormId === f.id ? 'selected' : ''}>Lv.${f.unlockLevel} ${f.name} (공속 +${Math.round(f.atkSpeedBonus * 100)}% · 비선공 Lv.${f.nonAggroMaxLevel})</option>`
-    )
+    ...TACTICAL_FORMS.map((f) => {
+      const aggroText =
+        f.nonAggroMaxLevel > 0 ? `비선공 Lv.${f.nonAggroMaxLevel}` : '기본 외형 · 선공 허용';
+      return `<option value="${f.id}" ${s.preferredFormId === f.id ? 'selected' : ''}>Lv.${f.unlockLevel} ${f.name} (공속 +${Math.round(f.atkSpeedBonus * 100)}% · ${aggroText})</option>`;
+    })
   ].join('');
   return `
     <div class="auto-policy-panel" data-panel="auto-policy">

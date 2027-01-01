@@ -6,17 +6,23 @@
    ========================================================================== */
 
 import {
+  BASE_APPEARANCE_AGGRO_FORM_ID,
   FORM_IMPRINT_SCROLL_ID,
   HASTE_STAGE1_ITEM_ID,
   PREFERRED_FORM_AUTO_HIGHEST,
   TACTICAL_FORMS,
   getClassStage2HasteItemId,
+  isBaseAppearanceTacticalForm,
   resolveTacticalForm
 } from '../core/tacticalForms.js';
 import { GameData } from '../data/gameData.js';
 import { AtlasLoader } from '../gfx/atlasLoader.js';
-import { TACTICAL_FORM_ATLAS_KEYS } from '../gfx/atlasManifest.js';
+import {
+  TACTICAL_FORM_ATLAS_KEYS,
+  resolveEntityAtlasKey
+} from '../gfx/atlasManifest.js';
 import { SpriteBank } from '../render/spriteBank.js';
+import { SpriteAtlas } from './spriteAtlas.js';
 import {
   captureModalScrollState,
   restoreModalScrollState
@@ -29,11 +35,82 @@ const PORTRAIT_THEMES = Object.freeze({
   form_ashen_stalker: Object.freeze({ top: '#1c2436', bot: '#090b12', trim: '#60a5fa' }),
   form_crimson_warden: Object.freeze({ top: '#35171c', bot: '#0e090a', trim: '#f2c94c' }),
   form_abyss_reaper: Object.freeze({ top: '#251a36', bot: '#090810', trim: '#7c3aed' }),
-  form_valtra_archon: Object.freeze({ top: '#3b2d1c', bot: '#12100d', trim: '#f2c94c' })
+  form_valtra_archon: Object.freeze({ top: '#3b2d1c', bot: '#12100d', trim: '#f2c94c' }),
+  form_heroic_awakening: Object.freeze({ top: '#36211c', bot: '#100b0a', trim: '#f59e0b' })
 });
 
-export function drawTacticalFormPortraitSmart(canvas, formId) {
+export function drawTacticalFormPortraitSmart(canvas, formId, player = null) {
   if (!canvas || typeof canvas.getContext !== 'function') return false;
+  if (isBaseAppearanceTacticalForm(formId)) {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return false;
+    const w = canvas.width || 48;
+    const h = canvas.height || 48;
+    const theme = PORTRAIT_THEMES.form_heroic_awakening;
+    const classId = String(player?.classId || 'knight').trim().toLowerCase() || 'knight';
+    const heroAtlasKey = resolveEntityAtlasKey(
+      {
+        classId,
+        equipment: player?.equipment || null,
+        weaponEnchant: Number(player?.equipment?.weapon?.enchant) || 0
+      },
+      { ignoreTacticalForm: true, ignorePolymorph: true }
+    );
+    AtlasLoader.ensureLoaded?.(heroAtlasKey);
+    const readyHero =
+      AtlasLoader.getReadySurface?.(heroAtlasKey) ||
+      AtlasLoader.getReadySurface?.(`char_${classId}_base`);
+
+    ctx.clearRect?.(0, 0, w, h);
+    if (typeof ctx.createLinearGradient === 'function') {
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, theme.top);
+      grad.addColorStop(1, theme.bot);
+      ctx.fillStyle = grad;
+    } else {
+      ctx.fillStyle = theme.bot;
+    }
+    ctx.fillRect?.(0, 0, w, h);
+
+    let drawn = false;
+    if (readyHero?.surface && readyHero?.entry && typeof ctx.drawImage === 'function') {
+      ctx.imageSmoothingEnabled = true;
+      if ('imageSmoothingQuality' in ctx) {
+        ctx.imageSmoothingQuality = 'high';
+      }
+      const cw = readyHero.entry.cellWidth || 96;
+      const ch = readyHero.entry.cellHeight || 96;
+      ctx.drawImage(readyHero.surface, 4, 2, cw - 8, ch - 4, 2, 2, w - 4, h - 4);
+      drawn = true;
+    } else if (SpriteAtlas?.hasSpriteSheet?.(classId) && typeof ctx.drawImage === 'function') {
+      ctx.imageSmoothingEnabled = false;
+      drawn = Boolean(
+        SpriteAtlas.drawSpriteFrame(ctx, classId, 'idle', 0, Math.round(w * 0.5), h - 5, {
+          scale: w >= 64 ? 1.5 : 1
+        })
+      );
+    } else if (
+      typeof document !== 'undefined' &&
+      typeof document?.createElement === 'function' &&
+      typeof SpriteBank.drawClassPortrait === 'function'
+    ) {
+      drawn = Boolean(SpriteBank.drawClassPortrait(canvas, classId));
+    }
+
+    if (!drawn && typeof ctx.fillRect === 'function') {
+      ctx.fillStyle = '#cfa863';
+      ctx.fillRect(Math.round(w * 0.28), Math.round(h * 0.22), Math.round(w * 0.44), Math.round(h * 0.58));
+      drawn = true;
+    }
+
+    if (typeof ctx.strokeRect === 'function') {
+      ctx.strokeStyle = theme.trim;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
+    }
+    return drawn;
+  }
+
   const ready = AtlasLoader.getReadySurface?.(formId);
   if (ready?.surface && ready?.entry) {
     const ctx = canvas.getContext('2d');
@@ -100,9 +177,20 @@ function buildTacticalFormBonusChipsHtml(form) {
   if (!form) return '';
   const chips = [
     `<span class="comp-stat-chip">공격·시전 속도 <strong>+${Math.round(form.atkSpeedBonus * 100)}%</strong></span>`,
-    `<span class="comp-stat-chip">이동속도 <strong>+${Math.round(form.moveSpeedBonus * 100)}%</strong></span>`,
-    `<span class="comp-stat-chip is-assist">일반 몬스터 비선공 <strong>Lv.${form.nonAggroMaxLevel} 이하</strong></span>`
+    `<span class="comp-stat-chip">이동속도 <strong>+${Math.round(form.moveSpeedBonus * 100)}%</strong></span>`
   ];
+  if (form.nonAggroMaxLevel > 0) {
+    chips.push(
+      `<span class="comp-stat-chip is-assist">일반 몬스터 비선공 <strong>Lv.${form.nonAggroMaxLevel} 이하</strong></span>`
+    );
+  } else {
+    chips.push(
+      `<span class="comp-stat-chip is-slot">몬스터 선공 <strong>선공 허용 (반격·몰이 특화)</strong></span>`
+    );
+  }
+  if (form.preservesBaseAppearance) {
+    chips.push(`<span class="comp-stat-chip">외형 <strong>기본 캐릭터 외형 유지</strong></span>`);
+  }
   if (Number(form.evasionBonusPct) > 0) {
     chips.push(`<span class="comp-stat-chip">회피율 <strong>+${form.evasionBonusPct}%p</strong></span>`);
   }
@@ -267,6 +355,7 @@ export function createTacticalFormPanelController({
     return JSON.stringify([
       selectedFormId,
       isSplit,
+      st.player.classId || 'knight',
       unlockedCount,
       tfState.preferredFormId || PREFERRED_FORM_AUTO_HIGHEST,
       m.activeFormId || '',
@@ -392,6 +481,8 @@ export function createTacticalFormPanelController({
     const moveMultText = `${Number(st.derivedStats?.moveSpeedMult || 1).toFixed(2)}x`;
     const isAutoHighest =
       !tfState.preferredFormId || tfState.preferredFormId === PREFERRED_FORM_AUTO_HIGHEST;
+    const isBaseAggroPreferred = tfState.preferredFormId === BASE_APPEARANCE_AGGRO_FORM_ID;
+    const baseAggroUnlocked = m.playerLv >= 60;
     const stage2ItemId = m.stage2ItemId;
     const stage2Tpl = GameData.ITEMS?.[stage2ItemId] || GameData.CONSUMABLES?.[stage2ItemId] || null;
     const stage2Name = stage2Tpl?.name || '클래스 2단 가속 영약';
@@ -400,7 +491,7 @@ export function createTacticalFormPanelController({
       <div class="comp-summary-bar">
         <div class="comp-summary-cell">
           <span class="comp-sum-k">해금 형상</span>
-          <strong>${unlockedCount} / ${forms.length}단계</strong>
+          <strong>${unlockedCount} / ${forms.length}종</strong>
         </div>
         <div class="comp-summary-cell">
           <span class="comp-sum-k">합산 공속 · 이속</span>
@@ -411,14 +502,23 @@ export function createTacticalFormPanelController({
           <strong data-tf-live="scroll-summary">${m.scrollCnt.toLocaleString()}장</strong>
         </div>
       </div>
-      <div class="tf-pref-auto-bar">
+      <div class="tf-pref-auto-bar" style="display:flex; flex-direction:column; gap:5px;">
         <button
           type="button"
           class="btn-classic ${isAutoHighest ? 'gold' : ''}"
           data-tf-prefer="${PREFERRED_FORM_AUTO_HIGHEST}"
           style="width:100%; font-size:11.5px; padding:5px 8px;"
         >
-          ✦ 선호 외형: 달성 레벨 최상위 형상 자동 (${escapeHtml(m.highestUnlockedForm?.name || '수련 파수병 형상')})
+          ✦ 선호 외형: 달성 레벨 최상위 형상 자동 (${escapeHtml(m.highestUnlockedForm?.name || '수련 파수병 형상')} · 비선공)
+        </button>
+        <button
+          type="button"
+          class="btn-classic ${isBaseAggroPreferred ? 'gold' : ''}"
+          data-tf-prefer="${BASE_APPEARANCE_AGGRO_FORM_ID}"
+          ${baseAggroUnlocked ? '' : 'disabled'}
+          style="width:100%; font-size:11.5px; padding:5px 8px;"
+        >
+          ⚔ 선호 외형: Lv.60 기본 캐릭터 외형 · 선공 허용 (${baseAggroUnlocked ? '반격 · 광역 사냥 특화' : 'Lv.60 달성 시 해금'})
         </button>
       </div>
     `;
@@ -453,7 +553,11 @@ export function createTacticalFormPanelController({
               </div>
               <div class="comp-row-tags">
                 <span class="sb-tag">공속 +${Math.round(f.atkSpeedBonus * 100)}% · 이속 +${Math.round(f.moveSpeedBonus * 100)}%</span>
-                <span class="sb-tag">비선공 Lv.${f.nonAggroMaxLevel}</span>
+                ${
+                  f.nonAggroMaxLevel > 0
+                    ? `<span class="sb-tag">비선공 Lv.${f.nonAggroMaxLevel}</span>`
+                    : `<span class="sb-tag is-slot">기본외형 · 선공허용</span>`
+                }
               </div>
             </div>
           </button>
@@ -506,8 +610,13 @@ export function createTacticalFormPanelController({
         </div>
 
         <div class="tf-rule-callout">
-          🛡 <strong>비선공 규칙:</strong> 변신 유지 중 <strong>Lv.${selected.nonAggroMaxLevel} 이하</strong> 일반 몬스터는 먼저 공격하지 않습니다.
-          <span>(단, 보스 몬스터 · 결의의 성소 수호 몬스터 · 먼저 타격한 몬스터는 정상 교전)</span>
+          ${
+            selected.nonAggroMaxLevel > 0
+              ? `🛡 <strong>비선공 규칙:</strong> 변신 유지 중 <strong>Lv.${selected.nonAggroMaxLevel} 이하</strong> 일반 몬스터는 먼저 공격하지 않습니다.
+          <span>(단, 보스 몬스터 · 결의의 성소 수호 몬스터 · 먼저 타격한 몬스터는 정상 교전)</span>`
+              : `⚔ <strong>선공 허용 · 기본 외형 규칙:</strong> Lv.60 집행관 화신과 <strong>동일한 최고위 전투 능력치</strong>를 유지하면서 <strong>기본 캐릭터 외형</strong> 그대로 일반 몬스터의 <strong>선공을 허용</strong>합니다.
+          <span>(철갑기사 반격 태세 사냥 · 흑마법사 몰이 광역 사냥에 최적화)</span>`
+          }
         </div>
 
         <div class="comp-action-row" style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;">
@@ -593,30 +702,41 @@ export function createTacticalFormPanelController({
     const repaintAllPortraits = () => {
       hostEl.querySelectorAll('canvas[data-tf-canvas]').forEach((cvs) => {
         const fId = cvs.getAttribute('data-tf-canvas');
-        drawTacticalFormPortraitSmart(cvs, fId);
+        drawTacticalFormPortraitSmart(cvs, fId, st.player);
       });
       const detailCanvas = rightPane.querySelector('#tfDetailPortraitCanvas');
       if (detailCanvas) {
-        drawTacticalFormPortraitSmart(detailCanvas, selected.id);
+        drawTacticalFormPortraitSmart(detailCanvas, selected.id, st.player);
       }
     };
     repaintAllPortraits();
 
     // 도감 진입 시 6종 전술 형상 시트 비동기 프리로드 (중복 호출 없이 1회 캐시) -> 완료 시 현재 마운트된 캔버스만 갱신
-    const hasUnloaded = TACTICAL_FORM_ATLAS_KEYS.some(
+    const heroPreviewKey = resolveEntityAtlasKey(
+      {
+        classId: st.player?.classId || 'knight',
+        equipment: st.player?.equipment || null,
+        weaponEnchant: Number(st.player?.equipment?.weapon?.enchant) || 0
+      },
+      { ignoreTacticalForm: true, ignorePolymorph: true }
+    );
+    const preloadKeys = [...TACTICAL_FORM_ATLAS_KEYS, heroPreviewKey];
+    const hasUnloaded = preloadKeys.some(
       (k) => AtlasLoader.getSheetStatus?.(k)?.state === 'UNLOADED'
     );
     if (hasUnloaded && !preloadPromise && typeof AtlasLoader.preloadSheets === 'function') {
-      preloadPromise = AtlasLoader.preloadSheets(TACTICAL_FORM_ATLAS_KEYS)
+      preloadPromise = AtlasLoader.preloadSheets(preloadKeys)
         .then((res) => {
           if (res?.readyCount > 0 && hostEl.isConnected !== false) {
+            const liveSnap = resolveSnapshot();
+            const livePlayer = liveSnap.st?.player || st.player;
             const liveDetail = hostEl.querySelector('#tfDetailPortraitCanvas');
             hostEl.querySelectorAll('canvas[data-tf-canvas]').forEach((cvs) => {
               const fId = cvs.getAttribute('data-tf-canvas');
-              drawTacticalFormPortraitSmart(cvs, fId);
+              drawTacticalFormPortraitSmart(cvs, fId, livePlayer);
             });
             if (liveDetail && selectedFormId) {
-              drawTacticalFormPortraitSmart(liveDetail, selectedFormId);
+              drawTacticalFormPortraitSmart(liveDetail, selectedFormId, livePlayer);
             }
           }
         })
@@ -644,7 +764,15 @@ export function createTacticalFormPanelController({
         const pref = btn.getAttribute('data-tf-prefer') || PREFERRED_FORM_AUTO_HIGHEST;
         const res = setPreferredTacticalForm?.(pref);
         if (res?.ok) {
-          setFeedback('ok', '선호 변신 외형이 [달성 레벨 최상위 자동]으로 설정되었습니다.');
+          if (pref === BASE_APPEARANCE_AGGRO_FORM_ID) {
+            selectedFormId = BASE_APPEARANCE_AGGRO_FORM_ID;
+            setFeedback(
+              'ok',
+              '선호 변신 외형이 [본연의 영웅 각성 (기본 외형 · 선공 허용)]으로 설정되었습니다.'
+            );
+          } else {
+            setFeedback('ok', '선호 변신 외형이 [달성 레벨 최상위 자동 (비선공)]으로 설정되었습니다.');
+          }
         } else {
           setFeedback('err', res?.msg || '선호 형상을 변경할 수 없습니다.');
         }

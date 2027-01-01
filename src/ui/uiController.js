@@ -3397,8 +3397,9 @@ export function initUI() {
       }
       case 'tacticalform': {
         const tfSt = GameEngine.getTacticalFormState?.();
+        const totalForms = tfSt?.forms?.length || 7;
         const unlockedForms = (tfSt?.forms || []).filter((f) => f.unlocked).length;
-        els.modalTitleText.textContent = `⚜ 전술 형상 · 가속 도핑 (${unlockedForms}/6 해금)`;
+        els.modalTitleText.textContent = `⚜ 전술 형상 · 가속 도핑 (${unlockedForms}/${totalForms} 해금)`;
         tacticalFormPanel.render(els.modalBodyContent);
         lastTacticalFormModalSignature = tacticalFormPanel.getLiveSignature();
         break;

@@ -6,6 +6,7 @@
    ========================================================================== */
 
 import { VALTRA_PALETTE_BY_KEY } from '../ui/palette.js';
+import { resolveVisualTacticalFormId } from '../core/tacticalForms.js';
 
 const RGB_BY_KEY = Object.freeze(
   Object.fromEntries(
@@ -367,7 +368,8 @@ export function resolveWeaponBladeAuraSpec({
     };
   }
 
-  const formScale = tacticalFormId ? 1.18 : isPolymorphed ? 1.12 : 1.0;
+  const visualFormId = resolveVisualTacticalFormId(tacticalFormId);
+  const formScale = visualFormId ? 1.18 : isPolymorphed ? 1.12 : 1.0;
 
   if (enchant === 7) {
     return {
@@ -526,7 +528,7 @@ export function drawWeaponBladeAura(ctx, options = {}) {
   const atkProgress = Math.max(0, Math.min(1, Number(options.attackProgress) || 0));
   const meta = options.meta || {};
 
-  const isTactical = Boolean(options.tacticalFormId);
+  const isTactical = Boolean(resolveVisualTacticalFormId(options.tacticalFormId));
   const baseOffX = Math.round((Number(meta.weaponAuraOffsetX) || 18) * (isTactical ? 1.22 : 1));
   const baseOffY = Math.round((Number(meta.weaponAuraOffsetY) || 36) * (isTactical ? 1.28 : 1));
   const handX = drawX + facing * baseOffX;

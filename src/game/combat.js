@@ -6055,9 +6055,11 @@ export function createCombatDomain(ctx = {}) {
       SoundEngine.playTeleport?.();
     }
 
+    const isArchonTier =
+      targetForm.id === 'form_valtra_archon' || targetForm.id === 'form_heroic_awakening';
     const isHighForm = targetForm.unlockLevel >= 52;
     const pillarColor =
-      targetForm.id === 'form_valtra_archon'
+      isArchonTier
         ? VALTRA_PALETTE_BY_KEY.gold_legend
         : targetForm.id === 'form_abyss_reaper'
           ? VALTRA_PALETTE_BY_KEY.arcane_violet
@@ -6076,7 +6078,7 @@ export function createCombatDomain(ctx = {}) {
         maxLife: 0.58,
         color: pillarColor,
         coreColor:
-          targetForm.id === 'form_valtra_archon'
+          isArchonTier
             ? VALTRA_PALETTE_BY_KEY.holy_ivory
             : VALTRA_PALETTE_BY_KEY.arcane_azure
       });
@@ -6091,11 +6093,19 @@ export function createCombatDomain(ctx = {}) {
       }
     }
 
+    const aggroRuleSummary =
+      targetForm.nonAggroMaxLevel > 0
+        ? `비선공 Lv.${targetForm.nonAggroMaxLevel} 이하`
+        : '기본 외형 유지 · 몬스터 선공 허용';
+    const manualAggroSummary =
+      targetForm.nonAggroMaxLevel > 0
+        ? `일반 몬스터 Lv.${targetForm.nonAggroMaxLevel} 이하 비선공`
+        : '기본 캐릭터 외형 유지 · 일반 몬스터 선공 허용';
     actions.addFloatingText?.(player.x, player.y - 0.28, `✦ ${targetForm.name}!`, 'crit');
     actions.log?.(
       isAuto
-        ? `⚔ [자동 전술 형상] [${targetForm.name}] 형상을 자동 갱신했습니다! (${dur}초 · 비선공 Lv.${targetForm.nonAggroMaxLevel} 이하)`
-        : `⚔ [${consumedScrollName}] [${targetForm.name}] 강림! (${dur}초 · 공속 +${Math.round(targetForm.atkSpeedBonus * 100)}%, 이속 +${Math.round(targetForm.moveSpeedBonus * 100)}%, 일반 몬스터 Lv.${targetForm.nonAggroMaxLevel} 이하 비선공)`,
+        ? `⚔ [자동 전술 형상] [${targetForm.name}] 형상을 자동 갱신했습니다! (${dur}초 · ${aggroRuleSummary})`
+        : `⚔ [${consumedScrollName}] [${targetForm.name}] 강림! (${dur}초 · 공속 +${Math.round(targetForm.atkSpeedBonus * 100)}%, 이속 +${Math.round(targetForm.moveSpeedBonus * 100)}%, ${manualAggroSummary})`,
       'enchant-ok'
     );
 

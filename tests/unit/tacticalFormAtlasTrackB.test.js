@@ -3,7 +3,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 
-import { TACTICAL_FORM_IDS } from '../../src/core/tacticalForms.js';
+import {
+  BASE_APPEARANCE_AGGRO_FORM_ID,
+  MORPHED_TACTICAL_FORM_IDS
+} from '../../src/core/tacticalForms.js';
 import {
   ATLAS_CELL_PRESETS,
   ATLAS_MANIFEST,
@@ -40,9 +43,9 @@ describe('[Track B] 6단계 전술 형상 고디테일 외부 PNG 아틀라스 �
     vi.restoreAllMocks();
   });
 
-  it('1) 6단계 전술 형상 ID가 아틀라스 매니페스트 및 public/sprites/polymorphs/*.png(768x512)와 1:1 정합해야 한다', () => {
-    expect(TACTICAL_FORM_ATLAS_KEYS).toEqual(TACTICAL_FORM_IDS);
-    expect(ATLAS_MANIFEST.tacticalFormKeys).toEqual(TACTICAL_FORM_IDS);
+  it('1) 6단계 외형 변환 전술 형상 ID가 아틀라스 매니페스트 및 public/sprites/polymorphs/*.png(768x512)와 1:1 정합하고, Lv.60 본연의 영웅 각성은 기본 캐릭터 아틀라스로 해석되어야 한다', () => {
+    expect(TACTICAL_FORM_ATLAS_KEYS).toEqual(MORPHED_TACTICAL_FORM_IDS);
+    expect(ATLAS_MANIFEST.tacticalFormKeys).toEqual(MORPHED_TACTICAL_FORM_IDS);
     expect(ATLAS_CELL_PRESETS.tacticalForm).toMatchObject({
       cellWidth: 128,
       cellHeight: 128,
@@ -53,7 +56,7 @@ describe('[Track B] 6단계 전술 형상 고디테일 외부 PNG 아틀라스 �
       sheetHeight: 512
     });
 
-    for (const formId of TACTICAL_FORM_IDS) {
+    for (const formId of MORPHED_TACTICAL_FORM_IDS) {
       const entry = getAtlasManifestEntry(formId);
       expect(entry).not.toBeNull();
       expect(entry.entityKind).toBe('tactical_form');
@@ -70,6 +73,15 @@ describe('[Track B] 6단계 전술 형상 고디테일 외부 PNG 아틀라스 �
       expect(resolveEntityAtlasKey({ classId: 'knight', tacticalFormId: formId })).toBe(formId);
       expect(resolveActorAtlasKey({ classId: 'elf', formId })).toBe(formId);
     }
+
+    // Lv.60 본연의 영웅 각성(기본 외형 유지)은 외부 변신 시트 대신 직업별 기본 캐릭터 아틀라스로 해석됨
+    expect(resolveTacticalFormAtlasKey(BASE_APPEARANCE_AGGRO_FORM_ID)).toBeNull();
+    expect(
+      resolveEntityAtlasKey({ classId: 'knight', tacticalFormId: BASE_APPEARANCE_AGGRO_FORM_ID })
+    ).toBe('char_knight_base');
+    expect(
+      resolveActorAtlasKey({ classId: 'wizard', formId: BASE_APPEARANCE_AGGRO_FORM_ID })
+    ).toBe('char_wizard_base');
 
     // 체급별 접지 그림자 프리셋 검증
     expect(resolveEntityContactShadowSpec('form_vanguard_recruit').tier).toBe('standard');

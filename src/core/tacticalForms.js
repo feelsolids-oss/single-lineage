@@ -8,6 +8,7 @@
 export const HASTE_STAGE1_ITEM_ID = 'swift_elixir';
 export const FORM_IMPRINT_SCROLL_ID = 'form_imprint_scroll';
 export const PREFERRED_FORM_AUTO_HIGHEST = 'auto_highest';
+export const BASE_APPEARANCE_AGGRO_FORM_ID = 'form_heroic_awakening';
 
 export const HASTE_STAGE1_DURATION_SEC = 300;
 export const HASTE_STAGE2_DURATION_SEC = 300;
@@ -188,12 +189,43 @@ export const TACTICAL_FORMS = Object.freeze([
     critBonus: 0.04,
     bossTelegraphReduction: 0.05,
     nonAggroMaxLevel: 58,
+    preservesBaseAppearance: false,
+    allowMonsterAggro: false,
+    autoHighestEligible: true,
     bonusSummary: '치명타 확률 +4%p · 보스 예고 장판 피해 -5%',
     desc: '백금·황금 성광 갑주와 비전 날개 후광이 강림한 Lv.60 최고위 집행관 화신. 치명타 +4%p, 보스 장판 피해 -5%, Lv.58 이하 일반 몬스터 비선공.'
+  }),
+  Object.freeze({
+    id: BASE_APPEARANCE_AGGRO_FORM_ID,
+    formId: BASE_APPEARANCE_AGGRO_FORM_ID,
+    tier: 6,
+    name: '본연의 영웅 각성',
+    shortName: '본연 각성',
+    badgeText: '본연각성',
+    unlockLevel: 60,
+    atkSpeedBonus: 0.32,
+    moveSpeedBonus: 0.14,
+    evasionBonus: 0,
+    critBonus: 0.04,
+    bossTelegraphReduction: 0.05,
+    nonAggroMaxLevel: 0,
+    preservesBaseAppearance: true,
+    allowMonsterAggro: true,
+    autoHighestEligible: false,
+    bonusSummary: '치명타 확률 +4%p · 보스 예고 장판 피해 -5% · 기본 외형 유지 · 선공 허용',
+    desc: 'Lv.60 집행관 화신과 동일한 최고위 전투 능력치를 유지한 채 기본 캐릭터 외형을 그대로 드러내어 일반 몬스터의 선공을 허용하는 전술 각성입니다. (철갑기사 반격 사냥 · 흑마법사 몰이 광역 사냥 특화)'
   })
 ]);
 
 export const TACTICAL_FORM_IDS = Object.freeze(TACTICAL_FORMS.map((f) => f.id));
+
+export const MORPHED_TACTICAL_FORMS = Object.freeze(
+  TACTICAL_FORMS.filter((f) => !f.preservesBaseAppearance)
+);
+
+export const MORPHED_TACTICAL_FORM_IDS = Object.freeze(
+  MORPHED_TACTICAL_FORMS.map((f) => f.id)
+);
 
 export const TACTICAL_FORMS_BY_ID = Object.freeze(
   Object.fromEntries(TACTICAL_FORMS.map((f) => [f.id, f]))
@@ -246,6 +278,17 @@ export function isValidTacticalFormId(formId) {
 export function getTacticalFormById(formId) {
   if (typeof formId !== 'string') return null;
   return TACTICAL_FORMS_BY_ID[formId.trim()] || null;
+}
+
+export function isBaseAppearanceTacticalForm(formId) {
+  const form = getTacticalFormById(formId);
+  return Boolean(form?.preservesBaseAppearance);
+}
+
+export function resolveVisualTacticalFormId(formId) {
+  if (!isValidTacticalFormId(formId)) return null;
+  const clean = formId.trim();
+  return isBaseAppearanceTacticalForm(clean) ? null : clean;
 }
 
 export function normalizePreferredFormId(preferredFormId) {
@@ -334,7 +377,8 @@ export function getUnlockedTacticalForms(level) {
 export function resolveTacticalForm(level, preferredFormId = PREFERRED_FORM_AUTO_HIGHEST) {
   const safeLv = clampHeroLevel(level);
   const unlocked = getUnlockedTacticalForms(safeLv);
-  const highest = unlocked[unlocked.length - 1] || TACTICAL_FORMS[0];
+  const autoPool = unlocked.filter((f) => f.autoHighestEligible !== false);
+  const highest = autoPool[autoPool.length - 1] || unlocked[unlocked.length - 1] || TACTICAL_FORMS[0];
   const cleanPref = normalizePreferredFormId(preferredFormId);
   if (cleanPref === PREFERRED_FORM_AUTO_HIGHEST) {
     return highest;
@@ -549,6 +593,7 @@ export function shouldMonsterIgnoreAggro({
 
   const form = getTacticalFormById(activeFormId);
   if (!form) return false;
+  if (!(form.nonAggroMaxLevel > 0) || form.allowMonsterAggro === true) return false;
 
   if (playerLevel !== undefined && playerLevel !== null) {
     const lv = Number(playerLevel);

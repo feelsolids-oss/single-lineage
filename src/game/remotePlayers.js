@@ -21,7 +21,8 @@ import {
 } from '../core/alignment.js';
 import {
   isValidTacticalFormId,
-  normalizeHasteTier
+  normalizeHasteTier,
+  resolveVisualTacticalFormId
 } from '../core/tacticalForms.js';
 import { SpriteAtlas } from '../ui/spriteAtlas.js';
 import { drawCompanionSmart } from '../ui/companionSprites.js';
@@ -724,6 +725,7 @@ export function createRemotePlayersTracker(interpOptions = {}) {
     const remoteFormId = isValidTacticalFormId(sample.formId ?? peer.formId)
       ? (sample.formId ?? peer.formId)
       : null;
+    const remoteVisualFormId = resolveVisualTacticalFormId(remoteFormId);
     const remoteHasteTier = normalizeHasteTier(sample.hasteTier ?? peer.hasteTier);
 
     if (motionDesc.actionKey === 'move') {
@@ -769,13 +771,13 @@ export function createRemotePlayersTracker(interpOptions = {}) {
     });
 
     let drawnByExternalTacticalForm = false;
-    if (remoteFormId && peer.inAoi !== false) {
-      AtlasLoader.ensureLoaded?.(remoteFormId);
+    if (remoteVisualFormId && peer.inAoi !== false) {
+      AtlasLoader.ensureLoaded?.(remoteVisualFormId);
       const remoteTfDy = motionDesc.actionKey === 'move' ? snapY + 10 : drawY + 10;
       drawnByExternalTacticalForm = drawActorAtlasFrame(
         ctx,
         AtlasLoader,
-        remoteFormId,
+        remoteVisualFormId,
         peerFrameReq,
         { direction: visual.direction, dx: drawX, dy: remoteTfDy },
         { culled: peer.inAoi === false }
@@ -784,10 +786,10 @@ export function createRemotePlayersTracker(interpOptions = {}) {
 
     const drawnByTacticalForm =
       drawnByExternalTacticalForm ||
-      (remoteFormId && typeof SpriteBank.drawTacticalFormActor === 'function'
+      (remoteVisualFormId && typeof SpriteBank.drawTacticalFormActor === 'function'
         ? SpriteBank.drawTacticalFormActor(
             ctx,
-            remoteFormId,
+            remoteVisualFormId,
             motionDesc.spriteState || visual.state,
             peerSyncedFrameIdx,
             drawX,
@@ -871,7 +873,7 @@ export function createRemotePlayersTracker(interpOptions = {}) {
         weaponEnchant: remoteWeaponEnchant,
         classId: visual.classId,
         isPolymorphed: visual.isPolymorphed,
-        tacticalFormId: remoteFormId,
+        tacticalFormId: remoteVisualFormId,
         drawX,
         drawY,
         facing: visual.facing,

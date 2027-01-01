@@ -894,7 +894,7 @@ export const SoundEngine = (() => {
     const ac = ensureContext();
     if (!ac) return false;
     const now = ac.currentTime || 0;
-    const isArchon = formId === 'form_valtra_archon';
+    const isArchon = formId === 'form_valtra_archon' || formId === 'form_heroic_awakening';
     const isAbyss = formId === 'form_abyss_reaper';
 
     // 1) 중저역 성광/심연 공명 화음

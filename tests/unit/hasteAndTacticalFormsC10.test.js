@@ -176,11 +176,13 @@ describe('[Phase C10] 1·2단 가속 소모품 도핑 & 6단계 레벨별 전술
       'arcane_focus_tonic'
     ]);
 
-    // 레벨별 최상위 및 하위 해금 선호 형상 선택 검증
-    expect(TACTICAL_FORMS).toHaveLength(6);
+    // 레벨별 최상위 및 하위 해금 선호 형상 선택 검증 (Lv.60 본연의 영웅 각성 포함 총 7종, auto_highest는 비선공 집행관 화신 유지)
+    expect(TACTICAL_FORMS).toHaveLength(7);
     expect(resolveTacticalForm(1, PREFERRED_FORM_AUTO_HIGHEST).id).toBe('form_vanguard_recruit');
     expect(resolveTacticalForm(52, PREFERRED_FORM_AUTO_HIGHEST).id).toBe('form_abyss_reaper');
     expect(resolveTacticalForm(60, PREFERRED_FORM_AUTO_HIGHEST).id).toBe('form_valtra_archon');
+    expect(resolveTacticalForm(60, 'form_heroic_awakening').id).toBe('form_heroic_awakening');
+    expect(resolveTacticalForm(52, 'form_heroic_awakening').id).toBe('form_abyss_reaper');
     expect(resolveTacticalForm(52, 'form_ashen_stalker').id).toBe('form_ashen_stalker');
     expect(resolveTacticalForm(52, 'form_valtra_archon').id).toBe('form_abyss_reaper');
   });

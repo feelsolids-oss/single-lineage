@@ -2865,7 +2865,7 @@ export function createCombatFxManager(options = {}) {
       const wy = Number(payload.wy);
       if (!Number.isFinite(wx) || !Number.isFinite(wy)) return 0;
       const formId = String(payload.formId || '');
-      const isArchon = formId === 'form_valtra_archon';
+      const isArchon = formId === 'form_valtra_archon' || formId === 'form_heroic_awakening';
       const isAbyss = formId === 'form_abyss_reaper';
       const primaryColor = isArchon
         ? VALTRA_PALETTE_BY_KEY.gold_legend

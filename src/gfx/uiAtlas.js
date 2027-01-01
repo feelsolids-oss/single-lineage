@@ -2822,6 +2822,7 @@ export const UI_ICON_ALIASES = Object.freeze({
   form_crimson_warden: 'ui_tactical_form',
   form_abyss_reaper: 'ui_tactical_form',
   form_valtra_archon: 'ui_tactical_form',
+  form_heroic_awakening: 'ui_tactical_form',
   companion: 'ui_companion',
   ash_wolf_familiar: 'contract_ash_wolf',
   abyss_bone_sentinel: 'contract_bone_sentinel',
