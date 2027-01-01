@@ -37,8 +37,8 @@ describe('[Phase C19] 장비 잠금(🔒) 보호 & 감정 재연마(🔮 리롤)
   it('1) 감정 재연마(rollReforgedEquipAffix)는 100% 유효 8종 접두를 부여하며, 기존 affixId와 절대 중복되지 않아야 하고 등급별 비용·재료 판정(evaluateEquipReforge)이 정확해야 한다', () => {
     expect(REFORGE_COST_BY_RARITY.common.croniaCost).toBe(1200);
     expect(REFORGE_COST_BY_RARITY.rare.croniaCost).toBe(3800);
-    expect(REFORGE_COST_BY_RARITY.hero.croniaCost).toBe(9500);
-    expect(REFORGE_COST_BY_RARITY.legend.croniaCost).toBe(22000);
+    expect(REFORGE_COST_BY_RARITY.hero.croniaCost).toBe(100000);
+    expect(REFORGE_COST_BY_RARITY.legend.croniaCost).toBe(500000);
 
     expect(getReforgeRecipeForItem({ rarity: 'unique' }).rarity).toBe('hero');
     expect(getReforgeRecipeForItem({ grade: 'legendary' }).rarity).toBe('legend');
@@ -100,7 +100,7 @@ describe('[Phase C19] 장비 잠금(🔒) 보호 & 감정 재연마(🔮 리롤)
     expect(evShortMat.code).toBe('INSUFFICIENT_MATERIALS');
 
     const playerShortCur = {
-      cur: 9499,
+      cur: 99999,
       consumables: { star_iron: 2, arcane_parchment_scrap: 5 }
     };
     const evShortCur = evaluateEquipReforge({
@@ -112,7 +112,7 @@ describe('[Phase C19] 장비 잠금(🔒) 보호 & 감정 재연마(🔮 리롤)
     expect(evShortCur.code).toBe('INSUFFICIENT_CRONIA');
 
     const playerReady = {
-      cur: 9500,
+      cur: 100000,
       consumables: { star_iron: 1, arcane_parchment_scrap: 3 }
     };
     const evOk = evaluateEquipReforge({
@@ -356,8 +356,8 @@ describe('[Phase C19] 장비 잠금(🔒) 보호 & 감정 재연마(🔮 리롤)
 
     const player = GameData.createNewCharacter('비전연마사', 'knight', '1234', '1111');
     player.level = 48;
-    player.cur = 30000;
-    player.gold = 30000;
+    player.cur = 130000;
+    player.gold = 130000;
     player.bagEquips = [];
     player.consumables.star_iron = 3;
     player.consumables.arcane_parchment_scrap = 6;
@@ -419,8 +419,10 @@ describe('[Phase C19] 장비 잠금(🔒) 보호 & 감정 재연마(🔮 리롤)
       rarity: 'hero',
       previous_affix_id: 'sturdy',
       new_affix_id: 'vampiric',
-      cronia_cost: 9500,
-      cur: 20500,
+      new_affix_tier: 2,
+      random_stats: { affix_tier: 2 },
+      cronia_cost: 100000,
+      cur: 30000,
       items: [
         {
           id: 701,
@@ -480,7 +482,7 @@ describe('[Phase C19] 장비 잠금(🔒) 보호 & 감정 재연마(🔮 리롤)
     expect(res.uid).toBe('eq_selected_hero_wp');
     expect(player.equipment.weapon.uid).toBe('eq_selected_hero_wp');
     expect(player.equipment.weapon.affixId).toBe('vampiric');
-    expect(player.cur).toBe(20500);
+    expect(player.cur).toBe(30000);
     expect(player.consumables.star_iron).toBe(2);
     expect(player.consumables.arcane_parchment_scrap).toBe(3);
     expect(state.derivedStats.lifeOnHit).toBe(3);

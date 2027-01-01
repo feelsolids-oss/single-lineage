@@ -105,21 +105,22 @@ import {
 } from '../core/equipCollection.js';
 import {
   normalizeEquipAffixId,
+  hasExplicitItemAffixTier,
   getEquipAffix,
   formatAffixedEquipName,
   formatEquipAffixBadgeText
 } from '../core/equipAffixes.js';
 import {
   IDENTIFY_SCROLL_ITEM_ID,
-  SUB_STAT_REROLL_FUTURE_NOTICE,
   isEquipIdentified,
   isHeroOrAboveEquipment,
-  sanitizeEquipRandomStats,
-  formatEquipRandomStatLines,
-  formatEquipRandomStatsInlineSummary,
-  evaluateEquipIdentify
+  evaluateEquipIdentify,
+  buildIdentifyResultPopupModel
 } from '../core/equipIdentify.js';
-import { createEquipIdentifyRangePanelController } from './equipIdentifyRangePanel.js';
+import {
+  buildIdentifyResultPopupHtml,
+  createEquipIdentifyRangePanelController
+} from './equipIdentifyRangePanel.js';
 import { buildEnhanceAttemptViewModel } from './enhanceView.js';
 import { evaluateCraftRecipe } from '../core/crafting.js';
 import {
@@ -280,6 +281,43 @@ export function initUI() {
   let lastTacticalFormModalSignature = '';
   let lastQuickslotsSignature = '';
 
+  function closeIdentifyResultPopup() {
+    const existing = document.getElementById('identifyResultPopupBackdrop');
+    if (existing) {
+      existing.remove();
+    }
+  }
+
+  function showIdentifyResultPopup(rawModel) {
+    if (typeof document === 'undefined' || !rawModel) return;
+    closeIdentifyResultPopup();
+    const backdrop = document.createElement('div');
+    backdrop.id = 'identifyResultPopupBackdrop';
+    backdrop.className = 'identify-result-popup-backdrop';
+    backdrop.innerHTML = buildIdentifyResultPopupHtml(rawModel);
+
+    const handleClose = () => closeIdentifyResultPopup();
+    backdrop.addEventListener('click', (ev) => {
+      if (ev.target === backdrop) handleClose();
+    });
+    const btnClose = backdrop.querySelector('[data-idpop-close]');
+    if (btnClose) {
+      btnClose.addEventListener('click', handleClose);
+    }
+    const btnTable = backdrop.querySelector('[data-idpop-open-table]');
+    if (btnTable) {
+      btnTable.addEventListener('click', () => {
+        const uid = btnTable.dataset.idpopOpenTable || rawModel.uid || null;
+        handleClose();
+        openModal('identifyrange', {
+          uid,
+          returnModal: activeModalType === 'equipment' ? 'equipment' : 'inventory'
+        });
+      });
+    }
+    document.body.appendChild(backdrop);
+  }
+
   const identifyRangePanel = createEquipIdentifyRangePanelController({
     getState: () => GameEngine.getState(),
     getItemsById: () => GameData.ITEMS,
@@ -288,6 +326,9 @@ export function initUI() {
       const res = await GameEngine.identifyEquip?.(uid);
       updateHud();
       return res;
+    },
+    onShowResultPopup: (popupModel) => {
+      showIdentifyResultPopup(popupModel);
     },
     onNavigateModal: (nextModal, param) => {
       if (nextModal === 'inventory' && param) {
@@ -3386,7 +3427,7 @@ export function initUI() {
         break;
       }
       case 'identifyrange':
-        els.modalTitleText.textContent = '📊 감정 능력치 최소 ~ 최대 수치표 (영웅 · 전설)';
+        els.modalTitleText.textContent = '📊 감정 접두 5단계 (최소 ~ 최대) 능력치 수치표';
         identifyRangePanel.render(els.modalBodyContent);
         break;
     }
@@ -3982,31 +4023,20 @@ export function initUI() {
             </div>`;
       }
 
-      const itemAffix = cardIdentified ? getEquipAffix(item.affixId) : null;
-      const itemRandomStats = sanitizeEquipRandomStats(item.randomStats ?? item.random_stats, {
-        slot: item.slot || tpl.slot || 'weapon',
-        rarity: item.rarity || tpl.rarity,
-        identified: cardIdentified
-      });
-      const itemRandomSummary = formatEquipRandomStatsInlineSummary(itemRandomStats);
-      const itemRandomLineCount = Object.keys(itemRandomStats).length;
+      const itemAffix = cardIdentified ? getEquipAffix(item.affixId, item) : null;
       const statText = !cardIdentified
-        ? '잠재 능력 봉인됨 (감정 필요)'
+        ? '미감정 봉인 (감정 주문서 필요)'
         : item.equipCategory === 'weapon'
-          ? `공격 +${(tpl.atk || 0) + bonus.atk + (itemAffix?.atk || 0) + Number(itemRandomStats.atk || 0)}`
-          : `방어 +${(tpl.def || 0) + bonus.def + (itemAffix?.def || 0) + Number(itemRandomStats.def || 0)}`;
+          ? `공격 +${(tpl.atk || 0) + bonus.atk + (itemAffix?.atk || 0)}`
+          : `방어 +${(tpl.def || 0) + bonus.def + (itemAffix?.def || 0)}`;
       const slotTagLabel = getEquipmentSlotLabel(item.slot || tpl.slot || 'weapon');
       const fullEquipTitle = formatAffixedEquipName(item.name, item.affixId, item.enchant, {
         identified: cardIdentified
       });
       const affixLineHtml = !cardIdentified
-        ? `<div class="affix-badge-line" style="color:#fde047;">🔍 감정 주문서로 접두 + 부옵션(1~4줄) 해방</div>`
+        ? `<div class="affix-badge-line" style="color:#fde047;">🔍 감정 시 접두 각인 (1~5단계) 해방</div>`
         : itemAffix
-          ? `<div class="affix-badge-line" style="color:${itemAffix.color};">✦ ${escapeHtml(formatEquipAffixBadgeText(itemAffix.id))}</div>`
-          : '';
-      const subStatLineHtml =
-        cardIdentified && itemRandomLineCount > 0
-          ? `<div class="affix-badge-line" style="color:#67e8f9;">💠 부옵션(${itemRandomLineCount}줄): ${escapeHtml(itemRandomSummary)}</div>`
+          ? `<div class="affix-badge-line" style="color:${itemAffix.color};">✦ ${escapeHtml(formatEquipAffixBadgeText(itemAffix.id, item))}</div>`
           : '';
 
       const info = document.createElement('div');
@@ -4014,7 +4044,6 @@ export function initUI() {
         <div class="item-title ${titleCls}">${escapeHtml(fullEquipTitle)}</div>
         <div class="item-meta-line"><span class="inv-slot-chip">${escapeHtml(slotTagLabel)}</span> ${statText}</div>
         ${affixLineHtml}
-        ${subStatLineHtml}
         ${cardIdentified ? rateHtml : ''}
       `;
 
@@ -4124,37 +4153,25 @@ export function initUI() {
 
         const itemIdentified = isEquipIdentified(item);
         const itemIsHeroPlus = isHeroOrAboveEquipment(item, tpl);
-        const detailAffix = itemIdentified ? getEquipAffix(item.affixId) : null;
+        const detailAffix = itemIdentified ? getEquipAffix(item.affixId, item) : null;
         const itemLocked = isEquipLocked(item);
         const detailFullTitle = formatAffixedEquipName(item.name, item.affixId, item.enchant, {
           identified: itemIdentified
-        });
-        const detailRandomStats = sanitizeEquipRandomStats(item.randomStats ?? item.random_stats, {
-          slot: item.slot || tpl.slot || 'weapon',
-          rarity: item.rarity || tpl.rarity,
-          identified: itemIdentified
-        });
-        const detailRandomLines = formatEquipRandomStatLines(detailRandomStats, {
-          slot: item.slot || tpl.slot || 'weapon',
-          rarity: item.rarity || tpl.rarity
         });
         const identifyEval = evaluateEquipIdentify({
           item,
           template: tpl,
           player: p
         });
-        const detailAffixHtml = detailAffix
-          ? `<div class="affix-detail-callout" style="border-color:${detailAffix.color}; color:${detailAffix.color};">✦ 감정 접두 옵션: <strong>${escapeHtml(formatEquipAffixBadgeText(detailAffix.id))}</strong></div>`
-          : '';
-        const detailIdentifyOrRandomHtml = !itemIdentified
+        const detailAffixHtml = !itemIdentified
           ? `
             <div class="identify-callout-box" data-identify-callout="true">
               <div class="identify-callout-head">
                 <span>🔍 미감정 ${escapeHtml(identifyEval.rarityLabel)} 장비 (${escapeHtml(identifyEval.slotGroupLabel)})</span>
-                <span class="identify-scroll-chip ${identifyEval.scrollOwned > 0 ? '' : 'is-short'}">📜 감정 주문서 보유 ${identifyEval.scrollOwned.toLocaleString()}장</span>
+                <span class="identify-scroll-chip ${identifyEval.scrollOwned > 0 ? '' : 'is-short'}">📜 감정 주문서 ${identifyEval.scrollOwned.toLocaleString()}장</span>
               </div>
               <div class="identify-callout-desc">
-                봉인을 해방하면 <strong>기존 8종 감정 접두</strong>와 함께 <strong>${identifyEval.rarity === 'legend' ? '2~4줄' : '1~4줄'}의 상세 부옵션</strong>이 서버에서 즉시 확정됩니다. 감정 전에는 착용·강화·도감 등록이 보호 차단됩니다.
+                감정 주문서 1장을 사용하면 <strong>8종 접두 각인 중 1종</strong>과 <strong>1단계(최소) ~ 5단계(최대)</strong> 능력치가 즉시 해방되며 결과 팝업으로 최소~최대 수치를 확인할 수 있습니다.
               </div>
               ${
                 !identifyEval.canIdentify && identifyEval.reason
@@ -4163,34 +4180,27 @@ export function initUI() {
               }
             </div>
           `
-          : detailRandomLines.length > 0
+          : detailAffix
             ? `
-              <div class="random-stat-lines-box" data-random-stat-lines="true">
-                <div class="random-stat-lines-head">
-                  <span>💠 감정 확정 상세 부옵션 (${detailRandomLines.length}줄)</span>
-                  <button type="button" class="btn-classic" id="btnDetailOpenIdentifyRange" style="padding:2px 7px; font-size:10.5px;">📊 최소~최대 수치 비교</button>
+              <div class="affix-tier-detail-box" style="border-color:${escapeHtml(detailAffix.color)};" data-affix-tier-box="true">
+                <div class="affix-tier-detail-head">
+                  <strong style="color:${escapeHtml(detailAffix.color)};">
+                    ✦ [${escapeHtml(detailAffix.prefix)}] ${detailAffix.tier}단계${detailAffix.isMaxTier ? ' ★MAX' : ''} · ${escapeHtml(detailAffix.summary)}
+                  </strong>
+                  <button type="button" class="btn-classic" id="btnDetailOpenIdentifyRange" style="padding:3px 9px; font-size:11.5px;">📊 5단계 수치표</button>
                 </div>
-                <div class="random-stat-pill-grid">
-                  ${detailRandomLines
-                    .map(
-                      (ln) => `
-                      <div class="random-stat-pill ${ln.isMaxRoll ? 'is-max' : ''}">
-                        <span style="color:${escapeHtml(ln.color)}; font-weight:800;">${escapeHtml(ln.text)}</span>
-                        <span class="random-stat-range-sub">[${escapeHtml(ln.rangeText)}]${ln.isMaxRoll ? ' ★MAX' : ''}</span>
-                      </div>
-                    `
-                    )
-                    .join('')}
+                <div class="affix-tier-detail-range">
+                  최소(1단계): <strong>${escapeHtml(detailAffix.minSummary)}</strong> &nbsp;~&nbsp; 최대(5단계): <strong style="color:#fde047;">${escapeHtml(detailAffix.maxSummary)}</strong>
                 </div>
-                <div class="random-stat-reroll-note">🔒 ${escapeHtml(SUB_STAT_REROLL_FUTURE_NOTICE)}</div>
               </div>
             `
             : itemIsHeroPlus
-              ? `<div style="margin:5px 0; display:flex; align-items:center; justify-content:space-between; gap:6px; font-size:11px; color:#94a3b8;">
-                   <span>💡 상점·제작·기존 보유 장비입니다. (몬스터 드롭 영웅·전설 장비 감정 시 1~4줄 부옵션 발현)</span>
-                   <button type="button" class="btn-classic" id="btnDetailOpenIdentifyRange" style="padding:2px 7px; font-size:10.5px; flex-shrink:0;">📊 최소~최대 수치표</button>
+              ? `<div style="margin:6px 0; display:flex; align-items:center; justify-content:space-between; gap:6px; font-size:12px; color:#cbd5e1;">
+                   <span>💡 무접두 기본 장비입니다. [🔮 감정 재연마]로 1~5단계 접두 각인을 부여할 수 있습니다.</span>
+                   <button type="button" class="btn-classic" id="btnDetailOpenIdentifyRange" style="padding:3px 9px; font-size:11.5px; flex-shrink:0;">📊 5단계 수치표</button>
                  </div>`
               : '';
+        const detailIdentifyOrRandomHtml = '';
         const detailLockPillHtml = itemLocked
           ? `<span class="lock-status-pill" data-lock-status-pill="true">🔒 잠금 보호 중</span>`
           : '';
@@ -4209,8 +4219,8 @@ export function initUI() {
           )
         ].join('');
         const reforgeCurrentText = detailAffix
-          ? `[${detailAffix.prefix}] ${detailAffix.summary}`
-          : '미부여 (첫 재연마 시 100% 감정 부여)';
+          ? `[${detailAffix.prefix}] ${detailAffix.tier}단계 · ${detailAffix.summary}`
+          : '미부여 (재연마 시 새 접두 + 1~5단계 100% 부여)';
         const reforgeBlockHtml =
           !reforgeEval.canReforge && reforgeEval.reason
             ? `<div class="reforge-reason-line">⚠ ${escapeHtml(reforgeEval.reason)}</div>`
@@ -4219,10 +4229,10 @@ export function initUI() {
           <div class="reforge-callout-box" data-reforge-callout="true">
             <div class="reforge-callout-head">
               <span>🔮 감정 재연마 (${escapeHtml(reforgeEval.label)} 등급)</span>
-              <span class="reforge-guarantee-tag">현재 옵션 제외 새 옵션 100% 확정</span>
+              <span class="reforge-guarantee-tag">새 접두 + 1~5단계 100% 추첨</span>
             </div>
-            <div style="font-size:11px; color:${detailAffix ? detailAffix.color : '#cbd5e1'};">
-              현재 감정: <strong>${escapeHtml(reforgeCurrentText)}</strong>
+            <div style="font-size:12px; color:${detailAffix ? detailAffix.color : '#cbd5e1'};">
+              현재 각인: <strong>${escapeHtml(reforgeCurrentText)}</strong>
             </div>
             <div class="reforge-cost-strip">${reforgeMatChipsHtml}</div>
             ${reforgeBlockHtml}
@@ -4231,18 +4241,18 @@ export function initUI() {
 
         detail.innerHTML = `
           <div class="item-detail-header">
-            <strong style="color:#ffd86b; font-size:14px;">${itemLocked ? '🔒 ' : ''}${escapeHtml(detailFullTitle)}</strong>
+            <strong style="color:#ffd86b; font-size:14.5px;">${itemLocked ? '🔒 ' : ''}${escapeHtml(detailFullTitle)}</strong>
             <span style="display:inline-flex; align-items:center; gap:6px;">
               ${detailLockPillHtml}
-              <span style="font-size:11px; color:${normalVm.isVolatile ? '#f87171' : '#a99b84'};">안전 +${normalVm.effectiveSafeEnhance} · 상한 +${normalVm.maxEnhance}</span>
+              <span style="font-size:11.5px; color:${normalVm.isVolatile ? '#f87171' : '#a99b84'};">안전 +${normalVm.effectiveSafeEnhance} · 상한 +${normalVm.maxEnhance}</span>
             </span>
           </div>
           ${detailVolatileHtml}
           ${detailAffixHtml}
           ${detailIdentifyOrRandomHtml}
-          <div style="font-size:12px; color:#d6cfc2; margin-bottom:5px;">${tpl.desc}</div>
-          <div style="font-size:11.5px; color:#86efac;">
-            공격력 +${(tpl.atk || 0) + bonus.atk + (detailAffix?.atk || 0) + Number(detailRandomStats.atk || 0)} | 방어력 +${(tpl.def || 0) + bonus.def + (detailAffix?.def || 0) + Number(detailRandomStats.def || 0)} | 추가 HP +${(tpl.bonusHp || 0) + bonus.hp + (detailAffix?.bonusHp || 0) + Number(detailRandomStats.bonusHp || 0)}${(detailAffix?.mpRegenBonus || 0) + Number(detailRandomStats.mpRegen || 0) > 0 ? ` | 초당 MP +${(detailAffix?.mpRegenBonus || 0) + Number(detailRandomStats.mpRegen || 0)}` : ''}${Math.round(((detailAffix?.undeadBonus || 0) + Number(detailRandomStats.undeadPct || 0) * 0.01) * 100) > 0 ? ` | 언데드 피해 +${Math.round(((detailAffix?.undeadBonus || 0) + Number(detailRandomStats.undeadPct || 0) * 0.01) * 100)}%` : ''}
+          <div style="font-size:12.5px; color:#d6cfc2; margin-bottom:5px;">${tpl.desc}</div>
+          <div style="font-size:12px; color:#86efac;">
+            공격력 +${(tpl.atk || 0) + bonus.atk + (detailAffix?.atk || 0)} | 방어력 +${(tpl.def || 0) + bonus.def + (detailAffix?.def || 0)} | 추가 HP +${(tpl.bonusHp || 0) + bonus.hp + (detailAffix?.bonusHp || 0)}${(detailAffix?.mpRegenBonus || 0) > 0 ? ` | 초당 MP +${detailAffix.mpRegenBonus}` : ''}${Math.round((detailAffix?.undeadBonus || 0) * 100) > 0 ? ` | 언데드 피해 +${Math.round((detailAffix?.undeadBonus || 0) * 100)}%` : ''}
           </div>
           ${itemIdentified ? detailReforgeBoxHtml : ''}
           ${itemIdentified ? detailTierHtml : ''}
@@ -4280,11 +4290,23 @@ export function initUI() {
               const res = await GameEngine.identifyEquip?.(item.uid);
               if (res?.ok) {
                 selectedInvUid = res.uid || item.uid;
-                const linesTxt = (res.formattedLines || []).map((l) => l.text).join(' · ');
+                const af = res.newAffix;
                 lastEnchantFeedback = {
                   vaporized: false,
-                  text: `🔍 [${res.fullName}] 감정 완료! 상세 부옵션 ${res.lineCount}줄 확정 [${linesTxt}]`
+                  text: `✨ [${res.fullName}] 감정 완료! [${af?.prefix || '감정'} ${res.affixTier}단계] ${af?.summary || ''} (최소 ${af?.minSummary || '-'} ~ 최대 ${af?.maxSummary || '-'})`
                 };
+                showIdentifyResultPopup(
+                  res.popupModel ||
+                    buildIdentifyResultPopupModel({
+                      uid: res.uid || item.uid,
+                      baseName: item.name,
+                      affixId: res.newAffixId,
+                      affixTier: res.affixTier,
+                      rarity: res.rarity,
+                      enhance: res.enhance,
+                      scrollRemaining: res.scrollRemaining
+                    })
+                );
               } else {
                 lastEnchantFeedback = {
                   vaporized: false,
@@ -4344,10 +4366,14 @@ export function initUI() {
             const res = await GameEngine.reforgeEquipAffix?.(item.uid);
             if (res?.ok) {
               selectedInvUid = res.uid || item.uid;
-              const prevAf = getEquipAffix(res.previousAffixId);
-              const nextAf = res.newAffix || getEquipAffix(res.newAffixId);
-              const prevTxt = prevAf ? `[${prevAf.prefix}]` : '[무접두]';
-              const nextTxt = nextAf ? `[${nextAf.prefix}] (${nextAf.summary})` : '[감정]';
+              const prevAf = getEquipAffix(res.previousAffixId, res.previousAffixTier);
+              const nextAf = res.newAffix || getEquipAffix(res.newAffixId, res.newAffixTier);
+              const prevTxt = prevAf
+                ? `[${prevAf.prefix}${res.previousAffixTier ? ` ${res.previousAffixTier}단계` : ''}]`
+                : '[무접두]';
+              const nextTxt = nextAf
+                ? `[${nextAf.prefix}${res.newAffixTier ? ` ${res.newAffixTier}단계` : ''}] (${nextAf.summary})`
+                : '[감정]';
               lastEnchantFeedback = {
                 vaporized: false,
                 text: `🔮 감정 재연마 완료! ${prevTxt} ➔ ${nextTxt} (-${Number(res.croniaCost || 0).toLocaleString()} 뎅)`
@@ -4781,12 +4807,7 @@ export function initUI() {
             <div class="pd-inspector-stats">${escapeHtml(activeStatParts.join(' · ') || '기본 방어구')}</div>
             ${
               activeSlotEntry.affix
-                ? `<div class="affix-badge-line" style="color:${activeSlotEntry.affix.color};">✦ ${escapeHtml(activeSlotEntry.affixBadgeText)}</div>`
-                : ''
-            }
-            ${
-              activeSlotEntry.randomStatsSummary
-                ? `<div class="affix-badge-line" style="color:#67e8f9;">💠 부옵션(${activeSlotEntry.randomStatLines.length}줄): ${escapeHtml(activeSlotEntry.randomStatsSummary)}</div>`
+                ? `<div class="affix-badge-line" style="color:${activeSlotEntry.affix.color};">✦ ${escapeHtml(activeSlotEntry.affixBadgeText)} <span style="color:#94a3b8; font-size:11px;">(최소 ${escapeHtml(activeSlotEntry.affix.minSummary)} ~ 최대 ${escapeHtml(activeSlotEntry.affix.maxSummary)})</span></div>`
                 : ''
             }
           </div>
@@ -4960,30 +4981,12 @@ export function initUI() {
             doll.affixSummary.count > 0
               ? `
                 <div class="pd-affix-summary-box">
-                  <div class="pd-affix-summary-head">✦ 활성 감정 접두 옵션 (${doll.affixSummary.count}부위)</div>
+                  <div class="pd-affix-summary-head">✦ 활성 감정 접두 각인 (${doll.affixSummary.count}부위)</div>
                   <div class="pd-affix-summary-pills">
                     ${doll.affixSummary.entries
                       .map(
                         (af) =>
                           `<span class="codex-affix-pill" style="border-color:${af.color}; color:${af.color};">${escapeHtml(getEquipmentSlotLabel(af.slot))}: ${escapeHtml(af.prefix)} (${escapeHtml(af.summary)})</span>`
-                      )
-                      .join('')}
-                  </div>
-                </div>
-              `
-              : ''
-          }
-
-          ${
-            doll.randomStatsSummaryAll?.itemCount > 0
-              ? `
-                <div class="pd-affix-summary-box" style="margin-top:7px;">
-                  <div class="pd-affix-summary-head" style="color:#67e8f9;">💠 활성 상세 부옵션 (${doll.randomStatsSummaryAll.itemCount}부위 · 총 ${doll.randomStatsSummaryAll.lineCount}줄)</div>
-                  <div class="pd-affix-summary-pills">
-                    ${doll.randomStatsSummaryAll.entries
-                      .map(
-                        (entry) =>
-                          `<span class="codex-affix-pill" style="border-color:rgba(103,232,249,0.55); color:#67e8f9;">${escapeHtml(getEquipmentSlotLabel(entry.slot))}: ${escapeHtml(entry.summary)}</span>`
                       )
                       .join('')}
                   </div>
@@ -5091,10 +5094,14 @@ export function initUI() {
         try {
           const res = await GameEngine.reforgeEquipAffix?.(uid);
           if (res?.ok) {
-            const prevAf = getEquipAffix(res.previousAffixId);
-            const nextAf = res.newAffix || getEquipAffix(res.newAffixId);
-            const prevTxt = prevAf ? `[${prevAf.prefix}]` : '[무접두]';
-            const nextTxt = nextAf ? `[${nextAf.prefix}] (${nextAf.summary})` : '[감정]';
+            const prevAf = getEquipAffix(res.previousAffixId, res.previousAffixTier);
+            const nextAf = res.newAffix || getEquipAffix(res.newAffixId, res.newAffixTier);
+            const prevTxt = prevAf
+              ? `[${prevAf.prefix}${res.previousAffixTier ? ` ${res.previousAffixTier}단계` : ''}]`
+              : '[무접두]';
+            const nextTxt = nextAf
+              ? `[${nextAf.prefix}${res.newAffixTier ? ` ${res.newAffixTier}단계` : ''}] (${nextAf.summary})`
+              : '[감정]';
             pdEquipmentFeedback = {
               tone: 'ok',
               text: `🔮 감정 재연마 완료! ${prevTxt} ➔ ${nextTxt}`

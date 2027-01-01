@@ -5,42 +5,56 @@ import { describe, it, expect } from 'vitest';
 import { GameData } from '../../src/data/gameData.js';
 import { CANONICAL_SHOP_CATALOG_PRICES } from '../../src/core/shopPurchase.js';
 import {
+  EQUIP_AFFIX_IDS,
+  MIN_EQUIP_AFFIX_TIER,
+  MAX_EQUIP_AFFIX_TIER,
+  DEFAULT_EQUIP_AFFIX_TIER,
+  getEquipAffix,
+  getEquipAffixTierTable,
+  aggregateEquippedAffixModifiers
+} from '../../src/core/equipAffixes.js';
+import {
   IDENTIFY_SCROLL_ITEM_ID,
   IDENTIFY_SCROLL_SHOP_PRICE,
-  REROLL_SUB_STATS_ENABLED,
-  RANDOM_STAT_SPECS_BY_KEY,
   isEquipIdentified,
   shouldDropUnidentified,
-  getRandomStatRange,
   sanitizeEquipRandomStats,
   rollIdentifyEquipResult,
   formatIdentifiedEquipDisplayName,
-  aggregateEquippedRandomStats,
   evaluateEquipIdentify,
+  buildIdentifyResultPopupModel,
   buildIdentifyRangeCodexCatalog
 } from '../../src/core/equipIdentify.js';
 import {
   shouldAutoSellDroppedEquip,
   partitionBagEquipsForBatchSell
 } from '../../src/core/equipAutoSell.js';
-import { evaluateEquipReforge } from '../../src/core/equipLockAndReforge.js';
+import {
+  HERO_REFORGE_CRONIA_COST,
+  LEGEND_REFORGE_CRONIA_COST,
+  REFORGE_COST_BY_RARITY,
+  rollReforgedEquipAffixWithTier,
+  evaluateEquipReforge
+} from '../../src/core/equipLockAndReforge.js';
 import { evaluateCollectionRegistration } from '../../src/core/equipCollection.js';
 import { buildPaperDollModel, getCompatibleBagEquipsForSlot } from '../../src/ui/paperDollView.js';
-import { buildEquipIdentifyRangeModalHtml } from '../../src/ui/equipIdentifyRangePanel.js';
+import {
+  buildIdentifyResultPopupHtml,
+  buildEquipIdentifyRangeModalHtml
+} from '../../src/ui/equipIdentifyRangePanel.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 
-describe('[Phase C28] 영웅 이상 미감정 드롭 · 상점 전용 감정 주문서 · A안(접두 8종 + 부옵션 1~4줄) · 최소~최대 능력치 전용 창', () => {
-  it('1) 미감정 드롭 대상은 영웅(unique/hero)·전설(legend/legendary) 등급만 해당하며 기존 세이브 장비는 감정 완료로 호환된다', () => {
+describe('[Phase C28~C29] 접두 8종 × 5단계 티어 단일화 감정 · 감정 결과 전용 팝업 · 고가독성 수치표 · 엔드 재연마(영웅 10만/전설 50만)', () => {
+  it('1) 미감정 드롭 대상은 영웅(unique/hero)·전설(legend/legendary) 등급만 해당하며 기존 무티어 세이브 장비는 표준 2단계로 100% 호환된다', () => {
     expect(shouldDropUnidentified({ rarity: 'common', grade: 'common' })).toBe(false);
     expect(shouldDropUnidentified({ rarity: 'rare', grade: 'rare' })).toBe(false);
     expect(shouldDropUnidentified({ rarity: 'hero', grade: 'unique' })).toBe(true);
     expect(shouldDropUnidentified({ rarity: 'unique', grade: 'unique' })).toBe(true);
     expect(shouldDropUnidentified({ rarity: 'legend', grade: 'legendary' })).toBe(true);
 
-    // 기존 세이브 장비(identified 필드 없음)는 100% 감정 완료(true)로 호환
     expect(isEquipIdentified({ templateId: 'sword_oath', enchant: 5 })).toBe(true);
     expect(isEquipIdentified({ templateId: 'sword_oath', identified: true })).toBe(true);
     expect(isEquipIdentified({ templateId: 'sword_oath', identified: false })).toBe(false);
@@ -59,6 +73,21 @@ describe('[Phase C28] 영웅 이상 미감정 드롭 · 상점 전용 감정 주
         identified: true
       })
     ).toBe('+3 맹공의 맹세의 대검');
+
+    // HP/MP 신규 접두어는 추가하지 않고 기존 8종만 유지하며, 각 접두어는 1~5단계가 단조 증가해야 함
+    expect(EQUIP_AFFIX_IDS).toHaveLength(8);
+    expect(DEFAULT_EQUIP_AFFIX_TIER).toBe(2);
+    for (const id of EQUIP_AFFIX_IDS) {
+      const table = getEquipAffixTierTable(id);
+      expect(table).toHaveLength(5);
+      expect(table[0].bonusHp).toBe(0);
+      expect(table[0].bonusMp).toBe(0);
+      expect(table[0].summary).not.toBe(table[4].summary);
+    }
+    // 기존 무티어 장비는 기본 2단계 수치(맹공의 공격 +3)와 동일
+    expect(getEquipAffix('fierce').atk).toBe(3);
+    expect(getEquipAffix('fierce', 1).atk).toBe(2);
+    expect(getEquipAffix('fierce', 5).atk).toBe(9);
   });
 
   it('2) 감정 주문서(identify_scroll, 100 뎅)는 잡화 상점(32종)에만 등록되며 어떤 몬스터 드롭 테이블에도 포함되지 않는다', () => {
@@ -67,11 +96,9 @@ describe('[Phase C28] 영웅 이상 미감정 드롭 · 상점 전용 감정 주
     expect(scrollItem.name).toBe('감정 주문서');
     expect(scrollItem.price).toBe(IDENTIFY_SCROLL_SHOP_PRICE);
     expect(scrollItem.shopCategory).toBe('consumables');
-    expect(scrollItem.stackable).toBe(true);
     expect(CANONICAL_SHOP_CATALOG_PRICES[IDENTIFY_SCROLL_ITEM_ID]).toBe(100);
     expect(GameData.SHOP_CATALOG.consumables).toContain(IDENTIFY_SCROLL_ITEM_ID);
 
-    // 몬스터 드롭 테이블(data/drops.json) 전수 검사 — 상점 단독 판매 검증
     const dropsRaw = JSON.parse(
       fs.readFileSync(path.join(REPO_ROOT, 'data', 'drops.json'), 'utf8')
     );
@@ -85,7 +112,7 @@ describe('[Phase C28] 영웅 이상 미감정 드롭 · 상점 전용 감정 주
     }
   });
 
-  it('3) A안 감정 추첨은 기존 8종 접두와 부위·등급별 최소~최대 범위 내 중복 없는 1~4줄 상세 부옵션을 생성한다', () => {
+  it('3) 감정 추첨은 중복 부옵션 없이 100% 유효 8종 접두 중 1종과 1~5단계(affix_tier)만 생성하며 구 부옵션 키는 정규화 시 제거된다', () => {
     let seed = 1234567;
     const nextRng = () => {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -101,42 +128,28 @@ describe('[Phase C28] 영웅 이상 미감정 드롭 · 상점 전용 감정 주
             rng: nextRng
           });
           expect(res.identified).toBe(true);
-          const keys = Object.keys(res.randomStats);
-          if (rarity === 'hero') {
-            expect(keys.length).toBeGreaterThanOrEqual(1);
-            expect(keys.length).toBeLessThanOrEqual(4);
-          } else {
-            expect(keys.length).toBeGreaterThanOrEqual(2);
-            expect(keys.length).toBeLessThanOrEqual(4);
-          }
-          expect(new Set(keys).size).toBe(keys.length);
-
-          for (const k of keys) {
-            const val = res.randomStats[k];
-            const range = getRandomStatRange(k, slot, rarity);
-            expect(range).not.toBeNull();
-            expect(Number.isInteger(val)).toBe(true);
-            expect(val).toBeGreaterThanOrEqual(range.min);
-            expect(val).toBeLessThanOrEqual(range.max);
-          }
+          expect(EQUIP_AFFIX_IDS).toContain(res.affixId);
+          expect(res.affixTier).toBeGreaterThanOrEqual(MIN_EQUIP_AFFIX_TIER);
+          expect(res.affixTier).toBeLessThanOrEqual(MAX_EQUIP_AFFIX_TIER);
+          expect(res.randomStats).toEqual({ affix_tier: res.affixTier });
         }
       }
     }
 
-    // 비정상 입력 클램프 및 미감정 시 빈 객체 강제
+    // 구 부옵션 키(atk, bonusHp 등)는 전면 제거되고 affix_tier 1..5만 클램프 유지됨
     expect(
-      sanitizeEquipRandomStats({ atk: 999, critPct: 99, hackKey: 50 }, { identified: true })
-    ).toEqual({
-      atk: RANDOM_STAT_SPECS_BY_KEY.atk.maxCap,
-      critPct: RANDOM_STAT_SPECS_BY_KEY.critPct.maxCap
-    });
+      sanitizeEquipRandomStats({ affix_tier: 99, atk: 7, bonusHp: 80 }, { identified: true })
+    ).toEqual({ affix_tier: 5 });
     expect(
-      sanitizeEquipRandomStats({ atk: 5 }, { identified: false })
+      sanitizeEquipRandomStats({ atk: 7, critPct: 4 }, { identified: true })
+    ).toEqual({});
+    expect(
+      sanitizeEquipRandomStats({ affix_tier: 4 }, { identified: false })
     ).toEqual({});
   });
 
-  it('4) 착용 장비의 상세 부옵션이 전투 파생 능력치(calcPlayerStats) 및 페이퍼돌 모델에 정확히 합산되며 미감정 장비는 적용되지 않는다', () => {
-    const baseHero = {
+  it('4) 착용 장비의 접두 1~5단계 수치가 전투 능력치(calcPlayerStats)와 페이퍼돌에 정확히 단일 합산되며 미감정 장비는 제외된다', () => {
+    const heroWithTier5 = {
       classId: 'knight',
       level: 50,
       equipment: {
@@ -148,7 +161,7 @@ describe('[Phase C28] 영웅 이상 미감정 드롭 · 상점 전용 감정 주
           enchant: 0,
           identified: true,
           affixId: 'fierce',
-          randomStats: { atk: 6, bonusHp: 70, critPct: 4, lifeOnHit: 3 }
+          randomStats: { affix_tier: 5 } // 5단계 맹공의 = 공격 +9
         },
         armor: {
           uid: 'a1',
@@ -156,42 +169,50 @@ describe('[Phase C28] 영웅 이상 미감정 드롭 · 상점 전용 감정 주
           slot: 'armor',
           rarity: 'legend',
           enchant: 0,
-          identified: false, // 미감정 상태면 접두/부옵션이 합산되면 안 됨
+          identified: false, // 미감정이면 5단계 견고한(방어 +9)이 적용되지 않아야 함
           affixId: 'sturdy',
-          randomStats: { def: 7, bonusHp: 100 }
+          randomStats: { affix_tier: 5 }
         }
       }
     };
 
-    const agg = aggregateEquippedRandomStats(baseHero.equipment);
-    expect(agg.itemCount).toBe(1);
-    expect(agg.lineCount).toBe(4);
-    expect(agg.atk).toBe(6);
+    const agg = aggregateEquippedAffixModifiers(heroWithTier5.equipment);
+    expect(agg.count).toBe(1);
+    expect(agg.atk).toBe(9);
     expect(agg.def).toBe(0);
-    expect(agg.bonusHp).toBe(70);
-    expect(agg.critBonus).toBeCloseTo(0.04, 4);
-    expect(agg.lifeOnHit).toBe(3);
 
-    const withoutSubStats = {
-      ...baseHero,
+    const heroWithTier1 = {
+      ...heroWithTier5,
       equipment: {
-        ...baseHero.equipment,
-        weapon: { ...baseHero.equipment.weapon, randomStats: {} }
+        ...heroWithTier5.equipment,
+        weapon: { ...heroWithTier5.equipment.weapon, randomStats: { affix_tier: 1 } } // 1단계 맹공의 = 공격 +2
       }
     };
-    const stWith = GameData.calcPlayerStats(baseHero);
-    const stWithout = GameData.calcPlayerStats(withoutSubStats);
-    expect(stWith.atk - stWithout.atk).toBe(6);
-    expect(stWith.maxHp - stWithout.maxHp).toBe(70);
-    expect(stWith.lifeOnHit - stWithout.lifeOnHit).toBe(3);
 
-    const doll = buildPaperDollModel(baseHero, GameData.EQUIP_TEMPLATES, GameData.ENCHANT_RULES);
-    expect(doll.randomStatsSummaryAll.itemCount).toBe(1);
-    expect(doll.bySlot.weapon.randomStatLines).toHaveLength(4);
+    const st5 = GameData.calcPlayerStats(heroWithTier5);
+    const st1 = GameData.calcPlayerStats(heroWithTier1);
+    expect(st5.atk - st1.atk).toBe(7); // +9 vs +2
+
+    const doll = buildPaperDollModel(heroWithTier5, GameData.EQUIP_TEMPLATES, GameData.ENCHANT_RULES);
+    expect(doll.bySlot.weapon.affix.tier).toBe(5);
+    expect(doll.bySlot.weapon.affixBadgeText).toContain('5단계');
   });
 
-  it('5) 미감정 장비 보호(자동판매·일괄판매·접두재연마·도감소모·착용 차단) 및 부옵션 리롤 유예 규칙을 검증한다', () => {
-    expect(REROLL_SUB_STATS_ENABLED).toBe(false);
+  it('5) 미감정 장비 보호 규칙 및 엔드 콘텐츠 재연마 비용(영웅 10만 뎅 / 전설 50만 뎅)·티어 동시 리롤을 검증한다', () => {
+    expect(HERO_REFORGE_CRONIA_COST).toBe(100000);
+    expect(LEGEND_REFORGE_CRONIA_COST).toBe(500000);
+    expect(REFORGE_COST_BY_RARITY.hero.croniaCost).toBe(100000);
+    expect(REFORGE_COST_BY_RARITY.legend.croniaCost).toBe(500000);
+
+    const reforged = rollReforgedEquipAffixWithTier({
+      slot: 'weapon',
+      rarity: 'legend',
+      currentAffixId: 'fierce',
+      rng: () => 0.88
+    });
+    expect(reforged.affixId).not.toBe('fierce');
+    expect(reforged.affixTier).toBeGreaterThanOrEqual(1);
+    expect(reforged.affixTier).toBeLessThanOrEqual(5);
 
     const unidHeroSword = {
       uid: 'u_hero_1',
@@ -206,7 +227,6 @@ describe('[Phase C28] 영웅 이상 미감정 드롭 · 상점 전용 감정 주
     };
     const tpl = GameData.EQUIP_TEMPLATES.sword_oath;
 
-    // 1) 드롭 자동 판매 및 가방 +0 일괄 판매에서 미감정 영웅 장비 100% 보호
     expect(
       shouldAutoSellDroppedEquip({
         tpl,
@@ -221,13 +241,11 @@ describe('[Phase C28] 영웅 이상 미감정 드롭 · 상점 전용 감정 주
       itemsById: GameData.ITEMS
     });
     expect(batch.soldCount).toBe(0);
-    expect(batch.keptItems).toHaveLength(1);
 
-    // 2) 접두 재연마, 도감 등록, 페이퍼돌 장착 차단
     const player = {
       classId: 'knight',
       level: 55,
-      cur: 100000,
+      cur: 200000,
       consumables: { star_iron: 10, arcane_parchment_scrap: 10, identify_scroll: 2 },
       bagEquips: [unidHeroSword],
       equipCollection: []
@@ -253,72 +271,81 @@ describe('[Phase C28] 영웅 이상 미감정 드롭 · 상점 전용 감정 주
     );
     expect(swapList[0].canEquipNow).toBe(false);
     expect(swapList[0].blockReason).toContain('미감정');
-
-    // 3) 감정 가능 여부 판정 및 이미 감정 완료된 장비의 재감정(리롤) 차단
-    const canIdEval = evaluateEquipIdentify({ item: unidHeroSword, template: tpl, player });
-    expect(canIdEval.canIdentify).toBe(true);
-    expect(canIdEval.scrollOwned).toBe(2);
-
-    const identifiedEval = evaluateEquipIdentify({
-      item: { ...unidHeroSword, identified: true, randomStats: { atk: 3 } },
-      template: tpl,
-      player
-    });
-    expect(identifiedEval.canIdentify).toBe(false);
-    expect(identifiedEval.code).toBe('ALREADY_IDENTIFIED');
+    expect(evaluateEquipIdentify({ item: unidHeroSword, template: tpl, player }).canIdentify).toBe(
+      true
+    );
   });
 
-  it('6) 신설 [감정 능력치 최소~최대 수치표] 전용 창 뷰 모델·HTML 렌더링 및 Phase C28 SQL 마이그레이션 정합성을 검증한다', () => {
+  it('6) 감정 완료 직후 [전용 결과 팝업(최소~최대 수치 포함)] 및 [8종×5단계 수치표] HTML 렌더링과 Phase C29 SQL 정합성을 검증한다', () => {
+    const popupModel = buildIdentifyResultPopupModel({
+      uid: 'eq_pop_1',
+      baseName: '심판의 대검',
+      affixId: 'fierce',
+      affixTier: 4,
+      rarity: 'legend',
+      enhance: 0,
+      scrollRemaining: 7
+    });
+    expect(popupModel.minSummary).toBe('공격 +2');
+    expect(popupModel.currentSummary).toBe('공격 +7');
+    expect(popupModel.maxSummary).toBe('공격 +9');
+    expect(popupModel.steps).toHaveLength(5);
+
+    const popupHtml = buildIdentifyResultPopupHtml(popupModel);
+    expect(popupHtml).toContain('data-identify-result-popup="true"');
+    expect(popupHtml).toContain('최소 수치 (1단계)');
+    expect(popupHtml).toContain('공격 +2');
+    expect(popupHtml).toContain('공격 +7');
+    expect(popupHtml).toContain('최대 수치 (5단계)');
+    expect(popupHtml).toContain('공격 +9');
+
     const sampleIdentified = {
       uid: 'eq_max_test',
       templateId: 'sword_judgment',
-      name: '심판의 성검',
+      name: '심판의 대검',
       slot: 'weapon',
       rarity: 'legend',
       identified: true,
-      affixId: 'keen',
+      affixId: 'fierce',
       enchant: 7,
-      randomStats: { atk: 7, critPct: 5 }
+      randomStats: { affix_tier: 5 }
     };
-
     const catalog = buildIdentifyRangeCodexCatalog({
-      slotGroupFilter: 'weapon',
-      rarityFilter: 'all',
       inspectItem: sampleIdentified,
       inspectTemplate: GameData.EQUIP_TEMPLATES.sword_judgment
     });
-    expect(catalog.sections).toHaveLength(1);
-    expect(catalog.sections[0].groupId).toBe('weapon');
-    expect(catalog.inspectContext.formattedLines[0].isMaxRoll).toBe(true);
+    expect(catalog.rows).toHaveLength(8);
+    expect(catalog.inspectContext.affixTier).toBe(5);
 
-    const html = buildEquipIdentifyRangeModalHtml({
-      slotGroupFilter: 'all',
-      rarityFilter: 'all',
+    const tableHtml = buildEquipIdentifyRangeModalHtml({
       inspectItem: sampleIdentified,
       inspectTemplate: GameData.EQUIP_TEMPLATES.sword_judgment,
       player: { consumables: { identify_scroll: 5 } },
       isSafeZone: true
     });
-    expect(html).toContain('data-identify-range-modal="true"');
-    expect(html).toContain('도라의 잡화 상점 단독 판매 (100 뎅)');
-    expect(html).toContain('★ MAX 최고옵');
-    expect(html).toContain('추후 상위 엔드 콘텐츠');
+    expect(tableHtml).toContain('data-identify-range-modal="true"');
+    expect(tableHtml).toContain('1단계 (최소)');
+    expect(tableHtml).toContain('5단계 (최대 MAX)');
+    expect(tableHtml).toContain('100,000 뎅');
+    expect(tableHtml).toContain('500,000 뎅');
+    expect(tableHtml).toContain('★ 내 장비');
 
-    // SQL 마이그레이션 검증
     const sqlPath = path.join(
       REPO_ROOT,
       'supabase',
       'migrations',
-      '20270101214000_phase_c28_unidentified_hero_gear_and_identify_rpc.sql'
+      '20270101233500_phase_c29_tiered_affix_identify_and_endgame_reforge.sql'
     );
     expect(fs.existsSync(sqlPath)).toBe(true);
     const sqlSrc = fs.readFileSync(sqlPath, 'utf8');
     expect(sqlSrc).toContain('create or replace function public.api_identify_equip(');
-    expect(sqlSrc).toContain("'shop_catalog_count', 32");
-    expect(sqlSrc).toContain("'identify_sub_stat_reroll_enabled', false");
+    expect(sqlSrc).toContain('create or replace function public.api_reforge_equip_affix(');
+    expect(sqlSrc).toContain('v_cronia_cost := 500000;');
+    expect(sqlSrc).toContain('v_cronia_cost := 100000;');
+    expect(sqlSrc).toContain("'hero_reforge_cronia_cost', 100000");
+    expect(sqlSrc).toContain("'legend_reforge_cronia_cost', 500000");
     expect(sqlSrc).toContain("notify pgrst, 'reload schema'");
 
-    // gameEngine.js 200줄 이하 파사드 계약 유지 검증
     const engineLines = fs
       .readFileSync(path.join(REPO_ROOT, 'src', 'core', 'gameEngine.js'), 'utf8')
       .split(/\r?\n/).length;

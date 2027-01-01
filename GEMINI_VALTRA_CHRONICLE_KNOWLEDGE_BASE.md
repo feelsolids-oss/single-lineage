@@ -56,8 +56,8 @@
 | 그래픽 규격 (트랙 B 하이브리드) | **고전 성채 타이틀 표지(`640×360` + 실시간 쌍횃불·불씨·검문장) + 엔티티 아틀라스 58종 중 43종 + 통합 아이템 아이콘 155종(`512×320`) + 10바이옴 월드 지형·2.5D 절벽(`1344×1140`) & 환경 프롭(`960×640`) 고디테일 PNG 완비**(전술 형상 6종 `768×512` 전 단계 2관절 교차 보행 리깅 + 보스 6종 `960×640` + 일반 몬스터 22종 `672×448` + 동행 4종 `480×320` + 마을 NPC 3종 `672×448` + 포탈·성소 제단 2종 + `item_icons_atlas.png` + `world_terrain_tiles_atlas.png` + `world_env_props_atlas.png` + `title_citadel_cover.png`, 미로드/오프라인 시 절차적 폴백) · **영웅/전설 드롭 다층 빛기둥 & +7~+30 5단계 직업별 무기 검기 오라** · **궁극기 4종·18종 스킬 & 6보스 예고 장판/폭발 다크 판타지 VFX** · **`VALTRA_PALETTE_32` 다크 판타지 톤** · 석판·청동 리벳 로그인 성문·10슬롯 캐릭터 페이퍼돌 장비창·9-Slice UI·오브 HUD |
 | 반응형 뷰포트 | `layoutMode.js` 3모드(`portrait` 세로 / `square` 정사각·폴더블 / `landscape` 가로) + 저높이(`<= 500px`) 2단 분할 성문·모달 |
 | 사운드 규격 | `soundEngine.js` 100% Web Audio 절차적 합성 (BGM `title/town/field/boss` 4테마, 성문 석판 걸쇠·석문 개방 뿔피리·4직업 공격/스킬/궁극기 4종/치명타·도약 강화·고룡 포효/화염 브레스 합성음, 동시 8채널·50ms 스로틀·3계층 음소거) |
-| 콘텐츠 볼륨 | **4개 클래스(총 18개 스킬)** · **10개 장비 슬롯(무기·보조·투구·갑옷·망토·장갑·부츠·반지1·반지2·목걸이)** · **8종 드랍 장비 감정 접두 옵션(예리한·맹공의·견고한·회복의·정화의·흡혈의·탐욕의·결계의) + 영웅 이상 미감정 드롭 & A안 1~4줄 상세 부옵션 감정(`identify_scroll` 상점 전용 · 최소~최대 능력치 전용 창)** · **인게임 드랍처 도감 & 사냥터 바로가기(`G`)** · **12개 맵(보스 출현 잡몹 500마리당 1회)** · **28종 몬스터(보스 6종 · 전 보스 18패턴 광역 공격 & 카이팅 방지 충격파)** · **103종 아이템(상점 32종 · 감정 주문서 100 뎅 상점 단독 판매 · 정화의 성수 제거 · 축복의 강화 서 및 신규 장갑/부츠/반지/목걸이 드랍/보상 전용)** · **23개 제작 레시피** · **4종 동행** · **6단계 전술 형상** · **좌상단 통합 버프창 & 전투 화면 집중(전체 UI 숨김/펼치기) 토글** |
-| 검증 현황 | SQL 마이그레이션 **43개**(**활성 코어 테이블 18개(레거시 매핑 포함 물리 19개 상한 고정)** / RPC **61개**), Vitest 단위 테스트 **79개 파일 · 450개 케이스** 전원 PASS |
+| 콘텐츠 볼륨 | **4개 클래스(총 18개 스킬)** · **10개 장비 슬롯(무기·보조·투구·갑옷·망토·장갑·부츠·반지1·반지2·목걸이)** · **8종 감정 접두 각인 × 5단계 티어 단일화(예리한·맹공의·견고한·회복의·정화의·흡혈의·탐욕의·결계의 1~5단계, 중복 부옵션 제거) + 영웅 이상 미감정 드롭(`identify_scroll` 상점 전용 100 뎅 · 감정 완료 전용 결과 팝업 · 8×5 최소~최대 수치표) + 엔드 감정 재연마(영웅 10만 / 전설 50만 뎅)** · **인게임 드랍처 도감 & 사냥터 바로가기(`G`)** · **12개 맵(보스 출현 잡몹 500마리당 1회)** · **28종 몬스터(보스 6종 · 전 보스 18패턴 광역 공격 & 카이팅 방지 충격파)** · **103종 아이템(상점 32종 · 감정 주문서 100 뎅 상점 단독 판매 · 정화의 성수 제거 · 축복의 강화 서 및 신규 장갑/부츠/반지/목걸이 드랍/보상 전용)** · **23개 제작 레시피** · **4종 동행** · **6단계 전술 형상** · **좌상단 통합 버프창 & 전투 화면 집중(전체 UI 숨김/펼치기) 토글** |
+| 검증 현황 | SQL 마이그레이션 **44개**(**활성 코어 테이블 18개(레거시 매핑 포함 물리 19개 상한 고정)** / RPC **61개**), Vitest 단위 테스트 **79개 파일 · 450개 케이스** 전원 PASS |
 
 ---
 
@@ -301,11 +301,12 @@ single-lineage/
 - **정화의 성수(`holy_water`) 완전 제거 (`data/items.json` 102종, `data/drops.json`, `shopPurchase.js` 상점 31종, `sanctuaryWar.js`, `autoPolicyPanel.js`, `storage.js`, `20270101203000_phase_c27_affix_purify_recovery_holy_water_remove.sql`)**: 상점·드랍·성소 승리 보급·오토 설정·세이브 직렬화에서 `정화의 성수`를 전면 제거하고, 기존 캐릭터 보유분은 DB 마이그레이션 시 상점 원가(`260 뎅/개`)로 100% 자동 환급 정리했다.
 - **좌상단 통합 버프창 & 전투 화면 집중 토글 (`index.html`, `hudModel.js`, `uiController.js`, `style.css`)**: 하단 오브 액션바 위에 분산되어 있던 1·2단 가속 배지를 포함한 전 활성 버프를 좌상단 프로필 하단 **`#topLeftBuffWindow`** 로 통합하고, 클릭 한 번으로 복원 버튼(`#btnHudRestoreFloating`, `👁 UI 펼치기`)을 제외한 모든 HUD·채팅창을 숨겨 온전히 전투 화면에만 집중했다가 다시 펼칠 수 있는 토글 버튼(`#btnHudVisibilityToggle`, `👁 UI 숨김`)을 추가했다.
 
-### 4.21 영웅 이상 미감정 드롭 · 상점 전용 감정 주문서 · A안(접두 8종 + 상세 부옵션 1~4줄) · 최소~최대 능력치 전용 창 (`Phase C28`)
-- **영웅 이상 미감정 드롭 (`equipIdentify.js`, `combat.js`, `entities.js`)**: 몬스터·보스 드롭 장비 중 **영웅(`unique`/`hero`) 및 전설(`legend`/`legendary`) 등급만 미감정(`identified: false`, `affixId: null`, `randomStats: {}`)** 상태로 획득되며, 일반·희귀 드롭과 상점 구매·기본 지급·제작 장비는 기존과 동일하게 즉시 감정 완료(`identified: true`) 상태를 유지한다. 미감정 장비는 감정 전까지 착용·강화·접두 재연마·도감 등록·자동판매·일괄판매가 100% 보호 차단된다.
+### 4.21 영웅 이상 미감정 드롭 · 상점 전용 감정 주문서 · 접두 8종 × 5단계 티어 단일화 · 감정 결과 팝업 & 엔드 재연마 (`Phase C28 ~ C29`)
+- **영웅 이상 미감정 드롭 (`equipIdentify.js`, `combat.js`, `entities.js`)**: 몬스터·보스 드롭 장비 중 **영웅(`unique`/`hero`) 및 전설(`legend`/`legendary`) 등급만 미감정(`identified: false`, `affixId: null`, `randomStats: {}`)** 상태로 획득되며, 일반·희귀 드롭과 상점 구매·기본 지급·제작 장비는 즉시 감정 완료(`identified: true`) 상태를 유지한다. 미감정 장비는 감정 전까지 착용·강화·재연마·도감 등록·자동판매·일괄판매가 100% 보호 차단된다.
 - **상점 전용 감정 주문서 (`identify_scroll`, `100 뎅`, 상점 32종)**: 도라의 잡화 상점에서만 판매하며(몬스터 드롭 테이블 미배치), 가방의 미감정 영웅·전설 장비에 1장을 소모해 서버 권위 RPC(`api_identify_equip`)로 감정을 수행한다.
-- **A안 서버 권위 감정 & 리세마라 방지 (`api_identify_equip`, `20270101214000_phase_c28_unidentified_hero_gear_and_identify_rpc.sql`)**: 감정 시 Postgres `extensions.gen_random_bytes` CSPRNG로 ① 기존 8종 감정 접두(`affix_id`) 추첨과 함께 ② 3대 부위 그룹(`무기` / `방어구·보조` / `장신구`) 및 등급별 최소~최대 범위 내 중복 없는 **상세 부옵션 1~4줄(`random_stats` JSONB — 영웅 `1~4줄 [30/45/20/5%]`, 전설 `2~4줄 [35/45/20%]`, 11종 전투 능력치)** 을 즉시 DB에 확정 저장한다. 상세 부옵션의 재감정(리롤)은 현재 비활성(`REROLL_SUB_STATS_ENABLED = false`)이며 추후 상위 엔드 콘텐츠에서 해금된다.
-- **감정 능력치 최소~최대 수치표 전용 창 (`equipIdentifyRangePanel.js`, 모달 `identifyrange`)**: 인벤토리 장비 섹션 상단, 장비 상세 카드, 10슬롯 페이퍼돌 장비창에서 즉시 열 수 있는 전용 수치표 모달을 신설하여 부위·등급별 등장 가능한 모든 부옵션의 `[최소 ~ 최대]` 범위, 줄 수 확률, 8종 접두 일람, 선택 장비 보유 수치 비교(`★ MAX 최고옵` 배지) 및 원클릭 즉시 감정을 제공한다.
+- **접두 8종 × 5단계 티어 단일화 (`equipAffixes.js`, `20270101233500_phase_c29_tiered_affix_identify_and_endgame_reforge.sql`)**: 접두와 중복되던 별도 1~4줄 부옵션을 전면 제거하고(HP/MP 접두 미추가), 기존 **8종 접두 각인(`예리한`·`맹공의`·`견고한`·`회복의`·`정화의`·`흡혈의`·`탐욕의`·`결계의`) × 5단계(`1단계[최소] ~ 5단계[최대 MAX]`, 기존 무티어 장비는 표준 `2단계` 호환)** 단일 체계로 통합했다. 감정 시 100% 확률로 유효 8종 접두 중 1종과 등급별 1~5단계(`영웅 20/30/26/16/8%`, `전설 10/20/32/24/14%`)가 CSPRNG로 확정되어 `random_stats = {"affix_tier": 1..5}`에 저장된다.
+- **감정 완료 전용 결과 팝업 & 고가독성 8×5 수치표 (`equipIdentifyRangePanel.js`, `uiController.js`, `style.css`)**: 감정 완료 직후 화면 중앙에 **전용 감정 결과 팝업**을 띄워 발현된 접두명·단계·확정 능력치와 함께 **`최소 수치(1단계) ~ 최대 수치(5단계)`** 및 5단계 전체 구간표를 큼직한 타이포그래피로 즉시 보여주며, 별도 수치표 모달(`identifyrange`)도 단일 `8종 × 5단계` 고가독성 표 한 장으로 정돈했다.
+- **엔드 콘텐츠 감정 재연마 (`equipLockAndReforge.js`, `api_reforge_equip_affix`)**: Lv.60 경제 시뮬레이션(만렙 순여유 자금 `~870만 뎅`, 시간당 순수익 `~12.4~15.4만 뎅`, 소각률 `54% -> ~74%` 목표 밴드 안착)에 맞춰 재연마 비용을 **영웅 `100,000 뎅` / 전설 `500,000 뎅`**(일반 `1,200` / 희귀 `3,800 뎅` 유지 + 사냥 재료)으로 개편하고, 재연마 시 기존 접두를 제외한 새 접두와 1~5단계 티어를 동시에 새로 추첨한다.
 
 ---
 
@@ -331,7 +332,7 @@ single-lineage/
   - `affix_id text DEFAULT NULL` (`C14/C18`, 8종 감정 접두 옵션 `keen/fierce/sturdy/vital/arcane/vampiric/avarice/warding` `CHECK` 제약 및 비장비 아이템 부여 차단)
   - `locked boolean NOT NULL DEFAULT false` (`C19`, `character_items` 장비 잠금 보호)
   - `identified boolean NOT NULL DEFAULT true` (`C28`, 영웅·전설 드롭 미감정 봉인 상태 영속 보존)
-  - `random_stats jsonb NOT NULL DEFAULT '{}'::jsonb` (`C28`, 감정 확정 1~4줄 상세 부옵션 JSON 객체 `CHECK` 제약 및 `api_save_progress` 서버 멀티셋 위조 차단)
+  - `random_stats jsonb NOT NULL DEFAULT '{}'::jsonb` (`C28~C29`, `{"affix_tier": 1..5}` 접두 5단계 단일 메타 저장 및 `api_save_progress` 서버 멀티셋 위조 차단)
 - **`public.guilds` 주요 확장 컬럼**:
   - `sanctuary_cycle_id text DEFAULT NULL`, `sanctuary_score bigint NOT NULL DEFAULT 0`, `sanctuary_holder_until timestamptz DEFAULT NULL`, `sanctuary_reward_cycle text DEFAULT NULL` (`C7`)
 
@@ -339,8 +340,8 @@ single-lineage/
 
 | 분류 | RPC 함수명 | 핵심 역할 및 잠금/검증 규칙 |
 | --- | --- | --- |
-| 헬스/인증 | `api_health()`, `api_auth_character(p_room, p_name, p_pin)` | 스키마 버전(`20270101214000_phase_c28_unidentified_hero_gear_and_identify_rpc`), `equip_slot_count = 10`, `equip_affix_count = 8`, `unidentified_hero_gear_enabled = true`, `identify_scroll_shop_only = true`, `identify_sub_stat_max_lines = 4`, `identify_sub_stat_reroll_enabled = false`, `shop_catalog_count = 32`, `holy_water_removed = true`, `boss_kills_threshold = 500`, 20인 정원 및 PIN 잠금 검증 |
-| 장비 감정/재연마 | `api_identify_equip(p_session_token, p_target)`, `api_reforge_equip_affix(p_session_token, p_target)` | 상점 전용 `identify_scroll` 1장 원자 차감 후 미감정 영웅·전설 장비에 8종 접두 + 1~4줄 상세 부옵션(`random_stats`) CSPRNG 확정 저장(리세마라 차단); 접두 재연마는 미감정 장비 차단 및 `random_stats` 보존 |
+| 헬스/인증 | `api_health()`, `api_auth_character(p_room, p_name, p_pin)` | 스키마 버전(`20270101233500_phase_c29_tiered_affix_identify_and_endgame_reforge`), `equip_slot_count = 10`, `equip_affix_count = 8`, `equip_affix_tier_max = 5`, `hero_reforge_cronia_cost = 100000`, `legend_reforge_cronia_cost = 500000`, `unidentified_hero_gear_enabled = true`, `identify_scroll_shop_only = true`, `shop_catalog_count = 32`, `holy_water_removed = true`, `boss_kills_threshold = 500`, 20인 정원 및 PIN 잠금 검증 |
+| 장비 감정/재연마 | `api_identify_equip(p_session_token, p_target)`, `api_reforge_equip_affix(p_session_token, p_target)` | 상점 전용 `identify_scroll` 1장 원자 차감 후 미감정 영웅·전설 장비에 8종 접두 + 1~5단계(`affix_tier`) CSPRNG 확정 저장(리세마라 차단); 재연마는 영웅 10만 / 전설 50만 뎅을 차감해 새 접두 + 1~5단계를 동시 재추첨 |
 | 로드/저장 | `api_get_character(p_token)`, `api_save_progress(p_token, p_patch)` | 12개 정규 맵 화이트리스트, 10-슬롯 `equip_slot` 검증(장착 시 `ring1`/`ring2` 분리 강제), `affix_id` 8종 화이트리스트 검증 및 서버 `calc_character_combat_stats` 스탯 동기화, `bound_abyss_crystal` 귀속 강제, `unlocked_skills`/`unlocked_companions` 덮어쓰기 차단, `active_tempo_buffs`·고룡/고대/10슬롯 장비 요구 레벨 검증, 수호 결의단 HP `+3%` 반영 |
 | 상점/제작 | `api_shop_buy(p_token, p_item_id, p_qty)`, `api_craft_item(p_session_token, p_recipe_id, p_qty)` | 상점 31종 1:1 카탈로그(`정화의 성수` 제거, `축복의 강화 서` 및 신규 장갑/부츠/반지/목걸이 드랍·보상 전용, 중복 주문서 통합), 혼돈 할증(`+20/+35%`) 우선 및 비혼돈 수호 결의단 `-5%` 감면, 23종 제작 원자 차감/지급 |
 | 스킬/동행 | `api_learn_skill_tome(p_session_token, p_tome_item_id)`, `api_unlock_companion(p_session_token, p_contract_item_id)` | 비전 각인서 4종 / 동행 계약석 4종 소모 및 영구 해금 |

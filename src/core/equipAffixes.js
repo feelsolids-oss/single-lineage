@@ -1,10 +1,9 @@
 /* ==========================================================================
-   equipAffixes.js - 드랍 장비 감정(랜덤 접두 추가 옵션) 순수 규칙 SSOT
+   equipAffixes.js - 드랍 장비 감정 접두(8종 × 5단계 티어) 순수 규칙 SSOT
    - DOM / Canvas / 네트워크 의존 0건 (브라우저·Vitest·Node 공용 순수 ESM)
-   - 상점 구매·기본 지급·제작 장비는 기본(무접두)이며, 몬스터/보스 드랍 장비 획득 시
-     등급 및 보스 여부에 따른 확률로 8종 다크 판타지 접두 감정 옵션이 부여됨
-   - 기본 난수원은 Web Crypto(CSPRNG) 또는 주입된 rng 함수를 사용하여 기존 전투·드랍
-     Math.random 시드 스트림을 오염시키지 않음
+   - HP/MP 접두나 별도 중복 부옵션 없이 8종 다크 판타지 접두 각인 × 5단계(1~5단계) 단일 체계로 통합
+   - 기존 세이브 및 일반·희귀 기본 드롭 장비(affix_tier 미지정)는 표준 2단계(DEFAULT_EQUIP_AFFIX_TIER = 2)로
+     100% 하위 호환되며, 영웅·전설 미감정 장비 감정 및 감정 재연마 시 1~5단계 수치가 확정됨
    ========================================================================== */
 
 export const EQUIP_AFFIX_IDS = Object.freeze([
@@ -20,152 +19,189 @@ export const EQUIP_AFFIX_IDS = Object.freeze([
 
 export const EQUIP_AFFIX_SET = Object.freeze(new Set(EQUIP_AFFIX_IDS));
 
-export const EQUIP_AFFIXES_BY_ID = Object.freeze({
-  keen: Object.freeze({
+export const MIN_EQUIP_AFFIX_TIER = 1;
+export const MAX_EQUIP_AFFIX_TIER = 5;
+export const DEFAULT_EQUIP_AFFIX_TIER = 2;
+export const EQUIP_AFFIX_TIERS = Object.freeze([1, 2, 3, 4, 5]);
+
+export const EQUIP_AFFIX_TIER_META = Object.freeze({
+  1: Object.freeze({ tier: 1, label: '1단계', gradeLabel: '하급', badgeColor: '#94a3b8' }),
+  2: Object.freeze({ tier: 2, label: '2단계', gradeLabel: '표준', badgeColor: '#cbd5e1' }),
+  3: Object.freeze({ tier: 3, label: '3단계', gradeLabel: '상급', badgeColor: '#67e8f9' }),
+  4: Object.freeze({ tier: 4, label: '4단계', gradeLabel: '최상급', badgeColor: '#c084fc' }),
+  5: Object.freeze({ tier: 5, label: '5단계', gradeLabel: '최대 MAX', badgeColor: '#facc15' })
+});
+
+const RAW_AFFIX_DEFS = {
+  keen: {
     id: 'keen',
     prefix: '예리한',
+    statLabel: '치명타 · 명중',
     color: '#facc15',
-    atk: 0,
-    def: 0,
-    bonusHp: 0,
-    bonusMp: 0,
-    critBonus: 0.02,
-    hitBonus: 0.01,
-    lifeOnHit: 0,
-    mpRegenBonus: 0,
-    undeadBonus: 0,
-    croniaGainBonus: 0,
-    bossTelegraphReduction: 0,
-    summary: '치명 +2% · 명중 +1%',
-    desc: '예리하게 벼려져 치명타 확률 +2%, 명중률 +1%가 추가됩니다.'
-  }),
-  fierce: Object.freeze({
+    desc: '예리하게 벼려져 치명타 확률과 명중률이 추가됩니다.',
+    tiers: {
+      1: { critBonus: 0.01, hitBonus: 0.01, summary: '치명 +1% · 명중 +1%' },
+      2: { critBonus: 0.02, hitBonus: 0.01, summary: '치명 +2% · 명중 +1%' },
+      3: { critBonus: 0.03, hitBonus: 0.02, summary: '치명 +3% · 명중 +2%' },
+      4: { critBonus: 0.04, hitBonus: 0.02, summary: '치명 +4% · 명중 +2%' },
+      5: { critBonus: 0.05, hitBonus: 0.03, summary: '치명 +5% · 명중 +3%' }
+    }
+  },
+  fierce: {
     id: 'fierce',
     prefix: '맹공의',
+    statLabel: '공격력',
     color: '#fb923c',
-    atk: 3,
-    def: 0,
-    bonusHp: 0,
-    bonusMp: 0,
-    critBonus: 0,
-    hitBonus: 0,
-    lifeOnHit: 0,
-    mpRegenBonus: 0,
-    undeadBonus: 0,
-    croniaGainBonus: 0,
-    bossTelegraphReduction: 0,
-    summary: '공격 +3',
-    desc: '사나운 투기가 깃들어 공격력이 +3 추가됩니다.'
-  }),
-  sturdy: Object.freeze({
+    desc: '사나운 투기가 깃들어 기본 공격력이 영구 추가됩니다.',
+    tiers: {
+      1: { atk: 2, summary: '공격 +2' },
+      2: { atk: 3, summary: '공격 +3' },
+      3: { atk: 5, summary: '공격 +5' },
+      4: { atk: 7, summary: '공격 +7' },
+      5: { atk: 9, summary: '공격 +9' }
+    }
+  },
+  sturdy: {
     id: 'sturdy',
     prefix: '견고한',
+    statLabel: '방어력',
     color: '#93c5fd',
-    atk: 0,
-    def: 3,
-    bonusHp: 0,
-    bonusMp: 0,
-    critBonus: 0,
-    hitBonus: 0,
-    lifeOnHit: 0,
-    mpRegenBonus: 0,
-    undeadBonus: 0,
-    croniaGainBonus: 0,
-    bossTelegraphReduction: 0,
-    summary: '방어 +3',
-    desc: '단단한 결속 각인으로 방어력이 +3 추가됩니다.'
-  }),
-  vital: Object.freeze({
+    desc: '단단한 결속 각인으로 물리·원거리 방어력이 추가됩니다.',
+    tiers: {
+      1: { def: 2, summary: '방어 +2' },
+      2: { def: 3, summary: '방어 +3' },
+      3: { def: 5, summary: '방어 +5' },
+      4: { def: 7, summary: '방어 +7' },
+      5: { def: 9, summary: '방어 +9' }
+    }
+  },
+  vital: {
     id: 'vital',
     prefix: '회복의',
+    statLabel: '초당 MP 회복',
     color: '#38bdf8',
-    atk: 0,
-    def: 0,
-    bonusHp: 0,
-    bonusMp: 0,
-    critBonus: 0,
-    hitBonus: 0,
-    lifeOnHit: 0,
-    mpRegenBonus: 3,
-    undeadBonus: 0,
-    croniaGainBonus: 0,
-    bossTelegraphReduction: 0,
-    summary: '초당 MP 회복 +3',
-    desc: '마력 순환 각인이 깃들어 초당 MP 회복량이 +3 증가합니다.'
-  }),
-  arcane: Object.freeze({
+    desc: '마력 순환 각인이 깃들어 초당 자연 MP 회복량이 증가합니다.',
+    tiers: {
+      1: { mpRegenBonus: 2, summary: '초당 MP 회복 +2' },
+      2: { mpRegenBonus: 3, summary: '초당 MP 회복 +3' },
+      3: { mpRegenBonus: 4, summary: '초당 MP 회복 +4' },
+      4: { mpRegenBonus: 5, summary: '초당 MP 회복 +5' },
+      5: { mpRegenBonus: 7, summary: '초당 MP 회복 +7' }
+    }
+  },
+  arcane: {
     id: 'arcane',
     prefix: '정화의',
+    statLabel: '언데드 추가 피해',
     color: '#fde68a',
-    atk: 0,
-    def: 0,
-    bonusHp: 0,
-    bonusMp: 0,
-    critBonus: 0,
-    hitBonus: 0,
-    lifeOnHit: 0,
-    mpRegenBonus: 0,
-    undeadBonus: 0.1,
-    croniaGainBonus: 0,
-    bossTelegraphReduction: 0,
-    summary: '언데드 피해 +10%',
-    desc: '성스러운 정화 인장이 새겨져 언데드 대상 추가 타격치가 +10% 증가합니다.'
-  }),
-  vampiric: Object.freeze({
+    desc: '성스러운 정화 인장이 새겨져 언데드 대상 추가 피해량이 증가합니다.',
+    tiers: {
+      1: { undeadBonus: 0.07, summary: '언데드 피해 +7%' },
+      2: { undeadBonus: 0.1, summary: '언데드 피해 +10%' },
+      3: { undeadBonus: 0.13, summary: '언데드 피해 +13%' },
+      4: { undeadBonus: 0.16, summary: '언데드 피해 +16%' },
+      5: { undeadBonus: 0.2, summary: '언데드 피해 +20%' }
+    }
+  },
+  vampiric: {
     id: 'vampiric',
     prefix: '흡혈의',
+    statLabel: '적중 시 HP 회복',
     color: '#f87171',
-    atk: 0,
-    def: 0,
-    bonusHp: 0,
-    bonusMp: 0,
-    critBonus: 0,
-    hitBonus: 0,
-    lifeOnHit: 3,
-    mpRegenBonus: 0,
-    undeadBonus: 0,
-    croniaGainBonus: 0,
-    bossTelegraphReduction: 0,
-    summary: '적중 시 HP +3 회복',
-    desc: '타격 적중 시마다 적의 생기를 흡수해 HP를 +3 회복합니다.'
-  }),
-  avarice: Object.freeze({
+    desc: '타격 적중 시마다 적의 생기를 흡수해 생명력을 즉시 회복합니다.',
+    tiers: {
+      1: { lifeOnHit: 2, summary: '적중 시 HP +2 회복' },
+      2: { lifeOnHit: 3, summary: '적중 시 HP +3 회복' },
+      3: { lifeOnHit: 4, summary: '적중 시 HP +4 회복' },
+      4: { lifeOnHit: 5, summary: '적중 시 HP +5 회복' },
+      5: { lifeOnHit: 7, summary: '적중 시 HP +7 회복' }
+    }
+  },
+  avarice: {
     id: 'avarice',
     prefix: '탐욕의',
+    statLabel: '뎅 획득량',
     color: '#fde047',
-    atk: 0,
-    def: 0,
-    bonusHp: 0,
-    bonusMp: 0,
-    critBonus: 0,
-    hitBonus: 0,
-    lifeOnHit: 0,
-    mpRegenBonus: 0,
-    undeadBonus: 0,
-    croniaGainBonus: 0.06,
-    bossTelegraphReduction: 0,
-    summary: '뎅 획득 +6%',
-    desc: '황금 인장이 새겨져 몬스터 처치 시 뎅 획득량이 +6% 증가합니다.'
-  }),
-  warding: Object.freeze({
+    desc: '황금 인장이 새겨져 몬스터 처치 시 뎅 획득량이 증가합니다.',
+    tiers: {
+      1: { croniaGainBonus: 0.04, summary: '뎅 획득 +4%' },
+      2: { croniaGainBonus: 0.06, summary: '뎅 획득 +6%' },
+      3: { croniaGainBonus: 0.08, summary: '뎅 획득 +8%' },
+      4: { croniaGainBonus: 0.1, summary: '뎅 획득 +10%' },
+      5: { croniaGainBonus: 0.12, summary: '뎅 획득 +12%' }
+    }
+  },
+  warding: {
     id: 'warding',
     prefix: '결계의',
+    statLabel: '보스 장판 감쇄 · 방어',
     color: '#67e8f9',
-    atk: 0,
-    def: 1,
+    desc: '수호 결계가 펼쳐져 보스 예고 장판 피해 감소와 방어력이 추가됩니다.',
+    tiers: {
+      1: { bossTelegraphReduction: 0.02, def: 1, summary: '보스장판 -2% · 방어 +1' },
+      2: { bossTelegraphReduction: 0.03, def: 1, summary: '보스장판 -3% · 방어 +1' },
+      3: { bossTelegraphReduction: 0.04, def: 2, summary: '보스장판 -4% · 방어 +2' },
+      4: { bossTelegraphReduction: 0.05, def: 2, summary: '보스장판 -5% · 방어 +2' },
+      5: { bossTelegraphReduction: 0.06, def: 3, summary: '보스장판 -6% · 방어 +3' }
+    }
+  }
+};
+
+function buildFrozenAffixTierEntry(def, tierNum) {
+  const rawTier = def.tiers[tierNum];
+  const meta = EQUIP_AFFIX_TIER_META[tierNum];
+  const minSummary = def.tiers[MIN_EQUIP_AFFIX_TIER].summary;
+  const maxSummary = def.tiers[MAX_EQUIP_AFFIX_TIER].summary;
+  return Object.freeze({
+    id: def.id,
+    prefix: def.prefix,
+    statLabel: def.statLabel,
+    color: def.color,
+    tier: tierNum,
+    tierLabel: meta.label,
+    tierGradeLabel: meta.gradeLabel,
+    tierColor: meta.badgeColor,
+    isMinTier: tierNum === MIN_EQUIP_AFFIX_TIER,
+    isMaxTier: tierNum === MAX_EQUIP_AFFIX_TIER,
+    atk: Number(rawTier.atk || 0),
+    def: Number(rawTier.def || 0),
     bonusHp: 0,
     bonusMp: 0,
-    critBonus: 0,
-    hitBonus: 0,
-    lifeOnHit: 0,
-    mpRegenBonus: 0,
-    undeadBonus: 0,
-    croniaGainBonus: 0,
-    bossTelegraphReduction: 0.03,
-    summary: '보스장판 -3% · 방어 +1',
-    desc: '수호 결계가 펼쳐져 보스 예고 장판 피해 -3%, 방어력 +1이 추가됩니다.'
-  })
-});
+    critBonus: Number(rawTier.critBonus || 0),
+    hitBonus: Number(rawTier.hitBonus || 0),
+    lifeOnHit: Number(rawTier.lifeOnHit || 0),
+    mpRegenBonus: Number(rawTier.mpRegenBonus || 0),
+    undeadBonus: Number(rawTier.undeadBonus || 0),
+    croniaGainBonus: Number(rawTier.croniaGainBonus || 0),
+    bossTelegraphReduction: Number(rawTier.bossTelegraphReduction || 0),
+    summary: rawTier.summary,
+    minSummary,
+    maxSummary,
+    rangeSummary: `${minSummary} ~ ${maxSummary}`,
+    desc: `${def.desc} (${meta.label}: ${rawTier.summary})`
+  });
+}
+
+const BUILT_AFFIX_TIERS = {};
+const BUILT_DEFAULT_AFFIXES = {};
+
+for (const id of EQUIP_AFFIX_IDS) {
+  const def = RAW_AFFIX_DEFS[id];
+  const tierMap = {};
+  for (const t of EQUIP_AFFIX_TIERS) {
+    tierMap[t] = buildFrozenAffixTierEntry(def, t);
+  }
+  const frozenTiers = Object.freeze(tierMap);
+  BUILT_AFFIX_TIERS[id] = frozenTiers;
+  const baseDefault = frozenTiers[DEFAULT_EQUIP_AFFIX_TIER];
+  BUILT_DEFAULT_AFFIXES[id] = Object.freeze({
+    ...baseDefault,
+    tiers: frozenTiers
+  });
+}
+
+export const EQUIP_AFFIX_TIERS_BY_ID = Object.freeze(BUILT_AFFIX_TIERS);
+export const EQUIP_AFFIXES_BY_ID = Object.freeze(BUILT_DEFAULT_AFFIXES);
 
 export const EQUIP_AFFIX_LIST = Object.freeze(
   EQUIP_AFFIX_IDS.map((id) => EQUIP_AFFIXES_BY_ID[id])
@@ -182,7 +218,6 @@ export const AFFIX_DROP_CHANCE_BY_RARITY = Object.freeze({
 export const AFFIX_BOSS_DROP_BONUS_CHANCE = 0.15;
 export const MAX_TOTAL_CRONIA_AFFIX_BONUS = 0.36;
 
-// 부위별 가중치 테이블 (모든 8종이 등장 가능하되 부위 정체성에 맞는 옵션 가중치 우대)
 export const SLOT_AFFIX_WEIGHTS = Object.freeze({
   weapon: Object.freeze({
     fierce: 26,
@@ -235,9 +270,62 @@ export function normalizeEquipAffixId(affixId) {
   return EQUIP_AFFIX_SET.has(mapped) ? mapped : null;
 }
 
-export function getEquipAffix(affixId) {
+export function normalizeEquipAffixTier(rawTier, fallback = DEFAULT_EQUIP_AFFIX_TIER) {
+  const num = Number(rawTier);
+  if (!Number.isFinite(num)) return fallback;
+  const intVal = Math.floor(num);
+  if (intVal < MIN_EQUIP_AFFIX_TIER || intVal > MAX_EQUIP_AFFIX_TIER) {
+    return Math.max(MIN_EQUIP_AFFIX_TIER, Math.min(MAX_EQUIP_AFFIX_TIER, intVal));
+  }
+  return intVal;
+}
+
+export function hasExplicitItemAffixTier(item) {
+  if (!item || typeof item !== 'object') return false;
+  const cand =
+    item.affixTier ??
+    item.affix_tier ??
+    item.randomStats?.affix_tier ??
+    item.randomStats?.affixTier ??
+    item.random_stats?.affix_tier ??
+    item.random_stats?.affixTier;
+  return Number.isFinite(Number(cand)) && Number(cand) >= MIN_EQUIP_AFFIX_TIER;
+}
+
+export function resolveItemAffixTier(item, fallback = DEFAULT_EQUIP_AFFIX_TIER) {
+  if (typeof item === 'number') {
+    return normalizeEquipAffixTier(item, fallback);
+  }
+  if (!item || typeof item !== 'object') {
+    return fallback;
+  }
+  const cand =
+    item.affixTier ??
+    item.affix_tier ??
+    item.randomStats?.affix_tier ??
+    item.randomStats?.affixTier ??
+    item.random_stats?.affix_tier ??
+    item.random_stats?.affixTier;
+  if (cand === undefined || cand === null || cand === '') {
+    return fallback;
+  }
+  return normalizeEquipAffixTier(cand, fallback);
+}
+
+export function getEquipAffix(affixId, tierOrItem = null) {
   const norm = normalizeEquipAffixId(affixId);
-  return norm ? EQUIP_AFFIXES_BY_ID[norm] : null;
+  if (!norm) return null;
+  if (tierOrItem === null || tierOrItem === undefined) {
+    return EQUIP_AFFIXES_BY_ID[norm];
+  }
+  const tier = resolveItemAffixTier(tierOrItem, DEFAULT_EQUIP_AFFIX_TIER);
+  return EQUIP_AFFIX_TIERS_BY_ID[norm]?.[tier] || EQUIP_AFFIXES_BY_ID[norm];
+}
+
+export function getEquipAffixTierTable(affixId) {
+  const norm = normalizeEquipAffixId(affixId);
+  if (!norm) return null;
+  return EQUIP_AFFIX_TIERS.map((t) => EQUIP_AFFIX_TIERS_BY_ID[norm][t]);
 }
 
 export function formatAffixedEquipName(baseName, affixId, enchant = 0, options = null) {
@@ -252,9 +340,16 @@ export function formatAffixedEquipName(baseName, affixId, enchant = 0, options =
   return `${enhPrefix}${affixPrefix}${safeName}`;
 }
 
-export function formatEquipAffixBadgeText(affixId) {
-  const affix = getEquipAffix(affixId);
+export function formatEquipAffixBadgeText(affixId, tierOrItem = null) {
+  const affix = getEquipAffix(affixId, tierOrItem);
   if (!affix) return '';
+  const showTier =
+    typeof tierOrItem === 'number' ||
+    (tierOrItem && typeof tierOrItem === 'object' && hasExplicitItemAffixTier(tierOrItem));
+  if (showTier) {
+    const maxTag = affix.isMaxTier ? ' ★MAX' : '';
+    return `[${affix.prefix}] ${affix.tier}단계${maxTag} · ${affix.summary}`;
+  }
   return `[${affix.prefix}] ${affix.summary}`;
 }
 
@@ -269,7 +364,6 @@ function nextIndependentUnitFloat(rng = null, salt = 0) {
     cryptoObj.getRandomValues(buf);
     return buf[0] / 4294967296;
   }
-  // CSPRNG 미지원 환경용 결정론적 FNV-1a 폴백 (Math.random 미호출)
   const str = `${Date.now()}:${salt}`;
   let h = 2166136261 >>> 0;
   for (let i = 0; i < str.length; i += 1) {
@@ -289,25 +383,28 @@ function resolveWeightProfileForSlot(slot) {
 }
 
 /**
- * 몬스터/보스 드랍 장비의 감정(랜덤 접두 옵션) 부여를 판정한다.
- * @returns {string|null} 부여된 affixId 또는 null
+ * 몬스터/보스 드랍 장비의 감정 접두 옵션 부여를 판정한다.
+ * - guarantee === true 인 경우(영웅·전설 감정 주문서 해방 시) 100% 확률로 8종 중 1종을 추첨한다.
  */
 export function rollDropEquipAffix({
   rarity = 'common',
   isBossDrop = false,
   slot = 'armor',
+  guarantee = false,
   rng = null
 } = {}) {
-  const cleanRarity = String(rarity || 'common').trim().toLowerCase();
-  const baseChance = AFFIX_DROP_CHANCE_BY_RARITY[cleanRarity] ?? 0.28;
-  const effectiveChance = Math.max(
-    0,
-    Math.min(1, baseChance + (isBossDrop ? AFFIX_BOSS_DROP_BONUS_CHANCE : 0))
-  );
+  if (!guarantee) {
+    const cleanRarity = String(rarity || 'common').trim().toLowerCase();
+    const baseChance = AFFIX_DROP_CHANCE_BY_RARITY[cleanRarity] ?? 0.28;
+    const effectiveChance = Math.max(
+      0,
+      Math.min(1, baseChance + (isBossDrop ? AFFIX_BOSS_DROP_BONUS_CHANCE : 0))
+    );
 
-  const rollChance = nextIndependentUnitFloat(rng, 1);
-  if (rollChance >= effectiveChance) {
-    return null;
+    const rollChance = nextIndependentUnitFloat(rng, 1);
+    if (rollChance >= effectiveChance) {
+      return null;
+    }
   }
 
   const weights = resolveWeightProfileForSlot(slot);
@@ -326,7 +423,7 @@ export function rollDropEquipAffix({
 }
 
 /**
- * 착용 중인 10-슬롯 장비들의 모든 감정 접두 옵션 보너스를 합산한다.
+ * 착용 중인 10-슬롯 장비들의 모든 감정 접두 옵션(1~5단계 반영) 보너스를 합산한다.
  */
 export function aggregateEquippedAffixModifiers(equipment = null) {
   const totals = {
@@ -349,26 +446,35 @@ export function aggregateEquippedAffixModifiers(equipment = null) {
   for (const [slot, inst] of Object.entries(equipment)) {
     if (!inst) continue;
     if (inst.identified === false || inst.is_identified === false) continue;
-    const affix = getEquipAffix(inst.affixId ?? inst.affix_id);
+    const affix = getEquipAffix(inst.affixId ?? inst.affix_id, inst);
     if (!affix) continue;
+    const hasExplicitTier = hasExplicitItemAffixTier(inst);
     totals.count += 1;
     totals.atk += affix.atk;
     totals.def += affix.def;
     totals.bonusHp += affix.bonusHp;
     totals.bonusMp += affix.bonusMp;
-    totals.critBonus += affix.critBonus;
-    totals.hitBonus += affix.hitBonus;
+    totals.critBonus = Number((totals.critBonus + affix.critBonus).toFixed(4));
+    totals.hitBonus = Number((totals.hitBonus + affix.hitBonus).toFixed(4));
     totals.lifeOnHit += affix.lifeOnHit;
     totals.mpRegenBonus += Number(affix.mpRegenBonus || 0);
     totals.undeadBonus = Number((totals.undeadBonus + Number(affix.undeadBonus || 0)).toFixed(4));
-    totals.croniaGainBonus += affix.croniaGainBonus;
-    totals.bossTelegraphReduction += affix.bossTelegraphReduction;
+    totals.croniaGainBonus = Number((totals.croniaGainBonus + affix.croniaGainBonus).toFixed(4));
+    totals.bossTelegraphReduction = Number(
+      (totals.bossTelegraphReduction + affix.bossTelegraphReduction).toFixed(4)
+    );
     totals.entries.push({
       slot,
       affixId: affix.id,
       prefix: affix.prefix,
+      tier: affix.tier,
+      tierLabel: affix.tierLabel,
+      hasExplicitTier,
+      isMaxTier: affix.isMaxTier,
       color: affix.color,
-      summary: affix.summary,
+      summary: hasExplicitTier ? `${affix.tier}단계 · ${affix.summary}` : affix.summary,
+      rawSummary: affix.summary,
+      rangeSummary: affix.rangeSummary,
       itemName: inst.name || inst.templateId || slot
     });
   }

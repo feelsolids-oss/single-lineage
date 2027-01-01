@@ -1,20 +1,30 @@
 /* ==========================================================================
-   equipIdentify.js - [Phase C28] 영웅 이상 미감정 드롭 · 상점 전용 감정 주문서 · A안(접두 8종 유지 + 상세 부옵션 1~4줄) · 최소~최대 능력치 범위 도감 SSOT
+   equipIdentify.js - [Phase C29] 접두 8종 × 5단계 티어 단일화 감정 · 감정 결과 팝업 · 최소~최대 수치표 SSOT
    - DOM / Canvas / 네트워크 / Supabase RPC 의존 0건 (브라우저 · Node · Vitest 공용)
    - 핵심 불변식:
-     1) 미감정 드롭 대상: 영웅(unique/hero) 및 전설(legend/legendary) 몬스터·보스 드롭 장비만 미감정(identified: false) 상태로 획득된다.
-        일반(common)·희귀(rare) 드롭, 상점 구매, 기본 지급, 제작 장비는 기존과 동일하게 즉시 감정 완료(identified: true) 상태다.
-     2) 감정 주문서(identify_scroll, 100 뎅): 도라의 잡화 상점에서만 판매한다(몬스터 드롭 테이블 미배치).
-     3) A안 감정 방식: 감정 주문서 1장 소모 시 서버 권위(api_identify_equip)로
-        ① 기존 8종 감정 접두(affix_id) 추첨 + ② 부위 그룹(무기/방어구·보조/장신구) 및 등급(영웅/전설)별 최소~최대 범위 내
-           중복 없는 상세 부옵션 1~4줄(random_stats JSONB)을 즉시 확정 저장한다(새로고침 리세마라 원천 차단).
-     4) 상세 부옵션 재감정(리롤)은 현재 비활성(REROLL_SUB_STATS_ENABLED = false)이며 추후 엔드 콘텐츠에서 해금된다.
+     1) 중복 부옵션 전면 제거: 접두어와 겹치던 1~4줄 별도 부옵션을 폐지하고,
+        8종 접두 각인(예리한/맹공의/견고한/회복의/정화의/흡혈의/탐욕의/결계의) × 5단계(1단계 최소 ~ 5단계 최대) 단일 체계로 통합한다.
+        (HP/MP 접두어는 추가하지 않음)
+     2) 미감정 드롭 대상: 영웅(unique/hero) 및 전설(legend/legendary) 몬스터·보스 드롭 장비만 미감정(identified: false)으로 획득된다.
+     3) 감정 주문서(identify_scroll, 100 뎅): 도라의 잡화 상점에서만 판매한다(몬스터 드롭 테이블 미배치).
+     4) 감정 시 100% 유효 접두(8종 중 1종) + 1~5단계(affix_tier) 확정 및 전용 결과 팝업(최소~최대 수치 포함) 표시.
+     5) DB 신규 테이블·컬럼 0건: 기존 random_stats JSONB에 { "affix_tier": 1..5 } 단일 메타만 정규화 저장한다.
    ========================================================================== */
 
 import {
-  EQUIP_AFFIX_LIST,
-  MAX_TOTAL_CRONIA_AFFIX_BONUS,
+  EQUIP_AFFIX_IDS,
+  MIN_EQUIP_AFFIX_TIER,
+  MAX_EQUIP_AFFIX_TIER,
+  DEFAULT_EQUIP_AFFIX_TIER,
+  EQUIP_AFFIX_TIERS,
+  EQUIP_AFFIX_TIER_META,
+  EQUIP_AFFIX_TIERS_BY_ID,
   normalizeEquipAffixId,
+  normalizeEquipAffixTier,
+  resolveItemAffixTier,
+  hasExplicitItemAffixTier,
+  getEquipAffix,
+  getEquipAffixTierTable,
   formatAffixedEquipName,
   rollDropEquipAffix
 } from './equipAffixes.js';
@@ -22,10 +32,6 @@ import {
 export const IDENTIFY_SCROLL_ITEM_ID = 'identify_scroll';
 export const IDENTIFY_SCROLL_SHOP_PRICE = 100;
 export const IDENTIFY_SCROLL_SELL_PRICE = 20;
-
-export const REROLL_SUB_STATS_ENABLED = false;
-export const SUB_STAT_REROLL_FUTURE_NOTICE =
-  '상세 부옵션(1~4줄)은 최초 감정 시 1회 확정되며, 부옵션 재감정(리롤)은 추후 상위 엔드 콘텐츠에서 해금됩니다.';
 
 export const IDENTIFIABLE_RARITIES = Object.freeze(['hero', 'legend']);
 export const IDENTIFIABLE_RARITY_SET = Object.freeze(new Set(IDENTIFIABLE_RARITIES));
@@ -61,210 +67,42 @@ export const IDENTIFY_SLOT_GROUP_META = Object.freeze({
 });
 
 /**
- * 등급별 상세 부옵션 줄 수(1~4줄) 가중치 테이블 (합계 100%)
- * - 영웅(hero): 1~4줄 (1줄 30% · 2줄 45% · 3줄 20% · 4줄 5%)
- * - 전설(legend): 2~4줄 최소 2줄 보장 (2줄 35% · 3줄 45% · 4줄 20%)
+ * 등급별 접두 단계(1~5단계) 추첨 가중치 테이블 (합계 100%)
+ * - 영웅(hero): 1단계 20% · 2단계 30% · 3단계 26% · 4단계 16% · 5단계 8%
+ * - 전설(legend): 1단계 10% · 2단계 20% · 3단계 32% · 4단계 24% · 5단계 14%
+ * - 일반/희귀(common/rare 재연마 시): 1단계 28% · 2단계 42% · 3단계 20% · 4단계 8% · 5단계 2%
  */
-export const IDENTIFY_LINE_WEIGHTS_BY_RARITY = Object.freeze({
+export const AFFIX_TIER_WEIGHTS_BY_RARITY = Object.freeze({
+  common: Object.freeze([
+    Object.freeze({ tier: 1, weight: 28 }),
+    Object.freeze({ tier: 2, weight: 42 }),
+    Object.freeze({ tier: 3, weight: 20 }),
+    Object.freeze({ tier: 4, weight: 8 }),
+    Object.freeze({ tier: 5, weight: 2 })
+  ]),
+  rare: Object.freeze([
+    Object.freeze({ tier: 1, weight: 28 }),
+    Object.freeze({ tier: 2, weight: 42 }),
+    Object.freeze({ tier: 3, weight: 20 }),
+    Object.freeze({ tier: 4, weight: 8 }),
+    Object.freeze({ tier: 5, weight: 2 })
+  ]),
   hero: Object.freeze([
-    Object.freeze({ lines: 1, weight: 30 }),
-    Object.freeze({ lines: 2, weight: 45 }),
-    Object.freeze({ lines: 3, weight: 20 }),
-    Object.freeze({ lines: 4, weight: 5 })
+    Object.freeze({ tier: 1, weight: 20 }),
+    Object.freeze({ tier: 2, weight: 30 }),
+    Object.freeze({ tier: 3, weight: 26 }),
+    Object.freeze({ tier: 4, weight: 16 }),
+    Object.freeze({ tier: 5, weight: 8 })
   ]),
   legend: Object.freeze([
-    Object.freeze({ lines: 2, weight: 35 }),
-    Object.freeze({ lines: 3, weight: 45 }),
-    Object.freeze({ lines: 4, weight: 20 })
+    Object.freeze({ tier: 1, weight: 10 }),
+    Object.freeze({ tier: 2, weight: 20 }),
+    Object.freeze({ tier: 3, weight: 32 }),
+    Object.freeze({ tier: 4, weight: 24 }),
+    Object.freeze({ tier: 5, weight: 14 })
   ])
 });
 
-export const RANDOM_STAT_KEYS = Object.freeze([
-  'atk',
-  'def',
-  'bonusHp',
-  'bonusMp',
-  'critPct',
-  'hitPct',
-  'lifeOnHit',
-  'mpRegen',
-  'undeadPct',
-  'dengPct',
-  'telegraphPct'
-]);
-
-export const RANDOM_STAT_KEY_SET = Object.freeze(new Set(RANDOM_STAT_KEYS));
-
-/**
- * 부위 그룹(weapon / armor / accessory) 및 등급(hero / legend)별 상세 부옵션 최소~최대 범위 SSOT
- * - 모든 수치는 정수(int) 단위로 저장하여 JSONB 부동소수점 오차를 원천 배제한다.
- * - SQL public.api_identify_equip 및 public.calc_character_combat_stats 와 1:1 일치한다.
- */
-export const RANDOM_STAT_SPECS_BY_KEY = Object.freeze({
-  atk: Object.freeze({
-    key: 'atk',
-    label: '공격력',
-    shortLabel: '공격',
-    sign: '+',
-    unit: '',
-    color: '#fb923c',
-    desc: '기본 물리·마법 공격력이 영구 추가됩니다.',
-    maxCap: 7,
-    ranges: Object.freeze({
-      weapon: Object.freeze({ hero: Object.freeze([1, 4]), legend: Object.freeze([2, 7]) }),
-      armor: Object.freeze({ hero: Object.freeze([1, 2]), legend: Object.freeze([1, 4]) }),
-      accessory: Object.freeze({ hero: Object.freeze([1, 3]), legend: Object.freeze([2, 5]) })
-    })
-  }),
-  def: Object.freeze({
-    key: 'def',
-    label: '방어력',
-    shortLabel: '방어',
-    sign: '+',
-    unit: '',
-    color: '#93c5fd',
-    desc: '착용 중 물리·원거리 피격 방어력이 증가합니다.',
-    maxCap: 7,
-    ranges: Object.freeze({
-      weapon: Object.freeze({ hero: Object.freeze([1, 2]), legend: Object.freeze([1, 4]) }),
-      armor: Object.freeze({ hero: Object.freeze([1, 4]), legend: Object.freeze([2, 7]) }),
-      accessory: Object.freeze({ hero: Object.freeze([1, 3]), legend: Object.freeze([2, 5]) })
-    })
-  }),
-  bonusHp: Object.freeze({
-    key: 'bonusHp',
-    label: '최대 HP',
-    shortLabel: 'HP',
-    sign: '+',
-    unit: '',
-    color: '#86efac',
-    desc: '최대 생명력이 영구 증가합니다.',
-    maxCap: 110,
-    ranges: Object.freeze({
-      weapon: Object.freeze({ hero: Object.freeze([15, 45]), legend: Object.freeze([30, 80]) }),
-      armor: Object.freeze({ hero: Object.freeze([20, 65]), legend: Object.freeze([40, 110]) }),
-      accessory: Object.freeze({ hero: Object.freeze([15, 50]), legend: Object.freeze([30, 90]) })
-    })
-  }),
-  bonusMp: Object.freeze({
-    key: 'bonusMp',
-    label: '최대 MP',
-    shortLabel: 'MP',
-    sign: '+',
-    unit: '',
-    color: '#7dd3fc',
-    desc: '최대 마력이 증가하여 스킬 유지력이 향상됩니다.',
-    maxCap: 75,
-    ranges: Object.freeze({
-      weapon: Object.freeze({ hero: Object.freeze([10, 30]), legend: Object.freeze([20, 50]) }),
-      armor: Object.freeze({ hero: Object.freeze([10, 35]), legend: Object.freeze([20, 60]) }),
-      accessory: Object.freeze({ hero: Object.freeze([15, 45]), legend: Object.freeze([25, 75]) })
-    })
-  }),
-  critPct: Object.freeze({
-    key: 'critPct',
-    label: '치명타 확률',
-    shortLabel: '치명',
-    sign: '+',
-    unit: '%',
-    color: '#facc15',
-    desc: '공격 적중 시 치명타 발동 확률이 추가됩니다.',
-    maxCap: 5,
-    ranges: Object.freeze({
-      weapon: Object.freeze({ hero: Object.freeze([1, 3]), legend: Object.freeze([2, 5]) }),
-      accessory: Object.freeze({ hero: Object.freeze([1, 2]), legend: Object.freeze([1, 4]) })
-    })
-  }),
-  hitPct: Object.freeze({
-    key: 'hitPct',
-    label: '명중률',
-    shortLabel: '명중',
-    sign: '+',
-    unit: '%',
-    color: '#fcd34d',
-    desc: '상위 몬스터 및 보스 대상 공격 명중률이 상승합니다.',
-    maxCap: 4,
-    ranges: Object.freeze({
-      weapon: Object.freeze({ hero: Object.freeze([1, 2]), legend: Object.freeze([1, 4]) }),
-      accessory: Object.freeze({ hero: Object.freeze([1, 2]), legend: Object.freeze([1, 3]) })
-    })
-  }),
-  lifeOnHit: Object.freeze({
-    key: 'lifeOnHit',
-    label: '적중 시 HP 회복',
-    shortLabel: '흡혈',
-    sign: '+',
-    unit: '',
-    color: '#f87171',
-    desc: '공격 적중 시마다 생명력을 즉시 흡수 회복합니다.',
-    maxCap: 5,
-    ranges: Object.freeze({
-      weapon: Object.freeze({ hero: Object.freeze([1, 3]), legend: Object.freeze([2, 5]) }),
-      accessory: Object.freeze({ hero: Object.freeze([1, 2]), legend: Object.freeze([1, 3]) })
-    })
-  }),
-  mpRegen: Object.freeze({
-    key: 'mpRegen',
-    label: '초당 MP 회복',
-    shortLabel: 'MP회복',
-    sign: '+',
-    unit: '',
-    color: '#38bdf8',
-    desc: '초당 자연 마력 회복량이 증가합니다.',
-    maxCap: 5,
-    ranges: Object.freeze({
-      armor: Object.freeze({ hero: Object.freeze([1, 2]), legend: Object.freeze([1, 4]) }),
-      accessory: Object.freeze({ hero: Object.freeze([1, 3]), legend: Object.freeze([2, 5]) })
-    })
-  }),
-  undeadPct: Object.freeze({
-    key: 'undeadPct',
-    label: '언데드 추가 피해',
-    shortLabel: '언데드',
-    sign: '+',
-    unit: '%',
-    color: '#fde68a',
-    desc: '언데드 계열 몬스터·보스 타격 시 추가 피해를 입힙니다.',
-    maxCap: 14,
-    ranges: Object.freeze({
-      weapon: Object.freeze({ hero: Object.freeze([3, 8]), legend: Object.freeze([5, 14]) }),
-      accessory: Object.freeze({ hero: Object.freeze([2, 6]), legend: Object.freeze([4, 10]) })
-    })
-  }),
-  dengPct: Object.freeze({
-    key: 'dengPct',
-    label: '뎅 획득량',
-    shortLabel: '뎅획득',
-    sign: '+',
-    unit: '%',
-    color: '#fde047',
-    desc: '몬스터 처치 시 획득하는 뎅 보상이 증가합니다.',
-    maxCap: 8,
-    ranges: Object.freeze({
-      armor: Object.freeze({ hero: Object.freeze([2, 4]), legend: Object.freeze([3, 6]) }),
-      accessory: Object.freeze({ hero: Object.freeze([2, 5]), legend: Object.freeze([3, 8]) })
-    })
-  }),
-  telegraphPct: Object.freeze({
-    key: 'telegraphPct',
-    label: '보스 장판 피해 감소',
-    shortLabel: '장판감소',
-    sign: '-',
-    unit: '%',
-    color: '#67e8f9',
-    desc: '보스의 광역 예고 장판 피격 피해를 감쇄합니다.',
-    maxCap: 5,
-    ranges: Object.freeze({
-      armor: Object.freeze({ hero: Object.freeze([1, 3]), legend: Object.freeze([2, 5]) })
-    })
-  })
-});
-
-export const MAX_RANDOM_STAT_LINES = 4;
-
-/**
- * 장비 또는 템플릿의 희귀도를 4단 정규 키(common | rare | hero | legend)로 정규화한다.
- */
 export function normalizeIdentifyRarity(itemOrTpl, fallbackTpl = null) {
   const raw =
     typeof itemOrTpl === 'string'
@@ -290,36 +128,21 @@ export function getIdentifyRarityLabel(itemOrRarity, fallbackTpl = null) {
   return IDENTIFY_RARITY_LABELS[key] || '일반';
 }
 
-/**
- * 영웅 이상(영웅 / 전설) 등급 장비 여부 판정
- */
 export function isHeroOrAboveEquipment(itemOrTpl, fallbackTpl = null) {
   const rarity = normalizeIdentifyRarity(itemOrTpl, fallbackTpl);
   return IDENTIFIABLE_RARITY_SET.has(rarity);
 }
 
-/**
- * 몬스터/보스 드롭 장비가 미감정(identified: false) 상태로 떨어져야 하는지 판정한다.
- * - 사용자 확정 규칙: 영웅 이상(영웅·전설)만 미감정 드롭, 일반·희귀는 즉시 감정 상태로 드롭
- */
 export function shouldDropUnidentified(itemOrTpl, fallbackTpl = null) {
   return isHeroOrAboveEquipment(itemOrTpl, fallbackTpl);
 }
 
-/**
- * 장비 인스턴스의 감정 완료 여부를 판정한다.
- * - 기존 세이브·상점·제작 장비는 identified 필드가 생략(undefined/null)되어 있을 수 있으므로
- *   명시적 false일 때만 미감정(false)으로 판정한다.
- */
 export function isEquipIdentified(item) {
   if (!item || typeof item !== 'object') return true;
   if (item.identified === false || item.is_identified === false) return false;
   return true;
 }
 
-/**
- * 10개 장비 슬롯을 3대 부위 그룹(weapon | armor | accessory)으로 분류한다.
- */
 export function resolveIdentifySlotGroup(rawSlot = '') {
   const s = String(rawSlot || '').trim().toLowerCase();
   if (s === 'weapon') return 'weapon';
@@ -337,85 +160,35 @@ export function getIdentifySlotGroupLabel(rawSlotOrGroup = '') {
 }
 
 /**
- * 특정 옵션 키·부위·등급의 [min, max] 범위를 조회한다. 해당 부위에 등장하지 않는 옵션이면 null을 반환한다.
- */
-export function getRandomStatRange(statKey, slotOrGroup = 'armor', rarityOrItem = 'hero') {
-  const spec = RANDOM_STAT_SPECS_BY_KEY[statKey];
-  if (!spec) return null;
-  const group = IDENTIFY_SLOT_GROUP_META[slotOrGroup]
-    ? slotOrGroup
-    : resolveIdentifySlotGroup(slotOrGroup);
-  const rarity = normalizeIdentifyRarity(rarityOrItem) === 'legend' ? 'legend' : 'hero';
-  const groupRanges = spec.ranges[group];
-  if (!groupRanges || !groupRanges[rarity]) return null;
-  const [min, max] = groupRanges[rarity];
-  return { min, max, group, rarity };
-}
-
-/**
- * 해당 부위 그룹에서 등장 가능한 부옵션 스펙 목록을 반환한다.
- */
-export function getCandidateStatSpecsForSlot(slotOrGroup = 'armor', rarityOrItem = 'hero') {
-  const group = IDENTIFY_SLOT_GROUP_META[slotOrGroup]
-    ? slotOrGroup
-    : resolveIdentifySlotGroup(slotOrGroup);
-  const rarity = normalizeIdentifyRarity(rarityOrItem) === 'legend' ? 'legend' : 'hero';
-  const out = [];
-  for (const key of RANDOM_STAT_KEYS) {
-    const spec = RANDOM_STAT_SPECS_BY_KEY[key];
-    const range = spec?.ranges?.[group]?.[rarity];
-    if (range) {
-      out.push({
-        ...spec,
-        slotGroup: group,
-        rarity,
-        min: range[0],
-        max: range[1]
-      });
-    }
-  }
-  return out;
-}
-
-/**
- * 외부 입력/DB JSONB에서 읽은 random_stats 객체를 정규화·클램프한다.
- * - 허용된 11종 키 중 양의 정수만 유지하며 최대 4줄 및 각 키의 절대 상한(maxCap)으로 클램프한다.
+ * DB JSONB random_stats 정규화:
+ * - 구 다중 부옵션 키(atk, bonusHp 등)를 전면 제거하고 오직 { affix_tier: 1..5 } 단일 정수만 허용한다.
+ * - 미감정(identified === false) 상태이면 항상 빈 객체 {}를 반환한다.
  */
 export function sanitizeEquipRandomStats(
   rawStats,
-  { slot = null, rarity = null, identified = true } = {}
+  { identified = true } = {}
 ) {
   if (!identified) return {};
   if (!rawStats || typeof rawStats !== 'object' || Array.isArray(rawStats)) {
     return {};
   }
-  const clean = {};
-  let count = 0;
-  for (const key of RANDOM_STAT_KEYS) {
-    if (count >= MAX_RANDOM_STAT_LINES) break;
-    if (!Object.prototype.hasOwnProperty.call(rawStats, key)) continue;
-    const rawVal = Number(rawStats[key]);
-    if (!Number.isFinite(rawVal)) continue;
-    const intVal = Math.floor(rawVal);
-    if (intVal <= 0) continue;
-
-    const spec = RANDOM_STAT_SPECS_BY_KEY[key];
-    let cap = spec.maxCap;
-    if (slot && rarity) {
-      const range = getRandomStatRange(key, slot, rarity);
-      if (range) {
-        cap = Math.max(range.max, cap);
-      }
-    }
-    clean[key] = Math.min(cap, intVal);
-    count += 1;
+  const rawTier = rawStats.affix_tier ?? rawStats.affixTier;
+  if (rawTier === undefined || rawTier === null || rawTier === '') {
+    return {};
   }
-  return clean;
+  const num = Number(rawTier);
+  if (!Number.isFinite(num)) return {};
+  const tier = Math.max(
+    MIN_EQUIP_AFFIX_TIER,
+    Math.min(MAX_EQUIP_AFFIX_TIER, Math.floor(num))
+  );
+  return { affix_tier: tier };
 }
 
 export function hasEquipRandomStats(rawStats) {
   if (!rawStats || typeof rawStats !== 'object' || Array.isArray(rawStats)) return false;
-  return Object.keys(sanitizeEquipRandomStats(rawStats)).length > 0;
+  const clean = sanitizeEquipRandomStats(rawStats, { identified: true });
+  return Number.isInteger(clean.affix_tier);
 }
 
 function nextIdentifyUnitFloat(rng = null, salt = 0) {
@@ -439,69 +212,28 @@ function nextIdentifyUnitFloat(rng = null, salt = 0) {
 }
 
 /**
- * 등급별 가중치에 따라 부여할 상세 부옵션 줄 수(1~4줄)를 추첨한다.
+ * 등급별 가중치에 따라 접두 단계(1~5단계)를 추첨한다.
  */
-export function rollIdentifyLineCount(rarityOrItem = 'hero', rng = null) {
-  const rarity = normalizeIdentifyRarity(rarityOrItem) === 'legend' ? 'legend' : 'hero';
-  const table = IDENTIFY_LINE_WEIGHTS_BY_RARITY[rarity];
+export function rollIdentifyAffixTier(rarityOrItem = 'hero', rng = null) {
+  const rarity = normalizeIdentifyRarity(rarityOrItem);
+  const table = AFFIX_TIER_WEIGHTS_BY_RARITY[rarity] || AFFIX_TIER_WEIGHTS_BY_RARITY.hero;
   const totalWeight = table.reduce((acc, row) => acc + row.weight, 0);
   let cursor = nextIdentifyUnitFloat(rng, 10) * totalWeight;
   for (const row of table) {
-    if (cursor < row.weight) return row.lines;
+    if (cursor < row.weight) return row.tier;
     cursor -= row.weight;
   }
-  return table[0].lines;
+  return table[0].tier;
 }
 
 /**
- * 부위 그룹·등급에 맞춰 중복 없는 1~4줄의 상세 부옵션(randomStats)을 추첨한다.
- */
-export function rollIdentifyRandomStats({
-  rarity = 'hero',
-  slot = 'armor',
-  lineCount = null,
-  rng = null
-} = {}) {
-  const normRarity = normalizeIdentifyRarity(rarity) === 'legend' ? 'legend' : 'hero';
-  const pool = [...getCandidateStatSpecsForSlot(slot, normRarity)];
-  if (pool.length === 0) return {};
-
-  const targetLines = Math.max(
-    1,
-    Math.min(
-      MAX_RANDOM_STAT_LINES,
-      pool.length,
-      Number.isInteger(lineCount) && lineCount > 0
-        ? lineCount
-        : rollIdentifyLineCount(normRarity, rng)
-    )
-  );
-
-  const picked = {};
-  for (let i = 0; i < targetLines && pool.length > 0; i += 1) {
-    const pickIdx = Math.min(
-      pool.length - 1,
-      Math.floor(nextIdentifyUnitFloat(rng, 20 + i) * pool.length)
-    );
-    const [chosen] = pool.splice(pickIdx, 1);
-    const span = Math.max(0, chosen.max - chosen.min);
-    const rolledVal =
-      chosen.min + Math.min(span, Math.floor(nextIdentifyUnitFloat(rng, 40 + i) * (span + 1)));
-    picked[chosen.key] = rolledVal;
-  }
-
-  // RANDOM_STAT_KEYS 정본 순서로 재정렬하여 직렬화 결정론 보장
-  return sanitizeEquipRandomStats(picked, { slot, rarity: normRarity, identified: true });
-}
-
-/**
- * A안 전체 감정 결과(기존 8종 접두 affixId + 상세 부옵션 1~4줄 randomStats)를 추첨한다.
+ * 감정 주문서 해방 결과를 추첨한다:
+ * - 100% 확률로 유효 8종 접두 중 1종(부위 가중치 반영) + 1~5단계(affixTier)를 추첨하여 반환한다.
  */
 export function rollIdentifyEquipResult({
   rarity = 'hero',
   slot = 'armor',
   currentAffixId = null,
-  isBossDrop = false,
   rng = null
 } = {}) {
   const normRarity = normalizeIdentifyRarity(rarity) === 'legend' ? 'legend' : 'hero';
@@ -510,92 +242,21 @@ export function rollIdentifyEquipResult({
     existingAffix ||
     rollDropEquipAffix({
       rarity: normRarity === 'legend' ? 'legend' : 'unique',
-      isBossDrop,
       slot,
+      guarantee: true,
       rng
     });
-  const randomStats = rollIdentifyRandomStats({
-    rarity: normRarity,
-    slot,
-    rng
-  });
+  const affixTier = rollIdentifyAffixTier(normRarity, rng);
+  const affix = getEquipAffix(affixId, affixTier);
   return {
     identified: true,
     affixId,
-    randomStats,
-    lineCount: Object.keys(randomStats).length
+    affixTier,
+    affix,
+    randomStats: { affix_tier: affixTier }
   };
 }
 
-/**
- * 단일 부옵션 줄을 UI 표시용 메타(수치·최소~최대 범위·MAX 달성 여부)로 포맷팅한다.
- */
-export function formatRandomStatLine(
-  statKey,
-  rawValue,
-  { slot = null, rarity = null } = {}
-) {
-  const spec = RANDOM_STAT_SPECS_BY_KEY[statKey];
-  const val = Math.max(0, Math.floor(Number(rawValue) || 0));
-  if (!spec || val <= 0) return null;
-
-  const range = slot ? getRandomStatRange(statKey, slot, rarity || 'hero') : null;
-  const formattedValue = `${spec.sign}${val}${spec.unit}`;
-  const isMaxRoll = Boolean(range && val >= range.max);
-  const isMinRoll = Boolean(range && val <= range.min);
-  const pctOfRange = range
-    ? range.max > range.min
-      ? Math.max(0, Math.min(100, Math.round(((val - range.min) / (range.max - range.min)) * 100)))
-      : 100
-    : null;
-
-  return {
-    key: spec.key,
-    label: spec.label,
-    shortLabel: spec.shortLabel,
-    value: val,
-    formattedValue,
-    text: `${spec.label} ${formattedValue}`,
-    shortText: `${spec.shortLabel} ${formattedValue}`,
-    rangeText: range ? `${spec.sign}${range.min}${spec.unit} ~ ${spec.sign}${range.max}${spec.unit}` : '',
-    min: range ? range.min : null,
-    max: range ? range.max : null,
-    isMaxRoll,
-    isMinRoll,
-    pctOfRange,
-    color: spec.color
-  };
-}
-
-/**
- * 장비의 random_stats 전체 줄 배열을 정본 순서로 포맷팅한다.
- */
-export function formatEquipRandomStatLines(
-  rawStats,
-  { slot = null, rarity = null } = {}
-) {
-  const clean = sanitizeEquipRandomStats(rawStats, { slot, rarity, identified: true });
-  const lines = [];
-  for (const key of RANDOM_STAT_KEYS) {
-    if (!Object.prototype.hasOwnProperty.call(clean, key)) continue;
-    const formatted = formatRandomStatLine(key, clean[key], { slot, rarity });
-    if (formatted) lines.push(formatted);
-  }
-  return lines;
-}
-
-export function formatEquipRandomStatsInlineSummary(rawStats, { maxItems = 4 } = {}) {
-  const lines = formatEquipRandomStatLines(rawStats);
-  if (lines.length === 0) return '';
-  return lines
-    .slice(0, Math.max(1, maxItems))
-    .map((l) => l.shortText)
-    .join(' · ');
-}
-
-/**
- * 미감정/감정 상태를 반영한 장비 전체 표시 이름을 생성한다.
- */
 export function formatIdentifiedEquipDisplayName(
   baseName,
   { affixId = null, enchant = 0, identified = true } = {}
@@ -607,70 +268,6 @@ export function formatIdentifiedEquipDisplayName(
     return `[미감정] ${enhPrefix}${safeName}`;
   }
   return formatAffixedEquipName(safeName, affixId, enchant);
-}
-
-/**
- * 착용 중인 10-슬롯 장비들의 상세 부옵션(random_stats) 합계를 집계한다.
- * - 미감정(identified === false) 장비는 능력치가 절대 적용되지 않는다.
- */
-export function aggregateEquippedRandomStats(equipment = null) {
-  const totals = {
-    itemCount: 0,
-    lineCount: 0,
-    atk: 0,
-    def: 0,
-    bonusHp: 0,
-    bonusMp: 0,
-    critBonus: 0,
-    hitBonus: 0,
-    lifeOnHit: 0,
-    mpRegenBonus: 0,
-    undeadBonus: 0,
-    croniaGainBonus: 0,
-    bossTelegraphReduction: 0,
-    entries: []
-  };
-  if (!equipment || typeof equipment !== 'object') return totals;
-
-  for (const [slot, inst] of Object.entries(equipment)) {
-    if (!inst || !isEquipIdentified(inst)) continue;
-    const rawStats = inst.randomStats ?? inst.random_stats;
-    const clean = sanitizeEquipRandomStats(rawStats, {
-      slot: inst.slot || slot,
-      rarity: inst.rarity || inst.grade,
-      identified: true
-    });
-    const keys = Object.keys(clean);
-    if (keys.length === 0) continue;
-
-    totals.itemCount += 1;
-    totals.lineCount += keys.length;
-    totals.atk += Number(clean.atk || 0);
-    totals.def += Number(clean.def || 0);
-    totals.bonusHp += Number(clean.bonusHp || 0);
-    totals.bonusMp += Number(clean.bonusMp || 0);
-    totals.critBonus = Number((totals.critBonus + Number(clean.critPct || 0) * 0.01).toFixed(4));
-    totals.hitBonus = Number((totals.hitBonus + Number(clean.hitPct || 0) * 0.01).toFixed(4));
-    totals.lifeOnHit += Number(clean.lifeOnHit || 0);
-    totals.mpRegenBonus += Number(clean.mpRegen || 0);
-    totals.undeadBonus = Number((totals.undeadBonus + Number(clean.undeadPct || 0) * 0.01).toFixed(4));
-    totals.croniaGainBonus = Number(
-      (totals.croniaGainBonus + Number(clean.dengPct || 0) * 0.01).toFixed(4)
-    );
-    totals.bossTelegraphReduction = Number(
-      (totals.bossTelegraphReduction + Number(clean.telegraphPct || 0) * 0.01).toFixed(4)
-    );
-
-    totals.entries.push({
-      slot,
-      itemName: inst.name || inst.templateId || slot,
-      randomStats: clean,
-      summary: formatEquipRandomStatsInlineSummary(clean)
-    });
-  }
-
-  totals.croniaGainBonus = Math.min(MAX_TOTAL_CRONIA_AFFIX_BONUS, totals.croniaGainBonus);
-  return totals;
 }
 
 /**
@@ -713,7 +310,7 @@ export function evaluateEquipIdentify({
     return {
       canIdentify: false,
       code: 'ALREADY_IDENTIFIED',
-      reason: '이미 감정이 완료된 장비입니다. (상세 부옵션 리롤은 추후 엔드 콘텐츠에서 제공)',
+      reason: '이미 감정이 완료된 장비입니다. 접두·단계 변경은 [🔮 감정 재연마]를 이용하세요.',
       isIdentified: true,
       isHeroOrAbove: heroOrAbove,
       rarity,
@@ -773,131 +370,150 @@ export function evaluateEquipIdentify({
 }
 
 /**
- * [A안 전용] 신설 '감정 능력치 최소~최대 도감 창' 뷰 모델 생성기
- * - 부위 그룹 필터('all' | 'weapon' | 'armor' | 'accessory') 및 등급 필터('all' | 'hero' | 'legend') 지원
- * - 특정 장비(inspectItem)가 전달되면 해당 장비에 실제 붙은 수치와 최소~최대 위치(%)까지 하이라이트한다.
+ * 감정 완료 직후 띄우는 전용 [감정 결과 팝업] 뷰 모델 생성기
+ * - 발현된 접두명, 단계(1~5단계), 확정 능력치와 함께 해당 접두의 [최소 수치(1단계) ~ 최대 수치(5단계)] 및
+ *   1~5단계 전체 구간 비교를 한눈에 보여준다.
+ */
+export function buildIdentifyResultPopupModel({
+  uid = null,
+  baseName = '장비',
+  affixId = null,
+  affixTier = DEFAULT_EQUIP_AFFIX_TIER,
+  rarity = 'hero',
+  enhance = 0,
+  scrollRemaining = 0
+} = {}) {
+  const normRarity = normalizeIdentifyRarity(rarity);
+  const rarityLabel = IDENTIFY_RARITY_LABELS[normRarity] || '영웅';
+  const tier = normalizeEquipAffixTier(affixTier, DEFAULT_EQUIP_AFFIX_TIER);
+  const affix = getEquipAffix(affixId, tier);
+  const tierSteps = getEquipAffixTierTable(affixId) || [];
+  const fullName = formatAffixedEquipName(baseName, affixId, enhance, { identified: true });
+
+  return {
+    uid,
+    baseName,
+    fullName,
+    enhance: Math.max(0, Math.floor(Number(enhance || 0))),
+    rarity: normRarity,
+    rarityLabel,
+    affixId: affix?.id || null,
+    prefix: affix?.prefix || '무접두',
+    statLabel: affix?.statLabel || '감정 능력치',
+    color: affix?.color || '#facc15',
+    tier,
+    tierLabel: affix?.tierLabel || `${tier}단계`,
+    tierGradeLabel: affix?.tierGradeLabel || '표준',
+    tierColor: affix?.tierColor || '#cbd5e1',
+    isMinTier: Boolean(affix?.isMinTier),
+    isMaxTier: Boolean(affix?.isMaxTier),
+    currentSummary: affix?.summary || '-',
+    minSummary: affix?.minSummary || '-',
+    maxSummary: affix?.maxSummary || '-',
+    rangeSummary: affix?.rangeSummary || '-',
+    scrollRemaining: Math.max(0, Math.floor(Number(scrollRemaining || 0))),
+    steps: tierSteps.map((st) => ({
+      tier: st.tier,
+      tierLabel: st.tierLabel,
+      summary: st.summary,
+      isActive: st.tier === tier,
+      isMax: st.tier === MAX_EQUIP_AFFIX_TIER
+    }))
+  };
+}
+
+/**
+ * 고가독성 단일 표 [감정 접두 8종 × 5단계(최소~최대) 수치표] 전용 창 뷰 모델 생성기
  */
 export function buildIdentifyRangeCodexCatalog({
-  slotGroupFilter = 'all',
-  rarityFilter = 'all',
   inspectItem = null,
   inspectTemplate = null
 } = {}) {
-  const cleanGroupFilter = IDENTIFY_SLOT_GROUPS.includes(slotGroupFilter)
-    ? slotGroupFilter
-    : 'all';
-  const cleanRarityFilter =
-    rarityFilter === 'hero' || rarityFilter === 'legend' ? rarityFilter : 'all';
-
-  const activeGroups =
-    cleanGroupFilter === 'all' ? [...IDENTIFY_SLOT_GROUPS] : [cleanGroupFilter];
-
   let inspectContext = null;
   if (inspectItem && typeof inspectItem === 'object') {
     const iRarity = normalizeIdentifyRarity(inspectItem, inspectTemplate);
     const iSlot = inspectItem.slot || inspectTemplate?.slot || 'armor';
     const iGroup = resolveIdentifySlotGroup(iSlot);
     const iIdentified = isEquipIdentified(inspectItem);
-    const iRandomStats = sanitizeEquipRandomStats(
-      inspectItem.randomStats ?? inspectItem.random_stats,
-      { slot: iSlot, rarity: iRarity, identified: iIdentified }
-    );
-    const baseName = inspectItem.name || inspectTemplate?.name || inspectItem.templateId || '장비';
+    const iAffixId = iIdentified
+      ? normalizeEquipAffixId(inspectItem.affixId ?? inspectItem.affix_id)
+      : null;
+    const iTier = iIdentified
+      ? resolveItemAffixTier(inspectItem, DEFAULT_EQUIP_AFFIX_TIER)
+      : null;
+    const iAffix = iAffixId ? getEquipAffix(iAffixId, iTier) : null;
+    const baseName =
+      inspectItem.name || inspectTemplate?.name || inspectItem.templateId || '장비';
+
     inspectContext = {
       uid: inspectItem.uid || null,
-      itemId: inspectItem.templateId || inspectItem.itemId || '',
+      itemId: inspectItem.templateId || inspectItem.itemId || null,
       baseName,
       displayName: formatIdentifiedEquipDisplayName(baseName, {
-        affixId: inspectItem.affixId ?? inspectItem.affix_id,
+        affixId: iAffixId,
         enchant: inspectItem.enchant ?? inspectItem.enhance ?? 0,
         identified: iIdentified
       }),
-      identified: iIdentified,
-      rarity: iRarity === 'legend' ? 'legend' : 'hero',
+      rarity: iRarity,
       rarityLabel: IDENTIFY_RARITY_LABELS[iRarity] || '영웅',
       slot: iSlot,
       slotGroup: iGroup,
-      slotGroupLabel: IDENTIFY_SLOT_GROUP_META[iGroup]?.label || '장비',
-      affixId: normalizeEquipAffixId(inspectItem.affixId ?? inspectItem.affix_id),
-      randomStats: iRandomStats,
-      formattedLines: formatEquipRandomStatLines(iRandomStats, {
-        slot: iSlot,
-        rarity: iRarity
-      })
+      slotGroupLabel: IDENTIFY_SLOT_GROUP_META[iGroup]?.label || '방어구 · 보조',
+      identified: iIdentified,
+      hasExplicitTier: hasExplicitItemAffixTier(inspectItem),
+      affixId: iAffixId,
+      affixTier: iTier,
+      affix: iAffix
     };
   }
 
-  const sections = activeGroups.map((groupId) => {
-    const meta = IDENTIFY_SLOT_GROUP_META[groupId];
-    const rows = [];
-    for (const key of RANDOM_STAT_KEYS) {
-      const spec = RANDOM_STAT_SPECS_BY_KEY[key];
-      const rangePair = spec.ranges[groupId];
-      if (!rangePair) continue;
-      const heroRange = rangePair.hero;
-      const legendRange = rangePair.legend;
-      const currentVal =
-        inspectContext &&
-        inspectContext.slotGroup === groupId &&
-        Object.prototype.hasOwnProperty.call(inspectContext.randomStats, key)
-          ? inspectContext.randomStats[key]
-          : null;
-      const inspectBounds =
-        inspectContext && inspectContext.slotGroup === groupId
-          ? inspectContext.rarity === 'legend'
-            ? legendRange
-            : heroRange
-          : null;
-
-      rows.push({
-        key: spec.key,
-        label: spec.label,
-        shortLabel: spec.shortLabel,
-        sign: spec.sign,
-        unit: spec.unit,
-        color: spec.color,
-        desc: spec.desc,
-        heroMin: heroRange[0],
-        heroMax: heroRange[1],
-        heroRangeText: `${spec.sign}${heroRange[0]}${spec.unit} ~ ${spec.sign}${heroRange[1]}${spec.unit}`,
-        legendMin: legendRange[0],
-        legendMax: legendRange[1],
-        legendRangeText: `${spec.sign}${legendRange[0]}${spec.unit} ~ ${spec.sign}${legendRange[1]}${spec.unit}`,
-        currentValue: currentVal,
-        currentFormatted:
-          currentVal !== null ? `${spec.sign}${currentVal}${spec.unit}` : null,
-        isCurrentMax:
-          currentVal !== null && inspectBounds ? currentVal >= inspectBounds[1] : false
-      });
-    }
+  const rows = EQUIP_AFFIX_IDS.map((id) => {
+    const t1 = EQUIP_AFFIX_TIERS_BY_ID[id][1];
+    const tiers = EQUIP_AFFIX_TIERS.map((t) => {
+      const entry = EQUIP_AFFIX_TIERS_BY_ID[id][t];
+      const isCurrentCell = Boolean(
+        inspectContext?.identified &&
+          inspectContext.affixId === id &&
+          inspectContext.affixTier === t
+      );
+      return {
+        tier: t,
+        tierLabel: entry.tierLabel,
+        summary: entry.summary,
+        isCurrentCell
+      };
+    });
+    const isCurrentRow = Boolean(
+      inspectContext?.identified && inspectContext.affixId === id
+    );
     return {
-      groupId,
-      label: meta.label,
-      slotsLabel: meta.slotsLabel,
-      optionCount: rows.length,
-      rows
+      id,
+      prefix: t1.prefix,
+      statLabel: t1.statLabel,
+      color: t1.color,
+      desc: RAW_DESC_SHORT(t1),
+      minSummary: t1.minSummary,
+      maxSummary: t1.maxSummary,
+      rangeSummary: t1.rangeSummary,
+      isCurrentRow,
+      currentTier: isCurrentRow ? inspectContext.affixTier : null,
+      tiers
     };
   });
 
   return {
-    slotGroupFilter: cleanGroupFilter,
-    rarityFilter: cleanRarityFilter,
-    scrollItemId: IDENTIFY_SCROLL_ITEM_ID,
-    scrollPrice: IDENTIFY_SCROLL_SHOP_PRICE,
-    rerollEnabled: REROLL_SUB_STATS_ENABLED,
-    rerollNotice: SUB_STAT_REROLL_FUTURE_NOTICE,
-    lineProbabilities: {
-      hero: IDENTIFY_LINE_WEIGHTS_BY_RARITY.hero,
-      legend: IDENTIFY_LINE_WEIGHTS_BY_RARITY.legend
+    minTier: MIN_EQUIP_AFFIX_TIER,
+    maxTier: MAX_EQUIP_AFFIX_TIER,
+    tierHeaders: EQUIP_AFFIX_TIERS.map((t) => EQUIP_AFFIX_TIER_META[t]),
+    tierProbabilities: {
+      hero: AFFIX_TIER_WEIGHTS_BY_RARITY.hero,
+      legend: AFFIX_TIER_WEIGHTS_BY_RARITY.legend
     },
-    prefixCatalog: EQUIP_AFFIX_LIST.map((af) => ({
-      id: af.id,
-      prefix: af.prefix,
-      color: af.color,
-      summary: af.summary,
-      desc: af.desc
-    })),
-    inspectContext,
-    sections
+    rows,
+    inspectContext
   };
+}
+
+function RAW_DESC_SHORT(affixEntry) {
+  return affixEntry?.statLabel || '';
 }

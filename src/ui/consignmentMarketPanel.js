@@ -41,7 +41,7 @@ function resolveItemIconKey(itemId) {
   return tpl?.iconType || tpl?.sprite || (tpl?.slot ? 'sword' : 'potion_red');
 }
 
-function formatEquipStatsSummary(itemId, enhance = 0, affixId = null) {
+function formatEquipStatsSummary(itemId, enhance = 0, affixId = null, randomStats = null) {
   const tpl = GameData.EQUIP_TEMPLATES?.[itemId] || GameData.ITEMS?.[itemId] || null;
   if (!tpl) return '';
   const parts = [];
@@ -60,8 +60,11 @@ function formatEquipStatsSummary(itemId, enhance = 0, affixId = null) {
   if (bonusHp > 0) parts.push(`최대 HP +${bonusHp}`);
   if (bonusMp > 0) parts.push(`최대 MP +${bonusMp}`);
   if (Number(tpl.reqLevel) > 1) parts.push(`요구 Lv.${tpl.reqLevel}`);
-  const affix = affixId ? getEquipAffix(affixId) : null;
-  if (affix?.summary) parts.push(`✦ ${affix.prefix}: ${affix.summary}`);
+  const affix = affixId ? getEquipAffix(affixId, randomStats ? { randomStats } : null) : null;
+  if (affix?.summary) {
+    const tierTxt = Number.isInteger(randomStats?.affix_tier) ? ` ${affix.tier}단계` : '';
+    parts.push(`✦ ${affix.prefix}${tierTxt}: ${affix.summary}`);
+  }
   return parts.join(' · ');
 }
 
@@ -186,7 +189,6 @@ export function createConsignmentMarketPanelController({
                 <span>${escapeHtml(row.slotLabel)}</span>
                 ${row.isEquip && row.identified === false ? `<span class="cm-affix-chip" style="color:#fde047;">🔍 미감정 봉인</span>` : ''}
                 ${row.affixSummary ? `<span class="cm-affix-chip">✦ ${escapeHtml(row.affixSummary)}</span>` : ''}
-                ${row.randomStatsSummary ? `<span class="cm-affix-chip" style="color:#67e8f9;">💠 ${escapeHtml(row.randomStatsSummary)}</span>` : ''}
                 <span>판매자: ${escapeHtml(row.sellerName)}</span>
                 <span>⏳ ${row.remainingHours}시간</span>
               </div>
@@ -222,7 +224,8 @@ export function createConsignmentMarketPanelController({
     const statsText = formatEquipStatsSummary(
       selectedRow.itemId,
       selectedRow.enhance,
-      selectedRow.affixId
+      selectedRow.affixId,
+      selectedRow.randomStats
     );
     const tplDesc = GameData.ITEMS?.[selectedRow.itemId]?.desc || '';
     const curVal = Math.max(0, Math.floor(Number(player?.cur ?? player?.gold ?? 0)));
@@ -244,10 +247,8 @@ export function createConsignmentMarketPanelController({
         ${statsText ? `<div class="cm-stats-box">${escapeHtml(statsText)}</div>` : ''}
         ${
           selectedRow.isEquip && selectedRow.identified === false
-            ? `<div class="cm-stats-box" style="color:#fde047; border-color:rgba(250,204,21,0.45);">🔍 미감정 영웅·전설 장비 — 구매 후 [감정 주문서]로 접두 각인 및 1~4줄 상세 부옵션을 해방할 수 있습니다.</div>`
-            : selectedRow.randomStatsSummary
-              ? `<div class="cm-stats-box" style="color:#67e8f9;">💠 상세 부옵션: ${escapeHtml(selectedRow.randomStatsSummary)}</div>`
-              : ''
+            ? `<div class="cm-stats-box" style="color:#fde047; border-color:rgba(250,204,21,0.45);">🔍 미감정 영웅·전설 장비 — 구매 후 [감정 주문서]로 접두 각인(1~5단계)을 해방할 수 있습니다.</div>`
+            : ''
         }
         ${tplDesc ? `<div class="cm-desc-box">${escapeHtml(tplDesc)}</div>` : ''}
 

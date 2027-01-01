@@ -501,10 +501,11 @@ export const StorageService = (() => {
       vsTags: tpl?.vsTags ? { ...tpl.vsTags } : undefined,
       identified: isEquipIdentified(row),
       randomStats: sanitizeEquipRandomStats(row.random_stats ?? row.randomStats, {
-        slot,
-        rarity: tpl?.rarity || tpl?.grade || 'common',
         identified: isEquipIdentified(row)
       }),
+      affixTier: sanitizeEquipRandomStats(row.random_stats ?? row.randomStats, {
+        identified: isEquipIdentified(row)
+      }).affix_tier,
       affixId: isEquipIdentified(row) ? normalizeEquipAffixId(row.affix_id ?? row.affixId) : null,
       locked: Boolean(row.locked === true || row.is_locked === true),
       enchant: enhanceVal,
@@ -2055,7 +2056,14 @@ export const StorageService = (() => {
         bag_slot: res.bag_slot ?? null,
         rarity: res.rarity || 'common',
         previous_affix_id: normalizeEquipAffixId(res.previous_affix_id),
+        previous_affix_tier: Number.isFinite(Number(res.previous_affix_tier))
+          ? Number(res.previous_affix_tier)
+          : null,
         new_affix_id: normalizeEquipAffixId(res.new_affix_id),
+        new_affix_tier: Number.isFinite(Number(res.new_affix_tier))
+          ? Number(res.new_affix_tier)
+          : null,
+        random_stats: sanitizeEquipRandomStats(res.random_stats, { identified: true }),
         cronia_cost: Number(res.cronia_cost ?? 0),
         materials: Array.isArray(res.materials) ? res.materials : [],
         before_cur: Number(res.before_cur ?? 0),
@@ -2135,12 +2143,13 @@ export const StorageService = (() => {
         rarity: res.rarity || 'hero',
         identified: true,
         new_affix_id: normalizeEquipAffixId(res.new_affix_id),
-        random_stats: sanitizeEquipRandomStats(res.random_stats, {
-          slot: res.equip_slot || null,
-          rarity: res.rarity || 'hero',
-          identified: true
-        }),
-        line_count: Number(res.line_count ?? 0),
+        affix_tier: Number.isFinite(Number(res.affix_tier ?? res.random_stats?.affix_tier))
+          ? Number(res.affix_tier ?? res.random_stats?.affix_tier)
+          : 2,
+        random_stats: sanitizeEquipRandomStats(
+          res.random_stats ?? (res.affix_tier ? { affix_tier: res.affix_tier } : {}),
+          { identified: true }
+        ),
         scroll_remaining: Number(res.scroll_remaining ?? 0),
         cur: res.cur ?? null,
         items: Array.isArray(res.items) ? res.items : null,

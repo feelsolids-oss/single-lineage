@@ -26,8 +26,7 @@ import {
 import { isEquipLocked } from './equipLockAndReforge.js';
 import {
   isEquipIdentified,
-  sanitizeEquipRandomStats,
-  formatEquipRandomStatsInlineSummary
+  sanitizeEquipRandomStats
 } from './equipIdentify.js';
 
 export const MARKET_MIN_PRICE = 10;
@@ -290,11 +289,8 @@ export function collectMarketListableBagEntries(
     const slot = eq.slot || tpl?.slot || 'weapon';
     const rarity = normalizeMarketRarity(eq, tpl);
     const randomStats = sanitizeEquipRandomStats(eq.randomStats ?? eq.random_stats, {
-      slot,
-      rarity,
       identified
     });
-    const randomStatsSummary = formatEquipRandomStatsInlineSummary(randomStats);
     const entry = {
       key: `eq_${eq.uid || `${idx}_${itemId}_${enh}_${affixId || 'plain'}`}`,
       uid: eq.uid || null,
@@ -312,9 +308,8 @@ export function collectMarketListableBagEntries(
       enhance: enh,
       identified,
       randomStats,
-      randomStatsSummary,
       affixId,
-      affixSummary: affixId ? formatEquipAffixBadgeText(affixId) : '',
+      affixSummary: affixId ? formatEquipAffixBadgeText(affixId, eq) : '',
       maxQty: 1,
       suggestedPrice: suggestMarketAskPrice({
         itemId,
@@ -521,12 +516,9 @@ export function normalizeMarketListingRow(
   const identified = isEquip ? isEquipIdentified(rawRow) : true;
   const randomStats = isEquip
     ? sanitizeEquipRandomStats(rawRow.random_stats ?? rawRow.randomStats, {
-        slot: equipSlot,
-        rarity,
         identified
       })
     : {};
-  const randomStatsSummary = isEquip ? formatEquipRandomStatsInlineSummary(randomStats) : '';
   const fullName = isEquip
     ? formatAffixedEquipName(baseName, identified ? affixId : null, enhance, { identified })
     : baseName;
@@ -569,10 +561,10 @@ export function normalizeMarketListingRow(
     enhance,
     identified,
     randomStats,
-    randomStatsSummary,
     affixId,
     affixPrefix: identified ? affixDef?.prefix || '' : '',
-    affixSummary: identified && affixId ? formatEquipAffixBadgeText(affixId) : '',
+    affixSummary:
+      identified && affixId ? formatEquipAffixBadgeText(affixId, { randomStats }) : '',
     askPrice,
     unitPrice,
     feeCur,

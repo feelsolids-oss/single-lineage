@@ -1,23 +1,28 @@
 /* ==========================================================================
-   equipLockAndReforge.js - 장비 잠금(🔒) 보호 & 감정 재연마(🔮 리롤) 순수 규칙 SSOT
+   equipLockAndReforge.js - 장비 잠금(🔒) 보호 & 감정 재연마(🔮 접두·5단계 티어 리롤) 순수 규칙 SSOT
    - DOM / Canvas / 네트워크 / Supabase RPC 의존 0건 (브라우저 · Node · Vitest 공용)
    - 핵심 불변식:
      1) locked === true 장비는 상점 판매·일괄 판매·중복 전설 분해·강화·감정 재연마·
         1:1 거래·우편 첨부·결의단 공용 창고 입고에서 100% 보호 차단된다.
-        (단, 장착/해제 및 개인 창고 보관/찾기는 자유롭게 허용되며 잠금 상태가 유지된다.)
-     2) 감정 재연마(리롤)는 등급별(일반/희귀/영웅/전설) 크로니아 + 사냥 재료를 소모하여
-        100% 확률로 유효 감정 접두(8종 중 1종)를 부여하며, 이미 감정 접두가 있는 장비는
-        기존 affixId를 후보 풀에서 제외하여 동일 옵션 중복 당첨(재료 낭비)이 0%다.
-     3) 기본 난수원은 Web Crypto(CSPRNG) 또는 주입된 rng 함수를 사용하여 전투 시드와 분리한다.
+     2) 감정 재연마(리롤)는 등급별 뎅(일반 1,200 / 희귀 3,800 / 영웅 100,000 / 전설 500,000 뎅) +
+        사냥 재료를 소모하여 기존 affixId를 제외한 새 접두(8종 중 1종)와 1~5단계 티어를 100% 확정 부여한다.
+     3) 엔드 콘텐츠 뎅 소각 밸런스(Lv.60 순여유 자금 ~870만 뎅, 시간당 순수익 ~12.4~15.4만 뎅 기준):
+        영웅 10만 뎅(약 39~48분 파밍), 전설 50만 뎅(약 3.2~4시간 파밍, Lv.60 소각률 54% -> ~74% 황금 구간 안착).
    ========================================================================== */
 
 import {
   EQUIP_AFFIX_IDS,
   SLOT_AFFIX_WEIGHTS,
+  DEFAULT_EQUIP_AFFIX_TIER,
   normalizeEquipAffixId,
+  resolveItemAffixTier,
   getEquipAffix
 } from './equipAffixes.js';
 import { normalizeEquipSellRarity } from './equipAutoSell.js';
+import { rollIdentifyAffixTier } from './equipIdentify.js';
+
+export const HERO_REFORGE_CRONIA_COST = 100000;
+export const LEGEND_REFORGE_CRONIA_COST = 500000;
 
 export const REFORGE_COST_BY_RARITY = Object.freeze({
   common: Object.freeze({
@@ -38,7 +43,7 @@ export const REFORGE_COST_BY_RARITY = Object.freeze({
   hero: Object.freeze({
     rarity: 'hero',
     label: '영웅',
-    croniaCost: 9500,
+    croniaCost: HERO_REFORGE_CRONIA_COST,
     materials: Object.freeze([
       Object.freeze({ itemId: 'star_iron', qty: 1 }),
       Object.freeze({ itemId: 'arcane_parchment_scrap', qty: 3 })
@@ -47,7 +52,7 @@ export const REFORGE_COST_BY_RARITY = Object.freeze({
   legend: Object.freeze({
     rarity: 'legend',
     label: '전설',
-    croniaCost: 22000,
+    croniaCost: LEGEND_REFORGE_CRONIA_COST,
     materials: Object.freeze([
       Object.freeze({ itemId: 'star_iron', qty: 2 }),
       Object.freeze({ itemId: 'hellfire_ember', qty: 1 })
@@ -63,16 +68,10 @@ export const DEFAULT_REFORGE_MATERIAL_NAMES = Object.freeze({
   hellfire_ember: '업화의 불씨'
 });
 
-/**
- * 장비 인스턴스의 잠금(🔒) 보호 활성화 여부를 판정한다.
- */
 export function isEquipLocked(item) {
   return Boolean(item && typeof item === 'object' && (item.locked === true || item.is_locked === true));
 }
 
-/**
- * 장비 또는 템플릿의 희귀도에 대응하는 감정 재연마 비용·재료 레시피를 반환한다.
- */
 export function getReforgeRecipeForItem(item, fallbackTpl = null) {
   const rarity = normalizeEquipSellRarity(item, fallbackTpl);
   return REFORGE_COST_BY_RARITY[rarity] || REFORGE_COST_BY_RARITY.common;
@@ -136,7 +135,26 @@ export function rollReforgedEquipAffix({
 }
 
 /**
- * 장비 감정 재연마 가능 여부, 필요 크로니아·재료 보유 현황, 차단 사유를 산출한다.
+ * 새로운 감정 접두(affixId)와 등급별 1~5단계(affixTier)를 동시에 추첨한다.
+ */
+export function rollReforgedEquipAffixWithTier({
+  slot = 'armor',
+  rarity = 'hero',
+  currentAffixId = null,
+  rng = null
+} = {}) {
+  const affixId = rollReforgedEquipAffix({ slot, currentAffixId, rng });
+  const affixTier = rollIdentifyAffixTier(rarity, rng);
+  return {
+    affixId,
+    affixTier,
+    affix: getEquipAffix(affixId, affixTier),
+    randomStats: { affix_tier: affixTier }
+  };
+}
+
+/**
+ * 장비 감정 재연마 가능 여부, 필요 뎅·재료 보유 현황, 차단 사유를 산출한다.
  */
 export function evaluateEquipReforge({
   item = null,
@@ -156,6 +174,7 @@ export function evaluateEquipReforge({
       currentCur: 0,
       shortOfCronia: false,
       currentAffixId: null,
+      currentAffixTier: null,
       currentAffix: null,
       materialChecks: []
     };
@@ -168,7 +187,10 @@ export function evaluateEquipReforge({
     : {};
   const locked = isEquipLocked(item);
   const currentAffixId = normalizeEquipAffixId(item.affixId ?? item.affix_id);
-  const currentAffix = getEquipAffix(currentAffixId);
+  const currentAffixTier = currentAffixId
+    ? resolveItemAffixTier(item, DEFAULT_EQUIP_AFFIX_TIER)
+    : null;
+  const currentAffix = currentAffixId ? getEquipAffix(currentAffixId, item) : null;
 
   const materialChecks = recipe.materials.map((mat) => {
     const ownedQty = Math.max(0, Math.floor(Number(consumables[mat.itemId] || 0)));
@@ -195,7 +217,7 @@ export function evaluateEquipReforge({
   if (unidentified) {
     canReforge = false;
     code = 'UNIDENTIFIED_EQUIP';
-    reason = '미감정 장비는 [감정 주문서]로 먼저 감정한 뒤에만 접두 재연마가 가능합니다.';
+    reason = '미감정 장비는 [감정 주문서]로 먼저 감정한 뒤에만 재연마할 수 있습니다.';
   } else if (locked) {
     canReforge = false;
     code = 'ITEM_LOCKED';
@@ -221,6 +243,7 @@ export function evaluateEquipReforge({
     currentCur,
     shortOfCronia,
     currentAffixId,
+    currentAffixTier,
     currentAffix,
     materialChecks
   };

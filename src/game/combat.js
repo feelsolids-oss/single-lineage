@@ -58,9 +58,8 @@ import {
   isEquipIdentified,
   shouldDropUnidentified,
   sanitizeEquipRandomStats,
-  formatEquipRandomStatLines,
-  formatEquipRandomStatsInlineSummary,
-  evaluateEquipIdentify
+  evaluateEquipIdentify,
+  buildIdentifyResultPopupModel
 } from '../core/equipIdentify.js';
 import {
   COLLECTION_TIER_LABELS,
@@ -8365,37 +8364,42 @@ export function createCombatDomain(ctx = {}) {
       }
 
       const newAffixId = normalizeEquipAffixId(rpcRes.new_affix_id);
-      const newAffix = getEquipAffix(newAffixId);
-      const slotForFormat = liveFound.item.slot || tpl?.slot || 'armor';
       const rarityForFormat = preEval.rarity || 'hero';
-      const randomStats = sanitizeEquipRandomStats(rpcRes.random_stats, {
-        slot: slotForFormat,
-        rarity: rarityForFormat,
-        identified: true
-      });
-      const formattedLines = formatEquipRandomStatLines(randomStats, {
-        slot: slotForFormat,
-        rarity: rarityForFormat
-      });
-      const subSummary = formatEquipRandomStatsInlineSummary(randomStats);
+      const randomStats = sanitizeEquipRandomStats(
+        rpcRes.random_stats ?? (rpcRes.affix_tier ? { affix_tier: rpcRes.affix_tier } : {}),
+        { identified: true }
+      );
+      const affixTier = Number(randomStats.affix_tier || rpcRes.affix_tier || 2);
+      const newAffix = getEquipAffix(newAffixId, affixTier);
       const fullRevealedName = formatAffixedEquipName(baseName, newAffixId, itemEnhance);
-      const affixPart = newAffix ? `✦ [${newAffix.prefix}] (${newAffix.summary}) · ` : '';
+      const scrollRemaining = Number(
+        rpcRes.scroll_remaining ?? player.consumables?.[IDENTIFY_SCROLL_ITEM_ID] ?? 0
+      );
+      const popupModel = buildIdentifyResultPopupModel({
+        uid: prevUid,
+        baseName,
+        affixId: newAffixId,
+        affixTier,
+        rarity: rarityForFormat,
+        enhance: itemEnhance,
+        scrollRemaining
+      });
 
-      SoundEngine.playEnchantSuccess?.(preEval.rarity === 'legend' ? 8 : 5);
+      SoundEngine.playEnchantSuccess?.(newAffix?.isMaxTier ? 10 : preEval.rarity === 'legend' ? 8 : 5);
       actions.spawnBurstParticles?.(
         player.x,
         player.y,
         newAffix?.color || VALTRA_PALETTE_BY_KEY.gold_legend,
-        24
+        newAffix?.isMaxTier ? 32 : 24
       );
       actions.addFloatingText?.(
         player.x,
         player.y - 0.28,
-        `🔍 감정 완료! (${formattedLines.length}줄)`,
+        `🔍 [${newAffix?.prefix || '감정'} ${affixTier}단계] 해방!`,
         'crit'
       );
       actions.log?.(
-        `🔍 [장비 감정 완료] [${fullRevealedName}] 해방! ${affixPart}부옵션 ${formattedLines.length}줄 [${subSummary}]`,
+        `🔍 [장비 감정 완료] [${fullRevealedName}] ✦ [${newAffix?.prefix || '감정'}] ${affixTier}단계 (${newAffix?.summary || '-'}) 확정! [최소 ${newAffix?.minSummary || '-'} ~ 최대 ${newAffix?.maxSummary || '-'}]`,
         'enchant-ok'
       );
 
@@ -8408,13 +8412,11 @@ export function createCombatDomain(ctx = {}) {
         enhance: itemEnhance,
         rarity: rarityForFormat,
         newAffixId,
+        affixTier,
         newAffix,
         randomStats,
-        formattedLines,
-        lineCount: formattedLines.length,
-        scrollRemaining: Number(
-          rpcRes.scroll_remaining ?? player.consumables?.[IDENTIFY_SCROLL_ITEM_ID] ?? 0
-        )
+        popupModel,
+        scrollRemaining
       };
     } finally {
       state.socialMutationLockCount = Math.max(0, state.socialMutationLockCount - 1);
@@ -8528,9 +8530,16 @@ export function createCombatDomain(ctx = {}) {
       }
 
       const newAffixId = normalizeEquipAffixId(rpcRes.new_affix_id);
-      const newAffix = getEquipAffix(newAffixId);
-      const prevLabel = prevAffix ? `[${prevAffix.prefix}]` : '[무접두]';
-      const nextLabel = newAffix ? `[${newAffix.prefix}]` : '[감정]';
+      const newAffixTier = Number.isFinite(Number(rpcRes.new_affix_tier ?? rpcRes.random_stats?.affix_tier))
+        ? Number(rpcRes.new_affix_tier ?? rpcRes.random_stats?.affix_tier)
+        : null;
+      const newAffix = newAffixTier !== null ? getEquipAffix(newAffixId, newAffixTier) : getEquipAffix(newAffixId);
+      const prevLabel = prevAffix
+        ? `[${prevAffix.prefix}${preEval.currentAffixTier ? ` ${preEval.currentAffixTier}단계` : ''}]`
+        : '[무접두]';
+      const nextLabel = newAffix
+        ? `[${newAffix.prefix}${newAffixTier ? ` ${newAffixTier}단계` : ''}]`
+        : '[감정]';
       const nextSummary = newAffix ? newAffix.summary : '';
 
       SoundEngine.playEnchantSuccess?.();
@@ -8558,7 +8567,9 @@ export function createCombatDomain(ctx = {}) {
         baseName,
         enhance: itemEnhance,
         previousAffixId: prevAffixId,
+        previousAffixTier: preEval.currentAffixTier,
         newAffixId,
+        newAffixTier,
         newAffix,
         croniaCost: Number(rpcRes.cronia_cost || preEval.croniaCost),
         cur: player.cur
