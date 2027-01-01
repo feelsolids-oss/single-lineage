@@ -423,7 +423,17 @@ export function findBestBagCandidateForCollection(bagEquips = [], itemId, requir
     const enh = Math.max(0, Math.floor(Number(eq.enchant ?? eq.enhance ?? 0)));
     if (enh < reqEnh) continue;
     if (isEquipLocked(eq)) continue;
-    candidates.push({ item: eq, bagIndex: i, enhance: enh, hasAffix: Boolean(eq.affixId || eq.affix_id) });
+    if (eq.identified === false || eq.is_identified === false) continue;
+    candidates.push({
+      item: eq,
+      bagIndex: i,
+      enhance: enh,
+      hasAffix: Boolean(
+        eq.affixId ||
+          eq.affix_id ||
+          (eq.randomStats && typeof eq.randomStats === 'object' && Object.keys(eq.randomStats).length > 0)
+      )
+    });
   }
 
   if (candidates.length === 0) return null;
@@ -512,6 +522,15 @@ export function evaluateCollectionRegistration({
         key,
         requiredEnhance,
         reason: '잠금(🔒) 보호 중인 장비는 도감에 소모 등록할 수 없습니다.'
+      };
+    }
+    if (targetEq.identified === false || targetEq.is_identified === false) {
+      return {
+        canRegister: false,
+        code: 'UNIDENTIFIED_EQUIP',
+        key,
+        requiredEnhance,
+        reason: '미감정 장비는 [감정 주문서]로 감정을 완료한 뒤 도감에 등록할 수 있습니다.'
       };
     }
     const enh = Math.max(0, Math.floor(Number(targetEq.enchant ?? targetEq.enhance ?? 0)));

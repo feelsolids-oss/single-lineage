@@ -79,11 +79,13 @@ export function resolveEnabledAutoSellRarities(settings = null) {
 export function shouldAutoSellDroppedEquip({
   tpl = null,
   affixId = null,
+  identified = true,
   settings = null,
   isBound = false
 } = {}) {
   if (!tpl || typeof tpl !== 'object') return false;
   if (isBound || tpl.bound === true) return false;
+  if (identified === false) return false;
 
   const rarity = normalizeEquipSellRarity(tpl);
   if (rarity === 'legend') return false;
@@ -134,14 +136,21 @@ export function partitionBagEquipsForBatchSell(
     const hasAffix = Boolean(normalizeEquipAffixId(eq.affixId ?? eq.affix_id));
     const bound = Boolean(eq.bound || eq.isBound || tpl?.bound || rawItemDef?.bound);
     const locked = Boolean(eq.locked === true || eq.is_locked === true);
+    const unidentified = eq.identified === false || eq.is_identified === false;
+    const hasRandomStats = Boolean(
+      eq.randomStats &&
+        typeof eq.randomStats === 'object' &&
+        Object.keys(eq.randomStats).length > 0
+    );
 
     const eligible =
       rarity !== 'legend' &&
       !bound &&
       !locked &&
+      !unidentified &&
       enh <= maxEnhance &&
       allowedSet.has(rarity) &&
-      !(protectAffixed && hasAffix);
+      !(protectAffixed && (hasAffix || hasRandomStats));
 
     if (eligible) {
       const price = calcEquipSellPrice(eq, equipTemplates);

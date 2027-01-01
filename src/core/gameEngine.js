@@ -161,6 +161,7 @@ function assembleGameEngine() {
     applyTacticalForm: { value: combat.applyTacticalForm },
     batchSellBagEquips: { value: combat.batchSellBagEquips },
     toggleEquipLock: { value: combat.toggleEquipLock },
+    identifyEquip: { value: combat.identifyEquip },
     reforgeEquipAffix: { value: combat.reforgeEquipAffix },
     getEquipCollectionState: { value: combat.getEquipCollectionState },
     registerEquipCollection: { value: combat.registerEquipCollection },

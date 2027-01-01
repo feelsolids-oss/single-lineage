@@ -1769,6 +1769,23 @@
       "desc": "전 직업 공용 전술 형상 변신 서판. 600초(10분) 동안 달성 레벨 구간 최상위(또는 선호 지정된 하위 해금) 전술 형상으로 변신하여 공속·이속과 하위 일반 몬스터 비선공 권위를 얻습니다."
     },
     {
+      "id": "identify_scroll",
+      "name": "감정 주문서",
+      "shortName": "감정주문서",
+      "slot": "consumable",
+      "kind": "consumable",
+      "grade": "common",
+      "rarity": "common",
+      "price": 100,
+      "sellPrice": 20,
+      "stackable": true,
+      "bound": false,
+      "weight": 1,
+      "sprite": "scroll_identify",
+      "shopCategory": "consumables",
+      "desc": "미감정 상태의 영웅·전설 드롭 장비에 봉인된 잠재 각인을 해방하는 비전 주문서입니다. 도라의 잡화 상점에서만 판매하며, 감정 시 기존 8종 접두 각인과 부위·등급별 상세 부옵션(1~4줄)이 즉시 확정됩니다."
+    },
+    {
       "id": "abyssal_bone_shard",
       "name": "심연 골편",
       "shortName": "심연골편",

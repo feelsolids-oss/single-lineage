@@ -308,8 +308,8 @@ describe('[Phase C26] 보스 광역 공격·자동회피 삭제·주문서 통�
       ...GameData.SHOP_CATALOG.equipment
     ];
 
-    expect(shopIds).toHaveLength(31);
-    expect(Object.keys(CANONICAL_SHOP_CATALOG_PRICES)).toHaveLength(31);
+    expect(shopIds).toHaveLength(32);
+    expect(Object.keys(CANONICAL_SHOP_CATALOG_PRICES)).toHaveLength(32);
     expect(new Set(shopIds)).toEqual(new Set(Object.keys(CANONICAL_SHOP_CATALOG_PRICES)));
     expect(GameData.ITEMS.holy_water).toBeUndefined();
     expect(shopIds).not.toContain('holy_water');
@@ -352,7 +352,8 @@ describe('[Phase C26] 보스 광역 공격·자동회피 삭제·주문서 통�
       sqlPrices[match[1]] = Number(match[2]);
     }
     expect(Object.keys(sqlPrices)).toHaveLength(31);
-    expect(sqlPrices).toEqual(CANONICAL_SHOP_CATALOG_PRICES);
+    const { identify_scroll: _addedInC28, ...c27CatalogPrices } = CANONICAL_SHOP_CATALOG_PRICES;
+    expect(sqlPrices).toEqual(c27CatalogPrices);
     expect(sqlSrc).toContain("'shop_catalog_count', 31");
     expect(sqlSrc).toContain("'holy_water_removed', true");
     expect(sqlSrc).toContain("notify pgrst, 'reload schema'");

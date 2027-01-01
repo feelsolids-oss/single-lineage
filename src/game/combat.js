@@ -54,6 +54,15 @@ import {
   evaluateEquipReforge
 } from '../core/equipLockAndReforge.js';
 import {
+  IDENTIFY_SCROLL_ITEM_ID,
+  isEquipIdentified,
+  shouldDropUnidentified,
+  sanitizeEquipRandomStats,
+  formatEquipRandomStatLines,
+  formatEquipRandomStatsInlineSummary,
+  evaluateEquipIdentify
+} from '../core/equipIdentify.js';
+import {
   COLLECTION_TIER_LABELS,
   sanitizeEquipCollection,
   computeEquipCollectionModifiers,
@@ -573,18 +582,17 @@ export function createCombatDomain(ctx = {}) {
           syncedAtMs: Date.now()
         };
 
-        const hasPreRolledAffix = Boolean(
+        const preAssignedAffix =
+          dropOrigin && typeof dropOrigin === 'object'
+            ? normalizeEquipAffixId(dropOrigin.affixId ?? dropOrigin.affix_id)
+            : null;
+        const explicitPreIdentified = Boolean(
           dropOrigin &&
             typeof dropOrigin === 'object' &&
-            ('affixId' in dropOrigin || 'affix_id' in dropOrigin)
+            (dropOrigin.identified === true ||
+              (dropOrigin.identified !== false && preAssignedAffix !== null))
         );
-        const rolledAffixId = hasPreRolledAffix
-          ? normalizeEquipAffixId(dropOrigin.affixId ?? dropOrigin.affix_id)
-          : rollDropEquipAffix({
-              rarity: 'legend',
-              isBossDrop: true,
-              slot: eTpl.slot
-            });
+        const rolledAffixId = explicitPreIdentified ? preAssignedAffix : null;
         const newEquip = {
           uid: `eq_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           templateId: itemId,
@@ -595,10 +603,14 @@ export function createCombatDomain(ctx = {}) {
           iconType: eTpl.iconType,
           rarity: eTpl.rarity || 'legend',
           grade: eTpl.grade || 'legendary',
+          identified: explicitPreIdentified,
+          randomStats: {},
           affixId: rolledAffixId,
           enchant: 0
         };
-        const fullLegendName = formatAffixedEquipName(eTpl.name, rolledAffixId, 0);
+        const fullLegendName = formatAffixedEquipName(eTpl.name, rolledAffixId, 0, {
+          identified: explicitPreIdentified
+        });
         if ((player.bagEquips?.length || 0) >= 50) {
           if (!player.warehouse) player.warehouse = { cur: 0, gold: 0, equips: [] };
           if (!Array.isArray(player.warehouse.equips)) player.warehouse.equips = [];
@@ -620,7 +632,11 @@ export function createCombatDomain(ctx = {}) {
           fullName: fullLegendName,
           rarity: 'legend',
           affixId: rolledAffixId,
-          affixSummary: rolledAffixId ? formatEquipAffixBadgeText(rolledAffixId) : '',
+          affixSummary: !explicitPreIdentified
+            ? '미감정 전설 (감정 주문서 필요)'
+            : rolledAffixId
+              ? formatEquipAffixBadgeText(rolledAffixId)
+              : '',
           mapName: GameData.MAPS?.[player.mapId]?.name || player.mapId || ''
         });
 
@@ -644,7 +660,10 @@ export function createCombatDomain(ctx = {}) {
           });
         }
 
-        const affixSuffix = rolledAffixId ? ` (✦ ${formatEquipAffixBadgeText(rolledAffixId)})` : '';
+        const affixSuffix =
+          explicitPreIdentified && rolledAffixId
+            ? ` (✦ ${formatEquipAffixBadgeText(rolledAffixId)})`
+            : '';
         const notice = `★ [전설 획득] ${player.nickname}님이 전설 장비 [${fullLegendName}]을(를) 획득했습니다!${affixSuffix} ★`;
         actions.log?.(notice, 'legend');
         if (state.session) {
@@ -4190,16 +4209,22 @@ export function createCombatDomain(ctx = {}) {
           return;
         }
         droppedAnyItem = true;
-        const rolledAffixId = rollDropEquipAffix({
-          rarity: eTpl.rarity,
-          isBossDrop: Boolean(mobTpl.isBoss),
-          slot: eTpl.slot
-        });
+        const dropUnidentified = shouldDropUnidentified(eTpl);
+        const rolledAffixId = dropUnidentified
+          ? null
+          : rollDropEquipAffix({
+              rarity: eTpl.rarity,
+              isBossDrop: Boolean(mobTpl.isBoss),
+              slot: eTpl.slot
+            });
         actions.spawnGroundDrop?.({
           kind: 'equip',
           templateId: eTpl.templateId,
+          identified: !dropUnidentified,
           affixId: rolledAffixId,
-          name: formatAffixedEquipName(eTpl.name, rolledAffixId, 0),
+          name: formatAffixedEquipName(eTpl.name, rolledAffixId, 0, {
+            identified: !dropUnidentified
+          }),
           iconType: eTpl.iconType,
           rarity: eTpl.rarity,
           x: dropX + (Math.random() - 0.5) * 0.9,
@@ -4894,6 +4919,17 @@ export function createCombatDomain(ctx = {}) {
       return false;
     }
 
+    if (itemId === IDENTIFY_SCROLL_ITEM_ID) {
+      if (!isAuto) {
+        state.callbacks?.onOpenModal?.('inventory');
+        actions.log?.(
+          '🔍 [감정 주문서] 장비 가방에서 [미감정] 영웅·전설 장비를 선택한 뒤 [🔍 감정하기] 버튼을 눌러주세요.',
+          'info'
+        );
+      }
+      return false;
+    }
+
     if (itemId === SOUL_BOND_STONE_ID || tpl.kind === 'companion_fuel') {
       const sumRes = summonActiveCompanion({ isAuto });
       return Boolean(sumRes?.ok);
@@ -5249,6 +5285,12 @@ export function createCombatDomain(ctx = {}) {
 
     if (!targetItem) {
       return { ok: false, code: 'NO_TARGET', msg: '강화할 대상 장비를 찾을 수 없습니다.' };
+    }
+
+    if (!isEquipIdentified(targetItem)) {
+      const unidMsg = '🔍 미감정 장비는 [감정 주문서]로 감정을 완료한 뒤 강화할 수 있습니다.';
+      actions.log?.(`⚠ ${unidMsg}`, 'warn');
+      return { ok: false, code: 'UNIDENTIFIED_EQUIP', msg: unidMsg };
     }
 
     if (isEquipLocked(targetItem)) {
@@ -5656,6 +5698,11 @@ export function createCombatDomain(ctx = {}) {
     if (idx < 0) return { ok: false, msg: '장비를 찾을 수 없습니다.' };
 
     const item = player.bagEquips[idx];
+    if (!isEquipIdentified(item)) {
+      const unidMsg = '🔍 미감정 장비는 [감정 주문서]로 감정을 완료한 뒤 착용할 수 있습니다.';
+      actions.log?.(`⚠ ${unidMsg}`, 'warn');
+      return { ok: false, code: 'UNIDENTIFIED_EQUIP', msg: unidMsg };
+    }
     const tpl = GameData.EQUIP_TEMPLATES[item.templateId];
     if (tpl && !tpl.classes.includes(player.classId)) {
       return { ok: false, code: 'CLASS_MISMATCH', msg: `${player.className} 직업은 착용할 수 없는 장비입니다.` };
@@ -6087,7 +6134,13 @@ export function createCombatDomain(ctx = {}) {
       requiredLevel: Number.isInteger(tpl?.requiredLevel) ? tpl.requiredLevel : undefined,
       hitBonus: tpl?.hitBonus ? Number(tpl.hitBonus) : undefined,
       vsTags: tpl?.vsTags ? { ...tpl.vsTags } : undefined,
-      affixId: normalizeEquipAffixId(row.affix_id ?? row.affixId),
+      identified: isEquipIdentified(row),
+      randomStats: sanitizeEquipRandomStats(row.random_stats ?? row.randomStats, {
+        slot,
+        rarity: tpl?.rarity || tpl?.grade || 'common',
+        identified: isEquipIdentified(row)
+      }),
+      affixId: isEquipIdentified(row) ? normalizeEquipAffixId(row.affix_id ?? row.affixId) : null,
       locked: Boolean(row.locked === true || row.is_locked === true),
       enchant: enhanceVal,
       enhance: enhanceVal
@@ -8211,6 +8264,166 @@ export function createCombatDomain(ctx = {}) {
     };
   }
 
+  async function identifyEquip(equipUid) {
+    const player = state.player;
+    if (!player) {
+      return { ok: false, code: 'NO_PLAYER', error: '활성 캐릭터가 없습니다.' };
+    }
+
+    const found = findPlayerEquipByUid(player, equipUid);
+    if (!found) {
+      return {
+        ok: false,
+        code: 'NO_TARGET',
+        error: '감정할 대상 장비를 찾을 수 없습니다.'
+      };
+    }
+    if (found.location === 'warehouse') {
+      return {
+        ok: false,
+        code: 'ITEM_IN_WAREHOUSE',
+        error: '창고에 보관 중인 미감정 장비는 가방으로 꺼낸 뒤 감정할 수 있습니다.'
+      };
+    }
+
+    const itemId = String(found.item.templateId || found.item.itemId || '');
+    const tpl = GameData.EQUIP_TEMPLATES?.[itemId] || null;
+    const preEval = evaluateEquipIdentify({
+      item: found.item,
+      template: tpl,
+      player
+    });
+
+    if (!preEval.canIdentify) {
+      actions.log?.(`⚠ [장비 감정 불가] ${preEval.reason}`, 'warn');
+      return {
+        ok: false,
+        code: preEval.code,
+        error: preEval.reason,
+        evaluation: preEval
+      };
+    }
+
+    const prevUid = found.item.uid;
+    const baseName = found.item.name || tpl?.name || itemId;
+    const itemEnhance = Math.max(
+      0,
+      Math.floor(Number(found.item.enchant ?? found.item.enhance ?? 0))
+    );
+
+    state.socialMutationLockCount += 1;
+    emitSocialStateEvent();
+    try {
+      const flushRes = await flushDirtyProgressBeforeAuthorityRpc();
+      if (!flushRes.ok) {
+        actions.log?.(`⚠ [장비 감정 중단] ${flushRes.error}`, 'warn');
+        return flushRes;
+      }
+
+      const liveFound = findPlayerEquipByUid(player, prevUid) || found;
+      const targetPayload = {
+        ...(liveFound.item.rowId ? { character_item_id: liveFound.item.rowId } : {}),
+        item_id: itemId,
+        enhance: itemEnhance,
+        equipped: liveFound.location === 'equipped',
+        equip_slot:
+          liveFound.location === 'equipped'
+            ? liveFound.equipSlot
+            : liveFound.item.slot || tpl?.slot || null,
+        bag_slot:
+          liveFound.location === 'bag'
+            ? 50 + Math.max(0, liveFound.bagIndex)
+            : null
+      };
+
+      const rpcRes = await StorageService.identifyEquip(targetPayload);
+      if (!rpcRes || rpcRes.ok !== true) {
+        const failMsg = rpcRes?.error || '서버에서 장비 감정 요청이 거부되었습니다.';
+        actions.log?.(`⚠ [장비 감정 실패] ${failMsg}`, 'warn');
+        return {
+          ok: false,
+          code: rpcRes?.code || 'IDENTIFY_FAILED',
+          error: failMsg
+        };
+      }
+
+      if (Array.isArray(rpcRes.items)) {
+        applyAuthoritativeInventorySnapshot({
+          cur: rpcRes.cur,
+          items: rpcRes.items,
+          warehouse: rpcRes.warehouse,
+          preserveUidHint: {
+            uid: prevUid,
+            targetRowId: rpcRes.target_row_id,
+            equipped: liveFound.location === 'equipped',
+            equipSlot: liveFound.equipSlot,
+            bagIndex: liveFound.bagIndex
+          }
+        });
+      } else {
+        await reloadAuthoritativeCharacter({ preserveLocalPosition: true });
+      }
+
+      const newAffixId = normalizeEquipAffixId(rpcRes.new_affix_id);
+      const newAffix = getEquipAffix(newAffixId);
+      const slotForFormat = liveFound.item.slot || tpl?.slot || 'armor';
+      const rarityForFormat = preEval.rarity || 'hero';
+      const randomStats = sanitizeEquipRandomStats(rpcRes.random_stats, {
+        slot: slotForFormat,
+        rarity: rarityForFormat,
+        identified: true
+      });
+      const formattedLines = formatEquipRandomStatLines(randomStats, {
+        slot: slotForFormat,
+        rarity: rarityForFormat
+      });
+      const subSummary = formatEquipRandomStatsInlineSummary(randomStats);
+      const fullRevealedName = formatAffixedEquipName(baseName, newAffixId, itemEnhance);
+      const affixPart = newAffix ? `✦ [${newAffix.prefix}] (${newAffix.summary}) · ` : '';
+
+      SoundEngine.playEnchantSuccess?.(preEval.rarity === 'legend' ? 8 : 5);
+      actions.spawnBurstParticles?.(
+        player.x,
+        player.y,
+        newAffix?.color || VALTRA_PALETTE_BY_KEY.gold_legend,
+        24
+      );
+      actions.addFloatingText?.(
+        player.x,
+        player.y - 0.28,
+        `🔍 감정 완료! (${formattedLines.length}줄)`,
+        'crit'
+      );
+      actions.log?.(
+        `🔍 [장비 감정 완료] [${fullRevealedName}] 해방! ${affixPart}부옵션 ${formattedLines.length}줄 [${subSummary}]`,
+        'enchant-ok'
+      );
+
+      return {
+        ok: true,
+        uid: prevUid,
+        itemId,
+        baseName,
+        fullName: fullRevealedName,
+        enhance: itemEnhance,
+        rarity: rarityForFormat,
+        newAffixId,
+        newAffix,
+        randomStats,
+        formattedLines,
+        lineCount: formattedLines.length,
+        scrollRemaining: Number(
+          rpcRes.scroll_remaining ?? player.consumables?.[IDENTIFY_SCROLL_ITEM_ID] ?? 0
+        )
+      };
+    } finally {
+      state.socialMutationLockCount = Math.max(0, state.socialMutationLockCount - 1);
+      emitSocialStateEvent();
+      state.callbacks?.onInventoryChanged?.();
+      state.callbacks?.onHudUpdate?.();
+    }
+  }
+
   async function reforgeEquipAffix(equipUid) {
     const player = state.player;
     if (!player) {
@@ -9168,8 +9381,10 @@ export function createCombatDomain(ctx = {}) {
         const tpl = GameData.ITEMS?.[rpcRes.item_id] || GameData.EQUIP_TEMPLATES?.[rpcRes.item_id];
         const baseName = tpl?.name || cachedListing?.baseName || rpcRes.item_id;
         const itemLabel =
-          rpcRes.equip_slot || rpcRes.enhance > 0 || rpcRes.affix_id
-            ? formatAffixedEquipName(baseName, rpcRes.affix_id, rpcRes.enhance)
+          rpcRes.equip_slot || rpcRes.enhance > 0 || rpcRes.affix_id || rpcRes.identified === false
+            ? formatAffixedEquipName(baseName, rpcRes.affix_id, rpcRes.enhance, {
+                identified: rpcRes.identified !== false
+              })
             : `${baseName}${rpcRes.qty > 1 ? ` x${rpcRes.qty.toLocaleString()}` : ''}`;
 
         SoundEngine.playGoldDrop?.();
@@ -9217,7 +9432,10 @@ export function createCombatDomain(ctx = {}) {
       player.cur = Math.max(0, Math.floor((player.cur ?? player.gold ?? 0) - norm.askPrice));
       player.gold = player.cur;
       if (norm.isEquip) {
-        const inst = GameData.instantiateEquip(norm.itemId, norm.enhance, norm.affixId);
+        const inst = GameData.instantiateEquip(norm.itemId, norm.enhance, norm.affixId, {
+          identified: norm.identified,
+          randomStats: norm.randomStats
+        });
         if (inst) player.bagEquips.push(inst);
       } else {
         player.consumables[norm.itemId] = (player.consumables[norm.itemId] || 0) + norm.qty;
@@ -9290,8 +9508,10 @@ export function createCombatDomain(ctx = {}) {
         const tpl = GameData.ITEMS?.[rpcRes.item_id] || GameData.EQUIP_TEMPLATES?.[rpcRes.item_id];
         const baseName = tpl?.name || rpcRes.item_id;
         const itemLabel =
-          rpcRes.equip_slot || rpcRes.enhance > 0 || rpcRes.affix_id
-            ? formatAffixedEquipName(baseName, rpcRes.affix_id, rpcRes.enhance)
+          rpcRes.equip_slot || rpcRes.enhance > 0 || rpcRes.affix_id || rpcRes.identified === false
+            ? formatAffixedEquipName(baseName, rpcRes.affix_id, rpcRes.enhance, {
+                identified: rpcRes.identified !== false
+              })
             : `${baseName}${rpcRes.qty > 1 ? ` x${rpcRes.qty.toLocaleString()}` : ''}`;
 
         actions.log?.(`⚖ [위탁 회수 완료] [${itemLabel}] 매물을 가방으로 안전하게 회수했습니다.`, 'info');
@@ -9321,7 +9541,10 @@ export function createCombatDomain(ctx = {}) {
         if ((player.bagEquips?.length || 0) >= 50) {
           return { ok: false, code: 'BAG_FULL', error: '장비 가방(50칸)을 비운 뒤 회수해주세요.' };
         }
-        const inst = GameData.instantiateEquip(norm.itemId, norm.enhance, norm.affixId);
+        const inst = GameData.instantiateEquip(norm.itemId, norm.enhance, norm.affixId, {
+          identified: norm.identified,
+          randomStats: norm.randomStats
+        });
         if (inst) player.bagEquips.push(inst);
       } else {
         player.consumables[norm.itemId] = (player.consumables[norm.itemId] || 0) + norm.qty;
@@ -10041,6 +10264,7 @@ export function createCombatDomain(ctx = {}) {
     unequipSlot,
     batchSellBagEquips,
     toggleEquipLock,
+    identifyEquip,
     reforgeEquipAffix,
     getEquipCollectionState,
     registerEquipCollection,

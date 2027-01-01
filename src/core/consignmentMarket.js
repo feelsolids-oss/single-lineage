@@ -24,6 +24,11 @@ import {
   isRingSlot
 } from './equipmentSlots.js';
 import { isEquipLocked } from './equipLockAndReforge.js';
+import {
+  isEquipIdentified,
+  sanitizeEquipRandomStats,
+  formatEquipRandomStatsInlineSummary
+} from './equipIdentify.js';
 
 export const MARKET_MIN_PRICE = 10;
 export const MARKET_MAX_PRICE = 500_000_000;
@@ -279,10 +284,17 @@ export function collectMarketListableBagEntries(
     if (!itemId) return;
     const tpl = equipTemplates?.[itemId] || itemsById?.[itemId] || null;
     const enh = Math.max(0, Math.floor(Number(eq.enchant ?? eq.enhance ?? 0)));
-    const affixId = normalizeEquipAffixId(eq.affixId ?? eq.affix_id);
+    const identified = isEquipIdentified(eq);
+    const affixId = identified ? normalizeEquipAffixId(eq.affixId ?? eq.affix_id) : null;
     const baseName = eq.name || tpl?.name || itemId;
     const slot = eq.slot || tpl?.slot || 'weapon';
     const rarity = normalizeMarketRarity(eq, tpl);
+    const randomStats = sanitizeEquipRandomStats(eq.randomStats ?? eq.random_stats, {
+      slot,
+      rarity,
+      identified
+    });
+    const randomStatsSummary = formatEquipRandomStatsInlineSummary(randomStats);
     const entry = {
       key: `eq_${eq.uid || `${idx}_${itemId}_${enh}_${affixId || 'plain'}`}`,
       uid: eq.uid || null,
@@ -291,13 +303,16 @@ export function collectMarketListableBagEntries(
       bagSlot: 50 + idx,
       itemId,
       name: baseName,
-      fullName: formatAffixedEquipName(baseName, affixId, enh),
+      fullName: formatAffixedEquipName(baseName, affixId, enh, { identified }),
       rarity,
       rarityLabel: getMarketRarityLabel(rarity),
       category: resolveMarketCategory(itemId, itemsById, slot),
       slot,
       slotLabel: getEquipmentSlotLabel(slot),
       enhance: enh,
+      identified,
+      randomStats,
+      randomStatsSummary,
       affixId,
       affixSummary: affixId ? formatEquipAffixBadgeText(affixId) : '',
       maxQty: 1,
@@ -502,8 +517,19 @@ export function normalizeMarketListingRow(
     equipSlot || enhance > 0 || affixId || tpl?.slot || tpl?.type === 'equipment' || tpl?.stackable === false
   );
   const baseName = rawRow.item_name || tpl?.name || itemId;
-  const fullName = isEquip ? formatAffixedEquipName(baseName, affixId, enhance) : baseName;
   const rarity = normalizeMarketRarity(rawRow, tpl);
+  const identified = isEquip ? isEquipIdentified(rawRow) : true;
+  const randomStats = isEquip
+    ? sanitizeEquipRandomStats(rawRow.random_stats ?? rawRow.randomStats, {
+        slot: equipSlot,
+        rarity,
+        identified
+      })
+    : {};
+  const randomStatsSummary = isEquip ? formatEquipRandomStatsInlineSummary(randomStats) : '';
+  const fullName = isEquip
+    ? formatAffixedEquipName(baseName, identified ? affixId : null, enhance, { identified })
+    : baseName;
   const askPrice = Math.max(0, Math.floor(Number(rawRow.ask_price ?? rawRow.askPrice ?? 0)));
   const feeCur = Math.max(0, Math.floor(Number(rawRow.fee_cur ?? rawRow.feeCur ?? 0)));
   const netProceeds = Math.max(0, askPrice - feeCur);
@@ -541,9 +567,12 @@ export function normalizeMarketListingRow(
     rarityRank: RARITY_RANK[rarity] || 1,
     qty,
     enhance,
+    identified,
+    randomStats,
+    randomStatsSummary,
     affixId,
-    affixPrefix: affixDef?.prefix || '',
-    affixSummary: affixId ? formatEquipAffixBadgeText(affixId) : '',
+    affixPrefix: identified ? affixDef?.prefix || '' : '',
+    affixSummary: identified && affixId ? formatEquipAffixBadgeText(affixId) : '',
     askPrice,
     unitPrice,
     feeCur,

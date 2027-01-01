@@ -184,7 +184,9 @@ export function createConsignmentMarketPanelController({
               </div>
               <div class="cm-row-sub-line">
                 <span>${escapeHtml(row.slotLabel)}</span>
+                ${row.isEquip && row.identified === false ? `<span class="cm-affix-chip" style="color:#fde047;">🔍 미감정 봉인</span>` : ''}
                 ${row.affixSummary ? `<span class="cm-affix-chip">✦ ${escapeHtml(row.affixSummary)}</span>` : ''}
+                ${row.randomStatsSummary ? `<span class="cm-affix-chip" style="color:#67e8f9;">💠 ${escapeHtml(row.randomStatsSummary)}</span>` : ''}
                 <span>판매자: ${escapeHtml(row.sellerName)}</span>
                 <span>⏳ ${row.remainingHours}시간</span>
               </div>
@@ -240,6 +242,13 @@ export function createConsignmentMarketPanelController({
         </div>
 
         ${statsText ? `<div class="cm-stats-box">${escapeHtml(statsText)}</div>` : ''}
+        ${
+          selectedRow.isEquip && selectedRow.identified === false
+            ? `<div class="cm-stats-box" style="color:#fde047; border-color:rgba(250,204,21,0.45);">🔍 미감정 영웅·전설 장비 — 구매 후 [감정 주문서]로 접두 각인 및 1~4줄 상세 부옵션을 해방할 수 있습니다.</div>`
+            : selectedRow.randomStatsSummary
+              ? `<div class="cm-stats-box" style="color:#67e8f9;">💠 상세 부옵션: ${escapeHtml(selectedRow.randomStatsSummary)}</div>`
+              : ''
+        }
         ${tplDesc ? `<div class="cm-desc-box">${escapeHtml(tplDesc)}</div>` : ''}
 
         <div class="cm-receipt-box">

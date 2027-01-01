@@ -109,6 +109,17 @@ import {
   formatAffixedEquipName,
   formatEquipAffixBadgeText
 } from '../core/equipAffixes.js';
+import {
+  IDENTIFY_SCROLL_ITEM_ID,
+  SUB_STAT_REROLL_FUTURE_NOTICE,
+  isEquipIdentified,
+  isHeroOrAboveEquipment,
+  sanitizeEquipRandomStats,
+  formatEquipRandomStatLines,
+  formatEquipRandomStatsInlineSummary,
+  evaluateEquipIdentify
+} from '../core/equipIdentify.js';
+import { createEquipIdentifyRangePanelController } from './equipIdentifyRangePanel.js';
 import { buildEnhanceAttemptViewModel } from './enhanceView.js';
 import { evaluateCraftRecipe } from '../core/crafting.js';
 import {
@@ -256,6 +267,7 @@ export function initUI() {
   let tomeLearnInFlight = false;
   let companionUnlockInFlight = false;
   let reforgeInFlight = false;
+  let identifyInFlight = false;
   let pdEquipmentFeedback = null;
   let lastAvatarSpriteKey = '';
   let legendaryBadgeTimer = null;
@@ -267,6 +279,27 @@ export function initUI() {
   let lastCompanionModalSignature = '';
   let lastTacticalFormModalSignature = '';
   let lastQuickslotsSignature = '';
+
+  const identifyRangePanel = createEquipIdentifyRangePanelController({
+    getState: () => GameEngine.getState(),
+    getItemsById: () => GameData.ITEMS,
+    getEquipTemplates: () => GameData.EQUIP_TEMPLATES,
+    onIdentifyEquip: async (uid) => {
+      const res = await GameEngine.identifyEquip?.(uid);
+      updateHud();
+      return res;
+    },
+    onNavigateModal: (nextModal, param) => {
+      if (nextModal === 'inventory' && param) {
+        selectedInvUid = param;
+      }
+      if (nextModal === 'shop' && param === 'consumables') {
+        shopTab = 'consumables';
+        shopSelectedItemId = IDENTIFY_SCROLL_ITEM_ID;
+      }
+      openModal(nextModal);
+    }
+  });
 
   const talentPanel = createTalentPanelController({
     engine: GameEngine,
@@ -2999,6 +3032,17 @@ export function initUI() {
       return;
     }
 
+    if (
+      type === 'identifyrange' &&
+      activeModalType === 'identifyrange' &&
+      !els.modalBackdrop.classList.contains('hidden') &&
+      extraParam
+    ) {
+      identifyRangePanel.openWithContext(extraParam);
+      renderActiveModal();
+      return;
+    }
+
     if (type !== 'enchant_select' && activeModalType === type && !els.modalBackdrop.classList.contains('hidden')) {
       closeModal();
       return;
@@ -3031,6 +3075,9 @@ export function initUI() {
       }
       if (type === 'prooftower') {
         proofTowerPanel.openWithContext(extraParam);
+      }
+      if (type === 'identifyrange') {
+        identifyRangePanel.openWithContext(extraParam);
       }
       activeModalType = type;
       if (type !== 'inventory') {
@@ -3085,6 +3132,7 @@ export function initUI() {
     huntingReportPanel.close();
     consignmentMarketPanel.close();
     proofTowerPanel.close();
+    identifyRangePanel.close();
     lastTalentModalSignature = '';
     lastSkillBookModalSignature = '';
     lastCraftModalSignature = '';
@@ -3337,6 +3385,10 @@ export function initUI() {
         proofTowerPanel.render(els.modalBodyContent);
         break;
       }
+      case 'identifyrange':
+        els.modalTitleText.textContent = '📊 감정 능력치 최소 ~ 최대 수치표 (영웅 · 전설)';
+        identifyRangePanel.render(els.modalBodyContent);
+        break;
     }
   }
 
@@ -3623,9 +3675,11 @@ export function initUI() {
             }</div>`
           : isCompanionFuelCard
             ? `<div class="item-meta-line" style="color:#86efac; font-weight:800;">소환 유지석 · ${tpl.duration || 600}초 지속</div>`
-            : isMatCard
-              ? `<div class="item-meta-line" style="color:#a7f3d0;">제작 재료</div>`
-              : '';
+            : tpl.id === IDENTIFY_SCROLL_ITEM_ID
+              ? `<div class="item-meta-line" style="color:#67e8f9; font-weight:800;">영웅·전설 미감정 장비 감정</div>`
+              : isMatCard
+                ? `<div class="item-meta-line" style="color:#a7f3d0;">제작 재료</div>`
+                : '';
       info.innerHTML = `
         <div class="item-title">${tpl.name}</div>
         <div class="item-meta-line">수량: <strong>${count}개</strong></div>
@@ -3720,6 +3774,22 @@ export function initUI() {
           }
           updateHud();
           renderInventoryModal(GameEngine.getState());
+        } else if (tpl.id === IDENTIFY_SCROLL_ITEM_ID) {
+          setEnchantPendingMode(null);
+          const firstUnid = (p.bagEquips || []).find((eq) => eq && !isEquipIdentified(eq));
+          if (firstUnid) {
+            selectedInvUid = firstUnid.uid;
+            lastEnchantFeedback = {
+              vaporized: false,
+              text: `🔍 미감정 장비 [${firstUnid.name}]이(가) 선택되었습니다. 상세 정보의 [🔍 감정 주문서로 감정하기] 버튼을 눌러 감정을 확정하세요.`
+            };
+          } else {
+            lastEnchantFeedback = {
+              vaporized: false,
+              text: '🔍 현재 가방에 미감정 상태의 영웅·전설 드롭 장비가 없습니다. [📊 감정 최소~최대 수치표]에서 부위별 등장 범위를 확인할 수 있습니다.'
+            };
+          }
+          renderInventoryModal(GameEngine.getState());
         } else if (tpl.slot === 'material' || tpl.kind === 'material') {
           setEnchantPendingMode(null);
           lastEnchantFeedback = {
@@ -3756,9 +3826,21 @@ export function initUI() {
           ? '⚡ 강화할 대상 장비를 클릭하세요! (무기 +6, 방어구 +4까지 100% 안전 강화)'
           : '⚔ 보유 장비 (착용 중 장비 및 가방 장비)'
       }</span>
-      <span style="font-size:11px; color:${p.bagEquips.length >= 50 ? '#fca5a5' : '#cbd5e1'};">미장착 가방: <strong>${p.bagEquips.length} / 50칸</strong></span>
+      <span style="display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap;">
+        <button type="button" class="btn-classic arcane" id="btnOpenIdentifyRangeCodex" style="padding:2px 8px; font-size:10.5px;">📊 감정 최소~최대 수치표</button>
+        <span style="font-size:11px; color:${p.bagEquips.length >= 50 ? '#fca5a5' : '#cbd5e1'};">미장착 가방: <strong>${p.bagEquips.length} / 50칸</strong></span>
+      </span>
     `;
     listPane.appendChild(sec2Title);
+    const btnOpenIdrTop = sec2Title.querySelector('#btnOpenIdentifyRangeCodex');
+    if (btnOpenIdrTop) {
+      btnOpenIdrTop.addEventListener('click', () => {
+        openModal('identifyrange', {
+          uid: selectedInvUid || null,
+          returnModal: 'inventory'
+        });
+      });
+    }
 
     // 등급별 드롭 자동 판매 & 현재 가방 미강화(+0) 일괄 판매 컨트롤 바
     p.autoSettings = { ...(p.autoSettings || {}), ...sanitizeAutoSettings(p.autoSettings) };
@@ -3841,8 +3923,17 @@ export function initUI() {
 
       const card = document.createElement('div');
       const cardLocked = isEquipLocked(item);
-      card.className = `item-slot-card rarity-${item.rarity}${cardLocked ? ' is-locked-card' : ''}`;
-      if (isValidEnchantTarget && !cardLocked) card.classList.add('enchant-target-glow');
+      const cardIdentified = isEquipIdentified(item);
+      card.className = `item-slot-card rarity-${item.rarity}${cardLocked ? ' is-locked-card' : ''}${!cardIdentified ? ' is-unidentified-card' : ''}`;
+      if (isValidEnchantTarget && !cardLocked && cardIdentified) card.classList.add('enchant-target-glow');
+
+      if (!cardIdentified) {
+        const unidBadge = document.createElement('span');
+        unidBadge.className = 'unidentified-seal-badge';
+        unidBadge.title = '감정 주문서로 잠재 능력 해방 필요';
+        unidBadge.textContent = '🔍 미감정';
+        card.appendChild(unidBadge);
+      }
 
       if (cardLocked) {
         const lkBadge = document.createElement('span');
@@ -3891,22 +3982,40 @@ export function initUI() {
             </div>`;
       }
 
-      const itemAffix = getEquipAffix(item.affixId);
-      const statText = item.equipCategory === 'weapon'
-        ? `공격 +${(tpl.atk || 0) + bonus.atk + (itemAffix?.atk || 0)}`
-        : `방어 +${(tpl.def || 0) + bonus.def + (itemAffix?.def || 0)}`;
+      const itemAffix = cardIdentified ? getEquipAffix(item.affixId) : null;
+      const itemRandomStats = sanitizeEquipRandomStats(item.randomStats ?? item.random_stats, {
+        slot: item.slot || tpl.slot || 'weapon',
+        rarity: item.rarity || tpl.rarity,
+        identified: cardIdentified
+      });
+      const itemRandomSummary = formatEquipRandomStatsInlineSummary(itemRandomStats);
+      const itemRandomLineCount = Object.keys(itemRandomStats).length;
+      const statText = !cardIdentified
+        ? '잠재 능력 봉인됨 (감정 필요)'
+        : item.equipCategory === 'weapon'
+          ? `공격 +${(tpl.atk || 0) + bonus.atk + (itemAffix?.atk || 0) + Number(itemRandomStats.atk || 0)}`
+          : `방어 +${(tpl.def || 0) + bonus.def + (itemAffix?.def || 0) + Number(itemRandomStats.def || 0)}`;
       const slotTagLabel = getEquipmentSlotLabel(item.slot || tpl.slot || 'weapon');
-      const fullEquipTitle = formatAffixedEquipName(item.name, item.affixId, item.enchant);
-      const affixLineHtml = itemAffix
-        ? `<div class="affix-badge-line" style="color:${itemAffix.color};">✦ ${escapeHtml(formatEquipAffixBadgeText(itemAffix.id))}</div>`
-        : '';
+      const fullEquipTitle = formatAffixedEquipName(item.name, item.affixId, item.enchant, {
+        identified: cardIdentified
+      });
+      const affixLineHtml = !cardIdentified
+        ? `<div class="affix-badge-line" style="color:#fde047;">🔍 감정 주문서로 접두 + 부옵션(1~4줄) 해방</div>`
+        : itemAffix
+          ? `<div class="affix-badge-line" style="color:${itemAffix.color};">✦ ${escapeHtml(formatEquipAffixBadgeText(itemAffix.id))}</div>`
+          : '';
+      const subStatLineHtml =
+        cardIdentified && itemRandomLineCount > 0
+          ? `<div class="affix-badge-line" style="color:#67e8f9;">💠 부옵션(${itemRandomLineCount}줄): ${escapeHtml(itemRandomSummary)}</div>`
+          : '';
 
       const info = document.createElement('div');
       info.innerHTML = `
         <div class="item-title ${titleCls}">${escapeHtml(fullEquipTitle)}</div>
         <div class="item-meta-line"><span class="inv-slot-chip">${escapeHtml(slotTagLabel)}</span> ${statText}</div>
         ${affixLineHtml}
-        ${rateHtml}
+        ${subStatLineHtml}
+        ${cardIdentified ? rateHtml : ''}
       `;
 
       top.appendChild(cvs);
@@ -4013,12 +4122,75 @@ export function initUI() {
             ? `<div class="forge-disable-reason">⚠ ${escapeHtml(normalVm.disableReason)}</div>`
             : '';
 
-        const detailAffix = getEquipAffix(item.affixId);
+        const itemIdentified = isEquipIdentified(item);
+        const itemIsHeroPlus = isHeroOrAboveEquipment(item, tpl);
+        const detailAffix = itemIdentified ? getEquipAffix(item.affixId) : null;
         const itemLocked = isEquipLocked(item);
-        const detailFullTitle = formatAffixedEquipName(item.name, item.affixId, item.enchant);
+        const detailFullTitle = formatAffixedEquipName(item.name, item.affixId, item.enchant, {
+          identified: itemIdentified
+        });
+        const detailRandomStats = sanitizeEquipRandomStats(item.randomStats ?? item.random_stats, {
+          slot: item.slot || tpl.slot || 'weapon',
+          rarity: item.rarity || tpl.rarity,
+          identified: itemIdentified
+        });
+        const detailRandomLines = formatEquipRandomStatLines(detailRandomStats, {
+          slot: item.slot || tpl.slot || 'weapon',
+          rarity: item.rarity || tpl.rarity
+        });
+        const identifyEval = evaluateEquipIdentify({
+          item,
+          template: tpl,
+          player: p
+        });
         const detailAffixHtml = detailAffix
           ? `<div class="affix-detail-callout" style="border-color:${detailAffix.color}; color:${detailAffix.color};">✦ 감정 접두 옵션: <strong>${escapeHtml(formatEquipAffixBadgeText(detailAffix.id))}</strong></div>`
           : '';
+        const detailIdentifyOrRandomHtml = !itemIdentified
+          ? `
+            <div class="identify-callout-box" data-identify-callout="true">
+              <div class="identify-callout-head">
+                <span>🔍 미감정 ${escapeHtml(identifyEval.rarityLabel)} 장비 (${escapeHtml(identifyEval.slotGroupLabel)})</span>
+                <span class="identify-scroll-chip ${identifyEval.scrollOwned > 0 ? '' : 'is-short'}">📜 감정 주문서 보유 ${identifyEval.scrollOwned.toLocaleString()}장</span>
+              </div>
+              <div class="identify-callout-desc">
+                봉인을 해방하면 <strong>기존 8종 감정 접두</strong>와 함께 <strong>${identifyEval.rarity === 'legend' ? '2~4줄' : '1~4줄'}의 상세 부옵션</strong>이 서버에서 즉시 확정됩니다. 감정 전에는 착용·강화·도감 등록이 보호 차단됩니다.
+              </div>
+              ${
+                !identifyEval.canIdentify && identifyEval.reason
+                  ? `<div class="reforge-reason-line">⚠ ${escapeHtml(identifyEval.reason)}</div>`
+                  : ''
+              }
+            </div>
+          `
+          : detailRandomLines.length > 0
+            ? `
+              <div class="random-stat-lines-box" data-random-stat-lines="true">
+                <div class="random-stat-lines-head">
+                  <span>💠 감정 확정 상세 부옵션 (${detailRandomLines.length}줄)</span>
+                  <button type="button" class="btn-classic" id="btnDetailOpenIdentifyRange" style="padding:2px 7px; font-size:10.5px;">📊 최소~최대 수치 비교</button>
+                </div>
+                <div class="random-stat-pill-grid">
+                  ${detailRandomLines
+                    .map(
+                      (ln) => `
+                      <div class="random-stat-pill ${ln.isMaxRoll ? 'is-max' : ''}">
+                        <span style="color:${escapeHtml(ln.color)}; font-weight:800;">${escapeHtml(ln.text)}</span>
+                        <span class="random-stat-range-sub">[${escapeHtml(ln.rangeText)}]${ln.isMaxRoll ? ' ★MAX' : ''}</span>
+                      </div>
+                    `
+                    )
+                    .join('')}
+                </div>
+                <div class="random-stat-reroll-note">🔒 ${escapeHtml(SUB_STAT_REROLL_FUTURE_NOTICE)}</div>
+              </div>
+            `
+            : itemIsHeroPlus
+              ? `<div style="margin:5px 0; display:flex; align-items:center; justify-content:space-between; gap:6px; font-size:11px; color:#94a3b8;">
+                   <span>💡 상점·제작·기존 보유 장비입니다. (몬스터 드롭 영웅·전설 장비 감정 시 1~4줄 부옵션 발현)</span>
+                   <button type="button" class="btn-classic" id="btnDetailOpenIdentifyRange" style="padding:2px 7px; font-size:10.5px; flex-shrink:0;">📊 최소~최대 수치표</button>
+                 </div>`
+              : '';
         const detailLockPillHtml = itemLocked
           ? `<span class="lock-status-pill" data-lock-status-pill="true">🔒 잠금 보호 중</span>`
           : '';
@@ -4067,19 +4239,82 @@ export function initUI() {
           </div>
           ${detailVolatileHtml}
           ${detailAffixHtml}
+          ${detailIdentifyOrRandomHtml}
           <div style="font-size:12px; color:#d6cfc2; margin-bottom:5px;">${tpl.desc}</div>
           <div style="font-size:11.5px; color:#86efac;">
-            공격력 +${(tpl.atk || 0) + bonus.atk + (detailAffix?.atk || 0)} | 방어력 +${(tpl.def || 0) + bonus.def + (detailAffix?.def || 0)} | 추가 HP +${(tpl.bonusHp || 0) + bonus.hp + (detailAffix?.bonusHp || 0)}${detailAffix?.mpRegenBonus ? ` | 초당 MP +${detailAffix.mpRegenBonus}` : ''}${detailAffix?.undeadBonus ? ` | 언데드 피해 +${Math.round(detailAffix.undeadBonus * 100)}%` : ''}
+            공격력 +${(tpl.atk || 0) + bonus.atk + (detailAffix?.atk || 0) + Number(detailRandomStats.atk || 0)} | 방어력 +${(tpl.def || 0) + bonus.def + (detailAffix?.def || 0) + Number(detailRandomStats.def || 0)} | 추가 HP +${(tpl.bonusHp || 0) + bonus.hp + (detailAffix?.bonusHp || 0) + Number(detailRandomStats.bonusHp || 0)}${(detailAffix?.mpRegenBonus || 0) + Number(detailRandomStats.mpRegen || 0) > 0 ? ` | 초당 MP +${(detailAffix?.mpRegenBonus || 0) + Number(detailRandomStats.mpRegen || 0)}` : ''}${Math.round(((detailAffix?.undeadBonus || 0) + Number(detailRandomStats.undeadPct || 0) * 0.01) * 100) > 0 ? ` | 언데드 피해 +${Math.round(((detailAffix?.undeadBonus || 0) + Number(detailRandomStats.undeadPct || 0) * 0.01) * 100)}%` : ''}
           </div>
-          ${detailReforgeBoxHtml}
-          ${detailTierHtml}
-          ${detailCatalystHtml}
-          ${detailDisableHtml}
+          ${itemIdentified ? detailReforgeBoxHtml : ''}
+          ${itemIdentified ? detailTierHtml : ''}
+          ${itemIdentified ? detailCatalystHtml : ''}
+          ${itemIdentified ? detailDisableHtml : ''}
           <div class="item-detail-actions" id="invDetailActions"></div>
         `;
         detailPane.appendChild(detail);
 
         const actWrap = detail.querySelector('#invDetailActions');
+        const btnDetailIdr = detail.querySelector('#btnDetailOpenIdentifyRange');
+        if (btnDetailIdr) {
+          btnDetailIdr.onclick = () => {
+            openModal('identifyrange', {
+              uid: item.uid,
+              item,
+              returnModal: 'inventory'
+            });
+          };
+        }
+
+        if (!itemIdentified) {
+          const btnIdentify = document.createElement('button');
+          btnIdentify.id = 'btnIdentifyEquipNow';
+          btnIdentify.className = 'btn-classic gold';
+          btnIdentify.disabled = !identifyEval.canIdentify || identifyInFlight;
+          btnIdentify.textContent = identifyInFlight
+            ? '🔍 장비 감정 중...'
+            : `🔍 감정 주문서로 감정하기 (보유 ${identifyEval.scrollOwned}장)`;
+          btnIdentify.onclick = async () => {
+            if (identifyInFlight || !identifyEval.canIdentify) return;
+            identifyInFlight = true;
+            renderInventoryModal(GameEngine.getState());
+            try {
+              const res = await GameEngine.identifyEquip?.(item.uid);
+              if (res?.ok) {
+                selectedInvUid = res.uid || item.uid;
+                const linesTxt = (res.formattedLines || []).map((l) => l.text).join(' · ');
+                lastEnchantFeedback = {
+                  vaporized: false,
+                  text: `🔍 [${res.fullName}] 감정 완료! 상세 부옵션 ${res.lineCount}줄 확정 [${linesTxt}]`
+                };
+              } else {
+                lastEnchantFeedback = {
+                  vaporized: false,
+                  text: `⚠ ${normalizeCurrencyText(res?.error || '장비 감정에 실패했습니다.')}`
+                };
+              }
+            } finally {
+              identifyInFlight = false;
+              updateHud();
+              if (activeModalType === 'inventory') {
+                renderInventoryModal(GameEngine.getState());
+              }
+            }
+          };
+          actWrap.appendChild(btnIdentify);
+
+          const btnOpenRangeForUnid = document.createElement('button');
+          btnOpenRangeForUnid.id = 'btnOpenIdentifyRangeForUnid';
+          btnOpenRangeForUnid.className = 'btn-classic arcane';
+          btnOpenRangeForUnid.textContent = '📊 최소~최대 능력치 보기';
+          btnOpenRangeForUnid.onclick = () => {
+            openModal('identifyrange', {
+              uid: item.uid,
+              item,
+              returnModal: 'inventory'
+            });
+          };
+          actWrap.appendChild(btnOpenRangeForUnid);
+        }
+
         const btnLockToggle = document.createElement('button');
         btnLockToggle.id = 'btnToggleEquipLock';
         btnLockToggle.className = itemLocked ? 'btn-classic gold' : 'btn-classic';
@@ -4131,8 +4366,10 @@ export function initUI() {
             }
           }
         };
-        actWrap.appendChild(btnReforge);
-        if (!isEquipped) {
+        if (itemIdentified) {
+          actWrap.appendChild(btnReforge);
+        }
+        if (!isEquipped && itemIdentified) {
           const isRingItem = item.slot === 'ring' || tpl.slot === 'ring';
           if (isRingItem) {
             const btnRing1 = document.createElement('button');
@@ -4183,7 +4420,7 @@ export function initUI() {
 
         const btnEnc = document.createElement('button');
         btnEnc.className = 'btn-classic';
-        btnEnc.disabled = !normalVm.canAttempt;
+        btnEnc.disabled = !itemIdentified || !normalVm.canAttempt;
         btnEnc.textContent = atCap
           ? normalVm.tierLabel
           : `${item.equipCategory === 'weapon' ? '무기' : '방어구'} 강화 (${scrollCount}장 · ${normalFee.toLocaleString()} 뎅)`;
@@ -4547,6 +4784,11 @@ export function initUI() {
                 ? `<div class="affix-badge-line" style="color:${activeSlotEntry.affix.color};">✦ ${escapeHtml(activeSlotEntry.affixBadgeText)}</div>`
                 : ''
             }
+            ${
+              activeSlotEntry.randomStatsSummary
+                ? `<div class="affix-badge-line" style="color:#67e8f9;">💠 부옵션(${activeSlotEntry.randomStatLines.length}줄): ${escapeHtml(activeSlotEntry.randomStatsSummary)}</div>`
+                : ''
+            }
           </div>
           <div style="display:flex; align-items:center; gap:5px; flex-shrink:0;">
             <button type="button" class="btn-classic ${activeSlotEntry.locked ? 'gold' : ''}" id="btnPdToggleLock" data-pd-lock-uid="${escapeHtml(activeSlotEntry.item.uid)}" style="padding:5px 8px; font-size:11px;">
@@ -4673,7 +4915,10 @@ export function initUI() {
           <div class="paperdoll-inspector" data-selected-slot="${activeSlotEntry.slot}">
             <div class="pd-inspector-head">
               <span>선택 부위: <strong>${escapeHtml(activeSlotEntry.label)}</strong></span>
-              <button type="button" class="btn-classic gold" id="btnFindSlotDropsCodex" style="padding:2px 8px; font-size:10.5px;">📍 ${escapeHtml(activeSlotEntry.label)} 드랍 사냥터 찾기</button>
+              <span style="display:inline-flex; align-items:center; gap:5px; flex-wrap:wrap;">
+                <button type="button" class="btn-classic arcane" id="btnOpenIdentifyRangeFromEq" style="padding:2px 8px; font-size:10.5px;">📊 감정 최소~최대 수치표</button>
+                <button type="button" class="btn-classic gold" id="btnFindSlotDropsCodex" style="padding:2px 8px; font-size:10.5px;">📍 ${escapeHtml(activeSlotEntry.label)} 드랍 사냥터 찾기</button>
+              </span>
             </div>
             ${activeDetailHtml}
             ${bagOptionsHtml}
@@ -4721,6 +4966,24 @@ export function initUI() {
                       .map(
                         (af) =>
                           `<span class="codex-affix-pill" style="border-color:${af.color}; color:${af.color};">${escapeHtml(getEquipmentSlotLabel(af.slot))}: ${escapeHtml(af.prefix)} (${escapeHtml(af.summary)})</span>`
+                      )
+                      .join('')}
+                  </div>
+                </div>
+              `
+              : ''
+          }
+
+          ${
+            doll.randomStatsSummaryAll?.itemCount > 0
+              ? `
+                <div class="pd-affix-summary-box" style="margin-top:7px;">
+                  <div class="pd-affix-summary-head" style="color:#67e8f9;">💠 활성 상세 부옵션 (${doll.randomStatsSummaryAll.itemCount}부위 · 총 ${doll.randomStatsSummaryAll.lineCount}줄)</div>
+                  <div class="pd-affix-summary-pills">
+                    ${doll.randomStatsSummaryAll.entries
+                      .map(
+                        (entry) =>
+                          `<span class="codex-affix-pill" style="border-color:rgba(103,232,249,0.55); color:#67e8f9;">${escapeHtml(getEquipmentSlotLabel(entry.slot))}: ${escapeHtml(entry.summary)}</span>`
                       )
                       .join('')}
                   </div>
@@ -4790,6 +5053,24 @@ export function initUI() {
     });
 
     const btnPdLock = body.querySelector('#btnPdToggleLock');
+    const btnOpenIdrEq = body.querySelector('#btnOpenIdentifyRangeFromEq');
+    if (btnOpenIdrEq) {
+      btnOpenIdrEq.onclick = () => {
+        openModal('identifyrange', {
+          uid: activeSlotEntry?.item?.uid || null,
+          item: activeSlotEntry?.item || null,
+          slotGroup:
+            activeSlotEntry?.slot === 'weapon'
+              ? 'weapon'
+              : activeSlotEntry?.slot === 'ring1' ||
+                  activeSlotEntry?.slot === 'ring2' ||
+                  activeSlotEntry?.slot === 'necklace'
+                ? 'accessory'
+                : 'armor',
+          returnModal: 'equipment'
+        });
+      };
+    }
     if (btnPdLock) {
       btnPdLock.onclick = () => {
         const uid = btnPdLock.dataset.pdLockUid;

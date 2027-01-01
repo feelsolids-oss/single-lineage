@@ -10785,3 +10785,472 @@ html[data-low-height="true"] .top-left-buff-window {
   padding: 2px 3px;
   margin-top: 2px;
 }
+
+/* ==========================================================================
+   Phase C28 — 미감정 영웅·전설 장비 봉인 배지 & 상세 부옵션(1~4줄) & 최소~최대 능력치 수치표 창
+   ========================================================================== */
+.item-slot-card.is-unidentified-card {
+  border-style: dashed;
+  background: linear-gradient(155deg, rgba(32, 24, 48, 0.92), rgba(16, 13, 22, 0.96));
+  box-shadow: inset 0 0 12px rgba(250, 204, 21, 0.16);
+}
+
+.unidentified-seal-badge {
+  position: absolute;
+  top: 4px;
+  right: 5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #fef08a;
+  background: rgba(88, 28, 135, 0.88);
+  border: 1px solid rgba(250, 204, 21, 0.65);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.identify-callout-box,
+.random-stat-lines-box {
+  margin: 6px 0 8px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(103, 232, 249, 0.42);
+  background: rgba(15, 23, 38, 0.78);
+}
+
+.identify-callout-box {
+  border-color: rgba(250, 204, 21, 0.55);
+  background: linear-gradient(145deg, rgba(44, 28, 66, 0.72), rgba(18, 16, 26, 0.9));
+}
+
+.identify-callout-head,
+.random-stat-lines-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #fde047;
+  margin-bottom: 5px;
+}
+
+.random-stat-lines-head {
+  color: #67e8f9;
+}
+
+.identify-scroll-chip {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #a7f3d0;
+  background: rgba(6, 78, 59, 0.55);
+  border: 1px solid rgba(52, 211, 153, 0.5);
+}
+
+.identify-scroll-chip.is-short {
+  color: #fecaca;
+  background: rgba(127, 29, 29, 0.55);
+  border-color: rgba(248, 113, 113, 0.55);
+}
+
+.identify-callout-desc {
+  font-size: 11px;
+  line-height: 1.45;
+  color: #e2e8f0;
+}
+
+.random-stat-pill-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+  gap: 5px;
+}
+
+.random-stat-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  background: rgba(10, 14, 24, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  font-size: 11px;
+}
+
+.random-stat-pill.is-max {
+  border-color: rgba(250, 204, 21, 0.72);
+  background: rgba(66, 48, 12, 0.35);
+}
+
+.random-stat-range-sub {
+  font-size: 10px;
+  color: #94a3b8;
+  white-space: nowrap;
+}
+
+.random-stat-pill.is-max .random-stat-range-sub {
+  color: #fde047;
+  font-weight: 800;
+}
+
+.random-stat-reroll-note {
+  margin-top: 6px;
+  font-size: 10.5px;
+  color: #cbd5e1;
+  opacity: 0.88;
+}
+
+.identify-range-modal-root {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  color: #e6dec8;
+}
+
+.idr-top-summary {
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: rgba(22, 18, 14, 0.9);
+  border: 1px solid rgba(207, 168, 99, 0.42);
+}
+
+.idr-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 7px;
+}
+
+.idr-scroll-badge {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  color: #fde68a;
+}
+
+.idr-shop-only-tag {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  color: #93c5fd;
+  background: rgba(30, 58, 138, 0.45);
+  border: 1px solid rgba(96, 165, 250, 0.42);
+}
+
+.idr-top-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.idr-rule-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 5px;
+  margin-bottom: 6px;
+}
+
+.idr-rule-chip {
+  padding: 4px 8px;
+  border-radius: 5px;
+  font-size: 11px;
+  background: rgba(12, 10, 8, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  color: #cbd5e1;
+}
+
+.idr-rule-chip.hero {
+  border-color: rgba(192, 132, 252, 0.45);
+  color: #e9d5ff;
+}
+
+.idr-rule-chip.legend {
+  border-color: rgba(250, 204, 21, 0.5);
+  color: #fef08a;
+}
+
+.idr-reroll-notice {
+  font-size: 11px;
+  color: #fcd34d;
+  font-weight: 700;
+}
+
+.idr-feedback-banner {
+  padding: 7px 10px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 800;
+}
+
+.idr-feedback-banner.tone-ok {
+  background: rgba(6, 78, 59, 0.65);
+  border: 1px solid rgba(52, 211, 153, 0.6);
+  color: #a7f3d0;
+}
+
+.idr-feedback-banner.tone-err {
+  background: rgba(127, 29, 29, 0.65);
+  border: 1px solid rgba(248, 113, 113, 0.6);
+  color: #fecaca;
+}
+
+.idr-inspect-card {
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: rgba(24, 20, 34, 0.88);
+  border: 1px solid rgba(192, 132, 252, 0.52);
+}
+
+.idr-inspect-card.rarity-legend {
+  border-color: rgba(250, 204, 21, 0.68);
+  background: rgba(36, 27, 14, 0.88);
+}
+
+.idr-inspect-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.idr-rarity-pill,
+.idr-group-pill {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+  margin-right: 4px;
+}
+
+.idr-rarity-pill.rarity-hero {
+  background: rgba(126, 34, 206, 0.5);
+  color: #f3e8ff;
+  border: 1px solid rgba(192, 132, 252, 0.6);
+}
+
+.idr-rarity-pill.rarity-legend {
+  background: rgba(161, 98, 7, 0.55);
+  color: #fef08a;
+  border: 1px solid rgba(250, 204, 21, 0.7);
+}
+
+.idr-group-pill {
+  background: rgba(30, 41, 59, 0.75);
+  color: #cbd5e1;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+}
+
+.idr-inspect-title {
+  font-size: 13px;
+  color: #ffd86b;
+}
+
+.idr-unid-hint {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #e2e8f0;
+}
+
+.idr-warn-line {
+  margin-top: 5px;
+  font-size: 11px;
+  color: #fca5a5;
+  font-weight: 700;
+}
+
+.idr-rolled-lines {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 5px;
+}
+
+.idr-rolled-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  background: rgba(10, 12, 18, 0.76);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  font-size: 11px;
+}
+
+.idr-rolled-row.is-max {
+  border-color: rgba(250, 204, 21, 0.72);
+}
+
+.idr-rolled-range {
+  font-size: 10.5px;
+  color: #94a3b8;
+}
+
+.idr-max-badge {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 9.5px;
+  font-weight: 900;
+  color: #1c1917;
+  background: #facc15;
+}
+
+.idr-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.idr-filter-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.idr-tab-btn {
+  padding: 4px 9px;
+  border-radius: 5px;
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  background: rgba(18, 16, 14, 0.85);
+  color: #cbd5e1;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.idr-tab-btn.active {
+  border-color: #f2c94c;
+  background: rgba(113, 63, 18, 0.55);
+  color: #fff7d6;
+}
+
+.idr-sections-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.idr-section-card {
+  border-radius: 7px;
+  border: 1px solid rgba(207, 168, 99, 0.35);
+  background: rgba(17, 15, 13, 0.92);
+  overflow: hidden;
+}
+
+.idr-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 7px 10px;
+  background: rgba(38, 30, 22, 0.85);
+  border-bottom: 1px solid rgba(207, 168, 99, 0.28);
+  font-size: 12px;
+  color: #ffd86b;
+}
+
+.idr-section-slots {
+  margin-left: 6px;
+  font-size: 10.5px;
+  color: #cbd5e1;
+  font-weight: 500;
+}
+
+.idr-section-count {
+  font-size: 10.5px;
+  color: #93c5fd;
+  font-weight: 700;
+}
+
+.idr-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.idr-range-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+
+.idr-range-table th,
+.idr-range-table td {
+  padding: 6px 9px;
+  text-align: left;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.idr-range-table th {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #cbd5e1;
+  background: rgba(15, 23, 42, 0.45);
+}
+
+.idr-range-table th.hero-col,
+.idr-range-table td.hero-col {
+  color: #e9d5ff;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.idr-range-table th.legend-col,
+.idr-range-table td.legend-col {
+  color: #fde047;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.idr-range-table tr.is-rolled-row {
+  background: rgba(56, 189, 248, 0.1);
+}
+
+.idr-stat-desc {
+  font-size: 10px;
+  color: #94a3b8;
+  margin-top: 1px;
+}
+
+.idr-prefix-box {
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(14, 12, 10, 0.85);
+}
+
+.idr-prefix-head {
+  font-size: 11px;
+  font-weight: 800;
+  color: #cfa863;
+  margin-bottom: 6px;
+}
+
+.idr-prefix-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.idr-prefix-chip {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(10, 10, 12, 0.72);
+}

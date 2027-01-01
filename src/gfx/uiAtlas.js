@@ -2810,6 +2810,8 @@ export const UI_ICON_ALIASES = Object.freeze({
   gale_essence: 'potion_gale_essence',
   arcane_focus_tonic: 'potion_arcane_tonic',
   form_imprint_scroll: 'scroll_form_imprint',
+  identify_scroll: 'scroll_blue',
+  scroll_identify: 'scroll_blue',
   tactical_form: 'ui_tactical_form',
   tacticalform: 'ui_tactical_form',
   haste_stage1: 'ui_haste_s1',

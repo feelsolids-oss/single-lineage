@@ -19,6 +19,12 @@ import {
   aggregateEquippedAffixModifiers
 } from '../core/equipAffixes.js';
 import {
+  IDENTIFY_SCROLL_ITEM_ID,
+  isEquipIdentified,
+  sanitizeEquipRandomStats,
+  aggregateEquippedRandomStats
+} from '../core/equipIdentify.js';
+import {
   sanitizeEquipCollection,
   computeEquipCollectionModifiers
 } from '../core/equipCollection.js';
@@ -449,11 +455,16 @@ export const GameData = (() => {
   }
 
   let uidCounter = Date.now();
-  function instantiateEquip(templateId, enchant = 0, affixId = null) {
+  function instantiateEquip(templateId, enchant = 0, affixId = null, options = null) {
     const tpl = EQUIP_TEMPLATES[templateId];
     if (!tpl) return null;
     uidCounter += 1;
-    const normAffix = normalizeEquipAffixId(affixId);
+    const identified = options && typeof options === 'object' ? options.identified !== false : true;
+    const normAffix = identified ? normalizeEquipAffixId(affixId) : null;
+    const randomStats = sanitizeEquipRandomStats(
+      options?.randomStats ?? options?.random_stats,
+      { slot: tpl.slot, rarity: tpl.rarity || tpl.grade, identified }
+    );
     return {
       uid: `eq_${uidCounter}_${Math.random().toString(36).slice(2, 6)}`,
       templateId: tpl.templateId,
@@ -469,6 +480,8 @@ export const GameData = (() => {
       requiredLevel: Number.isInteger(tpl.requiredLevel) ? tpl.requiredLevel : undefined,
       hitBonus: tpl.hitBonus ? Number(tpl.hitBonus) : undefined,
       vsTags: tpl.vsTags ? { ...tpl.vsTags } : undefined,
+      identified,
+      randomStats,
       affixId: normAffix,
       enchant: Math.max(0, Math.floor(Number(enchant) || 0))
     };
@@ -513,6 +526,15 @@ export const GameData = (() => {
     crit += affixModifiers.critBonus;
     equipHitBonus += affixModifiers.hitBonus;
     equipTelegraphReduction += affixModifiers.bossTelegraphReduction;
+
+    const randomStatModifiers = aggregateEquippedRandomStats(player?.equipment);
+    atk += randomStatModifiers.atk;
+    def += randomStatModifiers.def;
+    maxHp += randomStatModifiers.bonusHp;
+    maxMp += randomStatModifiers.bonusMp;
+    crit += randomStatModifiers.critBonus;
+    equipHitBonus += randomStatModifiers.hitBonus;
+    equipTelegraphReduction += randomStatModifiers.bossTelegraphReduction;
 
     const collectionModifiers = computeEquipCollectionModifiers(
       player?.equipCollection ?? player?.equip_collection,
@@ -660,18 +682,26 @@ export const GameData = (() => {
       hitRate,
       doubleHitChance,
       evasionBonus: tempoModifiers.evasionBonus,
-      mpRegenBonus: (Number(tempoModifiers.mpRegenBonus) || 0) + (Number(affixModifiers.mpRegenBonus) || 0),
-      undeadAffixBonus: Number(affixModifiers.undeadBonus) || 0,
+      mpRegenBonus:
+        (Number(tempoModifiers.mpRegenBonus) || 0) +
+        (Number(affixModifiers.mpRegenBonus) || 0) +
+        (Number(randomStatModifiers.mpRegenBonus) || 0),
+      undeadAffixBonus:
+        (Number(affixModifiers.undeadBonus) || 0) +
+        (Number(randomStatModifiers.undeadBonus) || 0),
       bossTelegraphReduction: Math.min(
         0.25,
         (Number(tempoModifiers.bossTelegraphReduction) || 0) + equipTelegraphReduction
       ),
-      lifeOnHit: affixModifiers.lifeOnHit,
+      lifeOnHit: affixModifiers.lifeOnHit + randomStatModifiers.lifeOnHit,
       croniaGainBonus: Math.min(
         0.5,
-        affixModifiers.croniaGainBonus + collectionModifiers.croniaGainBonus
+        affixModifiers.croniaGainBonus +
+          randomStatModifiers.croniaGainBonus +
+          collectionModifiers.croniaGainBonus
       ),
       affixModifiers,
+      randomStatModifiers,
       collectionModifiers,
       unbuffedAttackInterval: speedProfile.unbuffedIntervalSec,
       attackRange: speedProfile.attackRange,

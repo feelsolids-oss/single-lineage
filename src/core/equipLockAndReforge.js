@@ -190,8 +190,13 @@ export function evaluateEquipReforge({
   let code = 'OK';
   let reason = '';
   let canReforge = true;
+  const unidentified = item.identified === false || item.is_identified === false;
 
-  if (locked) {
+  if (unidentified) {
+    canReforge = false;
+    code = 'UNIDENTIFIED_EQUIP';
+    reason = '미감정 장비는 [감정 주문서]로 먼저 감정한 뒤에만 접두 재연마가 가능합니다.';
+  } else if (locked) {
     canReforge = false;
     code = 'ITEM_LOCKED';
     reason = '잠금(🔒) 보호 중인 장비는 잠금을 해제한 뒤 감정 재연마할 수 있습니다.';

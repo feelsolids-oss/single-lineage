@@ -91,14 +91,25 @@ export function computeInventoryDomSignature(player, uiState = {}) {
   const eqEntries = EQUIPMENT_SLOT_ORDER.map((slot) => {
     const eq = player.equipment?.[slot];
     if (!eq) return `${slot}:-`;
-    return `${slot}:${eq.uid || ''}:${eq.templateId || eq.itemId || ''}:${Math.floor(Number(eq.enchant ?? eq.enhance ?? 0))}:${eq.affixId || eq.affix_id || ''}:${eq.locked ? 1 : 0}`;
+    const rsKey =
+      eq.randomStats && typeof eq.randomStats === 'object'
+        ? Object.entries(eq.randomStats)
+            .map(([k, v]) => `${k}${v}`)
+            .join('.')
+        : '';
+    return `${slot}:${eq.uid || ''}:${eq.templateId || eq.itemId || ''}:${Math.floor(Number(eq.enchant ?? eq.enhance ?? 0))}:${eq.affixId || eq.affix_id || ''}:${eq.identified === false ? 0 : 1}:${rsKey}:${eq.locked ? 1 : 0}`;
   }).join(',');
 
   const bagEntries = (Array.isArray(player.bagEquips) ? player.bagEquips : [])
-    .map(
-      (eq) =>
-        `${eq?.uid || ''}:${eq?.templateId || eq?.itemId || ''}:${eq?.slot || ''}:${Math.floor(Number(eq?.enchant ?? eq?.enhance ?? 0))}:${eq?.affixId || eq?.affix_id || ''}:${eq?.locked ? 1 : 0}`
-    )
+    .map((eq) => {
+      const rsKey =
+        eq?.randomStats && typeof eq.randomStats === 'object'
+          ? Object.entries(eq.randomStats)
+              .map(([k, v]) => `${k}${v}`)
+              .join('.')
+          : '';
+      return `${eq?.uid || ''}:${eq?.templateId || eq?.itemId || ''}:${eq?.slot || ''}:${Math.floor(Number(eq?.enchant ?? eq?.enhance ?? 0))}:${eq?.affixId || eq?.affix_id || ''}:${eq?.identified === false ? 0 : 1}:${rsKey}:${eq?.locked ? 1 : 0}`;
+    })
     .join(',');
 
   const skillsKey = Array.isArray(player.unlockedSkills) ? player.unlockedSkills.join(',') : '';
@@ -150,14 +161,25 @@ export function computeEquipmentDomSignature(player, derivedStats, uiState = {})
   const eqEntries = EQUIPMENT_SLOT_ORDER.map((slot) => {
     const eq = player.equipment?.[slot];
     if (!eq) return `${slot}:-`;
-    return `${slot}:${eq.uid || ''}:${eq.templateId || eq.itemId || ''}:${Math.floor(Number(eq.enchant ?? eq.enhance ?? 0))}:${eq.affixId || eq.affix_id || ''}:${eq.locked ? 1 : 0}`;
+    const rsKey =
+      eq.randomStats && typeof eq.randomStats === 'object'
+        ? Object.entries(eq.randomStats)
+            .map(([k, v]) => `${k}${v}`)
+            .join('.')
+        : '';
+    return `${slot}:${eq.uid || ''}:${eq.templateId || eq.itemId || ''}:${Math.floor(Number(eq.enchant ?? eq.enhance ?? 0))}:${eq.affixId || eq.affix_id || ''}:${eq.identified === false ? 0 : 1}:${rsKey}:${eq.locked ? 1 : 0}`;
   }).join(',');
 
   const bagEntries = (Array.isArray(player.bagEquips) ? player.bagEquips : [])
-    .map(
-      (eq) =>
-        `${eq?.uid || ''}:${eq?.templateId || eq?.itemId || ''}:${eq?.slot || ''}:${Math.floor(Number(eq?.enchant ?? eq?.enhance ?? 0))}:${eq?.affixId || eq?.affix_id || ''}:${eq?.locked ? 1 : 0}`
-    )
+    .map((eq) => {
+      const rsKey =
+        eq?.randomStats && typeof eq.randomStats === 'object'
+          ? Object.entries(eq.randomStats)
+              .map(([k, v]) => `${k}${v}`)
+              .join('.')
+          : '';
+      return `${eq?.uid || ''}:${eq?.templateId || eq?.itemId || ''}:${eq?.slot || ''}:${Math.floor(Number(eq?.enchant ?? eq?.enhance ?? 0))}:${eq?.affixId || eq?.affix_id || ''}:${eq?.identified === false ? 0 : 1}:${rsKey}:${eq?.locked ? 1 : 0}`;
+    })
     .join(',');
 
   const d = derivedStats || {};

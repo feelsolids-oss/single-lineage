@@ -315,7 +315,7 @@ describe('[Phase C10] 1·2단 가속 소모품 도핑 & 6단계 레벨별 전술
       { id: FORM_IMPRINT_SCROLL_ID, price: 420 }
     ];
 
-    expect(Object.keys(CANONICAL_SHOP_CATALOG_PRICES)).toHaveLength(31);
+    expect(Object.keys(CANONICAL_SHOP_CATALOG_PRICES)).toHaveLength(32);
     for (const spec of expectedNewItems) {
       const itemDef = GameData.ITEMS[spec.id];
       expect(itemDef).toBeTruthy();
@@ -363,7 +363,8 @@ describe('[Phase C10] 1·2단 가속 소모품 도핑 & 6단계 레벨별 전술
       Object.entries(sqlPrices).filter(([itemId]) => !retiredShopIds.has(itemId))
     );
     expect(Object.keys(activeC10Prices)).toHaveLength(31);
-    expect(CANONICAL_SHOP_CATALOG_PRICES).toEqual(activeC10Prices);
+    const { identify_scroll: _addedInC28, ...preC28ShopPrices } = CANONICAL_SHOP_CATALOG_PRICES;
+    expect(preC28ShopPrices).toEqual(activeC10Prices);
   });
 
   it('5) 스마트 오토 우선순위(위기 귀환 · HP 회복 > 가속·전술 형상), 기본값 하위 호환, Presence 경량 동기화 및 절전 스킵·엔진 파사드 200줄 계약을 검증한다', () => {

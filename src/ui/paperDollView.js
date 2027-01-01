@@ -20,6 +20,13 @@ import {
   formatEquipAffixBadgeText,
   aggregateEquippedAffixModifiers
 } from '../core/equipAffixes.js';
+import {
+  isEquipIdentified,
+  sanitizeEquipRandomStats,
+  formatEquipRandomStatLines,
+  formatEquipRandomStatsInlineSummary,
+  aggregateEquippedRandomStats
+} from '../core/equipIdentify.js';
 
 /**
  * 10개 슬롯과 중앙 캐릭터 모형 부위를 잇는 SVG 연결선 좌표(viewBox 0 0 320 340 기준)
@@ -65,6 +72,10 @@ function buildSingleSlotEntry(slot, side, item, equipTemplates, enchantRules) {
       rarity: 'empty',
       enchant: 0,
       locked: false,
+      identified: true,
+      randomStats: {},
+      randomStatLines: [],
+      randomStatsSummary: '',
       affix: null,
       affixBadgeText: '',
       displayName: '미장착',
@@ -82,22 +93,50 @@ function buildSingleSlotEntry(slot, side, item, equipTemplates, enchantRules) {
 
   const tpl = equipTemplates?.[item.templateId] || equipTemplates?.[item.itemId] || null;
   const enchant = Math.max(0, Math.floor(Number(item.enchant ?? item.enhance ?? 0)));
-  const affix = getEquipAffix(item.affixId ?? item.affix_id);
+  const identified = isEquipIdentified(item);
+  const affix = identified ? getEquipAffix(item.affixId ?? item.affix_id) : null;
+  const rarity = item.rarity || tpl?.rarity || 'common';
+  const randomStats = sanitizeEquipRandomStats(item.randomStats ?? item.random_stats, {
+    slot: item.slot || tpl?.slot || slot,
+    rarity,
+    identified
+  });
+  const randomStatLines = formatEquipRandomStatLines(randomStats, {
+    slot: item.slot || tpl?.slot || slot,
+    rarity
+  });
   const bonus =
     typeof enchantRules?.getBonusStats === 'function'
       ? enchantRules.getBonusStats({ ...item, enchant })
       : { atk: 0, def: 0, hp: 0 };
 
-  const totalAtk = Math.floor(Number(tpl?.atk || 0) + Number(bonus.atk || 0) + Number(affix?.atk || 0));
-  const totalDef = Math.floor(Number(tpl?.def || 0) + Number(bonus.def || 0) + Number(affix?.def || 0));
-  const totalHp = Math.floor(Number(tpl?.bonusHp || 0) + Number(bonus.hp || 0) + Number(affix?.bonusHp || 0));
-  const totalMp = Math.floor(Number(tpl?.bonusMp || 0) + Number(affix?.bonusMp || 0));
-  const critBonus = Number(tpl?.critBonus || 0) + Number(affix?.critBonus || 0);
-  const hitBonus = Number(tpl?.hitBonus || item.hitBonus || 0) + Number(affix?.hitBonus || 0);
-  const mpRegenBonus = Number(affix?.mpRegenBonus || 0);
-  const undeadBonus = Number(affix?.undeadBonus || 0);
+  const totalAtk = Math.floor(
+    Number(tpl?.atk || 0) + Number(bonus.atk || 0) + Number(affix?.atk || 0) + Number(randomStats.atk || 0)
+  );
+  const totalDef = Math.floor(
+    Number(tpl?.def || 0) + Number(bonus.def || 0) + Number(affix?.def || 0) + Number(randomStats.def || 0)
+  );
+  const totalHp = Math.floor(
+    Number(tpl?.bonusHp || 0) +
+      Number(bonus.hp || 0) +
+      Number(affix?.bonusHp || 0) +
+      Number(randomStats.bonusHp || 0)
+  );
+  const totalMp = Math.floor(
+    Number(tpl?.bonusMp || 0) + Number(affix?.bonusMp || 0) + Number(randomStats.bonusMp || 0)
+  );
+  const critBonus =
+    Number(tpl?.critBonus || 0) + Number(affix?.critBonus || 0) + Number(randomStats.critPct || 0) * 0.01;
+  const hitBonus =
+    Number(tpl?.hitBonus || item.hitBonus || 0) +
+    Number(affix?.hitBonus || 0) +
+    Number(randomStats.hitPct || 0) * 0.01;
+  const mpRegenBonus = Number(affix?.mpRegenBonus || 0) + Number(randomStats.mpRegen || 0);
+  const undeadBonus = Number(affix?.undeadBonus || 0) + Number(randomStats.undeadPct || 0) * 0.01;
   const bossTelegraphReduction =
-    Number(tpl?.bossTelegraphReduction || 0) + Number(affix?.bossTelegraphReduction || 0);
+    Number(tpl?.bossTelegraphReduction || 0) +
+    Number(affix?.bossTelegraphReduction || 0) +
+    Number(randomStats.telegraphPct || 0) * 0.01;
   const baseName = item.name || tpl?.name || item.templateId || slot;
 
   return {
@@ -111,12 +150,16 @@ function buildSingleSlotEntry(slot, side, item, equipTemplates, enchantRules) {
     item,
     template: tpl,
     iconKey: item.iconType || tpl?.iconType || tpl?.sprite || emptyIcon,
-    rarity: item.rarity || tpl?.rarity || 'common',
+    rarity,
     enchant,
     locked: Boolean(item.locked === true || item.is_locked === true),
+    identified,
+    randomStats,
+    randomStatLines,
+    randomStatsSummary: formatEquipRandomStatsInlineSummary(randomStats),
     affix,
     affixBadgeText: affix ? formatEquipAffixBadgeText(affix.id) : '',
-    displayName: formatAffixedEquipName(baseName, affix?.id, enchant),
+    displayName: formatAffixedEquipName(baseName, affix?.id, enchant, { identified }),
     totalAtk,
     totalDef,
     totalHp,
@@ -150,6 +193,7 @@ export function buildPaperDollModel(player, equipTemplates = {}, enchantRules = 
   const equippedCount = allSlots.filter((s) => s.equipped).length;
   const totalEnhance = allSlots.reduce((acc, s) => acc + (s.equipped ? s.enchant : 0), 0);
   const affixSummary = aggregateEquippedAffixModifiers(equipment);
+  const randomStatsSummaryAll = aggregateEquippedRandomStats(equipment);
 
   return {
     leftSlots,
@@ -160,6 +204,7 @@ export function buildPaperDollModel(player, equipTemplates = {}, enchantRules = 
     totalSlotCount: EQUIPMENT_SLOT_ORDER.length,
     totalEnhance,
     affixSummary,
+    randomStatsSummaryAll,
     classId: player?.classId || 'knight',
     className: player?.className || '모험가',
     heroName: player?.name || '영웅',
@@ -189,8 +234,12 @@ export function getCompatibleBagEquipsForSlot(
 
     let canEquipNow = true;
     let blockReason = '';
+    const identified = isEquipIdentified(item);
 
-    if (classId && Array.isArray(tpl?.classes) && tpl.classes.length > 0 && !tpl.classes.includes(classId)) {
+    if (!identified) {
+      canEquipNow = false;
+      blockReason = '🔍 미감정 (가방에서 감정 필요)';
+    } else if (classId && Array.isArray(tpl?.classes) && tpl.classes.length > 0 && !tpl.classes.includes(classId)) {
       canEquipNow = false;
       blockReason = '타 직업 전용';
     } else if (Number.isInteger(tpl?.requiredLevel) && level < tpl.requiredLevel) {
@@ -199,18 +248,27 @@ export function getCompatibleBagEquipsForSlot(
     }
 
     const enchant = Math.max(0, Math.floor(Number(item.enchant ?? item.enhance ?? 0)));
-    const affix = getEquipAffix(item.affixId ?? item.affix_id);
+    const affix = identified ? getEquipAffix(item.affixId ?? item.affix_id) : null;
+    const rarity = item.rarity || tpl?.rarity || 'common';
+    const randomStats = sanitizeEquipRandomStats(item.randomStats ?? item.random_stats, {
+      slot: item.slot || tpl?.slot || targetSlot,
+      rarity,
+      identified
+    });
     const baseName = item.name || tpl?.name || item.templateId;
     results.push({
       item,
       template: tpl,
       iconKey: item.iconType || tpl?.iconType || tpl?.sprite || 'ui_equipment',
-      rarity: item.rarity || tpl?.rarity || 'common',
+      rarity,
       enchant,
       locked: Boolean(item.locked === true || item.is_locked === true),
+      identified,
+      randomStats,
+      randomStatsSummary: formatEquipRandomStatsInlineSummary(randomStats),
       affix,
       affixBadgeText: affix ? formatEquipAffixBadgeText(affix.id) : '',
-      displayName: formatAffixedEquipName(baseName, affix?.id, enchant),
+      displayName: formatAffixedEquipName(baseName, affix?.id, enchant, { identified }),
       canEquipNow,
       blockReason
     });

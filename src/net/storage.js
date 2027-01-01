@@ -15,6 +15,11 @@ import {
   resolveTargetEquipSlot
 } from '../core/equipmentSlots.js';
 import { normalizeEquipAffixId } from '../core/equipAffixes.js';
+import {
+  isEquipIdentified,
+  sanitizeEquipRandomStats,
+  hasEquipRandomStats
+} from '../core/equipIdentify.js';
 import { sanitizeEquipCollection } from '../core/equipCollection.js';
 import {
   PROOF_TOWER_MAP_ID,
@@ -269,6 +274,7 @@ export const StorageService = (() => {
       const eq = characterData.equipment?.[slot];
       const itemId = eq?.templateId || eq?.itemId;
       if (eq && itemId) {
+        const identified = isEquipIdentified(eq);
         items.push({
           item_id: String(itemId),
           enhance: clampInt(eq.enchant ?? eq.enhance ?? 0, 0, MAX_EQUIP_ENHANCE),
@@ -278,7 +284,13 @@ export const StorageService = (() => {
           equipped: true,
           durability: 100,
           bound: Boolean(isBoundItem(eq, itemsMap) || isBoundItem(itemId, itemsMap)),
-          affix_id: normalizeEquipAffixId(eq.affixId ?? eq.affix_id),
+          affix_id: identified ? normalizeEquipAffixId(eq.affixId ?? eq.affix_id) : null,
+          identified,
+          random_stats: sanitizeEquipRandomStats(eq.randomStats ?? eq.random_stats, {
+            slot,
+            rarity: eq.rarity || eq.grade,
+            identified
+          }),
           locked: Boolean(eq.locked === true || eq.is_locked === true)
         });
       }
@@ -301,6 +313,8 @@ export const StorageService = (() => {
           durability: 100,
           bound: Boolean(isBoundItem(itemId, itemsMap)),
           affix_id: null,
+          identified: true,
+          random_stats: {},
           locked: false
         });
       }
@@ -318,7 +332,12 @@ export const StorageService = (() => {
       const ranked = rawBagEquips.map((eq, idx) => {
         const isLocked = eq.locked === true || eq.is_locked === true ? 1 : 0;
         const enh = clampInt(eq.enchant ?? eq.enhance ?? 0, 0, MAX_EQUIP_ENHANCE);
-        const hasAffix = normalizeEquipAffixId(eq.affixId ?? eq.affix_id) ? 1 : 0;
+        const hasAffix =
+          normalizeEquipAffixId(eq.affixId ?? eq.affix_id) ||
+          hasEquipRandomStats(eq.randomStats ?? eq.random_stats) ||
+          !isEquipIdentified(eq)
+            ? 1
+            : 0;
         const rRank = rarityRank[String(eq.rarity || eq.grade || 'common').toLowerCase()] || 0;
         const score = isLocked * 50000 + enh * 1000 + hasAffix * 200 + rRank * 50;
         return { eq, idx, score };
@@ -332,6 +351,7 @@ export const StorageService = (() => {
       if (eq && itemId && bagSlot <= 99) {
         const canonical = getCanonicalItemSlot(itemId, eq.slot);
         const slot = VALID_ITEM_EQUIP_SLOTS.includes(canonical) ? canonical : null;
+        const identified = isEquipIdentified(eq);
         items.push({
           item_id: String(itemId),
           enhance: clampInt(eq.enchant ?? eq.enhance ?? 0, 0, MAX_EQUIP_ENHANCE),
@@ -341,7 +361,13 @@ export const StorageService = (() => {
           equipped: false,
           durability: 100,
           bound: Boolean(isBoundItem(eq, itemsMap) || isBoundItem(itemId, itemsMap)),
-          affix_id: normalizeEquipAffixId(eq.affixId ?? eq.affix_id),
+          affix_id: identified ? normalizeEquipAffixId(eq.affixId ?? eq.affix_id) : null,
+          identified,
+          random_stats: sanitizeEquipRandomStats(eq.randomStats ?? eq.random_stats, {
+            slot,
+            rarity: eq.rarity || eq.grade,
+            identified
+          }),
           locked: Boolean(eq.locked === true || eq.is_locked === true)
         });
       }
@@ -354,6 +380,7 @@ export const StorageService = (() => {
       if (eq && itemId && whSlot <= 199) {
         const canonical = getCanonicalItemSlot(itemId, eq.slot);
         const slot = VALID_ITEM_EQUIP_SLOTS.includes(canonical) ? canonical : null;
+        const identified = isEquipIdentified(eq);
         items.push({
           item_id: String(itemId),
           enhance: clampInt(eq.enchant ?? eq.enhance ?? 0, 0, MAX_EQUIP_ENHANCE),
@@ -363,7 +390,13 @@ export const StorageService = (() => {
           equipped: false,
           durability: 100,
           bound: Boolean(isBoundItem(eq, itemsMap) || isBoundItem(itemId, itemsMap)),
-          affix_id: normalizeEquipAffixId(eq.affixId ?? eq.affix_id),
+          affix_id: identified ? normalizeEquipAffixId(eq.affixId ?? eq.affix_id) : null,
+          identified,
+          random_stats: sanitizeEquipRandomStats(eq.randomStats ?? eq.random_stats, {
+            slot,
+            rarity: eq.rarity || eq.grade,
+            identified
+          }),
           locked: Boolean(eq.locked === true || eq.is_locked === true)
         });
       }
@@ -466,7 +499,13 @@ export const StorageService = (() => {
       requiredLevel: Number.isInteger(tpl?.requiredLevel) ? tpl.requiredLevel : undefined,
       hitBonus: tpl?.hitBonus ? Number(tpl.hitBonus) : undefined,
       vsTags: tpl?.vsTags ? { ...tpl.vsTags } : undefined,
-      affixId: normalizeEquipAffixId(row.affix_id ?? row.affixId),
+      identified: isEquipIdentified(row),
+      randomStats: sanitizeEquipRandomStats(row.random_stats ?? row.randomStats, {
+        slot,
+        rarity: tpl?.rarity || tpl?.grade || 'common',
+        identified: isEquipIdentified(row)
+      }),
+      affixId: isEquipIdentified(row) ? normalizeEquipAffixId(row.affix_id ?? row.affixId) : null,
       locked: Boolean(row.locked === true || row.is_locked === true),
       enchant: enhanceVal,
       enhance: enhanceVal
@@ -2041,6 +2080,89 @@ export const StorageService = (() => {
     }
   }
 
+  // ---- 공개 API 13b: 서버 권위 미감정 영웅·전설 장비 감정 (Phase C28) ----
+  async function identifyEquip(targetPayload) {
+    if (!targetPayload || typeof targetPayload !== 'object') {
+      return {
+        ok: false,
+        source: 'validation',
+        code: 'INVALID_TARGET',
+        error: '감정할 대상 장비 정보가 유효하지 않습니다.'
+      };
+    }
+
+    const activeToken = currentSession?.token || readSessionStorage()?.token || null;
+    if (!activeToken) {
+      const msg = showSaveAlertBanner(
+        'NO_SESSION',
+        '서버 세션이 없어 장비 감정을 진행할 수 없습니다. 다시 로그인해주세요.'
+      );
+      return {
+        ok: false,
+        source: 'offline',
+        code: 'NO_SESSION',
+        error: msg
+      };
+    }
+
+    try {
+      const res = await callRpc('api_identify_equip', {
+        p_session_token: activeToken,
+        p_target: targetPayload
+      });
+
+      if (res?.ok === false && res?.code === 'INVALID_SESSION') {
+        clearSession();
+        showSaveAlertBanner('INVALID_SESSION', '');
+      }
+
+      if (!res || res.ok !== true) {
+        return {
+          ok: false,
+          source: 'remote',
+          code: res?.code || 'IDENTIFY_FAILED',
+          error: res?.error || '장비 감정 처리에 실패했습니다.'
+        };
+      }
+
+      hideSaveAlertBanner();
+      return {
+        ok: true,
+        source: 'remote',
+        target_row_id: res.target_row_id ?? null,
+        item_id: res.item_id || null,
+        enhance: Number(res.enhance ?? 0),
+        rarity: res.rarity || 'hero',
+        identified: true,
+        new_affix_id: normalizeEquipAffixId(res.new_affix_id),
+        random_stats: sanitizeEquipRandomStats(res.random_stats, {
+          slot: res.equip_slot || null,
+          rarity: res.rarity || 'hero',
+          identified: true
+        }),
+        line_count: Number(res.line_count ?? 0),
+        scroll_remaining: Number(res.scroll_remaining ?? 0),
+        cur: res.cur ?? null,
+        items: Array.isArray(res.items) ? res.items : null,
+        warehouse: Array.isArray(res.warehouse) ? res.warehouse : null
+      };
+    } catch (err) {
+      const missingRpc = err?.status === 404 || err?.code === 'PGRST202';
+      const msg = showSaveAlertBanner(
+        missingRpc ? 'RPC_NOT_DEPLOYED' : 'NETWORK_ERROR',
+        missingRpc
+          ? '서버 DB에 장비 감정 기능(api_identify_equip)이 아직 배포되지 않았습니다. 최신 마이그레이션 적용 상태를 확인해주세요.'
+          : `서버와 통신할 수 없어 장비 감정을 완료하지 못했습니다. 연결 상태를 확인해주세요.${err?.status ? ` (HTTP ${err.status})` : ''}`
+      );
+      return {
+        ok: false,
+        source: 'remote',
+        code: missingRpc ? 'RPC_NOT_DEPLOYED' : (err?.code || 'NETWORK_ERROR'),
+        error: msg
+      };
+    }
+  }
+
   // ---- 공개 API 14: 서버 권위 장비 도감 영구 등록(소모) (Phase C20) ----
   async function registerEquipCollection(targetPayload = {}) {
     if (!targetPayload || typeof targetPayload !== 'object') {
@@ -2802,6 +2924,7 @@ export const StorageService = (() => {
     submitSanctuaryScore,
     imprintSanctuary,
     reforgeEquipAffix,
+    identifyEquip,
     registerEquipCollection,
     listMarketItems,
     registerMarketItem,
@@ -2824,6 +2947,7 @@ export const unlockCompanion = StorageService.unlockCompanion;
 export const submitSanctuaryScore = StorageService.submitSanctuaryScore;
 export const imprintSanctuary = StorageService.imprintSanctuary;
 export const reforgeEquipAffix = StorageService.reforgeEquipAffix;
+export const identifyEquip = StorageService.identifyEquip;
 export const registerEquipCollection = StorageService.registerEquipCollection;
 export const listMarketItems = StorageService.listMarketItems;
 export const registerMarketItem = StorageService.registerMarketItem;

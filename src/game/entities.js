@@ -1402,6 +1402,7 @@ export function createEntitiesDomain(ctx = {}) {
           const willAutoSell = shouldAutoSellDroppedEquip({
             tpl,
             affixId: d.affixId,
+            identified: d.identified !== false,
             settings: player.autoSettings,
             isBound: Boolean(GameData.isBoundItem?.(d.templateId))
           });
@@ -1959,6 +1960,7 @@ export function createEntitiesDomain(ctx = {}) {
         shouldAutoSellDroppedEquip({
           tpl,
           affixId: d.affixId,
+          identified: d.identified !== false,
           settings: player.autoSettings,
           isBound: Boolean(GameData.isBoundItem?.(d.templateId))
         });
@@ -2004,8 +2006,11 @@ export function createEntitiesDomain(ctx = {}) {
         actions.tryClaimLegendaryDrop?.(tpl, d.monsterId || null, d)?.catch?.(() => {});
         return true;
       }
-      const affixId = normalizeEquipAffixId(d.affixId);
-      const fullName = formatAffixedEquipName(tpl.name, affixId, 0);
+      const isIdentifiedDrop = d.identified !== false;
+      const affixId = isIdentifiedDrop ? normalizeEquipAffixId(d.affixId) : null;
+      const fullName = formatAffixedEquipName(tpl.name, affixId, 0, {
+        identified: isIdentifiedDrop
+      });
       if (autoSoldDrop) {
         const sellVal = calcEquipSellPrice(
           { templateId: tpl.templateId, enchant: 0 },
@@ -2043,6 +2048,8 @@ export function createEntitiesDomain(ctx = {}) {
         safeEnhance: typeof tpl.safeEnhance === 'number' ? tpl.safeEnhance : undefined,
         requiredLevel: Number.isInteger(tpl.requiredLevel) ? tpl.requiredLevel : undefined,
         hitBonus: tpl.hitBonus ? Number(tpl.hitBonus) : undefined,
+        identified: isIdentifiedDrop,
+        randomStats: {},
         affixId,
         enchant: 0
       };
@@ -2054,11 +2061,20 @@ export function createEntitiesDomain(ctx = {}) {
         fullName,
         rarity: tpl.rarity || tpl.grade || 'common',
         affixId,
-        affixSummary: affixId ? formatEquipAffixBadgeText(affixId) : '',
+        affixSummary: !isIdentifiedDrop
+          ? '미감정 (감정 주문서 필요)'
+          : affixId
+            ? formatEquipAffixBadgeText(affixId)
+            : '',
         mapName: GameData.MAPS?.[player.mapId]?.name || player.mapId || ''
       });
-      SoundEngine.playItemDrop(Boolean(affixId));
-      if (affixId) {
+      SoundEngine.playItemDrop(!isIdentifiedDrop || Boolean(affixId));
+      if (!isIdentifiedDrop) {
+        actions.log?.(
+          `🔍 [미감정 영웅 장비 획득] [${fullName}] 획득! (도라의 잡화 상점 [감정 주문서]로 잠재 각인 해방)`,
+          'enchant-ok'
+        );
+      } else if (affixId) {
         actions.log?.(
           `✨ [감정 옵션 발현] 장비 [${fullName}] 획득! (${formatEquipAffixBadgeText(affixId)})`,
           'enchant-ok'
@@ -2066,11 +2082,13 @@ export function createEntitiesDomain(ctx = {}) {
       } else {
         actions.log?.(`⚔ 장비 [${tpl.name}]을(를) 획득했습니다!`, 'drop');
       }
-      // 감정 옵션(흡혈의 등) 또는 영웅 이상 장비 획득 시 탭 즉시 종료에도 유실되지 않도록 즉시 비동기 저장
+      // 감정 옵션(흡혈의 등) 또는 미감정·영웅 이상 장비 획득 시 탭 즉시 종료에도 유실되지 않도록 즉시 비동기 저장
       const nowPickupMs = Date.now();
       if (
+        !isIdentifiedDrop ||
         affixId ||
         tpl.rarity === 'hero' ||
+        tpl.grade === 'unique' ||
         !state.lastEquipPickupSaveAt ||
         nowPickupMs - state.lastEquipPickupSaveAt >= 5000
       ) {

@@ -240,11 +240,14 @@ export function getEquipAffix(affixId) {
   return norm ? EQUIP_AFFIXES_BY_ID[norm] : null;
 }
 
-export function formatAffixedEquipName(baseName, affixId, enchant = 0) {
+export function formatAffixedEquipName(baseName, affixId, enchant = 0, options = null) {
   const safeName = String(baseName || '장비');
-  const affix = getEquipAffix(affixId);
   const enh = Math.max(0, Math.floor(Number(enchant || 0)));
   const enhPrefix = enh > 0 ? `+${enh} ` : '';
+  if (options && typeof options === 'object' && options.identified === false) {
+    return `[미감정] ${enhPrefix}${safeName}`;
+  }
+  const affix = getEquipAffix(affixId);
   const affixPrefix = affix ? `${affix.prefix} ` : '';
   return `${enhPrefix}${affixPrefix}${safeName}`;
 }
@@ -345,6 +348,7 @@ export function aggregateEquippedAffixModifiers(equipment = null) {
 
   for (const [slot, inst] of Object.entries(equipment)) {
     if (!inst) continue;
+    if (inst.identified === false || inst.is_identified === false) continue;
     const affix = getEquipAffix(inst.affixId ?? inst.affix_id);
     if (!affix) continue;
     totals.count += 1;
