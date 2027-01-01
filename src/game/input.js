@@ -235,6 +235,9 @@ export function createInputDomain(ctx = {}) {
         } else if (k === 'j' && !e.ctrlKey && !e.metaKey && !e.altKey) {
           e.preventDefault();
           state.callbacks?.onOpenModal?.('market');
+        } else if (k === 'u' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault();
+          state.callbacks?.onOpenModal?.('prooftower');
         }
       });
 

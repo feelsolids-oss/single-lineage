@@ -923,6 +923,7 @@ export function createLoopDomain(ctx = {}) {
         actions.updatePlayerControlAndAI?.(dt);
         actions.updateAutoBuffs?.();
         actions.updateMonsters?.(dt);
+        actions.tickProofTowerRun?.(dt);
         actions.flushPendingMobHits?.(wallNow);
         broadcastOpenFieldSnapshotIfDue(wallNow);
         actions.updateProjectiles?.(dt);

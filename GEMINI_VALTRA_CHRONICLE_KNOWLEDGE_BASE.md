@@ -278,6 +278,10 @@ single-lineage/
 - **인게임 드랍처 도감 & 사냥터 원클릭 이동 (`dropCodex.js`, `dropCodexPanel.js`, 단축키 `G`)**: 드랍 전용 10-슬롯 장비(장갑·부츠·반지·목걸이·영웅 망토)와 무기·방어구·제작 재료·비전 각인서·동행 계약석의 몬스터별 드랍 확률(`%`), 보스 여부, 출현 사냥터를 11개 부위 탭·5개 등급 탭·`드랍 전용만` 필터·실시간 검색(포커스/한글 IME 보존 인플레이스 갱신)으로 조회하고, 현재 위치·성소 속박 여부를 검증해 `[🌀 사냥터 이동]` 버튼 1클릭으로 목표 파밍 사냥터에 즉시 진입할 수 있다(메뉴 팝오버, 인벤토리 상단/아이템 상세 `[획득처 도감]`, 페이퍼돌 장비창 부위별 `[드랍 사냥터 찾기]` 양방향 연동).
 - **드랍 장비 감정(랜덤 추가 접두 옵션 8종) (`equipAffixes.js`, `character_items.affix_id`)**: 몬스터·보스가 드랍하는 장비에 등급 비례 확률(일반 `28%`, 희귀 `45%`, 영웅 `65%`, 전설 `85%`, 보스 처치 시 `+15%p` 가산 — Web Crypto CSPRNG 사용으로 `Math.random` 시뮬레이션 시드 무교란)로 8종의 다크 판타지 접두사(`예리한` `keen` 치명+2%·명중+1%, `맹공의` `fierce` 공격+3, `견고한` `sturdy` 방어+3, `생명의` `vital` 최대 HP+45, `비전의` `arcane` 최대 MP+35·공격+1, `흡혈의` `vampiric` 적중 시 HP+3 회복, `탐욕의` `avarice` 처치 크로니아+6%[합산 상한 +36%], `결계의` `warding` 보스 예고 장판 피해-3%·방어+1)가 부여된다. 신규 테이블 추가 없이 `public.character_items.affix_id` 컬럼과 `CHECK` 제약, `calc_character_combat_stats`, `api_get_character`, `api_save_progress`에 100% 멱등 동기화했다.
 
+### 4.16 증명의 탑 1~20단계 · 최초 돌파/주간 정산 · 단계 랭킹 (`Phase C23`)
+- **증명의 탑 (`proofTower.js`, `proofTowerPanel.js`, 단축키 `U`)**: `속삭임 섬`에서 입장하는 1~20단계 솔로 결투 성단(`proof_tower`, 비열거형 인스턴스 맵으로 기존 12개 오픈필드 불변 및 Realtime 패킷 0건). 매 단계는 제한시간(`75~105초`) 내에 **[웨이브 1: 전위 결사대]** 섬멸 후 **[웨이브 2: 단계 수문장(+정예 호위)]** 을 격파하는 실전 타임어택으로 진행되며, 실패·전투 불능 시 경험치·성향·성소 속박 페널티가 0건이고 즉시 `속삭임 섬`으로 안전 복귀한다. 20단계 최종 수문장 `영겁의 증명자 아페이론`은 10슬롯 전 부위 고강화·전투 감정 접두·장비 수집 도감(130인장) 완성을 요구하는 최종 엔드 목표로 설계되었다.
+- **서버 권위 정산 & 랭킹 (`characters.proof_tower`, `api_proof_tower_complete`, `api_proof_tower_claim_weekly`, `api_proof_tower_rankings`)**: 신규 테이블 추가 없이 단계별 최초 돌파 확정 보상(크로니아·`결속의 심연 결정`·`별철`·`영혼 결속석`·`축복의 강화 서`·`비전 도약 강화 서`·`고룡의 업화 심장`), 7일 에포크(`ptw_<idx>`) 주간 도달 정산 보상, 무잠금 최고 단계·최단 기록 랭킹(최대 20위)을 제공한다.
+
 ---
 
 ## 5. 공유 Supabase (`GOWON`) 데이터베이스 & RPC 레퍼런스
@@ -296,6 +300,8 @@ single-lineage/
   - `unlocked_companions jsonb NOT NULL DEFAULT '[]'::jsonb` (`C6`, 서버 전용 권위)
   - `active_companion_id text DEFAULT NULL` (`C6`, 해금 목록 포함 여부 검증)
   - `active_tempo_buffs jsonb NOT NULL DEFAULT '{}'::jsonb` (`C10`, 1·2단 가속 및 6단계 전술 형상 만료 시각·선호 형상 검증)
+  - `equip_collection jsonb NOT NULL DEFAULT '[]'::jsonb` (`C20`, 장비 수집 도감 130인장 영구 보너스)
+  - `proof_tower jsonb NOT NULL DEFAULT '{}'::jsonb` (`C23`, 증명의 탑 최고 단계·최단 기록·수령 단계·주간 정산 회차)
 - **`public.character_items` 주요 확장 컬럼**:
   - `affix_id text DEFAULT NULL` (`C14`, 8종 감정 접두 옵션 `keen/fierce/sturdy/vital/arcane/vampiric/avarice/warding` `CHECK` 제약 및 비장비 아이템 부여 차단)
 - **`public.guilds` 주요 확장 컬럼**:
@@ -312,6 +318,7 @@ single-lineage/
 | 성향/PvP | `api_alignment_get`, `api_alignment_recover`, `api_atone_alignment`, `api_pvp_attack` | `character_id` 오름차순 교착 방지 잠금, 20% 소각 현상금, 성소 속박, 각인전 `active` 결의단 교전 면책 |
 | 소셜/스냅샷 | `api_social_snapshot(p_session_token, p_mail_limit)` | 45초 단일 폴링으로 성향·파티·거래·우편·결의단·`sanctuary_war`(수호 결의단 & 상위 점수) 일괄 반환 |
 | 성소 각인전 | `api_submit_sanctuary_score`, `api_imprint_sanctuary`, `get_sanctuary_war_state` | 20초 배치 점수 누적(배치 캡 600, `p_batch_key` 멱등), 제단 반경 3.5타일 검증 및 비귀속 창고 보급 입고 |
+| 증명의 탑 | `api_proof_tower_complete`, `api_proof_tower_claim_weekly`, `api_proof_tower_rankings` | 1~20단계 순차 돌파·최초/반복 보상·7일 에포크 주간 도달 정산·무잠금 최고 단계/최단 기록 랭킹 |
 | 파티/경제 | `api_party_*`, `api_trade_*`, `api_mail_*`, `api_guild_*`, `api_claim_legendary_drop` | 귀속 아이템(`bound = true`) 거래·우편·결의단 창고 입고 차단, 전설 드롭 쿨다운 원자 보장 |
 
 ---

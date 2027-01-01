@@ -15,20 +15,11 @@ import { QUOTA_PROFILE_ULTRA_LOW } from './quotaBudget.js';
 function assembleGameEngine() {
   const net = {
     RealtimeClient: {
-      on: () => () => {},
-      connectRoom: async () => ({ ok: false }),
-      switchMap: async () => ({ ok: false }),
-      disconnectRoom: async () => {},
-      sendMove: () => false,
-      flushPriorityEvent: () => false,
-      setDensity: () => null,
-      getThrottleState: () => null,
-      sendFx: () => false,
-      sendCombat: () => false,
-      sendState: () => false,
-      getCurrentMapId: () => '',
-      getHandoffState: () => 'IDLE',
-      getActiveChannelTopics: () => [],
+      on: () => () => {}, connectRoom: async () => ({ ok: false }), switchMap: async () => ({ ok: false }),
+      disconnectRoom: async () => {}, sendMove: () => false, flushPriorityEvent: () => false,
+      setDensity: () => null, getThrottleState: () => null, sendFx: () => false,
+      sendCombat: () => false, sendState: () => false, getCurrentMapId: () => '',
+      getHandoffState: () => 'IDLE', getActiveChannelTopics: () => [],
       getMetrics: () => ({ status: 'IDLE', txPerSec: 0, rxPerSec: 0, p50Ms: 0, p95Ms: 0 })
     },
     PresenceManager: {
@@ -181,7 +172,12 @@ function assembleGameEngine() {
     registerMarketListing: { value: combat.registerMarketListing },
     buyMarketListing: { value: combat.buyMarketListing },
     cancelMarketListing: { value: combat.cancelMarketListing },
-    changeCharacterPin: { value: combat.changeCharacterPin }
+    changeCharacterPin: { value: combat.changeCharacterPin },
+    getProofTowerState: { value: combat.getProofTowerState },
+    startProofTowerStage: { value: combat.startProofTowerStage },
+    forfeitProofTowerRun: { value: combat.forfeitProofTowerRun },
+    claimProofTowerWeeklyReward: { value: combat.claimProofTowerWeeklyReward },
+    fetchProofTowerRankings: { value: combat.fetchProofTowerRankings }
   });
 }
 

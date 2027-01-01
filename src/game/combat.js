@@ -75,6 +75,19 @@ import {
   normalizeMarketListingRow
 } from '../core/consignmentMarket.js';
 import { validatePinChangeInput } from '../core/pinChange.js';
+import {
+  PROOF_TOWER_MAP_ID,
+  PROOF_TOWER_MAX_STAGE,
+  PROOF_TOWER_STAGES,
+  PROOF_TOWER_MIN_VALID_CLEAR_MS,
+  getProofTowerStageSpec,
+  resolveProofTowerWeekCycle,
+  computeProofTowerWeeklyReward,
+  sanitizeProofTowerProgress,
+  evaluateProofTowerEntry,
+  evaluateProofTowerReadiness,
+  formatProofTowerDuration
+} from '../core/proofTower.js';
 import { PowerSaveManager } from '../core/powerSave.js';
 import { RemotePlayers } from './remotePlayers.js';
 import { createPartyExpBatcher } from '../core/expBatcher.js';
@@ -1025,8 +1038,9 @@ export function createCombatDomain(ctx = {}) {
     const hpPct = (player.hp / Math.max(1, derivedStats.maxHp)) * 100;
     const curMap = GameData.MAPS[player.mapId];
     const inSafeZone = isSafeZoneMap(curMap);
+    const inProofTower = Boolean(curMap?.isProofTower || player.mapId === PROOF_TOWER_MAP_ID);
 
-    if (curMap && !inSafeZone) {
+    if (curMap && !inSafeZone && !inProofTower) {
       const crisis = evaluateAutoCrisisEscape({
         hp: player.hp,
         maxHp: derivedStats.maxHp,
@@ -1069,7 +1083,9 @@ export function createCombatDomain(ctx = {}) {
     }
 
     if (hpPct <= player.autoSettings.autoPotionPct && actorState.potionCd <= 0) {
-      if ((player.consumables.red_potion || 0) > 0) {
+      if (inProofTower && (player.consumables.conc_potion || 0) > 0) {
+        useConsumableItem('conc_potion', true);
+      } else if ((player.consumables.red_potion || 0) > 0) {
         useConsumableItem('red_potion', true);
       } else if ((player.consumables.conc_potion || 0) > 0) {
         useConsumableItem('conc_potion', true);
@@ -3944,6 +3960,11 @@ export function createCombatDomain(ctx = {}) {
     const actorState = state.actorState;
     if (!player || !derivedStats) return;
 
+    if (player.mapId === PROOF_TOWER_MAP_ID || state.proofTowerRun?.active) {
+      failActiveProofTowerRun('DEFEAT_DEATH');
+      return;
+    }
+
     const curLv = Math.max(1, Math.min(MAX_LEVEL, Math.floor(Number(player.level) || 1)));
     const prevExp = Math.max(0, Math.floor(Number(player.exp) || 0));
     const deathPen = calcAlignmentDeathPenalty({
@@ -4259,6 +4280,12 @@ export function createCombatDomain(ctx = {}) {
     if (idx >= 0) monsters.splice(idx, 1);
     if (actorState.targetMonster === mob) {
       actorState.targetMonster = null;
+    }
+
+    if (mob?.isProofTowerMob || player?.mapId === PROOF_TOWER_MAP_ID) {
+      actions.spawnBurstParticles?.(mob.x, mob.y, mob.isProofTowerBoss ? '#fbbf24' : '#f87171', mob.isProofTowerBoss ? 32 : 12);
+      onProofTowerMonsterKilled(mob);
+      return;
     }
 
     if (mob.isSummonedMinion) {
@@ -4922,6 +4949,11 @@ export function createCombatDomain(ctx = {}) {
       }
 
       player.consumables[itemId] = evalRes.nextStock;
+      if (player.mapId === PROOF_TOWER_MAP_ID || state.proofTowerRun?.active) {
+        failActiveProofTowerRun('FORFEIT');
+        state.callbacks?.onInventoryChanged?.();
+        return true;
+      }
       transitionToWhisperIsleReturn({
         itemId,
         tpl,
@@ -5110,6 +5142,11 @@ export function createCombatDomain(ctx = {}) {
       actions.log?.('[순간이동 두루마리] 공간이 일그러지며 새로운 위치로 순간이동했습니다.', 'exp');
     } else if (itemId === 'return_scroll') {
       player.consumables[itemId] -= 1;
+      if (player.mapId === PROOF_TOWER_MAP_ID || state.proofTowerRun?.active) {
+        failActiveProofTowerRun('FORFEIT');
+        state.callbacks?.onInventoryChanged?.();
+        return true;
+      }
       transitionToWhisperIsleReturn({
         itemId,
         tpl,
@@ -9244,6 +9281,588 @@ export function createCombatDomain(ctx = {}) {
     };
   }
 
+  // ---------------------------------------------------------------------------
+  // [Phase C23] 증명의 탑 (1~20단계 단계별 도전 던전 · 주간 정산 · 랭킹)
+  // ---------------------------------------------------------------------------
+  if (!state.proofTowerBoard) {
+    state.proofTowerBoard = {
+      rankings: [],
+      weekCycleId: null,
+      weekRemainingSec: 0,
+      lastResult: null,
+      lastFetchedAt: 0
+    };
+  }
+
+  function ensurePlayerProofTowerProgress(player = state.player) {
+    if (!player) return sanitizeProofTowerProgress(null);
+    player.proofTower = sanitizeProofTowerProgress(player.proofTower);
+    return player.proofTower;
+  }
+
+  function spawnProofTowerWave1(stageSpec) {
+    let slotCursor = 1;
+    const angles = [0, Math.PI * 0.5, Math.PI, Math.PI * 1.5, Math.PI * 0.25, Math.PI * 1.25];
+    let idx = 0;
+    for (const grp of stageSpec.wave1 || []) {
+      const count = Math.max(1, Math.floor(Number(grp.count) || 1));
+      for (let i = 0; i < count; i += 1) {
+        const ang = angles[idx % angles.length];
+        const rad = 2.6 + (idx % 2) * 0.9;
+        const sx = 14.0 + Math.cos(ang) * rad;
+        const sy = 12.8 + Math.sin(ang) * rad;
+        actions.spawnProofTowerMonster?.(grp, {
+          x: sx,
+          y: sy,
+          uid: `pt_s${stageSpec.stage}_w1_${slotCursor}`,
+          isBoss: false,
+          slotId: slotCursor
+        });
+        slotCursor += 1;
+        idx += 1;
+      }
+    }
+  }
+
+  function spawnProofTowerWave2(stageSpec) {
+    const bossSpec = stageSpec.wave2?.boss;
+    if (!bossSpec) return null;
+    const bossMob = actions.spawnProofTowerMonster?.(bossSpec, {
+      x: 14.0,
+      y: 11.8,
+      uid: `pt_s${stageSpec.stage}_boss`,
+      isBoss: true,
+      slotId: 900 + stageSpec.stage
+    });
+
+    let escSlot = 20;
+    const escorts = stageSpec.wave2?.escorts || [];
+    let escIdx = 0;
+    for (const grp of escorts) {
+      const count = Math.max(1, Math.floor(Number(grp.count) || 1));
+      for (let i = 0; i < count; i += 1) {
+        const side = escIdx % 2 === 0 ? -1 : 1;
+        actions.spawnProofTowerMonster?.(grp, {
+          x: 14.0 + side * (2.5 + Math.floor(escIdx / 2)),
+          y: 12.8,
+          uid: `pt_s${stageSpec.stage}_esc_${escSlot}`,
+          isBoss: false,
+          slotId: escSlot
+        });
+        escSlot += 1;
+        escIdx += 1;
+      }
+    }
+
+    SoundEngine.playBossSpawn?.();
+    actions.triggerShake?.(9, 0.35);
+    actions.triggerScreenFlash?.('rgba(251, 191, 36, 0.85)', 0.25);
+    actions.spawnBurstParticles?.(14.0, 11.8, '#fbbf24', 32);
+    state.groundEffects?.push({
+      type: 'meteor_ring',
+      x: 14.0,
+      y: 11.8,
+      radius: 3.1,
+      life: 0.75,
+      maxLife: 0.75,
+      color: '#fbbf24'
+    });
+    return bossMob;
+  }
+
+  function startProofTowerStage(stageNumber) {
+    const player = state.player;
+    const actorState = state.actorState;
+    recalcStats();
+    const derivedStats = state.derivedStats;
+    const check = evaluateProofTowerEntry({
+      stageNumber,
+      player,
+      actorState,
+      mapsById: GameData.MAPS,
+      activeRun: state.proofTowerRun
+    });
+    if (!check.ok) {
+      actions.log?.(`⚠ [증명의 탑] ${check.msg}`, 'warn');
+      return { ok: false, code: check.code, error: check.msg };
+    }
+
+    const spec = check.stageSpec;
+    player.hp = derivedStats.maxHp;
+    player.mp = derivedStats.maxMp;
+    actorState.potionCd = 0;
+
+    state.proofTowerRun = {
+      active: true,
+      settling: false,
+      stage: spec.stage,
+      title: spec.title,
+      wardenName: spec.wave2.boss.name,
+      wave: 1,
+      totalWaves: 2,
+      timeLimitSec: spec.timeLimitSec,
+      elapsedSec: 0,
+      remainSec: spec.timeLimitSec,
+      startedAtMs: Date.now()
+    };
+
+    actions.enterMap?.(PROOF_TOWER_MAP_ID, 14.0, 20.5, true);
+    spawnProofTowerWave1(spec);
+
+    actorState.autoHunt = true;
+    PowerSaveManager.setAutoHuntActive(true);
+
+    actions.log?.(
+      `🗼 [증명의 탑 ${spec.stage}단계] "${spec.title}" 도전 개시! (제한시간 ${spec.timeLimitSec}초 · 웨이브 1 전위 결사대 출현)`,
+      'warn'
+    );
+    state.callbacks?.onHudUpdate?.();
+    return {
+      ok: true,
+      stage: spec.stage,
+      timeLimitSec: spec.timeLimitSec
+    };
+  }
+
+  function restoreSafeTownAfterProofTower() {
+    const player = state.player;
+    const actorState = state.actorState;
+    const derivedStats = state.derivedStats || recalcStats();
+    if (!player || !actorState) return;
+
+    actorState.autoHunt = false;
+    PowerSaveManager.setAutoHuntActive(false);
+    actorState.targetMonster = null;
+    actorState.moveTarget = null;
+    actorState.interactTarget = null;
+    actorState.attackCooldown = 0;
+    cancelPendingCombatActions({ resetMotion: true });
+
+    if (derivedStats) {
+      player.hp = derivedStats.maxHp;
+      player.mp = derivedStats.maxMp;
+    }
+    actions.enterMap?.('whisper_isle', 13.0, 14.8, true);
+    state.callbacks?.onHudUpdate?.();
+  }
+
+  function failActiveProofTowerRun(reasonCode = 'TIMEOUT') {
+    const run = state.proofTowerRun;
+    const player = state.player;
+    if (!run || !run.active || run.settling) {
+      if (player && player.mapId === PROOF_TOWER_MAP_ID) {
+        restoreSafeTownAfterProofTower();
+      }
+      return { ok: false, reason: reasonCode };
+    }
+
+    const aliveMobs = (state.monsters || []).filter((m) => m && m.hp > 0);
+    const bossMob = aliveMobs.find((m) => m.isProofTowerBoss) || null;
+    const bossHpRemainPct = bossMob
+      ? Math.max(1, Math.round((bossMob.hp / Math.max(1, bossMob.maxHp)) * 100))
+      : run.wave === 1
+        ? 100
+        : 0;
+    const elapsedMs = Math.max(100, Math.round(run.elapsedSec * 1000));
+    const stageNum = run.stage;
+    const stageTitle = run.title;
+    const wardenName = run.wardenName;
+    const waveReached = run.wave;
+
+    state.proofTowerRun = null;
+    restoreSafeTownAfterProofTower();
+
+    const reasonLabel =
+      reasonCode === 'DEFEAT_DEATH'
+        ? '전투 불능 (경험치·성향 페널티 없음)'
+        : reasonCode === 'FORFEIT'
+          ? '도전 중단 · 자진 귀환'
+          : `제한시간(${run.timeLimitSec}초) 초과`;
+
+    state.proofTowerBoard.lastResult = {
+      outcome: 'defeat',
+      reasonCode,
+      reasonLabel,
+      stage: stageNum,
+      title: stageTitle,
+      wardenName,
+      waveReached,
+      bossHpRemainPct,
+      elapsedMs,
+      atMs: Date.now()
+    };
+
+    actions.log?.(
+      `🛡 [증명의 탑 ${stageNum}단계 실패] ${reasonLabel} — 속삭임 섬으로 안전 귀환했습니다.${bossHpRemainPct > 0 ? ` (수문장 잔여 체력 ${bossHpRemainPct}%)` : ''}`,
+      'warn'
+    );
+    state.saveGate?.markDirty?.('PROOF_TOWER_EXIT');
+    actions.saveCurrentCharacter?.(false);
+    if (reasonCode !== 'FORFEIT') {
+      state.callbacks?.onOpenModal?.('prooftower');
+    }
+    return {
+      ok: true,
+      outcome: 'defeat',
+      reasonCode,
+      stage: stageNum
+    };
+  }
+
+  function forfeitProofTowerRun() {
+    if (!state.proofTowerRun?.active && state.player?.mapId !== PROOF_TOWER_MAP_ID) {
+      return { ok: false, code: 'NOT_IN_TOWER' };
+    }
+    return failActiveProofTowerRun('FORFEIT');
+  }
+
+  async function completeActiveProofTowerRun() {
+    const run = state.proofTowerRun;
+    const player = state.player;
+    if (!run || !run.active || run.settling || !player) return { ok: false };
+    run.settling = true;
+
+    const stageNum = run.stage;
+    const spec = getProofTowerStageSpec(stageNum);
+    const rawElapsedMs = Math.round(run.elapsedSec * 1000);
+    const elapsedMs = Math.max(
+      PROOF_TOWER_MIN_VALID_CLEAR_MS,
+      Math.min(run.timeLimitSec * 1000, rawElapsedMs)
+    );
+
+    state.proofTowerRun = null;
+    restoreSafeTownAfterProofTower();
+
+    const sess = StorageService.getSession?.();
+    const hasRemoteToken = Boolean(sess && sess.token);
+
+    if (hasRemoteToken) {
+      // 소모한 회복약·버프 수량을 먼저 서버에 저장한 뒤 클리어 보상 RPC로 원자 적립한다.
+      await Promise.resolve(actions.saveCurrentCharacter?.(true)).catch(() => {});
+      const rpcRes = await StorageService.completeProofTowerStage({
+        stage: stageNum,
+        elapsedMs
+      });
+
+      if (!rpcRes?.ok) {
+        state.proofTowerBoard.lastResult = {
+          outcome: 'error',
+          stage: stageNum,
+          title: spec?.title || `${stageNum}단계`,
+          elapsedMs,
+          error: rpcRes?.error || '서버 클리어 정산에 실패했습니다.',
+          atMs: Date.now()
+        };
+        actions.log?.(`⚠ [증명의 탑] ${rpcRes?.error || '클리어 보상 정산에 실패했습니다.'}`, 'warn');
+        state.callbacks?.onOpenModal?.('prooftower');
+        return rpcRes;
+      }
+
+      player.proofTower = sanitizeProofTowerProgress(rpcRes.proof_tower);
+      if (Array.isArray(rpcRes.items)) {
+        applyAuthoritativeInventorySnapshot({
+          cur: rpcRes.cur,
+          items: rpcRes.items,
+          warehouse: rpcRes.warehouse
+        });
+      } else {
+        player.cur = Number(rpcRes.cur ?? player.cur);
+        player.gold = player.cur;
+      }
+
+      SoundEngine.playGoldDrop?.();
+      state.proofTowerBoard.lastResult = {
+        outcome: 'victory',
+        stage: stageNum,
+        title: spec?.title || `${stageNum}단계`,
+        wardenName: spec?.wave2?.boss?.name || '',
+        elapsedMs: rpcRes.elapsed_ms,
+        bestMs: rpcRes.best_ms,
+        firstClear: rpcRes.first_clear,
+        isNewRecord: rpcRes.is_new_record,
+        rewardCur: rpcRes.reward_cur,
+        rewardItems: rpcRes.reward_items,
+        atMs: Date.now()
+      };
+
+      actions.log?.(
+        `🏆 [증명의 탑 ${stageNum}단계 돌파!] 기록 ${formatProofTowerDuration(rpcRes.elapsed_ms)}${rpcRes.is_new_record ? ' (최단 신기록!)' : ''} · 보상 +${Number(rpcRes.reward_cur).toLocaleString()} 크로니아${rpcRes.first_clear ? ' 및 최초 돌파 보급품 수령!' : ''}`,
+        'gold'
+      );
+      state.callbacks?.onInventoryChanged?.();
+      state.callbacks?.onHudUpdate?.();
+      state.callbacks?.onOpenModal?.('prooftower');
+      return {
+        ok: true,
+        stage: stageNum,
+        elapsedMs: rpcRes.elapsed_ms,
+        firstClear: rpcRes.first_clear,
+        rewardCur: rpcRes.reward_cur,
+        rewardItems: rpcRes.reward_items
+      };
+    }
+
+    // 오프라인/헤드리스 단위 테스트 모드 (원격 세션 토큰 미보유 시에만 로컬 규칙으로 정산)
+    const prog = ensurePlayerProofTowerProgress(player);
+    const firstClear = !prog.claimedStages.includes(stageNum);
+    const rewardCur = firstClear ? (spec?.reward?.cronia || 0) : (spec?.reward?.repeatCronia || 0);
+    const rewardItems = firstClear
+      ? (spec?.reward?.items || []).map((it) => ({ item_id: it.itemId, qty: it.qty }))
+      : [];
+
+    player.cur = Math.max(0, Math.floor((player.cur ?? player.gold ?? 0) + rewardCur));
+    player.gold = player.cur;
+    for (const it of rewardItems) {
+      player.consumables[it.item_id] = Math.min(9999, (player.consumables[it.item_id] || 0) + it.qty);
+    }
+
+    const prevBest = prog.bestTimes[String(stageNum)] || null;
+    const isNewRecord = !prevBest || elapsedMs < prevBest;
+    const nextBestTimes = {
+      ...prog.bestTimes,
+      [String(stageNum)]: isNewRecord ? elapsedMs : prevBest
+    };
+    const nextHighest = Math.max(prog.highestStage, stageNum);
+    player.proofTower = sanitizeProofTowerProgress({
+      highest_stage: nextHighest,
+      claimed_stages: firstClear ? [...prog.claimedStages, stageNum] : prog.claimedStages,
+      best_times: nextBestTimes,
+      best_highest_ms: nextBestTimes[String(nextHighest)] || elapsedMs,
+      last_weekly_cycle: prog.lastWeeklyCycle,
+      total_clears: prog.totalClears + 1
+    });
+
+    state.proofTowerBoard.lastResult = {
+      outcome: 'victory',
+      stage: stageNum,
+      title: spec?.title || `${stageNum}단계`,
+      wardenName: spec?.wave2?.boss?.name || '',
+      elapsedMs,
+      bestMs: nextBestTimes[String(stageNum)],
+      firstClear,
+      isNewRecord,
+      rewardCur,
+      rewardItems,
+      atMs: Date.now()
+    };
+    state.callbacks?.onInventoryChanged?.();
+    state.callbacks?.onHudUpdate?.();
+    state.callbacks?.onOpenModal?.('prooftower');
+    return {
+      ok: true,
+      stage: stageNum,
+      elapsedMs,
+      firstClear,
+      rewardCur,
+      rewardItems
+    };
+  }
+
+  function onProofTowerMonsterKilled() {
+    const run = state.proofTowerRun;
+    if (!run || !run.active || run.settling) return;
+    const alive = (state.monsters || []).filter((m) => m && m.hp > 0);
+    if (alive.length > 0) {
+      state.callbacks?.onHudUpdate?.();
+      return;
+    }
+
+    const spec = getProofTowerStageSpec(run.stage);
+    if (!spec) {
+      failActiveProofTowerRun('FORFEIT');
+      return;
+    }
+
+    if (run.wave === 1) {
+      run.wave = 2;
+      const boss = spawnProofTowerWave2(spec);
+      if (boss && state.actorState?.autoHunt) {
+        state.actorState.targetMonster = boss;
+      }
+      actions.log?.(
+        `⚡ [증명의 탑 ${run.stage}단계 · 웨이브 2/2] 전위 결사대 격파! 수문장 [${spec.wave2.boss.name}]이(가) 성단 중앙에 강림합니다!`,
+        'warn'
+      );
+      state.callbacks?.onHudUpdate?.();
+      return;
+    }
+
+    Promise.resolve(completeActiveProofTowerRun()).catch(() => {});
+  }
+
+  function tickProofTowerRun(dt = 0) {
+    const run = state.proofTowerRun;
+    if (!run || !run.active || run.settling) return;
+    if (state.player?.mapId !== PROOF_TOWER_MAP_ID) {
+      state.proofTowerRun = null;
+      return;
+    }
+    const step = Math.max(0, Number(dt) || 0);
+    run.elapsedSec += step;
+    run.remainSec = Math.max(0, run.timeLimitSec - run.elapsedSec);
+    if (run.remainSec <= 0) {
+      const alive = (state.monsters || []).filter((m) => m && m.hp > 0);
+      if (alive.length > 0) {
+        failActiveProofTowerRun('TIMEOUT');
+      }
+    }
+  }
+
+  async function claimProofTowerWeeklyReward() {
+    const player = state.player;
+    if (!player) return { ok: false, code: 'NO_PLAYER', error: '캐릭터 정보를 찾을 수 없습니다.' };
+    const prog = ensurePlayerProofTowerProgress(player);
+    const week = resolveProofTowerWeekCycle(Date.now());
+    if (prog.highestStage < 1) {
+      return {
+        ok: false,
+        code: 'NO_CLEARED_STAGE',
+        error: '증명의 탑 1단계 이상 돌파한 뒤 주간 도달 보상을 수령할 수 있습니다.'
+      };
+    }
+    if (prog.lastWeeklyCycle === week.cycleId) {
+      return {
+        ok: false,
+        code: 'ALREADY_CLAIMED_THIS_WEEK',
+        error: '이번 주간 회차의 증명의 탑 도달 보상을 이미 수령했습니다.'
+      };
+    }
+
+    const sess = StorageService.getSession?.();
+    if (sess?.token) {
+      const rpcRes = await StorageService.claimProofTowerWeekly();
+      if (!rpcRes?.ok) return rpcRes;
+
+      player.proofTower = sanitizeProofTowerProgress(rpcRes.proof_tower);
+      if (Array.isArray(rpcRes.items)) {
+        applyAuthoritativeInventorySnapshot({
+          cur: rpcRes.cur,
+          items: rpcRes.items,
+          warehouse: rpcRes.warehouse
+        });
+      } else {
+        player.cur = Number(rpcRes.cur ?? player.cur);
+        player.gold = player.cur;
+      }
+      SoundEngine.playGoldDrop?.();
+      actions.log?.(
+        `🎁 [증명의 탑 주간 정산] 최고 ${rpcRes.highest_stage}단계 달성 보상으로 +${Number(rpcRes.reward_cur).toLocaleString()} 크로니아 및 주간 보급품을 수령했습니다!`,
+        'gold'
+      );
+      state.callbacks?.onInventoryChanged?.();
+      state.callbacks?.onHudUpdate?.();
+      return {
+        ok: true,
+        cycleId: rpcRes.cycle_id,
+        rewardCur: rpcRes.reward_cur,
+        rewardItems: rpcRes.reward_items
+      };
+    }
+
+    // 오프라인/헤드리스 테스트 모드
+    const weekly = computeProofTowerWeeklyReward(prog.highestStage);
+    player.cur = Math.max(0, Math.floor((player.cur ?? player.gold ?? 0) + weekly.cronia));
+    player.gold = player.cur;
+    for (const it of weekly.items) {
+      player.consumables[it.itemId] = Math.min(9999, (player.consumables[it.itemId] || 0) + it.qty);
+    }
+    player.proofTower = sanitizeProofTowerProgress({
+      ...prog,
+      highest_stage: prog.highestStage,
+      claimed_stages: prog.claimedStages,
+      best_times: prog.bestTimes,
+      best_highest_ms: prog.bestHighestMs,
+      last_weekly_cycle: week.cycleId,
+      total_clears: prog.totalClears
+    });
+    state.callbacks?.onInventoryChanged?.();
+    state.callbacks?.onHudUpdate?.();
+    return {
+      ok: true,
+      cycleId: week.cycleId,
+      rewardCur: weekly.cronia,
+      rewardItems: weekly.items.map((it) => ({ item_id: it.itemId, qty: it.qty }))
+    };
+  }
+
+  async function fetchProofTowerRankings(limit = 20) {
+    const sess = StorageService.getSession?.();
+    if (sess?.token) {
+      const res = await StorageService.getProofTowerRankings(limit);
+      if (res?.ok) {
+        state.proofTowerBoard.rankings = res.rankings;
+        state.proofTowerBoard.weekCycleId = res.week_cycle_id;
+        state.proofTowerBoard.weekRemainingSec = res.week_remaining_sec;
+        state.proofTowerBoard.lastFetchedAt = Date.now();
+        if (state.player && res.my_proof_tower) {
+          state.player.proofTower = sanitizeProofTowerProgress(res.my_proof_tower);
+        }
+      }
+      return res;
+    }
+
+    const player = state.player;
+    const prog = ensurePlayerProofTowerProgress(player);
+    const week = resolveProofTowerWeekCycle(Date.now());
+    const rows =
+      player && prog.highestStage > 0
+        ? [
+            {
+              character_id: player.id || 'local_self',
+              nickname: player.nickname || '영웅',
+              class_id: player.classId || 'knight',
+              level: player.level || 1,
+              power_score: player.powerScore || 120,
+              highest_stage: prog.highestStage,
+              best_highest_ms: prog.bestHighestMs,
+              total_clears: prog.totalClears
+            }
+          ]
+        : [];
+    state.proofTowerBoard.rankings = rows;
+    state.proofTowerBoard.weekCycleId = week.cycleId;
+    state.proofTowerBoard.weekRemainingSec = week.remainingSec;
+    state.proofTowerBoard.lastFetchedAt = Date.now();
+    return {
+      ok: true,
+      rankings: rows,
+      week_cycle_id: week.cycleId,
+      week_remaining_sec: week.remainingSec
+    };
+  }
+
+  function getProofTowerState(nowMs = Date.now()) {
+    const player = state.player;
+    const derived = state.derivedStats || (player ? recalcStats() : null);
+    const progress = ensurePlayerProofTowerProgress(player);
+    const weekCycle = resolveProofTowerWeekCycle(nowMs);
+    const weeklyReward = computeProofTowerWeeklyReward(progress.highestStage);
+    const weeklyClaimed = Boolean(
+      progress.highestStage >= 1 && progress.lastWeeklyCycle === weekCycle.cycleId
+    );
+    const aliveCount = state.proofTowerRun?.active
+      ? (state.monsters || []).filter((m) => m && m.hp > 0).length
+      : 0;
+
+    return {
+      maxStage: PROOF_TOWER_MAX_STAGE,
+      stages: PROOF_TOWER_STAGES,
+      progress,
+      weekCycle,
+      weeklyReward,
+      weeklyClaimed,
+      activeRun: state.proofTowerRun?.active
+        ? {
+            ...state.proofTowerRun,
+            aliveCount
+          }
+        : null,
+      lastResult: state.proofTowerBoard?.lastResult || null,
+      rankings: state.proofTowerBoard?.rankings || [],
+      evaluateStageReadiness: (stNum) => evaluateProofTowerReadiness(stNum, derived, player)
+    };
+  }
+
   return {
     getLiveLegendaryCooldown,
     emitLegendaryCooldownEvent,
@@ -9296,6 +9915,12 @@ export function createCombatDomain(ctx = {}) {
     buyMarketListing,
     cancelMarketListing,
     changeCharacterPin,
+    getProofTowerState,
+    startProofTowerStage,
+    forfeitProofTowerRun,
+    tickProofTowerRun,
+    claimProofTowerWeeklyReward,
+    fetchProofTowerRankings,
     applyPolymorph,
     getTacticalFormState,
     setPreferredTacticalForm,

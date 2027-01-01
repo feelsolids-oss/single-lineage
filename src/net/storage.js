@@ -16,6 +16,12 @@ import {
 } from '../core/equipmentSlots.js';
 import { normalizeEquipAffixId } from '../core/equipAffixes.js';
 import { sanitizeEquipCollection } from '../core/equipCollection.js';
+import {
+  PROOF_TOWER_MAP_ID,
+  PROOF_TOWER_MAX_STAGE,
+  PROOF_TOWER_MIN_VALID_CLEAR_MS,
+  sanitizeProofTowerProgress
+} from '../core/proofTower.js';
 
 import {
   MAX_LEVEL,
@@ -386,6 +392,12 @@ export const StorageService = (() => {
         ? d.serverSyncedAt.trim()
         : null;
 
+    const rawMapId = String(d.mapId || d.last_map || 'whisper_isle').slice(0, 32);
+    const inProofTower = rawMapId === PROOF_TOWER_MAP_ID;
+    const safeLastMap = inProofTower ? 'whisper_isle' : rawMapId;
+    const safeX = inProofTower ? 13 : d.x ?? d.last_x ?? 13;
+    const safeY = inProofTower ? 14.8 : d.y ?? d.last_y ?? 15;
+
     return {
       level: clampedLevel,
       exp: clampedExp,
@@ -393,15 +405,15 @@ export const StorageService = (() => {
       warehouse_cur: warehouseCur,
       stat_points: clampInt(d.statPoints ?? d.stat_points ?? 0, 0, 600),
       alignment: clampInt(d.alignment ?? 500, 0, 1000),
-      last_map: String(d.mapId || d.last_map || 'whisper_isle').slice(0, 32),
-      last_x: clampInt(d.x ?? d.last_x ?? 13, 0, 200),
-      last_y: clampInt(d.y ?? d.last_y ?? 15, 0, 200),
+      last_map: safeLastMap,
+      last_x: clampInt(safeX, 0, 200),
+      last_y: clampInt(safeY, 0, 200),
       active_companion_id: cleanActiveCompanionId,
       active_tempo_buffs: buildActiveTempoBuffsPayload(d),
       ...(serverSyncedAt ? { last_synced_at: serverSyncedAt } : {}),
       client_prefs: {
-        x: typeof d.x === 'number' ? Number(d.x.toFixed(3)) : 13,
-        y: typeof d.y === 'number' ? Number(d.y.toFixed(3)) : 15,
+        x: typeof safeX === 'number' ? Number(Number(safeX).toFixed(3)) : 13,
+        y: typeof safeY === 'number' ? Number(Number(safeY).toFixed(3)) : 15,
         hp: typeof d.hp === 'number' ? Math.round(d.hp) : undefined,
         mp: typeof d.mp === 'number' ? Math.round(d.mp) : undefined,
         expPct: typeof d.expPct === 'number' ? d.expPct : 0,
@@ -595,6 +607,7 @@ export const StorageService = (() => {
         c.equip_collection ?? prefs.equipCollection,
         gd?.ITEMS
       ),
+      proofTower: sanitizeProofTowerProgress(c.proof_tower ?? prefs.proofTower),
       stats: prefs.stats || {
         kills: 0,
         bossKills: 0,
@@ -2551,6 +2564,204 @@ export const StorageService = (() => {
     }
   }
 
+  // ---- 공개 API 16: 증명의 탑 단계 클리어·주간 정산·랭킹 서버 권위 RPC ----
+  async function completeProofTowerStage({ stage, elapsedMs } = {}) {
+    const sess = getSession();
+    const token = String(sess?.token || '').trim();
+    if (!token) {
+      showSaveAlertBanner('INVALID_SESSION', '');
+      return {
+        ok: false,
+        source: 'validation',
+        code: 'INVALID_SESSION',
+        error: '세션이 만료되었거나 로그인되어 있지 않습니다.'
+      };
+    }
+    const cleanStage = Math.floor(Number(stage) || 0);
+    if (cleanStage < 1 || cleanStage > PROOF_TOWER_MAX_STAGE) {
+      return {
+        ok: false,
+        source: 'validation',
+        code: 'INVALID_STAGE',
+        error: '유효하지 않은 증명의 탑 단계(1~20단계)입니다.'
+      };
+    }
+    const cleanElapsed = Math.max(PROOF_TOWER_MIN_VALID_CLEAR_MS, Math.round(Number(elapsedMs) || 0));
+
+    try {
+      const res = await callRpc('api_proof_tower_complete', {
+        p_session_token: token,
+        p_stage: cleanStage,
+        p_elapsed_ms: cleanElapsed
+      });
+
+      if (res?.ok === false && res?.code === 'INVALID_SESSION') {
+        clearSession();
+        showSaveAlertBanner('INVALID_SESSION', '');
+      }
+
+      if (!res || res.ok !== true) {
+        return {
+          ok: false,
+          source: 'remote',
+          code: res?.code || 'PROOF_TOWER_COMPLETE_FAILED',
+          error: res?.error || '증명의 탑 클리어 보상 정산에 실패했습니다.'
+        };
+      }
+
+      hideSaveAlertBanner();
+      return {
+        ok: true,
+        source: 'remote',
+        stage: Number(res.stage || cleanStage),
+        elapsed_ms: Number(res.elapsed_ms || cleanElapsed),
+        best_ms: Number(res.best_ms || cleanElapsed),
+        first_clear: Boolean(res.first_clear),
+        is_new_record: Boolean(res.is_new_record),
+        reward_cur: Number(res.reward_cur || 0),
+        reward_items: Array.isArray(res.reward_items) ? res.reward_items : [],
+        cur: Number(res.cur ?? 0),
+        proof_tower: sanitizeProofTowerProgress(res.proof_tower),
+        items: Array.isArray(res.items) ? res.items : null,
+        warehouse: Array.isArray(res.warehouse) ? res.warehouse : null,
+        synced_at: res.synced_at || null
+      };
+    } catch (err) {
+      const missingRpc = err?.status === 404 || err?.code === 'PGRST202';
+      const errMsg = missingRpc
+        ? '서버 DB에 증명의 탑 정산 기능(api_proof_tower_complete)이 아직 배포되지 않았습니다.'
+        : `서버와 통신할 수 없어 증명의 탑 클리어 정산을 완료하지 못했습니다.${err?.status ? ` (HTTP ${err.status})` : ''}`;
+      showSaveAlertBanner(missingRpc ? 'RPC_NOT_DEPLOYED' : 'NETWORK_ERROR', errMsg);
+      return {
+        ok: false,
+        source: 'remote',
+        code: missingRpc ? 'RPC_NOT_DEPLOYED' : (err?.code || 'NETWORK_ERROR'),
+        error: errMsg
+      };
+    }
+  }
+
+  async function claimProofTowerWeekly() {
+    const sess = getSession();
+    const token = String(sess?.token || '').trim();
+    if (!token) {
+      showSaveAlertBanner('INVALID_SESSION', '');
+      return {
+        ok: false,
+        source: 'validation',
+        code: 'INVALID_SESSION',
+        error: '세션이 만료되었거나 로그인되어 있지 않습니다.'
+      };
+    }
+
+    try {
+      const res = await callRpc('api_proof_tower_claim_weekly', {
+        p_session_token: token
+      });
+
+      if (res?.ok === false && res?.code === 'INVALID_SESSION') {
+        clearSession();
+        showSaveAlertBanner('INVALID_SESSION', '');
+      }
+
+      if (!res || res.ok !== true) {
+        return {
+          ok: false,
+          source: 'remote',
+          code: res?.code || 'PROOF_TOWER_WEEKLY_FAILED',
+          cycle_id: res?.cycle_id || null,
+          error: res?.error || '증명의 탑 주간 도달 보상 수령에 실패했습니다.'
+        };
+      }
+
+      hideSaveAlertBanner();
+      return {
+        ok: true,
+        source: 'remote',
+        cycle_id: res.cycle_id || null,
+        highest_stage: Number(res.highest_stage || 0),
+        reward_cur: Number(res.reward_cur || 0),
+        reward_items: Array.isArray(res.reward_items) ? res.reward_items : [],
+        cur: Number(res.cur ?? 0),
+        proof_tower: sanitizeProofTowerProgress(res.proof_tower),
+        items: Array.isArray(res.items) ? res.items : null,
+        warehouse: Array.isArray(res.warehouse) ? res.warehouse : null,
+        synced_at: res.synced_at || null
+      };
+    } catch (err) {
+      const missingRpc = err?.status === 404 || err?.code === 'PGRST202';
+      const errMsg = missingRpc
+        ? '서버 DB에 증명의 탑 주간 정산 기능(api_proof_tower_claim_weekly)이 아직 배포되지 않았습니다.'
+        : `서버와 통신할 수 없어 주간 정산 보상을 수령하지 못했습니다.${err?.status ? ` (HTTP ${err.status})` : ''}`;
+      showSaveAlertBanner(missingRpc ? 'RPC_NOT_DEPLOYED' : 'NETWORK_ERROR', errMsg);
+      return {
+        ok: false,
+        source: 'remote',
+        code: missingRpc ? 'RPC_NOT_DEPLOYED' : (err?.code || 'NETWORK_ERROR'),
+        error: errMsg
+      };
+    }
+  }
+
+  async function getProofTowerRankings(limit = 20) {
+    const sess = getSession();
+    const token = String(sess?.token || '').trim();
+    if (!token) {
+      return {
+        ok: false,
+        source: 'validation',
+        code: 'INVALID_SESSION',
+        rankings: [],
+        error: '로그인이 필요합니다.'
+      };
+    }
+    const cleanLimit = clampRankingLimit(limit, RANKING_MAX_LIMIT);
+
+    try {
+      const res = await callRpc('api_proof_tower_rankings', {
+        p_session_token: token,
+        p_limit: cleanLimit
+      });
+
+      if (res?.ok === false && res?.code === 'INVALID_SESSION') {
+        clearSession();
+        showSaveAlertBanner('INVALID_SESSION', '');
+      }
+
+      if (!res || res.ok !== true) {
+        return {
+          ok: false,
+          source: 'remote',
+          code: res?.code || 'PROOF_TOWER_RANKING_FAILED',
+          rankings: [],
+          error: res?.error || '증명의 탑 랭킹을 불러오지 못했습니다.'
+        };
+      }
+
+      return {
+        ok: true,
+        source: 'remote',
+        room_code: res.room_code || sess.roomCode || DEFAULT_SECRET_CODE,
+        week_cycle_id: res.week_cycle_id || null,
+        week_remaining_sec: Number(res.week_remaining_sec ?? 0),
+        my_proof_tower: sanitizeProofTowerProgress(res.my_proof_tower),
+        rankings: Array.isArray(res.rankings) ? res.rankings : [],
+        server_time: res.server_time || null
+      };
+    } catch (err) {
+      const missingRpc = err?.status === 404 || err?.code === 'PGRST202';
+      return {
+        ok: false,
+        source: 'remote',
+        code: missingRpc ? 'RPC_NOT_DEPLOYED' : (err?.code || 'NETWORK_ERROR'),
+        rankings: [],
+        error: missingRpc
+          ? '서버 DB에 증명의 탑 랭킹 기능(api_proof_tower_rankings)이 아직 배포되지 않았습니다.'
+          : '서버와 통신할 수 없어 증명의 탑 랭킹을 불러오지 못했습니다.'
+      };
+    }
+  }
+
   return {
     MAX_CHARACTER_LEVEL,
     MAX_PLAYERS_PER_ROOM,
@@ -2587,7 +2798,10 @@ export const StorageService = (() => {
     registerMarketItem,
     buyMarketListing,
     cancelMarketListing,
-    changeCharacterPin
+    changeCharacterPin,
+    completeProofTowerStage,
+    claimProofTowerWeekly,
+    getProofTowerRankings
   };
 })();
 
@@ -2607,3 +2821,6 @@ export const registerMarketItem = StorageService.registerMarketItem;
 export const buyMarketListing = StorageService.buyMarketListing;
 export const cancelMarketListing = StorageService.cancelMarketListing;
 export const changeCharacterPin = StorageService.changeCharacterPin;
+export const completeProofTowerStage = StorageService.completeProofTowerStage;
+export const claimProofTowerWeekly = StorageService.claimProofTowerWeekly;
+export const getProofTowerRankings = StorageService.getProofTowerRankings;

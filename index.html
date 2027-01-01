@@ -187,6 +187,15 @@
       <div id="bossGaugeBar" class="boss-gauge-bar hidden">
         <span id="bossGaugeText">☠ 잿불왕 무덤군주 강림까지: 0 / 18 처치</span>
       </div>
+
+      <!-- 증명의 탑 실시간 타임어택 상태 바 -->
+      <div id="proofTowerHudBar" class="proof-tower-hud-bar hidden" role="status">
+        <span id="proofTowerHudText" class="pt-hud-stage">🗼 증명의 탑 1단계 · 웨이브 1/2</span>
+        <span id="proofTowerTimerText" class="pt-hud-timer">⏱ 75.0초</span>
+        <button type="button" id="btnForfeitProofTower" class="pt-hud-forfeit-btn" title="도전을 중단하고 속삭임 섬으로 즉시 안전 귀환합니다">
+          🏳 포기·귀환
+        </button>
+      </div>
     </div>
 
     <!-- 좌상단: 캐릭터 프로필 & 최대 4인 파티 프레임 -->
@@ -306,6 +315,9 @@
 
         <!-- 보조 환경/시스템 통합 팝오버 -->
         <div id="hud-settings-popover" class="hud-settings-popover stone-panel hidden" role="menu" aria-label="환경 및 시스템 메뉴">
+          <button type="button" class="popover-menu-item" data-modal="prooftower" title="증명의 탑 1~20단계 도전 · 주간 도달 정산 · 단계 랭킹 (U)">
+            <span class="p-ico">🗼</span><span>증명의 탑 1~20단계 (U)</span>
+          </button>
           <button type="button" class="popover-menu-item" data-modal="market" title="속삭임 섬 무인 위탁 거래소 · 즉시 구매 및 위탁 정산 (J)">
             <span class="p-ico">🏛</span><span>무인 위탁 거래소 (J)</span>
           </button>
@@ -369,6 +381,9 @@
             <button type="button" class="menu-icon-btn social-chip-btn" data-modal="trade" title="1:1 안전 거래">
               <span class="m-ico">🤝</span><span class="m-lbl">거래</span>
               <span id="hudBadgeTrade" class="social-notif-dot hidden">0</span>
+            </button>
+            <button type="button" class="menu-icon-btn social-chip-btn" data-modal="prooftower" title="증명의 탑 1~20단계 도전 및 랭킹 (U)">
+              <span class="m-ico">🗼</span><span class="m-lbl">증명탑</span>
             </button>
             <button type="button" class="menu-icon-btn social-chip-btn" data-modal="market" title="속삭임 섬 무인 위탁 거래소 (J)">
               <span class="m-ico">🏛</span><span class="m-lbl">장터</span>

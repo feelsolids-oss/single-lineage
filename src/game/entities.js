@@ -152,6 +152,7 @@ export function createEntitiesDomain(ctx = {}) {
 
   function isPointInSafePad(map, wx, wy) {
     if (!map) return false;
+    if (map.isProofTower) return false;
     if (map.isSafeZone || map.safe) return true;
     if (
       Number.isFinite(map.spawnX) &&
@@ -219,7 +220,9 @@ export function createEntitiesDomain(ctx = {}) {
       return false;
     }
     const map = GameData.MAPS[normId] || GameData.MAPS.whisper_isle;
-    if (prevMapId && prevMapId !== map.id) {
+    const enteringProofTower = Boolean(map.isProofTower);
+    const leavingProofTower = prevMapId === 'proof_tower';
+    if (prevMapId && prevMapId !== map.id && !enteringProofTower && !leavingProofTower) {
       actions.beforeOpenFieldMapLeave?.(prevMapId);
     }
     state.mapEnteredAt = Date.now();
@@ -262,7 +265,10 @@ export function createEntitiesDomain(ctx = {}) {
       state.evasionState.chosenSide = 0;
     }
 
-    if (!map.isSafeZone) {
+    if (enteringProofTower) {
+      state.actorState.autoSafeStandby = false;
+      state.forestBossKillGauge = 0;
+    } else if (!map.isSafeZone) {
       state.actorState.autoSafeStandby = false;
       state.forestBossKillGauge = 0;
       initForestMonsters(map);
@@ -297,19 +303,26 @@ export function createEntitiesDomain(ctx = {}) {
     }
 
     spawnBurstParticles(player.x, player.y, '#60a5fa', 18);
+    if (enteringProofTower) {
+      actions.refreshPartySynergy?.({ force: true });
+      state.callbacks?.onHudUpdate?.();
+      return true;
+    }
     if (state.session) {
       SessionManager.recordPositionSnapshot(player, state.session.secretCode);
     }
     state.lastSnapshotX = player.x;
     state.lastSnapshotY = player.y;
     state.lastSnapshotMap = player.mapId;
-    actions.onOpenFieldMapEntered?.(map, state.mapEnteredAt);
+    if (!leavingProofTower) {
+      actions.onOpenFieldMapEntered?.(map, state.mapEnteredAt);
+    }
     const nextProfile = buildPresenceProfile();
     if (state.activeCharacterId) {
       const rtCurrentMap = state.net?.RealtimeClient?.getCurrentMapId?.() || '';
-      const shouldHandoff =
-        (prevMapId && prevMapId !== map.id) ||
-        (rtCurrentMap && rtCurrentMap !== map.id);
+      const shouldHandoff = leavingProofTower
+        ? Boolean(rtCurrentMap && rtCurrentMap !== map.id)
+        : Boolean((prevMapId && prevMapId !== map.id) || (rtCurrentMap && rtCurrentMap !== map.id));
       if (shouldHandoff && typeof actions.handoffMultiplayerMap === 'function') {
         actions.handoffMultiplayerMap(map.id, nextProfile, prevMapId).catch(() => {});
       } else {
@@ -417,6 +430,63 @@ export function createEntitiesDomain(ctx = {}) {
     mob.slotId = resolvedSlotId;
     mob.zoneIdx = resolvedZoneIdx;
     mob.spawnSeq = ++state.monsterSpawnSeq;
+    mob.targetActorId = null;
+    mob.firstAttackerId = null;
+    mob.threatByActor = new Map();
+    state.monsters.push(mob);
+    return mob;
+  }
+
+  function spawnProofTowerMonster(mobSpec, { x, y, uid, isBoss = false, slotId = 0 } = {}) {
+    const map = GameData.MAPS.proof_tower;
+    const baseTpl =
+      GameData.MONSTERS[mobSpec?.baseMonsterId] ||
+      (isBoss ? GameData.MONSTERS.sanctuary_relic_warden : GameData.MONSTERS.orc_warrior);
+    if (!baseTpl || !map || !mobSpec) return null;
+
+    const pos = findWalkablePointNear(map, Number(x ?? 14.0), Number(y ?? 12.5), isBoss ? 0.6 : 1.6);
+    const customTpl = {
+      ...baseTpl,
+      id: baseTpl.id,
+      name: String(mobSpec.name || baseTpl.name),
+      level: Math.max(1, Math.floor(Number(mobSpec.level || baseTpl.level || 20))),
+      isBoss: Boolean(isBoss),
+      hp: Math.max(1, Math.floor(Number(mobSpec.hp || 1000))),
+      maxHp: Math.max(1, Math.floor(Number(mobSpec.hp || 1000))),
+      atk: Math.max(1, Math.floor(Number(mobSpec.atk || 50))),
+      def: Math.max(0, Math.floor(Number(mobSpec.def || 0))),
+      exp: 0,
+      lawGain: 0,
+      goldMin: 0,
+      goldMax: 0,
+      drops: [],
+      speed: Number(mobSpec.speed || baseTpl.speed || 2.5),
+      moveSpeed: Number(mobSpec.speed || baseTpl.moveSpeed || 2.5),
+      attackRange: Number(mobSpec.attackRange || baseTpl.attackRange || 1.8),
+      attackInterval: Number(mobSpec.attackInterval || baseTpl.attackInterval || 1.0),
+      aggroRange: 26,
+      leashRange: 34,
+      tags: Array.isArray(mobSpec.tags) ? [...mobSpec.tags] : ['construct'],
+      size: mobSpec.size || (isBoss ? 'large' : baseTpl.size || 'normal'),
+      patterns: Array.isArray(mobSpec.patterns) ? mobSpec.patterns : []
+    };
+
+    const mob = createMonsterState(
+      customTpl,
+      { x: pos.x, y: pos.y, homeX: 14.0, homeY: 12.5 },
+      uid || `pt_mob_${++state.monsterSpawnSeq}`,
+      {
+        facing: -1,
+        animTimer: 0,
+        attackCd: isBoss ? 0.45 : 0.35,
+        idleTimer: 0.2
+      }
+    );
+    mob.slotId = Number.isInteger(slotId) ? slotId : 0;
+    mob.zoneIdx = -1;
+    mob.spawnSeq = ++state.monsterSpawnSeq;
+    mob.isProofTowerMob = true;
+    mob.isProofTowerBoss = Boolean(isBoss);
     mob.targetActorId = null;
     mob.firstAttackerId = null;
     mob.threatByActor = new Map();
@@ -2614,6 +2684,7 @@ export function createEntitiesDomain(ctx = {}) {
     initForestMonsters,
     findWalkablePointNear,
     spawnMonsterInZone,
+    spawnProofTowerMonster,
     spawnFieldBoss,
     hydrateWorldFromSharedSnapshot,
     findPropOverlap,

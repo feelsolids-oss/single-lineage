@@ -4,6 +4,12 @@
    ========================================================================== */
 
 import { loadAllContent } from './loader.js';
+import { buildMapFromDefinition } from '../world/mapGen.js';
+import {
+  PROOF_TOWER_MAP_ID,
+  createProofTowerMapDefinition,
+  sanitizeProofTowerProgress
+} from '../core/proofTower.js';
 import {
   createEmptyEquipmentMap,
   resolveTargetEquipSlot
@@ -397,6 +403,19 @@ export const GameData = (() => {
 
   defineHiddenAlias(MAPS, 'village', 'whisper_isle');
   defineHiddenAlias(MAPS, 'forest', 'ash_forest');
+  const proofTowerRuntimeMap = Object.assign(
+    buildMapFromDefinition(createProofTowerMapDefinition()),
+    {
+      isProofTower: true,
+      monsterSyncMode: 'local'
+    }
+  );
+  Object.defineProperty(MAPS, PROOF_TOWER_MAP_ID, {
+    value: proofTowerRuntimeMap,
+    enumerable: false,
+    configurable: true,
+    writable: true
+  });
   defineHiddenAlias(MONSTERS, 'hell_skeleton_lord', 'ember_tomb_lord');
 
   const legacyEquipAliases = [
@@ -753,6 +772,7 @@ export const GameData = (() => {
       activeCompanionId: null,
       companionSummonRemainingSec: 0,
       equipCollection: [],
+      proofTower: sanitizeProofTowerProgress(null),
       stats: {
         kills: 0,
         bossKills: 0,

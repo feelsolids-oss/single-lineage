@@ -96,6 +96,7 @@ import {
 import { createDropCodexPanelController } from './dropCodexPanel.js';
 import { createHuntingReportPanelController } from './huntingReportPanel.js';
 import { createConsignmentMarketPanelController } from './consignmentMarketPanel.js';
+import { createProofTowerPanelController } from './proofTowerPanel.js';
 import { sanitizePinDigits, validatePinChangeInput } from '../core/pinChange.js';
 import {
   makeCollectionKey,
@@ -391,6 +392,20 @@ export function initUI() {
     openMailModal: () => openModal('mail')
   });
 
+  const proofTowerPanel = createProofTowerPanelController({
+    getState: () => GameEngine.getState(),
+    getLayoutState: () => currentLayoutState,
+    getProofTowerState: () => GameEngine.getProofTowerState?.(),
+    startStage: (stageNum) => GameEngine.startProofTowerStage?.(stageNum),
+    claimWeeklyReward: () => GameEngine.claimProofTowerWeeklyReward?.(),
+    fetchRankings: (limit) => GameEngine.fetchProofTowerRankings?.(limit),
+    onCloseModal: () => closeModal(),
+    onEnterSafeTown: () => {
+      GameEngine.enterMap?.('whisper_isle', 13.0, 14.8);
+      SoundEngine.playTeleport?.();
+    }
+  });
+
   // Stage 4: 소셜 패널 4종(파티 / 1:1 거래 / 우편 / 결의단·공용창고) 및 PvP UI 상태
   const SOCIAL_MODAL_TYPES = new Set(['party', 'trade', 'mail', 'guild']);
   let socialFeedback = null; // { tone: 'ok'|'warn'|'err', text: string }
@@ -450,6 +465,10 @@ export function initUI() {
     targetHpValue: document.getElementById('targetHpValue'),
     bossGaugeBar: document.getElementById('bossGaugeBar'),
     bossGaugeText: document.getElementById('bossGaugeText'),
+    proofTowerHudBar: document.getElementById('proofTowerHudBar'),
+    proofTowerHudText: document.getElementById('proofTowerHudText'),
+    proofTowerTimerText: document.getElementById('proofTowerTimerText'),
+    btnForfeitProofTower: document.getElementById('btnForfeitProofTower'),
 
     profileAvatarCanvas: document.getElementById('profileAvatarCanvas'),
     hudLevelBadge: document.getElementById('hudLevelBadge'),
@@ -1151,6 +1170,13 @@ export function initUI() {
     }
     if (els.hudAtonementBtn) {
       els.hudAtonementBtn.onclick = () => openModal('atonement');
+    }
+    if (els.btnForfeitProofTower) {
+      els.btnForfeitProofTower.onclick = () => {
+        GameEngine.forfeitProofTowerRun?.();
+        updateHud();
+        openModal('prooftower');
+      };
     }
     if (els.hudAlignment) {
       els.hudAlignment.onclick = () => {
@@ -2571,7 +2597,10 @@ export function initUI() {
           Number(map.killsForBoss) > 0
       );
       const locInfo = formatMinimapLocationLabel({
-        mapName: map.name,
+        mapName:
+          map.isProofTower && st.proofTowerRun?.active
+            ? `증명의 탑 ${st.proofTowerRun.stage}단계`
+            : map.name,
         x: p.x,
         y: p.y
       });
@@ -2614,6 +2643,29 @@ export function initUI() {
       }
     } else {
       els.bossGaugeBar.classList.add('hidden');
+    }
+
+    // 증명의 탑 실시간 타임어택 HUD 바
+    if (els.proofTowerHudBar) {
+      const ptRun = st.proofTowerRun;
+      if (ptRun && ptRun.active && p.mapId === 'proof_tower') {
+        const aliveCnt = (st.monsters || []).filter((m) => m && m.hp > 0).length;
+        const waveText =
+          ptRun.wave >= 2
+            ? `웨이브 2/2 · 수문장 [${ptRun.wardenName || '수문장'}]`
+            : `웨이브 1/2 · 전위대 잔여 ${aliveCnt}체`;
+        const remSec = Math.max(0, Number(ptRun.remainSec || 0));
+        els.proofTowerHudBar.classList.remove('hidden');
+        els.proofTowerHudBar.classList.toggle('is-urgent', remSec <= 15);
+        if (els.proofTowerHudText) {
+          els.proofTowerHudText.textContent = `🗼 증명의 탑 ${ptRun.stage}단계 (${waveText})`;
+        }
+        if (els.proofTowerTimerText) {
+          els.proofTowerTimerText.textContent = `⏱ ${remSec.toFixed(1)}초`;
+        }
+      } else {
+        els.proofTowerHudBar.classList.add('hidden');
+      }
     }
 
     // 상단 타겟 몬스터 정보 바
@@ -2922,6 +2974,9 @@ export function initUI() {
       if (type === 'market') {
         consignmentMarketPanel.openWithContext(extraParam);
       }
+      if (type === 'prooftower') {
+        proofTowerPanel.openWithContext(extraParam);
+      }
       activeModalType = type;
       if (type !== 'inventory') {
         setEnchantPendingMode(null);
@@ -2956,6 +3011,9 @@ export function initUI() {
     if (activeModalType === 'market') {
       consignmentMarketPanel.refreshFromServer(els.modalBodyContent, { silent: true }).catch(() => {});
     }
+    if (activeModalType === 'prooftower') {
+      proofTowerPanel.refreshFromServer(els.modalBodyContent, { silent: true }).catch(() => {});
+    }
   }
 
   function closeModal() {
@@ -2971,6 +3029,7 @@ export function initUI() {
     dropCodexPanel.close();
     huntingReportPanel.close();
     consignmentMarketPanel.close();
+    proofTowerPanel.close();
     lastTalentModalSignature = '';
     lastSkillBookModalSignature = '';
     lastCraftModalSignature = '';
@@ -3023,7 +3082,8 @@ export function initUI() {
     'tacticalform',
     'atonement',
     'codex',
-    'market'
+    'market',
+    'prooftower'
   ]);
 
   function renderForgeModeTabs(st) {
@@ -3218,6 +3278,13 @@ export function initUI() {
         els.modalTitleText.textContent = '🔑 캐릭터 비밀번호(4자리 PIN) 변경';
         renderPinChangeModal(st);
         break;
+      case 'prooftower': {
+        const ptSt = GameEngine.getProofTowerState?.();
+        const highest = ptSt?.progress?.highestStage || 0;
+        els.modalTitleText.textContent = `🗼 증명의 탑 (1~20단계 · 최고 ${highest}/20단계)`;
+        proofTowerPanel.render(els.modalBodyContent);
+        break;
+      }
     }
   }
 
@@ -5990,7 +6057,7 @@ export function initUI() {
     body.innerHTML = `
       <div class="inv-gold-bar">
         <span>비밀코드 <strong>[${escapeHtml(st.session.secretCode)}]</strong> 랭킹 표시: <strong>${rowModels.length} / ${RANKING_MAX_LIMIT}위</strong> (동시접속 정원 ${WORLD_MAX_CAPACITY}명)</span>
-        <span style="font-size:11px; color:#a99b84;">실시간 전투력 및 레벨 기준 순위</span>
+        <button type="button" class="btn-classic gold" id="btnOpenProofTowerFromRank" style="padding:3px 9px; font-size:11px;">🗼 증명의 탑 랭킹·도전</button>
       </div>
       <div class="ranking-table-wrap">
         <table class="ranking-table">
@@ -6014,6 +6081,10 @@ export function initUI() {
         ${noticeHtml}
       </div>
     `;
+    const btnOpenPtRank = body.querySelector('#btnOpenProofTowerFromRank');
+    if (btnOpenPtRank) {
+      btnOpenPtRank.addEventListener('click', () => openModal('prooftower', 'ranking'));
+    }
   }
 
   // --------------------------------------------------------------------------
