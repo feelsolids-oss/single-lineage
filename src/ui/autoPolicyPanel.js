@@ -46,7 +46,7 @@ export function buildAutoPolicyPanelHtml(cfg = {}) {
       <div class="ap-title">⚡ 1·2단 가속 & 전술 형상 자동 도핑 정책</div>
       ${checkRow('chkAutoHasteStage1', '1단 가속 [신속의 비약] 만료 시 자동 사용 (공용 300초)', s.autoHasteStage1)}
       ${checkRow('chkAutoHasteStage2', '직업 전용 2단 가속 영약 만료 시 자동 사용 (300초)', s.autoHasteStage2)}
-      ${checkRow('chkAutoTacticalForm', '[형상 각인 서] 만료 시 전술 형상 자동 재변신 (600초)', s.autoTacticalForm)}
+      ${checkRow('chkAutoTacticalForm', '[형상 각인 서 · 변신 두루마리] 만료 시 전술 형상 자동 재변신 (600초)', s.autoTacticalForm)}
       <div class="ap-row">
         <span class="ap-label">선호 전술 형상 외형 지정</span>
         <select id="selAutoPreferredFormId" class="social-select" aria-label="선호 전술 형상 선택">

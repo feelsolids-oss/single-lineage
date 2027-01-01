@@ -1349,7 +1349,7 @@ export function createCombatDomain(ctx = {}) {
 
       if (tempoAuto.tacticalForm.shouldConsume) {
         state.autoBuffWaitLogged.form_imprint_scroll = false;
-        useConsumableItem(FORM_IMPRINT_SCROLL_ID, true, {
+        useConsumableItem(tempoAuto.tacticalForm.itemId || FORM_IMPRINT_SCROLL_ID, true, {
           preferredFormId: player.autoSettings?.preferredFormId
         });
       } else if (
@@ -4957,8 +4957,11 @@ export function createCombatDomain(ctx = {}) {
       return true;
     }
 
-    if (itemId === FORM_IMPRINT_SCROLL_ID) {
-      const formRes = applyTacticalForm(extraOpts?.preferredFormId ?? null, { isAuto });
+    if (itemId === FORM_IMPRINT_SCROLL_ID || itemId === 'poly_scroll') {
+      const formRes = applyTacticalForm(extraOpts?.preferredFormId ?? null, {
+        isAuto,
+        preferredScrollId: itemId
+      });
       return Boolean(formRes?.ok);
     }
 
@@ -5755,17 +5758,36 @@ export function createCombatDomain(ctx = {}) {
         ? getTacticalFormById(rawActiveId)
         : null;
     const resolvedTargetForm = resolveTacticalForm(player.level || 1, preferredFormId);
-    const scrollCount = Math.max(
+    const highestUnlockedForm = resolveTacticalForm(
+      player.level || 1,
+      PREFERRED_FORM_AUTO_HIGHEST
+    );
+    const imprintScrollCount = Math.max(
       0,
       Math.floor(Number(player.consumables?.[FORM_IMPRINT_SCROLL_ID] || 0))
     );
+    const polyScrollCount = Math.max(
+      0,
+      Math.floor(Number(player.consumables?.poly_scroll || 0))
+    );
+    const scrollCount = imprintScrollCount + polyScrollCount;
     const stage1RemainSec = Math.max(0, Number(player.buffs?.hasteStage1RemainSec) || 0);
+    const stage1Stock = Math.max(
+      0,
+      Math.floor(Number(player.consumables?.[HASTE_STAGE1_ITEM_ID] || 0))
+    );
     const stage2RemainSec = Math.max(0, Number(player.buffs?.hasteStage2RemainSec) || 0);
     const stage2ItemId =
       stage2RemainSec > 0 && player.buffs?.hasteStage2ItemId
         ? player.buffs.hasteStage2ItemId
         : null;
     const classStage2Id = resolveClassStage2HasteItemId(player.classId);
+    const classStage2Stock = classStage2Id
+      ? Math.max(0, Math.floor(Number(player.consumables?.[classStage2Id] || 0)))
+      : 0;
+    const legacyPolymorphActive = Boolean(
+      player.polymorph?.activeId && Number(player.polymorph?.remainSec) > 0
+    );
     const tempoModifiers =
       state.derivedStats?.tempoModifiers ||
       computeTempoModifiers({
@@ -5780,19 +5802,26 @@ export function createCombatDomain(ctx = {}) {
       classId: player.classId || 'knight',
       preferredFormId,
       resolvedTargetForm,
+      resolvedForm: resolvedTargetForm,
+      highestUnlockedForm,
       activeFormId: activeForm ? activeForm.id : null,
       activeForm,
       remainSec,
+      formRemainSec: remainSec,
       isTransformed: Boolean(activeForm && remainSec > 0),
+      legacyPolymorphActive,
+      imprintScrollCount,
+      polyScrollCount,
       scrollCount,
       stage1RemainSec,
-      stage1Stock: Math.max(0, Math.floor(Number(player.consumables?.[HASTE_STAGE1_ITEM_ID] || 0))),
+      stage1Stock,
+      stage1ItemCount: stage1Stock,
       stage2ItemId,
+      stage2CatalogItemId: classStage2Id,
       stage2RemainSec,
       classStage2ItemId: classStage2Id,
-      classStage2Stock: classStage2Id
-        ? Math.max(0, Math.floor(Number(player.consumables?.[classStage2Id] || 0)))
-        : 0,
+      classStage2Stock,
+      stage2ItemCount: classStage2Stock,
       autoHasteStage1: Boolean(player.autoSettings?.autoHasteStage1),
       autoHasteStage2: Boolean(player.autoSettings?.autoHasteStage2),
       autoTacticalForm: Boolean(player.autoSettings?.autoTacticalForm),
@@ -5839,22 +5868,68 @@ export function createCombatDomain(ctx = {}) {
     };
   }
 
-  function applyTacticalForm(preferredOverride = null, { isAuto = false } = {}) {
+  function applyTacticalForm(
+    preferredOverride = null,
+    { isAuto = false, preferredScrollId = null } = {}
+  ) {
     const player = state.player;
     if (!player) return { ok: false, code: 'NO_PLAYER', msg: '접속 중인 캐릭터가 없습니다.' };
+
+    if (preferredOverride === 'cancel' || preferredOverride === '__cancel__') {
+      const hadForm = Boolean(
+        (player.buffs?.tacticalFormId && Number(player.buffs?.tacticalFormRemainSec) > 0) ||
+          (player.polymorph?.activeId && Number(player.polymorph?.remainSec) > 0)
+      );
+      if (player.buffs && typeof player.buffs === 'object') {
+        player.buffs.tacticalFormId = null;
+        player.buffs.tacticalFormRemainSec = 0;
+      }
+      if (player.polymorph && typeof player.polymorph === 'object') {
+        player.polymorph.activeId = null;
+        player.polymorph.remainSec = 0;
+      }
+      player.activeTempoBuffs = buildActiveTempoBuffsPayload(player);
+      recalcStats();
+      if (hadForm) {
+        actions.log?.('전술 형상 각인을 해제하여 본래 외형으로 복귀했습니다.', 'info');
+      }
+      state.saveGate?.markDirty?.('TACTICAL_FORM_CANCEL');
+      syncPresenceCompanionNow();
+      if (!isAuto) {
+        actions.saveCurrentCharacter?.(true);
+      }
+      state.callbacks?.onInventoryChanged?.();
+      state.callbacks?.onHudUpdate?.();
+      return { ok: true, cancelled: true };
+    }
+
     if (player.hp <= 0) {
       return { ok: false, code: 'PLAYER_DEAD', msg: '사망 상태에서는 전술 형상을 각인할 수 없습니다.' };
     }
     const scrollTpl = GameData.CONSUMABLES?.[FORM_IMPRINT_SCROLL_ID] || null;
-    const stock = Math.max(
+    const imprintStock = Math.max(
       0,
       Math.floor(Number(player.consumables?.[FORM_IMPRINT_SCROLL_ID] || 0))
     );
-    if (stock <= 0) {
+    const polyStock = Math.max(
+      0,
+      Math.floor(Number(player.consumables?.poly_scroll || 0))
+    );
+    const totalStock = imprintStock + polyStock;
+    if (totalStock <= 0) {
       const msg = '[형상 각인 서] 수량이 부족합니다. 속삭임 섬 잡화 상점에서 구매할 수 있습니다.';
       if (!isAuto) actions.log?.(`⚠ ${msg}`, 'warn');
       return { ok: false, code: 'OUT_OF_STOCK', msg };
     }
+
+    const consumeScrollId =
+      preferredScrollId === 'poly_scroll' && polyStock > 0
+        ? 'poly_scroll'
+        : imprintStock > 0
+          ? FORM_IMPRINT_SCROLL_ID
+          : 'poly_scroll';
+    const consumedScrollName =
+      consumeScrollId === 'poly_scroll' ? '변신 두루마리' : '형상 각인 서';
 
     const effectivePref = normalizePreferredFormId(
       preferredOverride ??
@@ -5868,7 +5943,15 @@ export function createCombatDomain(ctx = {}) {
     if (!player.buffs || typeof player.buffs !== 'object') {
       player.buffs = { hasteRemainSec: 0 };
     }
-    player.consumables[FORM_IMPRINT_SCROLL_ID] = stock - 1;
+    if (consumeScrollId === 'poly_scroll') {
+      player.consumables.poly_scroll = polyStock - 1;
+    } else {
+      player.consumables[FORM_IMPRINT_SCROLL_ID] = imprintStock - 1;
+    }
+    if (player.polymorph && typeof player.polymorph === 'object') {
+      player.polymorph.activeId = null;
+      player.polymorph.remainSec = 0;
+    }
     player.buffs.tacticalFormId = targetForm.id;
     player.buffs.tacticalFormRemainSec = dur;
     player.activeTempoBuffs = buildActiveTempoBuffsPayload(player);
@@ -5920,7 +6003,7 @@ export function createCombatDomain(ctx = {}) {
     actions.log?.(
       isAuto
         ? `⚔ [자동 전술 형상] [${targetForm.name}] 형상을 자동 갱신했습니다! (${dur}초 · 비선공 Lv.${targetForm.nonAggroMaxLevel} 이하)`
-        : `⚔ [형상 각인 서] [${targetForm.name}] 강림! (${dur}초 · 공속 +${Math.round(targetForm.atkSpeedBonus * 100)}%, 이속 +${Math.round(targetForm.moveSpeedBonus * 100)}%, 일반 몬스터 Lv.${targetForm.nonAggroMaxLevel} 이하 비선공)`,
+        : `⚔ [${consumedScrollName}] [${targetForm.name}] 강림! (${dur}초 · 공속 +${Math.round(targetForm.atkSpeedBonus * 100)}%, 이속 +${Math.round(targetForm.moveSpeedBonus * 100)}%, 일반 몬스터 Lv.${targetForm.nonAggroMaxLevel} 이하 비선공)`,
       'enchant-ok'
     );
 

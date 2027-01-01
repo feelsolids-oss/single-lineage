@@ -7459,6 +7459,18 @@ html[data-low-height="true"] .hud-settings-popover {
   color: #fff7d6;
   cursor: pointer;
 }
+.classic-modal.has-split-layout.is-companion-split,
+.classic-modal.has-split-layout.is-tacticalform-split {
+  max-width: min(94dvw, 820px);
+  max-height: 86dvh;
+}
+.classic-modal.has-split-layout.is-companion-split .modal-body-content,
+.classic-modal.has-split-layout.is-tacticalform-split .modal-body-content {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 8px 10px;
+}
 .tf-pref-auto-bar {
   margin-bottom: 6px;
 }

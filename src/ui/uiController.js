@@ -91,7 +91,8 @@ import {
 } from './paperDollView.js';
 import {
   createTacticalFormPanelController,
-  formatTempoDurationMmSs
+  formatTempoDurationMmSs,
+  resolveTacticalFormModalSplit
 } from './tacticalFormPanel.js';
 import { createDropCodexPanelController } from './dropCodexPanel.js';
 import { createHuntingReportPanelController } from './huntingReportPanel.js';
@@ -1446,11 +1447,15 @@ export function initUI() {
     const companionSplitActive =
       activeModalType === 'companion' &&
       resolveCompanionModalSplit(nextState, { minSplitWidthPx: LAYOUT_THRESHOLDS.splitModalMinWidthPx });
+    const tacticalFormSplitActive =
+      activeModalType === 'tacticalform' &&
+      resolveTacticalFormModalSplit(nextState, { minSplitWidthPx: LAYOUT_THRESHOLDS.splitModalMinWidthPx });
     if (els.classicModalBox) {
       els.classicModalBox.classList.toggle('is-shop-split', shopSplitActive);
       els.classicModalBox.classList.toggle('is-skill-split', skillSplitActive);
       els.classicModalBox.classList.toggle('is-craft-split', craftSplitActive);
       els.classicModalBox.classList.toggle('is-companion-split', companionSplitActive);
+      els.classicModalBox.classList.toggle('is-tacticalform-split', tacticalFormSplitActive);
     }
     if (els.modalBodyContent) {
       const splitNode = els.modalBodyContent.querySelector(`.${MODAL_SPLIT_CLASSES.container}`);
@@ -1464,7 +1469,9 @@ export function initUI() {
                 ? craftSplitActive
                 : activeModalType === 'companion'
                   ? companionSplitActive
-                  : nextState.isSplitModal;
+                  : activeModalType === 'tacticalform'
+                    ? tacticalFormSplitActive
+                    : nextState.isSplitModal;
         splitNode.classList.toggle(MODAL_SPLIT_CLASSES.splitState, useSplit);
         splitNode.classList.toggle(MODAL_SPLIT_CLASSES.stackedState, !useSplit);
       }
@@ -2310,6 +2317,8 @@ export function initUI() {
       const liveTfSig = tacticalFormPanel.getLiveSignature();
       if (liveTfSig && liveTfSig !== lastTacticalFormModalSignature) {
         renderActiveModal();
+      } else {
+        tacticalFormPanel.patchLiveValues(els.modalBodyContent);
       }
     }
 
@@ -2721,9 +2730,11 @@ export function initUI() {
     els.autoStateLabel.textContent = a.autoHunt ? 'ON' : 'OFF';
 
     const autoGreenOn = Boolean(p.autoSettings?.autoGreenPotion);
-    const autoPolyOn = Boolean(p.autoSettings?.autoPolymorph);
+    const autoFormOn = Boolean(p.autoSettings?.autoTacticalForm);
     const greenStock = Math.max(0, Math.floor(Number(p.consumables?.haste_potion || 0)));
-    const polyStock = Math.max(0, Math.floor(Number(p.consumables?.poly_scroll || 0)));
+    const formScrollStock =
+      Math.max(0, Math.floor(Number(p.consumables?.form_imprint_scroll || 0))) +
+      Math.max(0, Math.floor(Number(p.consumables?.poly_scroll || 0)));
 
     if (els.btnAutoGreenToggle) {
       const greenWaiting = autoGreenOn && greenStock <= 0 && !(p.buffs?.hasteRemainSec > 0);
@@ -2745,25 +2756,28 @@ export function initUI() {
     }
 
     if (els.btnAutoPolyToggle) {
-      const polyWaiting = autoPolyOn && polyStock <= 0 && !(p.polymorph?.remainSec > 0);
-      const prefPolyId =
-        p.autoSettings?.autoPolymorphId || p.polymorph?.lastId || p.polymorph?.activeId || 'oblivion_knight';
-      const prefPoly = GameData.POLYMORPHS.find((x) => x.id === prefPolyId) || GameData.POLYMORPHS[GameData.POLYMORPHS.length - 1];
-      els.btnAutoPolyToggle.classList.toggle('active', autoPolyOn);
-      els.btnAutoPolyToggle.classList.toggle('waiting', polyWaiting);
-      els.btnAutoPolyToggle.setAttribute('aria-pressed', autoPolyOn ? 'true' : 'false');
+      const formRemOn = Number(p.buffs?.tacticalFormRemainSec || 0) > 0;
+      const formWaiting = autoFormOn && formScrollStock <= 0 && !formRemOn;
+      const tfSnap = GameEngine.getTacticalFormState?.();
+      const targetFormName =
+        tfSnap?.resolvedTargetForm?.name ||
+        tfSnap?.highestUnlockedForm?.name ||
+        '전술 형상';
+      els.btnAutoPolyToggle.classList.toggle('active', autoFormOn);
+      els.btnAutoPolyToggle.classList.toggle('waiting', formWaiting);
+      els.btnAutoPolyToggle.setAttribute('aria-pressed', autoFormOn ? 'true' : 'false');
       const polyIcoEl = els.btnAutoPolyToggle.querySelector('.ab-ico');
       if (polyIcoEl) {
         mountPixelIconInElement(
           polyIcoEl,
-          autoPolyOn ? 'ui_auto_poly_on' : 'ui_auto_poly_off',
+          autoFormOn ? 'ui_auto_poly_on' : 'ui_auto_poly_off',
           12
         );
       }
       if (els.autoPolyStateLabel) {
-        els.autoPolyStateLabel.textContent = !autoPolyOn ? 'OFF' : polyWaiting ? '0대기' : 'AUTO';
+        els.autoPolyStateLabel.textContent = !autoFormOn ? 'OFF' : formWaiting ? '0대기' : 'AUTO';
       }
-      els.btnAutoPolyToggle.title = `변신주문서 자동사용 ${autoPolyOn ? `ON (${prefPoly?.name || '망각의 기사'})` : 'OFF'} (보유 ${polyStock}장)`;
+      els.btnAutoPolyToggle.title = `전술 형상 자동변신 ${autoFormOn ? `ON (${targetFormName})` : 'OFF'} (보유 서판 ${formScrollStock}장)`;
     }
 
     const qs7El = els.quickslotsBar?.querySelector('.quickslot[data-item-id="haste_potion"]');
@@ -2913,6 +2927,9 @@ export function initUI() {
   }
 
   function openModal(type, extraParam = null) {
+    if (type === 'polymorph') {
+      type = 'tacticalform';
+    }
     const st = GameEngine.getState();
     if (!st.player) return;
 
@@ -3057,6 +3074,7 @@ export function initUI() {
       els.classicModalBox.classList.remove('is-skill-split');
       els.classicModalBox.classList.remove('is-craft-split');
       els.classicModalBox.classList.remove('is-companion-split');
+      els.classicModalBox.classList.remove('is-tacticalform-split');
     }
     shopBuyInFlight = false;
     shopFeedback = null;
@@ -3204,10 +3222,6 @@ export function initUI() {
           renderForgeModal(st);
         }
         break;
-      case 'polymorph':
-        els.modalTitleText.textContent = '💀 클래식 변신 목록';
-        renderPolymorphModal(st);
-        break;
       case 'companion': {
         const compSt = GameEngine.getCompanionState?.();
         const unlockedCnt = compSt?.unlockedCompanions?.length || 0;
@@ -3219,7 +3233,7 @@ export function initUI() {
       case 'tacticalform': {
         const tfSt = GameEngine.getTacticalFormState?.();
         const unlockedForms = (tfSt?.forms || []).filter((f) => f.unlocked).length;
-        els.modalTitleText.textContent = `⚜ 전술 형상 도감 · 가속 도핑 (${unlockedForms}/6 해금)`;
+        els.modalTitleText.textContent = `⚜ 전술 형상 · 가속 도핑 (${unlockedForms}/6 해금)`;
         tacticalFormPanel.render(els.modalBodyContent);
         lastTacticalFormModalSignature = tacticalFormPanel.getLiveSignature();
         break;
@@ -3595,8 +3609,6 @@ export function initUI() {
             setEnchantPendingMode(tpl.id);
           }
           renderInventoryModal(GameEngine.getState());
-        } else if (tpl.id === 'poly_scroll') {
-          openModal('polymorph');
         } else if (tpl.kind === 'skill_tome') {
           if (tomeLearnInFlight) return;
           setEnchantPendingMode(null);
@@ -5217,87 +5229,6 @@ export function initUI() {
   }
 
   // --------------------------------------------------------------------------
-  // [모달 4] 변신 시스템 (오크 전사 / 붉은 기사 / 망각의 기사)
-  // --------------------------------------------------------------------------
-  function renderPolymorphModal(st) {
-    const p = st.player;
-    const body = els.modalBodyContent;
-    const scrollCnt = p.consumables.poly_scroll || 0;
-
-    const autoPolyOn = Boolean(p.autoSettings?.autoPolymorph);
-    body.innerHTML = `
-      <div class="inv-gold-bar">
-        <span>보유 변신 두루마리: <strong>${scrollCnt}장</strong></span>
-        <div style="display:flex; align-items:center; gap:6px;">
-          <button type="button" class="btn-classic ${autoPolyOn ? 'gold' : ''}" id="btnModalAutoPolyToggle" style="padding:4px 10px;">
-            자동 변신: ${autoPolyOn ? 'ON' : 'OFF'}
-          </button>
-          ${p.polymorph.activeId
-            ? `<button class="btn-classic danger" id="btnCancelPoly" style="padding:4px 10px;">변신 해제</button>`
-            : ''}
-        </div>
-      </div>
-      <div class="poly-grid" id="polyCardsGrid"></div>
-    `;
-
-    const modalAutoPolyBtn = body.querySelector('#btnModalAutoPolyToggle');
-    if (modalAutoPolyBtn) {
-      modalAutoPolyBtn.onclick = () => {
-        toggleAutoBuffSetting('poly');
-        renderPolymorphModal(GameEngine.getState());
-      };
-    }
-
-    const cancelBtn = body.querySelector('#btnCancelPoly');
-    if (cancelBtn) {
-      cancelBtn.onclick = () => {
-        GameEngine.applyPolymorph(null);
-        renderPolymorphModal(GameEngine.getState());
-      };
-    }
-
-    const grid = body.querySelector('#polyCardsGrid');
-    GameData.POLYMORPHS.forEach((poly) => {
-      const isActive = p.polymorph.activeId === poly.id && p.polymorph.remainSec > 0;
-      const card = document.createElement('div');
-      card.className = `poly-card ${isActive ? 'active-poly' : ''}`;
-
-      const cvs = document.createElement('canvas');
-      cvs.width = 42;
-      cvs.height = 44;
-      drawAtlasPortraitOrFallback(cvs, 'polymorph', `poly_${poly.id}`);
-
-      const info = document.createElement('div');
-      info.innerHTML = `
-        <div class="poly-title">${poly.name}</div>
-        <div class="poly-stats">
-          ⚡ 공격속도 <strong>${poly.atkSpeedMult.toFixed(2)}배</strong><br/>
-          💨 이동속도 <strong>${poly.moveSpeedMult.toFixed(2)}배</strong><br/>
-          ⚔ 추가 공격력 +${poly.bonusAtk}
-        </div>
-      `;
-
-      const btn = document.createElement('button');
-      btn.className = 'btn-classic gold';
-      btn.style.width = '100%';
-      btn.textContent = isActive ? `변신 적용중 (${Math.ceil(p.polymorph.remainSec)}s)` : '변신하기 (두루마리 1장)';
-      btn.onclick = () => {
-        const res = GameEngine.applyPolymorph(poly.id);
-        if (!res.ok) {
-          GameEngine.log(res.msg, 'warn');
-        } else {
-          closeModal();
-        }
-      };
-
-      card.appendChild(cvs);
-      card.appendChild(info);
-      card.appendChild(btn);
-      grid.appendChild(card);
-    });
-  }
-
-  // --------------------------------------------------------------------------
   // [모달 5] 도라의 잡화 상점 (Phase 2: 1~999 대량 구매 · 터치 숫자 키패드 · 서버 권위 RPC)
   // --------------------------------------------------------------------------
   function getShopCatalogItem(tab, itemId) {
@@ -6227,13 +6158,6 @@ export function initUI() {
     const cfg = p.autoSettings;
     const body = els.modalBodyContent;
 
-    const curPolyId =
-      cfg.autoPolymorphId || p.polymorph?.lastId || p.polymorph?.activeId || 'oblivion_knight';
-    const polyOptionsHtml = GameData.POLYMORPHS.map(
-      (poly) =>
-        `<option value="${poly.id}" ${poly.id === curPolyId ? 'selected' : ''}>${poly.name} (공속 ${poly.atkSpeedMult.toFixed(2)}x)</option>`
-    ).join('');
-
     const curFov = GameEngine.getCameraFovPreset?.() || 'wide';
     const fovOptionsHtml = Object.values(CAMERA_FOV_PRESETS)
       .map(
@@ -6282,14 +6206,6 @@ export function initUI() {
             <div class="setting-row">
               <span>초록물약(속도 향상) 자동 재사용 (보유: ${p.consumables.haste_potion || 0}개)</span>
               <input type="checkbox" id="chkAutoGreenPotion" ${cfg.autoGreenPotion ? 'checked' : ''} />
-            </div>
-            <div class="setting-row">
-              <span>변신 두루마리 자동 재변신 (보유: ${p.consumables.poly_scroll || 0}장)</span>
-              <input type="checkbox" id="chkAutoPolymorph" ${cfg.autoPolymorph ? 'checked' : ''} />
-            </div>
-            <div class="setting-row">
-              <span>자동 변신 외형 선택</span>
-              <select id="selAutoPolymorphForm" class="social-select">${polyOptionsHtml}</select>
             </div>
           </div>
 
@@ -6402,18 +6318,6 @@ export function initUI() {
     body.querySelector('#chkAutoGreenPotion').onchange = (e) => {
       cfg.autoGreenPotion = Boolean(e.target.checked);
       persistAuto();
-      updateHud();
-      GameEngine.saveCurrentCharacter(true);
-    };
-    body.querySelector('#chkAutoPolymorph').onchange = (e) => {
-      cfg.autoPolymorph = Boolean(e.target.checked);
-      persistAuto();
-      updateHud();
-      GameEngine.saveCurrentCharacter(true);
-    };
-    body.querySelector('#selAutoPolymorphForm').onchange = (e) => {
-      cfg.autoPolymorphId = e.target.value;
-      if (p.polymorph) p.polymorph.lastId = e.target.value;
       updateHud();
       GameEngine.saveCurrentCharacter(true);
     };
@@ -7263,21 +7167,22 @@ export function initUI() {
         p.autoSettings.autoGreenPotion ? 'drop' : 'info'
       );
     } else if (kind === 'poly') {
-      p.autoSettings.autoPolymorph = !p.autoSettings.autoPolymorph;
-      const prefId =
-        p.autoSettings.autoPolymorphId || p.polymorph?.lastId || p.polymorph?.activeId || 'oblivion_knight';
-      const prefPoly =
-        GameData.POLYMORPHS.find((x) => x.id === prefId) ||
-        GameData.POLYMORPHS[GameData.POLYMORPHS.length - 1];
+      p.autoSettings.autoTacticalForm = !Boolean(p.autoSettings.autoTacticalForm);
+      p.autoSettings.autoPolymorph = false;
+      const tfSnap = GameEngine.getTacticalFormState?.();
+      const targetFormName =
+        tfSnap?.resolvedTargetForm?.name ||
+        tfSnap?.highestUnlockedForm?.name ||
+        '전술 형상';
       GameEngine.log(
-        p.autoSettings.autoPolymorph
-          ? `[자동 버프] 변신주문서 자동사용 ON (${prefPoly?.name || '망각의 기사'})`
-          : '[자동 버프] 변신주문서 자동사용 OFF',
-        p.autoSettings.autoPolymorph ? 'enchant-ok' : 'info'
+        p.autoSettings.autoTacticalForm
+          ? `[자동 형상] 전술 형상 자동변신 ON (${targetFormName})`
+          : '[자동 형상] 전술 형상 자동변신 OFF',
+        p.autoSettings.autoTacticalForm ? 'enchant-ok' : 'info'
       );
     }
     updateHud();
-    if (activeModalType === 'autosetting' || activeModalType === 'polymorph') {
+    if (activeModalType === 'autosetting' || activeModalType === 'tacticalform') {
       renderActiveModal();
     }
     saveStoredAutoSettings(p.autoSettings);
@@ -7574,7 +7479,10 @@ export function initUI() {
           }
         } else if (activeModalType === 'tacticalform') {
           const lower = String(e.key || '').toLowerCase();
-          if (e.key === 'Escape' || (lower === 'v' && !e.ctrlKey && !e.metaKey && !e.altKey)) {
+          if (
+            e.key === 'Escape' ||
+            ((lower === 'v' || lower === 'p') && !e.ctrlKey && !e.metaKey && !e.altKey)
+          ) {
             e.preventDefault();
             e.stopPropagation();
             e.stopImmediatePropagation();
@@ -7934,8 +7842,16 @@ export function initUI() {
         renderActiveModal();
         return;
       }
+      if (activeModalType === 'tacticalform') {
+        const liveTfSig = tacticalFormPanel.getLiveSignature();
+        if (liveTfSig && liveTfSig !== lastTacticalFormModalSignature) {
+          renderActiveModal();
+        } else {
+          tacticalFormPanel.patchLiveValues(els.modalBodyContent);
+        }
+        return;
+      }
       if (
-        activeModalType === 'tacticalform' ||
         (activeModalType === 'companion' && !companionPanel.isBusy()) ||
         (activeModalType === 'forge' && forgeModeTab === 'craft' && !craftingPanel.isBusy())
       ) {

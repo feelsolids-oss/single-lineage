@@ -205,8 +205,9 @@ export function createInputDomain(ctx = {}) {
           state.callbacks?.onOpenModal?.('inventory');
         } else if (k === 'e') {
           state.callbacks?.onOpenModal?.('equipment');
-        } else if (k === 'p') {
-          state.callbacks?.onOpenModal?.('polymorph');
+        } else if (k === 'p' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault();
+          state.callbacks?.onOpenModal?.('tacticalform');
         } else if (k === 'b') {
           state.callbacks?.onOpenModal?.('shop');
         } else if (k === 'r') {

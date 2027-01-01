@@ -286,6 +286,10 @@ single-lineage/
 - **좌상단 프로필 버프창 시선 분산 방지 (`hudModel.js`, `uiController.js`)**: 흑마법사 `마력 탄환` 평타 대체(`hudBasicReplaceBadge`) 및 단기 MP 소모 스킬 버프(`마력 보호막`, `반격 태세`, `그림자 회피`, `질풍의 활`)가 MP 잔량 경계에서 점멸하며 레이아웃을 출렁이게 하지 않도록 좌상단 프로필 버프창(`shouldShowTopLeftBuffBadge`)에서 숨기고 장기 버프·상태만 노출한다(스킬창 `K` 상세 안내 및 하단 스킬 슬롯 표시 유지).
 - **공식 재화 명칭 `'뎅'` 전환 & 비장비 즉시 획득 (`combat.js`, `20270101180000_phase_c24_currency_deng_sync.sql`)**: 인게임 전 UI·로그·위탁 정산 우편의 재화 표기를 **`뎅`** 으로 통일하고, 몬스터 처치 시 **장비 아이템(`equip`)만 바닥에 드랍**되며 `뎅` 및 소모품·주문서·비전 각인서·동행 계약석·제작 재료 등 모든 비장비 전리품은 땅드랍 없이 즉시 인벤토리로 획득된다.
 
+### 4.18 전술 형상·변신 탭 통합(변신 탭 삭제) & 형상 탭 깜빡임 제거 (`Phase C25`)
+- **전술 형상·변신 단일화 (`index.html`, `uiController.js`, `input.js`, `combat.js`, `autoPolicy.js`)**: 메뉴에서 중복되던 `변신` 탭(`polymorph`)을 삭제하고 `전술 형상`(`tacticalform`, 단축키 `V` / `P` 통합) 탭으로 일원화했다. 기존 보유·드랍 `변신 두루마리`(`poly_scroll`)는 `형상 각인 서`(`form_imprint_scroll`)와 통합 호환되어 수동/자동 전술 형상 각인에 소모되며, 우하단 자동 형상 토글(`#btnAutoPolyToggle`) 및 형상 탭 내 `[형상 해제]` 버튼으로 직결된다.
+- **형상 탭 레이아웃 플리커·리렌더 깜빡임 근절 (`tacticalFormPanel.js`, `uiController.js`, `style.css`)**: 폴더블·정방형 `square` 뷰포트(`1080×1258` 등)에서 `syncAdaptiveLayoutMode()`가 `tacticalform`의 2단 분할(`is-split`)을 `is-stacked`로 되돌리던 레이아웃 충돌을 수정하고, 1초 버프 카운트다운 및 전리품 획득(`onInventoryChanged`) 시 `innerHTML`·캔버스 7종을 파괴하지 않고 `patchLiveValues()`로 시간(`MM:SS`)·수량 텍스트만 인플레이스 패치하도록 고정했다.
+
 ---
 
 ## 5. 공유 Supabase (`GOWON`) 데이터베이스 & RPC 레퍼런스

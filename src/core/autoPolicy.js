@@ -82,7 +82,10 @@ export function evaluateAutoTempoBuffs({
 
   const formOn = src.autoTacticalForm === true;
   const formRem = Number(bf.tacticalFormRemainSec || 0);
-  const formStock = Math.max(0, Math.floor(Number(bag[FORM_IMPRINT_SCROLL_ID] || 0)));
+  const imprintStock = Math.max(0, Math.floor(Number(bag[FORM_IMPRINT_SCROLL_ID] || 0)));
+  const polyCompatStock = Math.max(0, Math.floor(Number(bag.poly_scroll || 0)));
+  const formStock = imprintStock + polyCompatStock;
+  const consumeFormItemId = imprintStock >= 1 ? FORM_IMPRINT_SCROLL_ID : 'poly_scroll';
   const preferredFormId = normalizePreferredFormId(
     src.preferredFormId ?? PREFERRED_FORM_AUTO_HIGHEST
   );
@@ -90,7 +93,7 @@ export function evaluateAutoTempoBuffs({
   const formConsume = Boolean(formOn && formRem <= 0 && formStock >= 1 && targetForm);
   if (formConsume) {
     actions.push({
-      id: FORM_IMPRINT_SCROLL_ID,
+      id: consumeFormItemId,
       priority: 3,
       category: 'tactical_form',
       formId: targetForm.id,
@@ -113,7 +116,7 @@ export function evaluateAutoTempoBuffs({
     tacticalForm: {
       shouldConsume: formConsume,
       waitingForStock: Boolean(formOn && formRem <= 0 && formStock <= 0),
-      itemId: FORM_IMPRINT_SCROLL_ID,
+      itemId: formStock >= 1 ? consumeFormItemId : FORM_IMPRINT_SCROLL_ID,
       targetFormId: targetForm?.id || null
     }
   };

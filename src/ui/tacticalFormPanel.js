@@ -10,12 +10,17 @@ import {
   HASTE_STAGE1_ITEM_ID,
   PREFERRED_FORM_AUTO_HIGHEST,
   TACTICAL_FORMS,
-  getClassStage2HasteItemId
+  getClassStage2HasteItemId,
+  resolveTacticalForm
 } from '../core/tacticalForms.js';
 import { GameData } from '../data/gameData.js';
 import { AtlasLoader } from '../gfx/atlasLoader.js';
 import { TACTICAL_FORM_ATLAS_KEYS } from '../gfx/atlasManifest.js';
 import { SpriteBank } from '../render/spriteBank.js';
+import {
+  captureModalScrollState,
+  restoreModalScrollState
+} from './inventoryScrollGuard.js';
 import { createSplitModalContainer } from './layoutMode.js';
 
 const PORTRAIT_THEMES = Object.freeze({
@@ -126,6 +131,7 @@ export function createTacticalFormPanelController({
 } = {}) {
   let selectedFormId = null;
   let feedback = null;
+  let preloadPromise = null;
 
   function setFeedback(tone, text) {
     feedback = text ? { tone, text } : null;
@@ -144,6 +150,86 @@ export function createTacticalFormPanelController({
     return { st, tfState };
   }
 
+  function readNormalizedTfMetrics(st, tfState) {
+    const playerLv = Math.max(1, Number(st?.player?.level || tfState?.level || 1));
+    const forms =
+      Array.isArray(tfState?.forms) && tfState.forms.length > 0 ? tfState.forms : TACTICAL_FORMS;
+    const formRemSec = Math.max(
+      0,
+      Number(tfState?.formRemainSec ?? tfState?.remainSec ?? 0) || 0
+    );
+    const activeFormId = formRemSec > 0 && tfState?.activeFormId ? tfState.activeFormId : null;
+    const activeForm =
+      activeFormId
+        ? tfState?.activeForm || forms.find((f) => f.id === activeFormId) || null
+        : null;
+    const legacyPolyActive = Boolean(
+      tfState?.legacyPolymorphActive ??
+        (st?.player?.polymorph?.activeId && Number(st?.player?.polymorph?.remainSec) > 0)
+    );
+    const imprintCnt = Math.max(
+      0,
+      Math.floor(
+        Number(
+          tfState?.imprintScrollCount ??
+            st?.player?.consumables?.[FORM_IMPRINT_SCROLL_ID] ??
+            tfState?.scrollCount ??
+            0
+        )
+      )
+    );
+    const polyCnt = Math.max(
+      0,
+      Math.floor(
+        Number(
+          tfState?.polyScrollCount ??
+            (tfState?.imprintScrollCount !== undefined
+              ? 0
+              : st?.player?.consumables?.poly_scroll ?? 0)
+        )
+      )
+    );
+    const scrollCnt =
+      tfState?.imprintScrollCount !== undefined || tfState?.polyScrollCount !== undefined
+        ? Math.max(0, Math.floor(Number(tfState?.scrollCount ?? imprintCnt + polyCnt)))
+        : Math.max(0, Math.floor(Number(tfState?.scrollCount ?? 0))) + polyCnt;
+    const s1Cnt = Math.max(
+      0,
+      Math.floor(Number(tfState?.stage1ItemCount ?? tfState?.stage1Stock ?? 0))
+    );
+    const s2Cnt = Math.max(
+      0,
+      Math.floor(Number(tfState?.stage2ItemCount ?? tfState?.classStage2Stock ?? 0))
+    );
+    const s1Rem = Math.max(0, Number(tfState?.stage1RemainSec) || 0);
+    const s2Rem = Math.max(0, Number(tfState?.stage2RemainSec) || 0);
+    const stage2ItemId =
+      tfState?.stage2CatalogItemId ||
+      tfState?.classStage2ItemId ||
+      tfState?.stage2ItemId ||
+      getClassStage2HasteItemId(st?.player?.classId);
+    const highestUnlockedForm =
+      tfState?.highestUnlockedForm ||
+      resolveTacticalForm(playerLv, PREFERRED_FORM_AUTO_HIGHEST);
+    return {
+      playerLv,
+      forms,
+      formRemSec,
+      activeFormId,
+      activeForm,
+      legacyPolyActive,
+      imprintCnt,
+      polyCnt,
+      scrollCnt,
+      s1Cnt,
+      s2Cnt,
+      s1Rem,
+      s2Rem,
+      stage2ItemId,
+      highestUnlockedForm
+    };
+  }
+
   function ensureSelection(forms = [], tfState = null) {
     if (!Array.isArray(forms) || forms.length === 0) {
       selectedFormId = null;
@@ -157,7 +243,7 @@ export function createTacticalFormPanelController({
       selectedFormId = activeId;
       return forms.find((f) => f.id === activeId) || forms[0];
     }
-    const resolvedId = tfState?.resolvedForm?.id;
+    const resolvedId = tfState?.resolvedForm?.id || tfState?.resolvedTargetForm?.id;
     if (resolvedId && forms.some((f) => f.id === resolvedId)) {
       selectedFormId = resolvedId;
       return forms.find((f) => f.id === resolvedId) || forms[0];
@@ -166,24 +252,112 @@ export function createTacticalFormPanelController({
     return forms[0];
   }
 
+  /**
+   * 구조적 DOM 시그니처:
+   * - 단순 1초 타이머 카운트다운(MM:SS)이나 수량 증감(1 -> 2 등, 0 경계 제외)에서는 변하지 않아
+   *   innerHTML 전체 초기화·캔버스 7종 재드로우·스크롤/포커스 점멸을 원천 차단한다.
+   */
   function getLiveSignature() {
     const { st, tfState } = resolveSnapshot();
     if (!tfState || !st?.player) return '';
+    const layoutState = typeof getLayoutState === 'function' ? getLayoutState() : null;
+    const isSplit = resolveTacticalFormModalSplit(layoutState);
+    const m = readNormalizedTfMetrics(st, tfState);
+    const unlockedCount = m.forms.filter((f) => f.unlocked ?? m.playerLv >= f.unlockLevel).length;
     return JSON.stringify([
       selectedFormId,
-      st.player.level,
-      tfState.preferredFormId,
-      tfState.activeFormId,
-      Math.ceil(Number(tfState.formRemainSec) || 0),
-      Math.ceil(Number(tfState.stage1RemainSec) || 0),
-      Math.ceil(Number(tfState.stage2RemainSec) || 0),
-      tfState.scrollCount,
-      tfState.stage1ItemCount,
-      tfState.stage2ItemCount,
-      tfState.autoTacticalForm,
-      tfState.autoHasteStage1,
-      tfState.autoHasteStage2
+      isSplit,
+      unlockedCount,
+      tfState.preferredFormId || PREFERRED_FORM_AUTO_HIGHEST,
+      m.activeFormId || '',
+      m.legacyPolyActive,
+      m.scrollCnt > 0,
+      m.polyCnt > 0,
+      m.s1Cnt > 0,
+      m.s2Cnt > 0,
+      m.s1Rem > 0,
+      m.s2Rem > 0,
+      m.stage2ItemId || '',
+      Boolean(tfState.autoTacticalForm),
+      Boolean(tfState.autoHasteStage1),
+      Boolean(tfState.autoHasteStage2),
+      feedback ? `${feedback.tone}:${feedback.text}` : ''
     ]);
+  }
+
+  function formatScrollStockBreakdown(imprintCnt, polyCnt, scrollCnt) {
+    if (polyCnt > 0) {
+      return `${scrollCnt.toLocaleString()}장 (각인서 ${imprintCnt} · 변신서 ${polyCnt})`;
+    }
+    return `${scrollCnt.toLocaleString()}장`;
+  }
+
+  /**
+   * DOM 재생성 없이 카운트다운 타이머(MM:SS), 보유 수량, 합산 속도 배율 텍스트만 인플레이스 갱신한다.
+   */
+  function patchLiveValues(hostEl) {
+    if (!hostEl) return false;
+    const root = hostEl.querySelector('.tactical-form-split-layout') || hostEl;
+    if (!root.querySelector('[data-tf-live="scroll-summary"]')) return false;
+    const { st, tfState } = resolveSnapshot();
+    if (!tfState || !st?.player) return false;
+
+    const m = readNormalizedTfMetrics(st, tfState);
+    const tempoMultText = `${Number(
+      st.derivedStats?.atkSpeedMult || tfState.tempoModifiers?.speedMultiplier || tfState.tempo?.speedMultiplier || 1
+    ).toFixed(2)}x`;
+    const moveMultText = `${Number(st.derivedStats?.moveSpeedMult || 1).toFixed(2)}x`;
+    const stage2Tpl =
+      GameData.ITEMS?.[m.stage2ItemId] || GameData.CONSUMABLES?.[m.stage2ItemId] || null;
+    const stage2Name = stage2Tpl?.name || '클래스 2단 가속 영약';
+
+    const setTxt = (sel, text) => {
+      const node = root.querySelector(sel);
+      if (node && node.textContent !== text) {
+        node.textContent = text;
+      }
+    };
+
+    setTxt('[data-tf-live="speed-summary"]', `${tempoMultText} · ${moveMultText}`);
+    setTxt('[data-tf-live="scroll-summary"]', `${m.scrollCnt.toLocaleString()}장`);
+
+    if (m.activeFormId) {
+      setTxt(
+        `[data-tf-live="row-active-${m.activeFormId}"]`,
+        `변신 중 ${formatTempoDurationMmSs(m.formRemSec)}`
+      );
+    }
+
+    const selected = ensureSelection(m.forms, tfState);
+    if (selected) {
+      const selIsActive = m.activeFormId === selected.id && m.formRemSec > 0;
+      setTxt(
+        '[data-tf-live="transform-btn-label"]',
+        `📜 ${selIsActive ? '형상 지속시간 갱신' : '이 형상으로 즉시 변신'} (${m.scrollCnt}장 · 10분)`
+      );
+    }
+
+    setTxt('[data-tf-live="s1-title"]', `1단 · 신속의 비약 (${m.s1Cnt}개)`);
+    setTxt(
+      '[data-tf-live="s1-sub"]',
+      `${m.s1Rem > 0 ? `활성 ${formatTempoDurationMmSs(m.s1Rem)}` : '미적용'} · 이속 +10% / 공속 +0.12`
+    );
+    setTxt('[data-tf-live="s2-title"]', `2단 · ${stage2Name} (${m.s2Cnt}개)`);
+    setTxt(
+      '[data-tf-live="s2-sub"]',
+      `${m.s2Rem > 0 ? `활성 ${formatTempoDurationMmSs(m.s2Rem)}` : '미적용'} · 클래스 전용 2단 가속`
+    );
+    setTxt(
+      '[data-tf-live="form-title"]',
+      `전술 형상 · 형상 서판 (${formatScrollStockBreakdown(m.imprintCnt, m.polyCnt, m.scrollCnt)})`
+    );
+    setTxt(
+      '[data-tf-live="form-sub"]',
+      m.activeForm
+        ? `${m.activeForm.name} (${formatTempoDurationMmSs(m.formRemSec)})`
+        : '미적용'
+    );
+    return true;
   }
 
   function render(hostEl) {
@@ -193,6 +367,9 @@ export function createTacticalFormPanelController({
       hostEl.innerHTML = `<div class="modal-split-placeholder">전술 형상 도감을 불러오는 중입니다.</div>`;
       return;
     }
+
+    const hadExistingLayout = Boolean(hostEl.querySelector('.tactical-form-split-layout'));
+    const savedScroll = hadExistingLayout ? captureModalScrollState(hostEl) : null;
 
     const doc = hostEl.ownerDocument || document;
     const layoutState = typeof getLayoutState === 'function' ? getLayoutState() : null;
@@ -209,14 +386,17 @@ export function createTacticalFormPanelController({
       hostEl.appendChild(split.wrap);
     }
 
-    const forms = Array.isArray(tfState.forms) && tfState.forms.length > 0 ? tfState.forms : TACTICAL_FORMS;
+    const m = readNormalizedTfMetrics(st, tfState);
+    const forms = m.forms;
     const selected = ensureSelection(forms, tfState);
-    const unlockedCount = forms.filter((f) => f.unlocked || st.player.level >= f.unlockLevel).length;
-    const tempoMultText = `${Number(st.derivedStats?.atkSpeedMult || tfState.tempo?.speedMultiplier || 1).toFixed(2)}x`;
+    const unlockedCount = forms.filter((f) => f.unlocked ?? m.playerLv >= f.unlockLevel).length;
+    const tempoMultText = `${Number(
+      st.derivedStats?.atkSpeedMult || tfState.tempoModifiers?.speedMultiplier || tfState.tempo?.speedMultiplier || 1
+    ).toFixed(2)}x`;
     const moveMultText = `${Number(st.derivedStats?.moveSpeedMult || 1).toFixed(2)}x`;
     const isAutoHighest =
       !tfState.preferredFormId || tfState.preferredFormId === PREFERRED_FORM_AUTO_HIGHEST;
-    const stage2ItemId = tfState.stage2ItemId || getClassStage2HasteItemId(st.player.classId);
+    const stage2ItemId = m.stage2ItemId;
     const stage2Tpl = GameData.ITEMS?.[stage2ItemId] || GameData.CONSUMABLES?.[stage2ItemId] || null;
     const stage2Name = stage2Tpl?.name || '클래스 2단 가속 영약';
 
@@ -228,11 +408,11 @@ export function createTacticalFormPanelController({
         </div>
         <div class="comp-summary-cell">
           <span class="comp-sum-k">합산 공속 · 이속</span>
-          <strong class="${tfState.activeFormId ? 'is-summoned' : ''}">${tempoMultText} · ${moveMultText}</strong>
+          <strong class="${m.activeFormId ? 'is-summoned' : ''}" data-tf-live="speed-summary">${tempoMultText} · ${moveMultText}</strong>
         </div>
         <div class="comp-summary-cell">
-          <span class="comp-sum-k">형상 각인 서</span>
-          <strong>${Number(tfState.scrollCount || 0).toLocaleString()}장</strong>
+          <span class="comp-sum-k">형상 서판</span>
+          <strong data-tf-live="scroll-summary">${m.scrollCnt.toLocaleString()}장</strong>
         </div>
       </div>
       <div class="tf-pref-auto-bar">
@@ -242,21 +422,21 @@ export function createTacticalFormPanelController({
           data-tf-prefer="${PREFERRED_FORM_AUTO_HIGHEST}"
           style="width:100%; font-size:11.5px; padding:5px 8px;"
         >
-          ✦ 선호 외형: 달성 레벨 최상위 형상 자동 (${escapeHtml(tfState.highestUnlockedForm?.name || '수련 파수병 형상')})
+          ✦ 선호 외형: 달성 레벨 최상위 형상 자동 (${escapeHtml(m.highestUnlockedForm?.name || '수련 파수병 형상')})
         </button>
       </div>
     `;
 
     const listRowsHtml = forms
       .map((f) => {
-        const isUnlocked = Boolean(f.unlocked ?? st.player.level >= f.unlockLevel);
+        const isUnlocked = Boolean(f.unlocked ?? m.playerLv >= f.unlockLevel);
         const isSelected = selected?.id === f.id;
-        const isActive = tfState.activeFormId === f.id && Number(tfState.formRemainSec) > 0;
+        const isActive = m.activeFormId === f.id && m.formRemSec > 0;
         const isPreferred = tfState.preferredFormId === f.id;
 
         let statusPill = `<span class="sb-tag is-locked">Lv.${f.unlockLevel} 해금</span>`;
         if (isActive) {
-          statusPill = `<span class="sb-tag is-auto-on">변신 중 ${formatTempoDurationMmSs(tfState.formRemainSec)}</span>`;
+          statusPill = `<span class="sb-tag is-auto-on" data-tf-live="row-active-${escapeHtml(f.id)}">변신 중 ${formatTempoDurationMmSs(m.formRemSec)}</span>`;
         } else if (isPreferred && isUnlocked) {
           statusPill = `<span class="sb-tag is-slot">선호 지정</span>`;
         } else if (isUnlocked) {
@@ -297,14 +477,15 @@ export function createTacticalFormPanelController({
       return;
     }
 
-    const selUnlocked = Boolean(selected.unlocked ?? st.player.level >= selected.unlockLevel);
+    const selUnlocked = Boolean(selected.unlocked ?? m.playerLv >= selected.unlockLevel);
     const selIsPreferred = tfState.preferredFormId === selected.id;
-    const selIsActive = tfState.activeFormId === selected.id && Number(tfState.formRemainSec) > 0;
-    const scrollCnt = Number(tfState.scrollCount || 0);
-    const s1Cnt = Number(tfState.stage1ItemCount || 0);
-    const s2Cnt = Number(tfState.stage2ItemCount || 0);
-    const s1Rem = Math.max(0, Number(tfState.stage1RemainSec) || 0);
-    const s2Rem = Math.max(0, Number(tfState.stage2RemainSec) || 0);
+    const selIsActive = m.activeFormId === selected.id && m.formRemSec > 0;
+    const anyFormActive = Boolean(m.activeFormId || m.legacyPolyActive);
+    const scrollCnt = m.scrollCnt;
+    const s1Cnt = m.s1Cnt;
+    const s2Cnt = m.s2Cnt;
+    const s1Rem = m.s1Rem;
+    const s2Rem = m.s2Rem;
 
     const feedbackHtml = feedback
       ? `<div class="comp-feedback-banner tone-${escapeHtml(feedback.tone)}">${escapeHtml(feedback.text)}</div>`
@@ -339,7 +520,7 @@ export function createTacticalFormPanelController({
             class="btn-classic ${selIsPreferred ? 'gold' : ''}"
             id="btnTfSetPreferred"
             ${selUnlocked ? '' : 'disabled'}
-            style="flex:1 1 140px;"
+            style="flex:1 1 130px;"
           >
             ${
               !selUnlocked
@@ -353,19 +534,25 @@ export function createTacticalFormPanelController({
             type="button"
             class="btn-classic gold"
             id="btnTfTransformNow"
+            data-tf-live="transform-btn-label"
             ${selUnlocked && scrollCnt > 0 ? '' : 'disabled'}
-            style="flex:1 1 170px;"
+            style="flex:1 1 165px;"
           >
             📜 ${selIsActive ? '형상 지속시간 갱신' : '이 형상으로 즉시 변신'} (${scrollCnt}장 · 10분)
           </button>
+          ${
+            anyFormActive
+              ? `<button type="button" class="btn-classic danger" id="btnTfCancelForm" style="flex:0 0 auto; padding:6px 10px;">형상 해제</button>`
+              : ''
+          }
         </div>
 
         <div class="tf-doping-section">
           <div class="tf-doping-head">⚡ 1 · 2단 가속 도핑 & 스마트 오토 연동 (소프트캡 공속 1.65x / 이속 1.38x)</div>
           <div class="tf-doping-row">
             <div class="tf-doping-meta">
-              <strong>1단 · 신속의 비약 (${s1Cnt}개)</strong>
-              <span>${s1Rem > 0 ? `활성 ${formatTempoDurationMmSs(s1Rem)}` : '미적용'} · 이속 +10% / 공속 +0.12</span>
+              <strong data-tf-live="s1-title">1단 · 신속의 비약 (${s1Cnt}개)</strong>
+              <span data-tf-live="s1-sub">${s1Rem > 0 ? `활성 ${formatTempoDurationMmSs(s1Rem)}` : '미적용'} · 이속 +10% / 공속 +0.12</span>
             </div>
             <div class="tf-doping-btns">
               <button type="button" class="btn-classic" id="btnTfUseStage1" ${s1Cnt > 0 ? '' : 'disabled'}>즉시 사용</button>
@@ -378,8 +565,8 @@ export function createTacticalFormPanelController({
 
           <div class="tf-doping-row">
             <div class="tf-doping-meta">
-              <strong>2단 · ${escapeHtml(stage2Name)} (${s2Cnt}개)</strong>
-              <span>${s2Rem > 0 ? `활성 ${formatTempoDurationMmSs(s2Rem)}` : '미적용'} · 클래스 전용 2단 가속</span>
+              <strong data-tf-live="s2-title">2단 · ${escapeHtml(stage2Name)} (${s2Cnt}개)</strong>
+              <span data-tf-live="s2-sub">${s2Rem > 0 ? `활성 ${formatTempoDurationMmSs(s2Rem)}` : '미적용'} · 클래스 전용 2단 가속</span>
             </div>
             <div class="tf-doping-btns">
               <button type="button" class="btn-classic" id="btnTfUseStage2" ${s2Cnt > 0 ? '' : 'disabled'}>즉시 사용</button>
@@ -392,8 +579,8 @@ export function createTacticalFormPanelController({
 
           <div class="tf-doping-row">
             <div class="tf-doping-meta">
-              <strong>전술 형상 · 형상 각인 서 (${scrollCnt}장)</strong>
-              <span>${tfState.activeForm ? `${escapeHtml(tfState.activeForm.name)} (${formatTempoDurationMmSs(tfState.formRemainSec)})` : '미적용'}</span>
+              <strong data-tf-live="form-title">전술 형상 · 형상 서판 (${formatScrollStockBreakdown(m.imprintCnt, m.polyCnt, scrollCnt)})</strong>
+              <span data-tf-live="form-sub">${m.activeForm ? `${escapeHtml(m.activeForm.name)} (${formatTempoDurationMmSs(m.formRemSec)})` : '미적용'}</span>
             </div>
             <div class="tf-doping-btns">
               <label class="tf-auto-chk">
@@ -419,16 +606,31 @@ export function createTacticalFormPanelController({
     };
     repaintAllPortraits();
 
-    // 도감 진입 시 6종 전술 형상 시트 비동기 프리로드 (키당 1회 캐시) -> 완료 즉시 고디테일 초상화 갱신
+    // 도감 진입 시 6종 전술 형상 시트 비동기 프리로드 (중복 호출 없이 1회 캐시) -> 완료 시 현재 마운트된 캔버스만 갱신
     const hasUnloaded = TACTICAL_FORM_ATLAS_KEYS.some(
       (k) => AtlasLoader.getSheetStatus?.(k)?.state === 'UNLOADED'
     );
-    if (hasUnloaded && typeof AtlasLoader.preloadSheets === 'function') {
-      AtlasLoader.preloadSheets(TACTICAL_FORM_ATLAS_KEYS).then((res) => {
-        if (res?.readyCount > 0 && hostEl.isConnected !== false) {
-          repaintAllPortraits();
-        }
-      });
+    if (hasUnloaded && !preloadPromise && typeof AtlasLoader.preloadSheets === 'function') {
+      preloadPromise = AtlasLoader.preloadSheets(TACTICAL_FORM_ATLAS_KEYS)
+        .then((res) => {
+          if (res?.readyCount > 0 && hostEl.isConnected !== false) {
+            const liveDetail = hostEl.querySelector('#tfDetailPortraitCanvas');
+            hostEl.querySelectorAll('canvas[data-tf-canvas]').forEach((cvs) => {
+              const fId = cvs.getAttribute('data-tf-canvas');
+              drawTacticalFormPortraitSmart(cvs, fId);
+            });
+            if (liveDetail && selectedFormId) {
+              drawTacticalFormPortraitSmart(liveDetail, selectedFormId);
+            }
+          }
+        })
+        .finally(() => {
+          preloadPromise = null;
+        });
+    }
+
+    if (savedScroll) {
+      restoreModalScrollState(hostEl, savedScroll);
     }
 
     // 이벤트 바인딩
@@ -437,6 +639,7 @@ export function createTacticalFormPanelController({
         selectedFormId = btn.getAttribute('data-tf-select');
         feedback = null;
         render(hostEl);
+        onAfterMutate?.();
       });
     });
 
@@ -449,8 +652,8 @@ export function createTacticalFormPanelController({
         } else {
           setFeedback('err', res?.msg || '선호 형상을 변경할 수 없습니다.');
         }
-        onAfterMutate?.();
         render(hostEl);
+        onAfterMutate?.();
       });
     });
 
@@ -463,8 +666,8 @@ export function createTacticalFormPanelController({
         } else {
           setFeedback('err', res?.msg || '선호 형상을 지정할 수 없습니다.');
         }
-        onAfterMutate?.();
         render(hostEl);
+        onAfterMutate?.();
       });
     }
 
@@ -477,8 +680,22 @@ export function createTacticalFormPanelController({
         } else {
           setFeedback('err', res?.msg || `${FORM_IMPRINT_SCROLL_ID} 사용에 실패했습니다.`);
         }
-        onAfterMutate?.();
         render(hostEl);
+        onAfterMutate?.();
+      });
+    }
+
+    const btnCancelForm = rightPane.querySelector('#btnTfCancelForm');
+    if (btnCancelForm) {
+      btnCancelForm.addEventListener('click', () => {
+        const res = applyTacticalForm?.('cancel');
+        if (res?.ok) {
+          setFeedback('info', '전술 형상 각인을 해제하여 본래 외형으로 복귀했습니다.');
+        } else {
+          setFeedback('err', res?.msg || '형상을 해제할 수 없습니다.');
+        }
+        render(hostEl);
+        onAfterMutate?.();
       });
     }
 
@@ -487,8 +704,8 @@ export function createTacticalFormPanelController({
       btnUseS1.addEventListener('click', () => {
         const ok = useConsumableItem?.(HASTE_STAGE1_ITEM_ID);
         setFeedback(ok ? 'ok' : 'err', ok ? '1단 가속 [신속의 비약]이 발동되었습니다.' : '신속의 비약을 사용할 수 없습니다.');
-        onAfterMutate?.();
         render(hostEl);
+        onAfterMutate?.();
       });
     }
 
@@ -497,8 +714,8 @@ export function createTacticalFormPanelController({
       btnUseS2.addEventListener('click', () => {
         const ok = useConsumableItem?.(stage2ItemId);
         setFeedback(ok ? 'ok' : 'err', ok ? `2단 가속 [${stage2Name}]이 발동되었습니다.` : `${stage2Name}을 사용할 수 없습니다.`);
-        onAfterMutate?.();
         render(hostEl);
+        onAfterMutate?.();
       });
     }
 
@@ -507,8 +724,8 @@ export function createTacticalFormPanelController({
         const key = chk.getAttribute('data-tf-auto');
         if (key && typeof onChangeAutoToggle === 'function') {
           onChangeAutoToggle(key, Boolean(chk.checked));
-          onAfterMutate?.();
           render(hostEl);
+          onAfterMutate?.();
         }
       });
     });
@@ -518,6 +735,7 @@ export function createTacticalFormPanelController({
     render,
     close,
     getLiveSignature,
+    patchLiveValues,
     setSelectedFormId(id) {
       selectedFormId = id;
     }
