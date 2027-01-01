@@ -232,6 +232,9 @@ export function createInputDomain(ctx = {}) {
         } else if (k === 'h' && !e.ctrlKey && !e.metaKey && !e.altKey) {
           e.preventDefault();
           state.callbacks?.onOpenModal?.('huntreport');
+        } else if (k === 'j' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault();
+          state.callbacks?.onOpenModal?.('market');
         }
       });
 

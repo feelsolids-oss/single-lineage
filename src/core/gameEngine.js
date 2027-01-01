@@ -175,7 +175,12 @@ function assembleGameEngine() {
     registerEquipCollection: { value: combat.registerEquipCollection },
     runAutoRestockNow: { value: combat.runAutoRestockNow },
     getHuntingReportSnapshot: { value: combat.getHuntingReportSnapshot },
-    resetHuntingReport: { value: combat.resetHuntingReport }
+    resetHuntingReport: { value: combat.resetHuntingReport },
+    getMarketBoardState: { value: combat.getMarketBoardState },
+    fetchMarketBoard: { value: combat.fetchMarketBoard },
+    registerMarketListing: { value: combat.registerMarketListing },
+    buyMarketListing: { value: combat.buyMarketListing },
+    cancelMarketListing: { value: combat.cancelMarketListing }
   });
 }
 

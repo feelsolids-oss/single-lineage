@@ -91,6 +91,7 @@ import {
 } from './tacticalFormPanel.js';
 import { createDropCodexPanelController } from './dropCodexPanel.js';
 import { createHuntingReportPanelController } from './huntingReportPanel.js';
+import { createConsignmentMarketPanelController } from './consignmentMarketPanel.js';
 import {
   makeCollectionKey,
   sanitizeEquipCollection
@@ -372,6 +373,17 @@ export function initUI() {
     getReportSnapshot: () => GameEngine.getHuntingReportSnapshot?.(),
     resetReport: () => GameEngine.resetHuntingReport?.(),
     openAutoSettings: () => openModal('autosetting')
+  });
+
+  const consignmentMarketPanel = createConsignmentMarketPanelController({
+    getState: () => GameEngine.getState(),
+    getLayoutState: () => currentLayoutState,
+    getMarketState: () => GameEngine.getMarketBoardState?.(),
+    fetchMarketBoard: (opts) => GameEngine.fetchMarketBoard?.(opts),
+    registerListing: (opts) => GameEngine.registerMarketListing?.(opts),
+    buyListing: (listingId) => GameEngine.buyMarketListing?.(listingId),
+    cancelListing: (listingId) => GameEngine.cancelMarketListing?.(listingId),
+    openMailModal: () => openModal('mail')
   });
 
   // Stage 4: 소셜 패널 4종(파티 / 1:1 거래 / 우편 / 결의단·공용창고) 및 PvP UI 상태
@@ -2715,6 +2727,17 @@ export function initUI() {
       return;
     }
 
+    if (
+      type === 'market' &&
+      activeModalType === 'market' &&
+      !els.modalBackdrop.classList.contains('hidden') &&
+      extraParam
+    ) {
+      consignmentMarketPanel.openWithContext(extraParam);
+      renderActiveModal();
+      return;
+    }
+
     if (type !== 'enchant_select' && activeModalType === type && !els.modalBackdrop.classList.contains('hidden')) {
       closeModal();
       return;
@@ -2731,6 +2754,9 @@ export function initUI() {
       if (activeModalType === 'huntreport' && type !== 'huntreport') {
         huntingReportPanel.close();
       }
+      if (activeModalType === 'market' && type !== 'market') {
+        consignmentMarketPanel.close();
+      }
       if (type === 'forge') {
         if (extraParam === 'craft' || extraParam === 'enhance') {
           forgeModeTab = extraParam;
@@ -2738,6 +2764,9 @@ export function initUI() {
       }
       if (type === 'codex' && extraParam) {
         dropCodexPanel.openWithContext(extraParam);
+      }
+      if (type === 'market') {
+        consignmentMarketPanel.openWithContext(extraParam);
       }
       activeModalType = type;
       if (type !== 'inventory') {
@@ -2770,6 +2799,9 @@ export function initUI() {
       }, POLL_POLICY.socialSec.modalOpen * 1000);
     }
     renderActiveModal();
+    if (activeModalType === 'market') {
+      consignmentMarketPanel.refreshFromServer(els.modalBodyContent, { silent: true }).catch(() => {});
+    }
   }
 
   function closeModal() {
@@ -2784,6 +2816,7 @@ export function initUI() {
     tacticalFormPanel.close();
     dropCodexPanel.close();
     huntingReportPanel.close();
+    consignmentMarketPanel.close();
     lastTalentModalSignature = '';
     lastSkillBookModalSignature = '';
     lastCraftModalSignature = '';
@@ -2827,7 +2860,8 @@ export function initUI() {
     'companion',
     'tacticalform',
     'atonement',
-    'codex'
+    'codex',
+    'market'
   ]);
 
   function renderForgeModeTabs(st) {
@@ -3014,6 +3048,10 @@ export function initUI() {
         huntingReportPanel.render(els.modalBodyContent);
         huntingReportPanel.startAutoRefresh(els.modalBodyContent);
         break;
+      case 'market':
+        els.modalTitleText.textContent = '🏛 속삭임 섬 무인 위탁 거래소';
+        consignmentMarketPanel.render(els.modalBodyContent);
+        break;
     }
   }
 
@@ -3042,10 +3080,16 @@ export function initUI() {
       <span>보유 크로니아: <strong data-inv-cur-display="true">${curVal.toLocaleString()} 크로니아</strong></span>
       <span style="display:inline-flex; align-items:center; gap:8px; flex-wrap:wrap;">
         <span style="font-size:11px; color:#cbb894;">💡 두루마리 클릭 후 장비 선택 시 즉시 강화</span>
+        <button type="button" class="btn-classic" id="btnOpenMarketFromInv" style="padding:3px 9px; font-size:11px;">🏛 위탁 장터</button>
         <button type="button" class="btn-classic gold" id="btnOpenCodexFromInv" style="padding:3px 9px; font-size:11px;">📜 드랍·수집 도감</button>
       </span>
     `;
     detailPane.appendChild(goldBar);
+    const btnOpenMarketInv = goldBar.querySelector('#btnOpenMarketFromInv');
+    if (btnOpenMarketInv) {
+      btnOpenMarketInv.onclick = () =>
+        openModal('market', selectedInvUid ? `register:${selectedInvUid}` : 'register');
+    }
     const btnOpenCodexInv = goldBar.querySelector('#btnOpenCodexFromInv');
     if (btnOpenCodexInv) {
       btnOpenCodexInv.onclick = () => openModal('codex');
@@ -6250,7 +6294,7 @@ export function initUI() {
       : '<div class="social-muted">현재 감지된 다른 온라인 동료가 없습니다. 아래 입력란으로 닉네임·ID를 지정할 수 있습니다.</div>';
 
     const tab = (k, lbl) => `<button type="button" class="social-tab-btn${activeTab === k ? ' active' : ''}" data-social-tab="${k}">${lbl}</button>`;
-    const tabsHtml = `<div class="social-hub-tabs">${tab('party', `👥 파티${pInv ? ` (${pInv})` : ''}`)}${tab('trade', `🤝 1:1 거래${hasTr ? ' (진행)' : ''}`)}${tab('mail', `✉ 우편${mCnt ? ` (${mCnt})` : ''}`)}${tab('guild', '🚩 결의단')}${btnHtml('', 'id="btnRefreshSocialModal"', '🔄 동기화')}</div>`;
+    const tabsHtml = `<div class="social-hub-tabs">${tab('party', `👥 파티${pInv ? ` (${pInv})` : ''}`)}${tab('trade', `🤝 1:1 거래${hasTr ? ' (진행)' : ''}`)}<button type="button" class="social-tab-btn" id="btnOpenMarketFromSocial">🏛 위탁 장터</button>${tab('mail', `✉ 우편${mCnt ? ` (${mCnt})` : ''}`)}${tab('guild', '🚩 결의단')}${btnHtml('', 'id="btnRefreshSocialModal"', '🔄 동기화')}</div>`;
     if (els.modalTabsSlot) {
       els.modalTabsSlot.innerHTML = tabsHtml;
       els.modalTabsSlot.classList.remove('hidden');
@@ -6280,6 +6324,10 @@ export function initUI() {
         }
       };
     });
+    const btnOpenMarketSocial = tabRoot.querySelector('#btnOpenMarketFromSocial');
+    if (btnOpenMarketSocial) {
+      btnOpenMarketSocial.onclick = () => openModal('market');
+    }
     bindGuardedClick(tabRoot, '#btnRefreshSocialModal', async () => {
       await GameEngine.refreshSocialState?.({ silent: false });
       if (activeModalType === 'mail') await reloadMailBoxData();
@@ -7430,6 +7478,11 @@ export function initUI() {
     onOpenModal: openModal,
     onInventoryChanged: () => {
       updateHud();
+      if (activeModalType === 'market') {
+        const liveSt = GameEngine.getState();
+        consignmentMarketPanel.updateCurrencyOnly(liveSt?.player?.cur ?? liveSt?.player?.gold ?? 0);
+        return;
+      }
       if (activeModalType === 'inventory') {
         const liveSt = GameEngine.getState();
         const liveP = liveSt?.player;

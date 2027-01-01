@@ -65,6 +65,15 @@ import {
   planAutoRestockPurchases,
   evaluateAutoReturnToHuntingMap
 } from '../core/autoRestock.js';
+import {
+  MARKET_MAX_ACTIVE_LISTINGS,
+  MARKET_BASE_FEE_BPS,
+  MARKET_SANCTUARY_FEE_BPS,
+  collectMarketListableBagEntries,
+  evaluateMarketListing,
+  evaluateMarketPurchase,
+  normalizeMarketListingRow
+} from '../core/consignmentMarket.js';
 import { PowerSaveManager } from '../core/powerSave.js';
 import { RemotePlayers } from './remotePlayers.js';
 import { createPartyExpBatcher } from '../core/expBatcher.js';
@@ -8532,6 +8541,590 @@ export function createCombatDomain(ctx = {}) {
     return snap;
   }
 
+  // ---- [Phase C21] 속삭임 섬 무인 위탁 거래소(장터 게시판) 도메인 ----
+  const localOfflineMarketStore = {
+    seq: 1,
+    rows: []
+  };
+
+  function resolveIsCallerSanctuaryHolder() {
+    const g = state.socialState?.guild;
+    const holderUntil = g?.sanctuary_holder_until || state.socialState?.sanctuaryWar?.holder_until;
+    if (g?.is_sanctuary_holder) return true;
+    if (holderUntil && Date.parse(holderUntil) > Date.now()) return true;
+    return Boolean(state.player?.isSanctuaryHolder);
+  }
+
+  function ensureMarketBoardState() {
+    if (!state.marketBoardState) {
+      const holder = resolveIsCallerSanctuaryHolder();
+      const align = Number(state.player?.alignment ?? 500);
+      state.marketBoardState = {
+        listings: [],
+        myListings: [],
+        activeListingCount: 0,
+        maxActiveListings: MARKET_MAX_ACTIVE_LISTINGS,
+        feeBps: holder && align >= 300 ? MARKET_SANCTUARY_FEE_BPS : MARKET_BASE_FEE_BPS,
+        isSanctuaryHolder: holder,
+        loadedAtMs: 0
+      };
+    }
+    return state.marketBoardState;
+  }
+
+  function getMarketBoardState() {
+    const mbs = ensureMarketBoardState();
+    const bagEntries = collectMarketListableBagEntries(
+      state.player,
+      GameData.ITEMS,
+      GameData.EQUIP_TEMPLATES
+    );
+    return {
+      ...mbs,
+      bagEntries
+    };
+  }
+
+  async function fetchMarketBoard({ limit = 80 } = {}) {
+    const mbs = ensureMarketBoardState();
+    const player = state.player;
+    const activeToken = SessionManager.getToken() || StorageService.getSession()?.token || '';
+    const callerId = String(
+      state.activeCharacterId ||
+        SessionManager.getSession()?.characterId ||
+        StorageService.getSession()?.characterId ||
+        player?.characterId ||
+        player?.nickname ||
+        'local_hero'
+    );
+
+    if (activeToken && typeof StorageService.listMarketItems === 'function') {
+      const res = await StorageService.listMarketItems(limit);
+      if (!res || res.ok !== true) {
+        return {
+          ok: false,
+          code: res?.code || 'MARKET_LIST_FAILED',
+          error: res?.error || '위탁 거래소 목록을 불러오지 못했습니다.'
+        };
+      }
+      const nowMs = res.server_time ? Date.parse(res.server_time) || Date.now() : Date.now();
+      const effectiveCallerId = String(res.character_id || callerId);
+      const listings = (res.listings || [])
+        .map((r) =>
+          normalizeMarketListingRow(r, {
+            itemsById: GameData.ITEMS,
+            equipTemplates: GameData.EQUIP_TEMPLATES,
+            callerCharacterId: effectiveCallerId,
+            nowMs
+          })
+        )
+        .filter(Boolean);
+      const myListings = (res.my_listings || [])
+        .map((r) =>
+          normalizeMarketListingRow(r, {
+            itemsById: GameData.ITEMS,
+            equipTemplates: GameData.EQUIP_TEMPLATES,
+            callerCharacterId: effectiveCallerId,
+            nowMs
+          })
+        )
+        .filter(Boolean);
+
+      mbs.listings = listings;
+      mbs.myListings = myListings;
+      mbs.activeListingCount = Number(res.active_listing_count ?? 0);
+      mbs.maxActiveListings = Number(res.max_active_listings ?? MARKET_MAX_ACTIVE_LISTINGS);
+      mbs.feeBps = Number(res.fee_bps ?? MARKET_BASE_FEE_BPS);
+      mbs.isSanctuaryHolder = Boolean(res.is_sanctuary_holder);
+      mbs.loadedAtMs = Date.now();
+      return {
+        ok: true,
+        ...getMarketBoardState()
+      };
+    }
+
+    // 오프라인/로컬 헤드리스 테스트 모드 (원격 세션 토큰이 전혀 없을 때만 동작)
+    const nowMs = Date.now();
+    const holder = resolveIsCallerSanctuaryHolder();
+    const align = Number(player?.alignment ?? 500);
+    mbs.listings = localOfflineMarketStore.rows
+      .filter((r) => r.status === 'listed' && (!r.expires_at || Date.parse(r.expires_at) > nowMs))
+      .map((r) =>
+        normalizeMarketListingRow(r, {
+          itemsById: GameData.ITEMS,
+          equipTemplates: GameData.EQUIP_TEMPLATES,
+          callerCharacterId: callerId,
+          nowMs
+        })
+      )
+      .filter(Boolean);
+    mbs.myListings = localOfflineMarketStore.rows
+      .filter((r) => r.seller_character_id === callerId)
+      .map((r) =>
+        normalizeMarketListingRow(r, {
+          itemsById: GameData.ITEMS,
+          equipTemplates: GameData.EQUIP_TEMPLATES,
+          callerCharacterId: callerId,
+          nowMs
+        })
+      )
+      .filter(Boolean);
+    mbs.activeListingCount = localOfflineMarketStore.rows.filter(
+      (r) => r.seller_character_id === callerId && r.status === 'listed'
+    ).length;
+    mbs.feeBps = holder && align >= 300 ? MARKET_SANCTUARY_FEE_BPS : MARKET_BASE_FEE_BPS;
+    mbs.isSanctuaryHolder = holder;
+    mbs.loadedAtMs = nowMs;
+    return {
+      ok: true,
+      ...getMarketBoardState()
+    };
+  }
+
+  async function registerMarketListing({
+    entryKey = '',
+    uid = '',
+    itemId = '',
+    qty = 1,
+    askPrice = 0
+  } = {}) {
+    const player = state.player;
+    if (!player) {
+      return { ok: false, code: 'NO_PLAYER', error: '활성 캐릭터가 없습니다.' };
+    }
+
+    const mbs = ensureMarketBoardState();
+    const bagGroups = collectMarketListableBagEntries(
+      player,
+      GameData.ITEMS,
+      GameData.EQUIP_TEMPLATES
+    );
+    const targetEntry =
+      bagGroups.listable.find(
+        (e) =>
+          (entryKey && e.key === entryKey) ||
+          (uid && e.uid && e.uid === uid) ||
+          (!entryKey && !uid && itemId && e.itemId === itemId)
+      ) ||
+      bagGroups.locked.find((e) => (entryKey && e.key === entryKey) || (uid && e.uid === uid)) ||
+      bagGroups.bound.find((e) => (entryKey && e.key === entryKey) || (uid && e.uid === uid)) ||
+      null;
+
+    const holder = mbs.isSanctuaryHolder || resolveIsCallerSanctuaryHolder();
+    const preEval = evaluateMarketListing({
+      player,
+      itemEntry: targetEntry,
+      qty,
+      askPrice,
+      activeListingCount: mbs.activeListingCount,
+      isSanctuaryHolder: holder,
+      mapsById: GameData.MAPS,
+      itemsById: GameData.ITEMS,
+      requireSafeZone: true
+    });
+
+    if (!preEval.canList) {
+      actions.log?.(`⚠ [위탁 등록 불가] ${preEval.reason}`, 'warn');
+      return {
+        ok: false,
+        code: preEval.code,
+        error: preEval.reason
+      };
+    }
+
+    const activeToken = SessionManager.getToken() || StorageService.getSession()?.token || '';
+    state.socialMutationLockCount += 1;
+    emitSocialStateEvent();
+    try {
+      if (activeToken && typeof StorageService.registerMarketItem === 'function') {
+        const flushRes = await flushDirtyProgressBeforeAuthorityRpc();
+        if (!flushRes.ok) {
+          actions.log?.(`⚠ [위탁 등록 중단] ${flushRes.error}`, 'warn');
+          return flushRes;
+        }
+
+        // 플러시 후 최신 rowId / bagSlot 재동기화
+        const liveGroups = collectMarketListableBagEntries(
+          player,
+          GameData.ITEMS,
+          GameData.EQUIP_TEMPLATES
+        );
+        const liveEntry =
+          liveGroups.listable.find(
+            (e) =>
+              (targetEntry.uid && e.uid === targetEntry.uid) ||
+              e.key === targetEntry.key ||
+              (e.itemId === targetEntry.itemId &&
+                e.enhance === targetEntry.enhance &&
+                e.affixId === targetEntry.affixId)
+          ) || targetEntry;
+
+        const payload = {
+          ...(liveEntry.rowId ? { character_item_id: liveEntry.rowId } : {}),
+          ...(liveEntry.bagSlot !== null && liveEntry.bagSlot !== undefined
+            ? { bag_slot: liveEntry.bagSlot }
+            : {}),
+          item_id: liveEntry.itemId,
+          item_name: liveEntry.name,
+          qty: preEval.qty,
+          enhance: liveEntry.enhance || 0,
+          affix_id: liveEntry.affixId || null
+        };
+
+        const rpcRes = await StorageService.registerMarketItem(payload, preEval.askPrice);
+        if (!rpcRes || rpcRes.ok !== true) {
+          const failMsg = rpcRes?.error || '위탁 매물 등록에 실패했습니다.';
+          actions.log?.(`⚠ [위탁 등록 실패] ${failMsg}`, 'warn');
+          return {
+            ok: false,
+            code: rpcRes?.code || 'MARKET_REGISTER_FAILED',
+            error: failMsg
+          };
+        }
+
+        if (Array.isArray(rpcRes.items)) {
+          applyAuthoritativeInventorySnapshot({
+            cur: rpcRes.cur,
+            items: rpcRes.items,
+            warehouse: rpcRes.warehouse
+          });
+        } else {
+          await reloadAuthoritativeCharacter({ preserveLocalPosition: true });
+        }
+
+        await fetchMarketBoard();
+        const qtyLabel = preEval.qty > 1 ? ` x${preEval.qty.toLocaleString()}` : '';
+        actions.log?.(
+          `⚖ [위탁 등록 완료] [${targetEntry.fullName}${qtyLabel}] ➔ 희망가 ${preEval.askPrice.toLocaleString()} 크로니아 등록! (판매 시 우편 수령액: ${Number(rpcRes.net_proceeds ?? preEval.netProceeds).toLocaleString()} 크로니아)`,
+          'gold'
+        );
+        state.callbacks?.onInventoryChanged?.();
+        state.callbacks?.onHudUpdate?.();
+        return {
+          ok: true,
+          listingId: rpcRes.listing_id,
+          askPrice: preEval.askPrice,
+          feeCur: Number(rpcRes.fee_cur ?? preEval.feeCur),
+          netProceeds: Number(rpcRes.net_proceeds ?? preEval.netProceeds)
+        };
+      }
+
+      // 오프라인/로컬 헤드리스 테스트 모드
+      const callerId = String(player.characterId || player.nickname || 'local_hero');
+      if (targetEntry.isEquip) {
+        const idx = player.bagEquips.findIndex(
+          (eq) => eq && (eq.uid === targetEntry.uid || `eq_${eq.uid}` === targetEntry.key)
+        );
+        if (idx < 0) {
+          return { ok: false, code: 'ITEM_NOT_FOUND', error: '가방에서 장비를 찾을 수 없습니다.' };
+        }
+        player.bagEquips.splice(idx, 1);
+      } else {
+        const curQty = Math.floor(Number(player.consumables?.[targetEntry.itemId] || 0));
+        if (curQty < preEval.qty) {
+          return { ok: false, code: 'INSUFFICIENT_ITEM_QTY', error: '보유 수량이 부족합니다.' };
+        }
+        player.consumables[targetEntry.itemId] = curQty - preEval.qty;
+      }
+
+      const listingId = `local_mkt_${localOfflineMarketStore.seq++}`;
+      localOfflineMarketStore.rows.unshift({
+        listing_id: listingId,
+        seller_character_id: callerId,
+        seller_name: player.nickname || '영웅',
+        seller_class_id: player.classId || 'knight',
+        item_id: targetEntry.itemId,
+        item_name: targetEntry.name,
+        qty: preEval.qty,
+        enhance: targetEntry.enhance || 0,
+        equip_slot: targetEntry.slot || null,
+        affix_id: targetEntry.affixId || null,
+        ask_price: preEval.askPrice,
+        fee_cur: preEval.feeCur,
+        status: 'listed',
+        created_at: new Date().toISOString(),
+        expires_at: new Date(Date.now() + 72 * 3600 * 1000).toISOString()
+      });
+
+      await fetchMarketBoard();
+      state.callbacks?.onInventoryChanged?.();
+      state.callbacks?.onHudUpdate?.();
+      return {
+        ok: true,
+        listingId,
+        askPrice: preEval.askPrice,
+        feeCur: preEval.feeCur,
+        netProceeds: preEval.netProceeds
+      };
+    } finally {
+      state.socialMutationLockCount = Math.max(0, state.socialMutationLockCount - 1);
+      emitSocialStateEvent();
+      state.callbacks?.onHudUpdate?.();
+    }
+  }
+
+  async function buyMarketListing(listingId) {
+    const player = state.player;
+    if (!player) {
+      return { ok: false, code: 'NO_PLAYER', error: '활성 캐릭터가 없습니다.' };
+    }
+    const cleanId = String(listingId || '').trim();
+    if (!cleanId) {
+      return { ok: false, code: 'INVALID_LISTING', error: '유효하지 않은 매물 번호입니다.' };
+    }
+
+    const mbs = ensureMarketBoardState();
+    const cachedListing = mbs.listings.find((r) => r.listingId === cleanId) || null;
+    const callerId = String(
+      state.activeCharacterId ||
+        SessionManager.getSession()?.characterId ||
+        StorageService.getSession()?.characterId ||
+        player.characterId ||
+        player.nickname ||
+        'local_hero'
+    );
+
+    if (cachedListing) {
+      const preEval = evaluateMarketPurchase({
+        buyer: player,
+        buyerCharacterId: callerId,
+        listing: cachedListing
+      });
+      if (!preEval.canBuy) {
+        actions.log?.(`⚠ [위탁 구매 불가] ${preEval.reason}`, 'warn');
+        return {
+          ok: false,
+          code: preEval.code,
+          error: preEval.reason
+        };
+      }
+    }
+
+    const activeToken = SessionManager.getToken() || StorageService.getSession()?.token || '';
+    state.socialMutationLockCount += 1;
+    emitSocialStateEvent();
+    try {
+      if (activeToken && typeof StorageService.buyMarketListing === 'function') {
+        const flushRes = await flushDirtyProgressBeforeAuthorityRpc();
+        if (!flushRes.ok) {
+          actions.log?.(`⚠ [위탁 구매 중단] ${flushRes.error}`, 'warn');
+          return flushRes;
+        }
+
+        const rpcRes = await StorageService.buyMarketListing(cleanId);
+        if (!rpcRes || rpcRes.ok !== true) {
+          const failMsg = rpcRes?.error || '위탁 매물 구매에 실패했습니다.';
+          actions.log?.(`⚠ [위탁 구매 실패] ${failMsg}`, 'warn');
+          await fetchMarketBoard();
+          return {
+            ok: false,
+            code: rpcRes?.code || 'MARKET_BUY_FAILED',
+            error: failMsg
+          };
+        }
+
+        if (Array.isArray(rpcRes.items)) {
+          applyAuthoritativeInventorySnapshot({
+            cur: rpcRes.cur,
+            items: rpcRes.items,
+            warehouse: rpcRes.warehouse
+          });
+        } else {
+          await reloadAuthoritativeCharacter({ preserveLocalPosition: true });
+        }
+
+        // 판매자가 접속 중이면 기존 전역 state 채널(추가 채널 0개)로 우편 정산 알림만 경량 전송
+        if (rpcRes.seller_character_id) {
+          state.net?.RealtimeClient?.sendState?.({
+            type: 'social_sync',
+            domain: 'mail',
+            fromId: state.activeCharacterId,
+            targetId: rpcRes.seller_character_id,
+            reloadChar: false,
+            ts: Date.now()
+          });
+        }
+
+        await fetchMarketBoard();
+        const tpl = GameData.ITEMS?.[rpcRes.item_id] || GameData.EQUIP_TEMPLATES?.[rpcRes.item_id];
+        const baseName = tpl?.name || cachedListing?.baseName || rpcRes.item_id;
+        const itemLabel =
+          rpcRes.equip_slot || rpcRes.enhance > 0 || rpcRes.affix_id
+            ? formatAffixedEquipName(baseName, rpcRes.affix_id, rpcRes.enhance)
+            : `${baseName}${rpcRes.qty > 1 ? ` x${rpcRes.qty.toLocaleString()}` : ''}`;
+
+        SoundEngine.playGoldDrop?.();
+        actions.addFloatingText?.(
+          player.x,
+          player.y - 0.28,
+          `⚖ ${itemLabel} 구매!`,
+          'gold'
+        );
+        actions.log?.(
+          `⚖ [위탁 즉시 구매] [${itemLabel}] 매물을 ${Number(rpcRes.paid_cur).toLocaleString()} 크로니아에 구매했습니다! (정산 대금은 [${rpcRes.seller_name}] 영웅의 우편함으로 발송)`,
+          'gold'
+        );
+        state.callbacks?.onInventoryChanged?.();
+        state.callbacks?.onHudUpdate?.();
+        return {
+          ok: true,
+          listingId: cleanId,
+          itemLabel,
+          paidCur: Number(rpcRes.paid_cur ?? 0),
+          sellerName: rpcRes.seller_name || '모험가'
+        };
+      }
+
+      // 오프라인/로컬 헤드리스 테스트 모드
+      const rawIdx = localOfflineMarketStore.rows.findIndex((r) => r.listing_id === cleanId);
+      if (rawIdx < 0) {
+        return { ok: false, code: 'LISTING_NOT_FOUND', error: '해당 위탁 매물을 찾을 수 없습니다.' };
+      }
+      const rawRow = localOfflineMarketStore.rows[rawIdx];
+      const norm = normalizeMarketListingRow(rawRow, {
+        itemsById: GameData.ITEMS,
+        equipTemplates: GameData.EQUIP_TEMPLATES,
+        callerCharacterId: callerId
+      });
+      const preEval = evaluateMarketPurchase({
+        buyer: player,
+        buyerCharacterId: callerId,
+        listing: norm
+      });
+      if (!preEval.canBuy) {
+        return { ok: false, code: preEval.code, error: preEval.reason };
+      }
+
+      player.cur = Math.max(0, Math.floor((player.cur ?? player.gold ?? 0) - norm.askPrice));
+      player.gold = player.cur;
+      if (norm.isEquip) {
+        const inst = GameData.instantiateEquip(norm.itemId, norm.enhance, norm.affixId);
+        if (inst) player.bagEquips.push(inst);
+      } else {
+        player.consumables[norm.itemId] = (player.consumables[norm.itemId] || 0) + norm.qty;
+      }
+      rawRow.status = 'sold';
+      rawRow.buyer_character_id = callerId;
+      rawRow.buyer_name = player.nickname || '구매자';
+      rawRow.completed_at = new Date().toISOString();
+
+      await fetchMarketBoard();
+      state.callbacks?.onInventoryChanged?.();
+      state.callbacks?.onHudUpdate?.();
+      return {
+        ok: true,
+        listingId: cleanId,
+        itemLabel: norm.fullName,
+        paidCur: norm.askPrice,
+        sellerName: norm.sellerName
+      };
+    } finally {
+      state.socialMutationLockCount = Math.max(0, state.socialMutationLockCount - 1);
+      emitSocialStateEvent();
+      state.callbacks?.onHudUpdate?.();
+    }
+  }
+
+  async function cancelMarketListing(listingId) {
+    const player = state.player;
+    if (!player) {
+      return { ok: false, code: 'NO_PLAYER', error: '활성 캐릭터가 없습니다.' };
+    }
+    const cleanId = String(listingId || '').trim();
+    if (!cleanId) {
+      return { ok: false, code: 'INVALID_LISTING', error: '유효하지 않은 매물 번호입니다.' };
+    }
+
+    const activeToken = SessionManager.getToken() || StorageService.getSession()?.token || '';
+    state.socialMutationLockCount += 1;
+    emitSocialStateEvent();
+    try {
+      if (activeToken && typeof StorageService.cancelMarketListing === 'function') {
+        const flushRes = await flushDirtyProgressBeforeAuthorityRpc();
+        if (!flushRes.ok) {
+          actions.log?.(`⚠ [위탁 회수 중단] ${flushRes.error}`, 'warn');
+          return flushRes;
+        }
+
+        const rpcRes = await StorageService.cancelMarketListing(cleanId);
+        if (!rpcRes || rpcRes.ok !== true) {
+          const failMsg = rpcRes?.error || '위탁 매물 회수에 실패했습니다.';
+          actions.log?.(`⚠ [위탁 회수 실패] ${failMsg}`, 'warn');
+          return {
+            ok: false,
+            code: rpcRes?.code || 'MARKET_CANCEL_FAILED',
+            error: failMsg
+          };
+        }
+
+        if (Array.isArray(rpcRes.items)) {
+          applyAuthoritativeInventorySnapshot({
+            cur: rpcRes.cur,
+            items: rpcRes.items,
+            warehouse: rpcRes.warehouse
+          });
+        } else {
+          await reloadAuthoritativeCharacter({ preserveLocalPosition: true });
+        }
+
+        await fetchMarketBoard();
+        const tpl = GameData.ITEMS?.[rpcRes.item_id] || GameData.EQUIP_TEMPLATES?.[rpcRes.item_id];
+        const baseName = tpl?.name || rpcRes.item_id;
+        const itemLabel =
+          rpcRes.equip_slot || rpcRes.enhance > 0 || rpcRes.affix_id
+            ? formatAffixedEquipName(baseName, rpcRes.affix_id, rpcRes.enhance)
+            : `${baseName}${rpcRes.qty > 1 ? ` x${rpcRes.qty.toLocaleString()}` : ''}`;
+
+        actions.log?.(`⚖ [위탁 회수 완료] [${itemLabel}] 매물을 가방으로 안전하게 회수했습니다.`, 'info');
+        state.callbacks?.onInventoryChanged?.();
+        state.callbacks?.onHudUpdate?.();
+        return {
+          ok: true,
+          listingId: cleanId,
+          itemLabel
+        };
+      }
+
+      // 오프라인/로컬 헤드리스 테스트 모드
+      const callerId = String(player.characterId || player.nickname || 'local_hero');
+      const rawRow = localOfflineMarketStore.rows.find(
+        (r) => r.listing_id === cleanId && r.seller_character_id === callerId && r.status === 'listed'
+      );
+      if (!rawRow) {
+        return { ok: false, code: 'LISTING_NOT_ACTIVE', error: '회수 가능한 위탁 매물을 찾을 수 없습니다.' };
+      }
+      const norm = normalizeMarketListingRow(rawRow, {
+        itemsById: GameData.ITEMS,
+        equipTemplates: GameData.EQUIP_TEMPLATES,
+        callerCharacterId: callerId
+      });
+      if (norm.isEquip) {
+        if ((player.bagEquips?.length || 0) >= 50) {
+          return { ok: false, code: 'BAG_FULL', error: '장비 가방(50칸)을 비운 뒤 회수해주세요.' };
+        }
+        const inst = GameData.instantiateEquip(norm.itemId, norm.enhance, norm.affixId);
+        if (inst) player.bagEquips.push(inst);
+      } else {
+        player.consumables[norm.itemId] = (player.consumables[norm.itemId] || 0) + norm.qty;
+      }
+      rawRow.status = 'cancelled';
+      rawRow.completed_at = new Date().toISOString();
+
+      await fetchMarketBoard();
+      state.callbacks?.onInventoryChanged?.();
+      state.callbacks?.onHudUpdate?.();
+      return {
+        ok: true,
+        listingId: cleanId,
+        itemLabel: norm.fullName
+      };
+    } finally {
+      state.socialMutationLockCount = Math.max(0, state.socialMutationLockCount - 1);
+      emitSocialStateEvent();
+      state.callbacks?.onHudUpdate?.();
+    }
+  }
+
   function resetTalents() {
     const player = state.player;
     if (!player) return { ok: false, code: 'INVALID_PLAYER' };
@@ -8593,6 +9186,11 @@ export function createCombatDomain(ctx = {}) {
     runAutoRestockNow,
     getHuntingReportSnapshot,
     resetHuntingReport,
+    getMarketBoardState,
+    fetchMarketBoard,
+    registerMarketListing,
+    buyMarketListing,
+    cancelMarketListing,
     applyPolymorph,
     getTacticalFormState,
     setPreferredTacticalForm,

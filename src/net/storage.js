@@ -2099,6 +2099,324 @@ export const StorageService = (() => {
     }
   }
 
+  // ---- 공개 API 15: 서버 권위 무인 위탁 거래소 조회·등록·즉시구매·회수 (Phase C21) ----
+  async function listMarketItems(limit = 80) {
+    const cleanLim = Math.max(1, Math.min(120, Math.floor(Number(limit) || 80)));
+    const activeToken = currentSession?.token || readSessionStorage()?.token || null;
+    if (!activeToken) {
+      return {
+        ok: false,
+        source: 'offline',
+        code: 'NO_SESSION',
+        error: '서버 세션이 없습니다.'
+      };
+    }
+
+    try {
+      const res = await callRpc('api_market_list', {
+        p_session_token: activeToken,
+        p_limit: cleanLim
+      });
+
+      if (res?.ok === false && res?.code === 'INVALID_SESSION') {
+        clearSession();
+        showSaveAlertBanner('INVALID_SESSION', '');
+      }
+
+      if (!res || res.ok !== true) {
+        return {
+          ok: false,
+          source: 'remote',
+          code: res?.code || 'MARKET_LIST_FAILED',
+          error: res?.error || '위탁 거래소 목록을 불러오지 못했습니다.'
+        };
+      }
+
+      hideSaveAlertBanner();
+      return {
+        ok: true,
+        source: 'remote',
+        character_id: res.character_id || null,
+        room_code: res.room_code || 'main',
+        listings: Array.isArray(res.listings) ? res.listings : [],
+        my_listings: Array.isArray(res.my_listings) ? res.my_listings : [],
+        active_listing_count: Number(res.active_listing_count ?? 0),
+        max_active_listings: Number(res.max_active_listings ?? 8),
+        fee_bps: Number(res.fee_bps ?? 500),
+        is_sanctuary_holder: Boolean(res.is_sanctuary_holder),
+        alignment_score: Number(res.alignment_score ?? 500),
+        server_time: res.server_time || null
+      };
+    } catch (err) {
+      const missingRpc = err?.status === 404 || err?.code === 'PGRST202';
+      const msg = showSaveAlertBanner(
+        missingRpc ? 'RPC_NOT_DEPLOYED' : 'NETWORK_ERROR',
+        missingRpc
+          ? '서버 DB에 위탁 거래소 기능(api_market_list)이 아직 배포되지 않았습니다. 최신 마이그레이션 적용 상태를 확인해주세요.'
+          : `서버와 통신할 수 없어 위탁 거래소 목록을 조회하지 못했습니다.${err?.status ? ` (HTTP ${err.status})` : ''}`
+      );
+      return {
+        ok: false,
+        source: 'remote',
+        code: missingRpc ? 'RPC_NOT_DEPLOYED' : (err?.code || 'NETWORK_ERROR'),
+        error: msg
+      };
+    }
+  }
+
+  async function registerMarketItem(itemPayload = {}, askPrice = 0) {
+    const cleanPrice = Math.floor(Number(askPrice) || 0);
+    if (!itemPayload || typeof itemPayload !== 'object' || !itemPayload.item_id) {
+      return {
+        ok: false,
+        source: 'validation',
+        code: 'INVALID_ITEM',
+        error: '위탁 등록할 아이템 정보가 유효하지 않습니다.'
+      };
+    }
+    if (cleanPrice < 10 || cleanPrice > 500000000) {
+      return {
+        ok: false,
+        source: 'validation',
+        code: 'INVALID_PRICE',
+        error: '희망 판매가는 10 ~ 500,000,000 크로니아 사이여야 합니다.'
+      };
+    }
+
+    const activeToken = currentSession?.token || readSessionStorage()?.token || null;
+    if (!activeToken) {
+      const msg = showSaveAlertBanner(
+        'NO_SESSION',
+        '서버 세션이 없어 위탁 거래소에 물품을 등록할 수 없습니다.'
+      );
+      return {
+        ok: false,
+        source: 'offline',
+        code: 'NO_SESSION',
+        error: msg
+      };
+    }
+
+    try {
+      const res = await callRpc('api_market_register', {
+        p_session_token: activeToken,
+        p_item: itemPayload,
+        p_ask_price: cleanPrice
+      });
+
+      if (res?.ok === false && res?.code === 'INVALID_SESSION') {
+        clearSession();
+        showSaveAlertBanner('INVALID_SESSION', '');
+      }
+
+      if (!res || res.ok !== true) {
+        return {
+          ok: false,
+          source: 'remote',
+          code: res?.code || 'MARKET_REGISTER_FAILED',
+          error: res?.error || '위탁 매물 등록에 실패했습니다.'
+        };
+      }
+
+      hideSaveAlertBanner();
+      return {
+        ok: true,
+        source: 'remote',
+        listing_id: res.listing_id || null,
+        item_id: res.item_id || itemPayload.item_id,
+        qty: Number(res.qty ?? 1),
+        enhance: Number(res.enhance ?? 0),
+        affix_id: normalizeEquipAffixId(res.affix_id),
+        ask_price: Number(res.ask_price ?? cleanPrice),
+        fee_bps: Number(res.fee_bps ?? 500),
+        fee_cur: Number(res.fee_cur ?? 0),
+        net_proceeds: Number(res.net_proceeds ?? cleanPrice),
+        expires_at: res.expires_at || null,
+        cur: Number(res.cur ?? 0),
+        items: Array.isArray(res.items) ? res.items : null,
+        warehouse: Array.isArray(res.warehouse) ? res.warehouse : null,
+        server_time: res.server_time || null
+      };
+    } catch (err) {
+      const missingRpc = err?.status === 404 || err?.code === 'PGRST202';
+      const msg = showSaveAlertBanner(
+        missingRpc ? 'RPC_NOT_DEPLOYED' : 'NETWORK_ERROR',
+        missingRpc
+          ? '서버 DB에 위탁 등록 기능(api_market_register)이 아직 배포되지 않았습니다.'
+          : `서버와 통신할 수 없어 위탁 매물을 등록하지 못했습니다.${err?.status ? ` (HTTP ${err.status})` : ''}`
+      );
+      return {
+        ok: false,
+        source: 'remote',
+        code: missingRpc ? 'RPC_NOT_DEPLOYED' : (err?.code || 'NETWORK_ERROR'),
+        error: msg
+      };
+    }
+  }
+
+  async function buyMarketListing(listingId) {
+    const cleanId = String(listingId || '').trim();
+    if (!cleanId) {
+      return {
+        ok: false,
+        source: 'validation',
+        code: 'INVALID_LISTING',
+        error: '유효하지 않은 매물 번호입니다.'
+      };
+    }
+
+    const activeToken = currentSession?.token || readSessionStorage()?.token || null;
+    if (!activeToken) {
+      const msg = showSaveAlertBanner(
+        'NO_SESSION',
+        '서버 세션이 없어 위탁 매물을 구매할 수 없습니다.'
+      );
+      return {
+        ok: false,
+        source: 'offline',
+        code: 'NO_SESSION',
+        error: msg
+      };
+    }
+
+    try {
+      const res = await callRpc('api_market_buy', {
+        p_session_token: activeToken,
+        p_listing_id: cleanId
+      });
+
+      if (res?.ok === false && res?.code === 'INVALID_SESSION') {
+        clearSession();
+        showSaveAlertBanner('INVALID_SESSION', '');
+      }
+
+      if (!res || res.ok !== true) {
+        return {
+          ok: false,
+          source: 'remote',
+          code: res?.code || 'MARKET_BUY_FAILED',
+          error: res?.error || '위탁 매물 구매에 실패했습니다.',
+          required_cur: res?.required_cur,
+          current_cur: res?.current_cur
+        };
+      }
+
+      hideSaveAlertBanner();
+      return {
+        ok: true,
+        source: 'remote',
+        listing_id: res.listing_id || cleanId,
+        seller_character_id: res.seller_character_id || null,
+        seller_name: res.seller_name || '모험가',
+        settlement_mail_id: res.settlement_mail_id || null,
+        item_id: res.item_id || null,
+        qty: Number(res.qty ?? 1),
+        enhance: Number(res.enhance ?? 0),
+        equip_slot: res.equip_slot || null,
+        affix_id: normalizeEquipAffixId(res.affix_id),
+        paid_cur: Number(res.paid_cur ?? 0),
+        fee_burned: Number(res.fee_burned ?? 0),
+        seller_net_proceeds: Number(res.seller_net_proceeds ?? 0),
+        cur: Number(res.cur ?? 0),
+        items: Array.isArray(res.items) ? res.items : null,
+        warehouse: Array.isArray(res.warehouse) ? res.warehouse : null,
+        server_time: res.server_time || null
+      };
+    } catch (err) {
+      const missingRpc = err?.status === 404 || err?.code === 'PGRST202';
+      const msg = showSaveAlertBanner(
+        missingRpc ? 'RPC_NOT_DEPLOYED' : 'NETWORK_ERROR',
+        missingRpc
+          ? '서버 DB에 위탁 구매 기능(api_market_buy)이 아직 배포되지 않았습니다.'
+          : `서버와 통신할 수 없어 위탁 매물 구매를 완료하지 못했습니다.${err?.status ? ` (HTTP ${err.status})` : ''}`
+      );
+      return {
+        ok: false,
+        source: 'remote',
+        code: missingRpc ? 'RPC_NOT_DEPLOYED' : (err?.code || 'NETWORK_ERROR'),
+        error: msg
+      };
+    }
+  }
+
+  async function cancelMarketListing(listingId) {
+    const cleanId = String(listingId || '').trim();
+    if (!cleanId) {
+      return {
+        ok: false,
+        source: 'validation',
+        code: 'INVALID_LISTING',
+        error: '유효하지 않은 매물 번호입니다.'
+      };
+    }
+
+    const activeToken = currentSession?.token || readSessionStorage()?.token || null;
+    if (!activeToken) {
+      const msg = showSaveAlertBanner(
+        'NO_SESSION',
+        '서버 세션이 없어 위탁 매물을 회수할 수 없습니다.'
+      );
+      return {
+        ok: false,
+        source: 'offline',
+        code: 'NO_SESSION',
+        error: msg
+      };
+    }
+
+    try {
+      const res = await callRpc('api_market_cancel', {
+        p_session_token: activeToken,
+        p_listing_id: cleanId
+      });
+
+      if (res?.ok === false && res?.code === 'INVALID_SESSION') {
+        clearSession();
+        showSaveAlertBanner('INVALID_SESSION', '');
+      }
+
+      if (!res || res.ok !== true) {
+        return {
+          ok: false,
+          source: 'remote',
+          code: res?.code || 'MARKET_CANCEL_FAILED',
+          error: res?.error || '위탁 매물 회수에 실패했습니다.'
+        };
+      }
+
+      hideSaveAlertBanner();
+      return {
+        ok: true,
+        source: 'remote',
+        listing_id: res.listing_id || cleanId,
+        status: res.status || 'cancelled',
+        item_id: res.item_id || null,
+        qty: Number(res.qty ?? 1),
+        enhance: Number(res.enhance ?? 0),
+        equip_slot: res.equip_slot || null,
+        affix_id: normalizeEquipAffixId(res.affix_id),
+        cur: Number(res.cur ?? 0),
+        items: Array.isArray(res.items) ? res.items : null,
+        warehouse: Array.isArray(res.warehouse) ? res.warehouse : null,
+        server_time: res.server_time || null
+      };
+    } catch (err) {
+      const missingRpc = err?.status === 404 || err?.code === 'PGRST202';
+      const msg = showSaveAlertBanner(
+        missingRpc ? 'RPC_NOT_DEPLOYED' : 'NETWORK_ERROR',
+        missingRpc
+          ? '서버 DB에 위탁 회수 기능(api_market_cancel)이 아직 배포되지 않았습니다.'
+          : `서버와 통신할 수 없어 위탁 매물을 회수하지 못했습니다.${err?.status ? ` (HTTP ${err.status})` : ''}`
+      );
+      return {
+        ok: false,
+        source: 'remote',
+        code: missingRpc ? 'RPC_NOT_DEPLOYED' : (err?.code || 'NETWORK_ERROR'),
+        error: msg
+      };
+    }
+  }
+
   return {
     MAX_CHARACTER_LEVEL,
     MAX_PLAYERS_PER_ROOM,
@@ -2130,7 +2448,11 @@ export const StorageService = (() => {
     submitSanctuaryScore,
     imprintSanctuary,
     reforgeEquipAffix,
-    registerEquipCollection
+    registerEquipCollection,
+    listMarketItems,
+    registerMarketItem,
+    buyMarketListing,
+    cancelMarketListing
   };
 })();
 
@@ -2145,3 +2467,7 @@ export const submitSanctuaryScore = StorageService.submitSanctuaryScore;
 export const imprintSanctuary = StorageService.imprintSanctuary;
 export const reforgeEquipAffix = StorageService.reforgeEquipAffix;
 export const registerEquipCollection = StorageService.registerEquipCollection;
+export const listMarketItems = StorageService.listMarketItems;
+export const registerMarketItem = StorageService.registerMarketItem;
+export const buyMarketListing = StorageService.buyMarketListing;
+export const cancelMarketListing = StorageService.cancelMarketListing;
