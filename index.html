@@ -80,6 +80,48 @@
             </div>
           </div>
 
+          <div class="gate-pin-change-bar">
+            <button
+              type="button"
+              id="btnToggleGatePinChange"
+              class="btn-gate-pin-toggle"
+              aria-expanded="false"
+              aria-controls="gatePinChangeBox"
+            >
+              🔑 비밀번호(PIN) 변경
+            </button>
+          </div>
+
+          <div id="gatePinChangeBox" class="gate-pin-change-box hidden" role="region" aria-label="성문 비밀번호 변경">
+            <div class="gate-pin-change-hint">
+              위 <strong>월드 비밀코드</strong>와 <strong>캐릭터 이름</strong>을 입력한 뒤 현재 PIN과 새 4자리 숫자 PIN을 입력하세요.
+            </div>
+            <div class="gate-pin-grid">
+              <div>
+                <label for="inputGateCurrentPin">현재 PIN</label>
+                <input type="password" id="inputGateCurrentPin" maxlength="4" inputmode="numeric" placeholder="현재 4자리" autocomplete="off" />
+              </div>
+              <div>
+                <label for="inputGateNewPin">새 PIN</label>
+                <input type="password" id="inputGateNewPin" maxlength="4" inputmode="numeric" placeholder="새 4자리" autocomplete="off" />
+              </div>
+              <div>
+                <label for="inputGateConfirmPin">새 PIN 확인</label>
+                <input type="password" id="inputGateConfirmPin" maxlength="4" inputmode="numeric" placeholder="새 4자리 확인" autocomplete="off" />
+              </div>
+            </div>
+            <div class="gate-pin-actions">
+              <label class="gate-pin-show-lbl">
+                <input type="checkbox" id="chkGateShowPin" />
+                <span>숫자 표시</span>
+              </label>
+              <button type="button" id="btnSubmitGatePinChange" class="btn-gate-pin-submit">
+                🔑 새 PIN 변경 확정
+              </button>
+            </div>
+            <div id="gatePinChangeMsg" class="gate-pin-change-msg"></div>
+          </div>
+
           <div id="roomFullBanner" class="room-full-banner hidden" role="alert">
             <span id="roomFullBannerText" class="room-full-banner-text">⚠ 월드 동시접속 정원(20/20명)이 가득 찼습니다.</span>
             <button type="button" id="btnRetryEnterWorld" class="btn-room-full-retry">다시 시도</button>
@@ -293,6 +335,9 @@
           </button>
           <button type="button" class="popover-menu-item save-btn" id="btnManualSave" title="즉시 저장">
             <span class="p-ico">💾</span><span>즉시 저장</span>
+          </button>
+          <button type="button" class="popover-menu-item" data-modal="pinchange" title="캐릭터 비밀번호(4자리 PIN) 변경">
+            <span class="p-ico">🔑</span><span>비밀번호(PIN) 변경</span>
           </button>
           <button type="button" class="popover-menu-item" id="btnUiScaleToggle" title="인터페이스(HUD) 크기 배율 전환 (자동 / 64% / 74% / 85% / 100%)">
             <span class="p-ico">🔍</span><span id="uiScaleToggleLabel">UI 크기: 자동</span>

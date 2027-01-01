@@ -74,6 +74,7 @@ import {
   evaluateMarketPurchase,
   normalizeMarketListingRow
 } from '../core/consignmentMarket.js';
+import { validatePinChangeInput } from '../core/pinChange.js';
 import { PowerSaveManager } from '../core/powerSave.js';
 import { RemotePlayers } from './remotePlayers.js';
 import { createPartyExpBatcher } from '../core/expBatcher.js';
@@ -9140,6 +9141,66 @@ export function createCombatDomain(ctx = {}) {
     return res;
   }
 
+  async function changeCharacterPin({ currentPin = '', newPin = '', confirmPin = '' } = {}) {
+    const preEval = validatePinChangeInput({
+      currentPin,
+      newPin,
+      confirmPin: confirmPin !== '' ? confirmPin : newPin,
+      requireIdentity: false
+    });
+    if (!preEval.ok) {
+      return preEval;
+    }
+
+    const activeToken = SessionManager.getToken() || StorageService.getSession()?.token || '';
+    if (activeToken && typeof StorageService.changeCharacterPin === 'function') {
+      const rpcRes = await StorageService.changeCharacterPin({
+        currentPin: preEval.currentPin,
+        newPin: preEval.newPin,
+        confirmPin: preEval.newPin,
+        useSession: true
+      });
+      if (!rpcRes || rpcRes.ok !== true) {
+        return {
+          ok: false,
+          code: rpcRes?.code || 'PIN_CHANGE_FAILED',
+          attemptsLeft: rpcRes?.attemptsLeft,
+          retryAfterSec: rpcRes?.retryAfterSec,
+          error: rpcRes?.error || '비밀번호(PIN) 변경에 실패했습니다.'
+        };
+      }
+
+      if (state.session) {
+        state.session.pin = preEval.newPin;
+      }
+      SoundEngine.playEnchantSuccess?.(5);
+      actions.log?.(
+        '🔑 [비밀번호 변경 완료] 캐릭터 비밀 인장(4자리 PIN)이 서버에 안전하게 갱신되었습니다.',
+        'info'
+      );
+      return {
+        ok: true,
+        mode: rpcRes.mode || 'session'
+      };
+    }
+
+    // 오프라인/로컬 헤드리스 테스트 모드 (원격 세션 토큰 미보유 시에만 동작)
+    if (state.session?.pin && state.session.pin !== preEval.currentPin) {
+      return {
+        ok: false,
+        code: 'BAD_PIN',
+        error: '현재 비밀번호(PIN)가 일치하지 않습니다.'
+      };
+    }
+    if (state.session) {
+      state.session.pin = preEval.newPin;
+    }
+    return {
+      ok: true,
+      mode: 'local'
+    };
+  }
+
   return {
     getLiveLegendaryCooldown,
     emitLegendaryCooldownEvent,
@@ -9191,6 +9252,7 @@ export function createCombatDomain(ctx = {}) {
     registerMarketListing,
     buyMarketListing,
     cancelMarketListing,
+    changeCharacterPin,
     applyPolymorph,
     getTacticalFormState,
     setPreferredTacticalForm,

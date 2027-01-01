@@ -2417,6 +2417,140 @@ export const StorageService = (() => {
     }
   }
 
+  // ---- 공개 API 16: 서버 권위 캐릭터 비밀번호(4자리 PIN) 변경 (Phase C22) ----
+  async function changeCharacterPin({
+    currentPin = '',
+    newPin = '',
+    confirmPin = '',
+    roomCode = '',
+    nickname = '',
+    useSession = true
+  } = {}) {
+    const cleanCur = String(currentPin ?? '').trim();
+    const cleanNew = String(newPin ?? '').trim();
+    const cleanConfirm = confirmPin !== undefined ? String(confirmPin ?? '').trim() : cleanNew;
+    const cleanRoom = roomCode ? normalizeCode(roomCode) : '';
+    const cleanName = String(nickname ?? '').trim();
+    const activeToken = useSession
+      ? currentSession?.token || readSessionStorage()?.token || null
+      : null;
+
+    if (!activeToken) {
+      if (useSession && !cleanRoom && !cleanName) {
+        const msg = showSaveAlertBanner(
+          'NO_SESSION',
+          '서버 세션이 없어 비밀번호(PIN)를 변경할 수 없습니다. 다시 로그인해주세요.'
+        );
+        return {
+          ok: false,
+          source: 'offline',
+          code: 'NO_SESSION',
+          error: msg
+        };
+      }
+      if (cleanRoom.length < 2 || cleanRoom.length > 16) {
+        return {
+          ok: false,
+          source: 'validation',
+          code: 'INVALID_ROOM',
+          error: '월드 비밀코드를 2~16자로 입력해주세요.'
+        };
+      }
+      if (cleanName.length < 2 || cleanName.length > 10) {
+        return {
+          ok: false,
+          source: 'validation',
+          code: 'INVALID_NAME',
+          error: '비밀번호를 변경할 캐릭터 이름(2~10자)을 입력해주세요.'
+        };
+      }
+    }
+
+    if (!/^\d{4}$/.test(cleanCur)) {
+      return {
+        ok: false,
+        source: 'validation',
+        code: 'INVALID_CURRENT_PIN',
+        error: '현재 비밀번호(숫자 4자리 PIN)를 정확히 입력해주세요.'
+      };
+    }
+    if (!/^\d{4}$/.test(cleanNew)) {
+      return {
+        ok: false,
+        source: 'validation',
+        code: 'INVALID_NEW_PIN',
+        error: '새 비밀번호는 숫자 4자리로 입력해주세요.'
+      };
+    }
+    if (cleanNew !== cleanConfirm) {
+      return {
+        ok: false,
+        source: 'validation',
+        code: 'CONFIRM_MISMATCH',
+        error: '새 비밀번호와 새 비밀번호 확인이 일치하지 않습니다.'
+      };
+    }
+    if (cleanNew === cleanCur) {
+      return {
+        ok: false,
+        source: 'validation',
+        code: 'SAME_PIN',
+        error: '새 비밀번호는 현재 비밀번호와 다른 4자리 숫자로 입력해주세요.'
+      };
+    }
+
+    try {
+      const res = await callRpc('api_change_character_pin', {
+        p_current_pin: cleanCur,
+        p_new_pin: cleanNew,
+        p_session_token: activeToken || null,
+        p_room: activeToken ? null : cleanRoom,
+        p_name: activeToken ? null : cleanName
+      });
+
+      if (activeToken && res?.ok === false && res?.code === 'INVALID_SESSION') {
+        clearSession();
+        showSaveAlertBanner('INVALID_SESSION', '');
+      }
+
+      if (!res || res.ok !== true) {
+        return {
+          ok: false,
+          source: 'remote',
+          code: res?.code || 'PIN_CHANGE_FAILED',
+          attemptsLeft: res?.attempts_left,
+          retryAfterSec: res?.retry_after_sec,
+          error: res?.error || '비밀번호(PIN) 변경에 실패했습니다.'
+        };
+      }
+
+      hideSaveAlertBanner();
+      return {
+        ok: true,
+        source: 'remote',
+        character_id: res.character_id || null,
+        character_name: res.character_name || cleanName || null,
+        room_code: res.room_code || cleanRoom || null,
+        mode: res.mode || (activeToken ? 'session' : 'login_gate'),
+        changed_at: res.changed_at || null
+      };
+    } catch (err) {
+      const missingRpc = err?.status === 404 || err?.code === 'PGRST202';
+      const errMsg = missingRpc
+        ? '서버 DB에 비밀번호 변경 기능(api_change_character_pin)이 아직 배포되지 않았습니다. 최신 마이그레이션 적용 상태를 확인해주세요.'
+        : `서버와 통신할 수 없어 비밀번호 변경을 완료하지 못했습니다.${err?.status ? ` (HTTP ${err.status})` : ''}`;
+      if (activeToken) {
+        showSaveAlertBanner(missingRpc ? 'RPC_NOT_DEPLOYED' : 'NETWORK_ERROR', errMsg);
+      }
+      return {
+        ok: false,
+        source: 'remote',
+        code: missingRpc ? 'RPC_NOT_DEPLOYED' : (err?.code || 'NETWORK_ERROR'),
+        error: errMsg
+      };
+    }
+  }
+
   return {
     MAX_CHARACTER_LEVEL,
     MAX_PLAYERS_PER_ROOM,
@@ -2452,7 +2586,8 @@ export const StorageService = (() => {
     listMarketItems,
     registerMarketItem,
     buyMarketListing,
-    cancelMarketListing
+    cancelMarketListing,
+    changeCharacterPin
   };
 })();
 
@@ -2471,3 +2606,4 @@ export const listMarketItems = StorageService.listMarketItems;
 export const registerMarketItem = StorageService.registerMarketItem;
 export const buyMarketListing = StorageService.buyMarketListing;
 export const cancelMarketListing = StorageService.cancelMarketListing;
+export const changeCharacterPin = StorageService.changeCharacterPin;

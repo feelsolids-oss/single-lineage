@@ -9790,3 +9790,240 @@ html[data-low-height="true"] .orb-tempo-badge {
   border: 1px dashed rgba(114, 90, 54, 0.42);
   line-height: 1.45;
 }
+
+
+/* ==========================================================================
+   [Phase C22] 성문 로그인 화면 & 인게임 모달 비밀번호(4자리 PIN) 변경 스타일
+   ========================================================================== */
+.gate-pin-change-bar {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 2px;
+  margin-bottom: 4px;
+}
+
+.btn-gate-pin-toggle {
+  padding: 4px 10px;
+  border-radius: 4px;
+  border: 1px solid rgba(154, 123, 72, 0.52);
+  background: rgba(24, 19, 13, 0.9);
+  color: #e4cfa7;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+}
+
+.btn-gate-pin-toggle:hover,
+.btn-gate-pin-toggle[aria-expanded="true"] {
+  border-color: #ffd86b;
+  background: rgba(58, 43, 20, 0.94);
+  color: #fff3d1;
+}
+
+.gate-pin-change-box {
+  margin-top: 6px;
+  margin-bottom: 6px;
+  padding: 9px 10px;
+  border-radius: 5px;
+  background: rgba(14, 11, 8, 0.94);
+  border: 1px solid rgba(168, 134, 78, 0.52);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.gate-pin-change-hint {
+  font-size: 11px;
+  color: #c9b796;
+  line-height: 1.35;
+}
+
+.gate-pin-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.gate-pin-grid label {
+  display: block;
+  font-size: 10.5px;
+  color: #d6c3a0;
+  margin-bottom: 3px;
+}
+
+.gate-pin-grid input {
+  width: 100%;
+  padding: 6px 7px;
+  border-radius: 4px;
+  border: 1px solid rgba(146, 115, 67, 0.6);
+  background: rgba(8, 6, 4, 0.96);
+  color: #fff3d1;
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  text-align: center;
+}
+
+.gate-pin-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gate-pin-show-lbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: #cbb894;
+  cursor: pointer;
+}
+
+.btn-gate-pin-submit {
+  padding: 5px 11px;
+  border-radius: 4px;
+  border: 1px solid #d8ac57;
+  background: linear-gradient(180deg, rgba(88, 64, 26, 0.96), rgba(46, 33, 14, 0.96));
+  color: #fff3d1;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.btn-gate-pin-submit:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.gate-pin-change-msg {
+  font-size: 11px;
+  min-height: 14px;
+  line-height: 1.35;
+}
+
+.gate-pin-change-msg.ok {
+  color: #86efac;
+  font-weight: 700;
+}
+
+.gate-pin-change-msg.err {
+  color: #fca5a5;
+  font-weight: 700;
+}
+
+.gate-pin-change-msg.info {
+  color: #fde68a;
+}
+
+.pin-change-modal-root {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  color: #f3e6cc;
+}
+
+.pc-account-card,
+.pc-form-card {
+  padding: 10px 12px;
+  border-radius: 5px;
+  background: rgba(18, 14, 10, 0.94);
+  border: 1px solid rgba(146, 115, 67, 0.48);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pc-account-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+}
+
+.pc-account-row strong {
+  color: #ffd86b;
+}
+
+.pc-feedback-banner {
+  padding: 8px 10px;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  border: 1px solid rgba(145, 114, 65, 0.5);
+  background: rgba(24, 38, 26, 0.92);
+  color: #86efac;
+}
+
+.pc-feedback-banner.err {
+  background: rgba(54, 20, 20, 0.92);
+  border-color: rgba(220, 92, 92, 0.65);
+  color: #fca5a5;
+}
+
+.pc-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pc-field label {
+  font-size: 11.5px;
+  color: #dfd0b3;
+  font-weight: 700;
+}
+
+.pc-field-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.pc-pin-input {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 4px;
+  border: 1px solid rgba(156, 124, 73, 0.62);
+  background: rgba(9, 7, 5, 0.96);
+  color: #fff3d1;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 3px;
+  text-align: center;
+}
+
+.pc-options-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.pc-show-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: #cbb894;
+  cursor: pointer;
+}
+
+.pc-submit-btn {
+  width: 100%;
+  padding: 9px 12px;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.pc-security-notes {
+  padding: 8px 10px;
+  border-radius: 5px;
+  background: rgba(13, 10, 7, 0.85);
+  border: 1px dashed rgba(118, 92, 54, 0.45);
+  font-size: 11px;
+  color: #b4a489;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  line-height: 1.4;
+}

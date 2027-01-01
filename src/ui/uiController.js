@@ -92,6 +92,7 @@ import {
 import { createDropCodexPanelController } from './dropCodexPanel.js';
 import { createHuntingReportPanelController } from './huntingReportPanel.js';
 import { createConsignmentMarketPanelController } from './consignmentMarketPanel.js';
+import { sanitizePinDigits, validatePinChangeInput } from '../core/pinChange.js';
 import {
   makeCollectionKey,
   sanitizeEquipCollection
@@ -415,6 +416,14 @@ export function initUI() {
     inputSecretCode: document.getElementById('inputSecretCode'),
     inputNickname: document.getElementById('inputNickname'),
     inputPin: document.getElementById('inputPin'),
+    btnToggleGatePinChange: document.getElementById('btnToggleGatePinChange'),
+    gatePinChangeBox: document.getElementById('gatePinChangeBox'),
+    inputGateCurrentPin: document.getElementById('inputGateCurrentPin'),
+    inputGateNewPin: document.getElementById('inputGateNewPin'),
+    inputGateConfirmPin: document.getElementById('inputGateConfirmPin'),
+    chkGateShowPin: document.getElementById('chkGateShowPin'),
+    btnSubmitGatePinChange: document.getElementById('btnSubmitGatePinChange'),
+    gatePinChangeMsg: document.getElementById('gatePinChangeMsg'),
     registeredCountText: document.getElementById('registeredCountText'),
     roomCapacityBadge: document.getElementById('roomCapacityBadge'),
     classCardsContainer: document.getElementById('classCardsContainer'),
@@ -696,6 +705,113 @@ export function initUI() {
     els.btnEnterWorld.addEventListener('click', handleEnterWorld);
     if (els.btnRetryEnterWorld) {
       els.btnRetryEnterWorld.addEventListener('click', retryEnterAfterRoomFull);
+    }
+
+    if (els.btnToggleGatePinChange && els.gatePinChangeBox) {
+      els.btnToggleGatePinChange.addEventListener('click', () => {
+        const willOpen = els.gatePinChangeBox.classList.contains('hidden');
+        els.gatePinChangeBox.classList.toggle('hidden', !willOpen);
+        els.btnToggleGatePinChange.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+        SoundEngine.playGateStoneClick?.();
+        if (willOpen) {
+          if (els.inputPin?.value && els.inputGateCurrentPin && !els.inputGateCurrentPin.value) {
+            els.inputGateCurrentPin.value = sanitizePinDigits(els.inputPin.value);
+          }
+          if (els.gatePinChangeMsg) {
+            els.gatePinChangeMsg.textContent = '';
+            els.gatePinChangeMsg.className = 'gate-pin-change-msg';
+          }
+          els.inputGateCurrentPin?.focus();
+        }
+      });
+    }
+
+    [els.inputGateCurrentPin, els.inputGateNewPin, els.inputGateConfirmPin].forEach((inp) => {
+      if (!inp) return;
+      inp.addEventListener('input', () => {
+        const cleaned = sanitizePinDigits(inp.value);
+        if (inp.value !== cleaned) inp.value = cleaned;
+      });
+      inp.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          handleGatePinChange();
+        }
+      });
+    });
+
+    if (els.chkGateShowPin) {
+      els.chkGateShowPin.addEventListener('change', () => {
+        const nextType = els.chkGateShowPin.checked ? 'text' : 'password';
+        [els.inputGateCurrentPin, els.inputGateNewPin, els.inputGateConfirmPin].forEach((inp) => {
+          if (inp) inp.type = nextType;
+        });
+      });
+    }
+
+    if (els.btnSubmitGatePinChange) {
+      els.btnSubmitGatePinChange.addEventListener('click', handleGatePinChange);
+    }
+  }
+
+  let gatePinChangeBusy = false;
+  async function handleGatePinChange() {
+    if (gatePinChangeBusy) return;
+    const roomCode = els.inputSecretCode?.value || '';
+    const nickname = els.inputNickname?.value || '';
+    const currentPin = sanitizePinDigits(els.inputGateCurrentPin?.value || '');
+    const newPin = sanitizePinDigits(els.inputGateNewPin?.value || '');
+    const confirmPin = sanitizePinDigits(els.inputGateConfirmPin?.value || '');
+
+    const setGatePinMsg = (text, tone = 'err') => {
+      if (!els.gatePinChangeMsg) return;
+      els.gatePinChangeMsg.textContent = text;
+      els.gatePinChangeMsg.className = `gate-pin-change-msg ${tone}`;
+    };
+
+    const pre = validatePinChangeInput({
+      currentPin,
+      newPin,
+      confirmPin,
+      requireIdentity: true,
+      roomCode,
+      nickname
+    });
+    if (!pre.ok) {
+      setGatePinMsg(pre.error, 'err');
+      return;
+    }
+
+    gatePinChangeBusy = true;
+    if (els.btnSubmitGatePinChange) els.btnSubmitGatePinChange.disabled = true;
+    setGatePinMsg('⏳ 서버에서 비밀 인장(PIN)을 변경하는 중입니다...', 'info');
+    try {
+      const res = await StorageService.changeCharacterPin({
+        currentPin: pre.currentPin,
+        newPin: pre.newPin,
+        confirmPin: pre.newPin,
+        roomCode: pre.roomCode,
+        nickname: pre.nickname,
+        useSession: false
+      });
+      if (!res || res.ok !== true) {
+        setGatePinMsg(res?.error || '비밀번호(PIN) 변경에 실패했습니다.', 'err');
+        return;
+      }
+
+      SoundEngine.playGateStoneClick?.();
+      if (els.inputPin) els.inputPin.value = pre.newPin;
+      if (els.inputGateCurrentPin) els.inputGateCurrentPin.value = '';
+      if (els.inputGateNewPin) els.inputGateNewPin.value = '';
+      if (els.inputGateConfirmPin) els.inputGateConfirmPin.value = '';
+      if (els.loginErrorMsg) els.loginErrorMsg.textContent = '';
+      setGatePinMsg(
+        `✓ [${pre.nickname}] 캐릭터의 비밀번호(PIN)가 변경되었습니다. 새 PIN이 자동 입력되었으니 바로 입장하실 수 있습니다.`,
+        'ok'
+      );
+    } finally {
+      gatePinChangeBusy = false;
+      if (els.btnSubmitGatePinChange) els.btnSubmitGatePinChange.disabled = false;
     }
   }
 
@@ -2843,6 +2959,10 @@ export function initUI() {
     shopFeedback = null;
     atonementInFlight = false;
     atonementFeedback = null;
+    pinChangeInFlight = false;
+    pinChangeFeedback = null;
+    pinChangeShowDigits = false;
+    pinChangeDraft = { currentPin: '', newPin: '', confirmPin: '' };
     els.modalBackdrop.classList.add('hidden');
     GameEngine.setUiModalState?.(false, null);
     GameEngine.resetMovementInputs?.({ clearTargets: true });
@@ -2851,6 +2971,10 @@ export function initUI() {
   let atonementSteps = 1;
   let atonementInFlight = false;
   let atonementFeedback = null;
+  let pinChangeInFlight = false;
+  let pinChangeFeedback = null;
+  let pinChangeShowDigits = false;
+  let pinChangeDraft = { currentPin: '', newPin: '', confirmPin: '' };
 
   const SPLIT_CAPABLE_MODALS = new Set([
     'inventory',
@@ -3052,6 +3176,187 @@ export function initUI() {
         els.modalTitleText.textContent = '🏛 속삭임 섬 무인 위탁 거래소';
         consignmentMarketPanel.render(els.modalBodyContent);
         break;
+      case 'pinchange':
+        els.modalTitleText.textContent = '🔑 캐릭터 비밀번호(4자리 PIN) 변경';
+        renderPinChangeModal(st);
+        break;
+    }
+  }
+
+  function renderPinChangeModal(st) {
+    const body = els.modalBodyContent;
+    if (!body) return;
+    const p = st?.player;
+    const sess = st?.session || StorageService.getSession() || {};
+    const cls = GameData.CLASSES?.[p?.classId];
+    const roomLabel = sess.secretCode || sess.roomCode || '1234';
+    const charLabel = p?.nickname || sess.nickname || '영웅';
+    const inputType = pinChangeShowDigits ? 'text' : 'password';
+
+    body.innerHTML = `
+      <div class="pin-change-modal-root" data-pin-change-modal="true">
+        <div class="pc-account-card">
+          <div class="pc-account-row">
+            <span>월드 비밀코드</span>
+            <strong>[${escapeHtml(roomLabel)}]</strong>
+          </div>
+          <div class="pc-account-row">
+            <span>대상 영웅</span>
+            <strong>${escapeHtml(charLabel)} (${escapeHtml(cls?.name || '모험가')} · Lv.${Math.max(1, Number(p?.level || 1))})</strong>
+          </div>
+        </div>
+
+        ${
+          pinChangeFeedback
+            ? `<div class="pc-feedback-banner ${escapeHtml(pinChangeFeedback.tone || 'info')}">${escapeHtml(pinChangeFeedback.text)}</div>`
+            : ''
+        }
+
+        <div class="pc-form-card">
+          <div class="pc-field">
+            <label for="inputModalCurrentPin">현재 비밀번호 (기존 4자리 숫자 PIN)</label>
+            <input
+              type="${inputType}"
+              id="inputModalCurrentPin"
+              class="pc-pin-input"
+              maxlength="4"
+              inputmode="numeric"
+              placeholder="현재 4자리 숫자"
+              value="${escapeHtml(pinChangeDraft.currentPin)}"
+              autocomplete="off"
+            />
+          </div>
+          <div class="pc-field-grid">
+            <div class="pc-field">
+              <label for="inputModalNewPin">새 비밀번호 (숫자 4자리)</label>
+              <input
+                type="${inputType}"
+                id="inputModalNewPin"
+                class="pc-pin-input"
+                maxlength="4"
+                inputmode="numeric"
+                placeholder="새 4자리 숫자"
+                value="${escapeHtml(pinChangeDraft.newPin)}"
+                autocomplete="off"
+              />
+            </div>
+            <div class="pc-field">
+              <label for="inputModalConfirmPin">새 비밀번호 확인</label>
+              <input
+                type="${inputType}"
+                id="inputModalConfirmPin"
+                class="pc-pin-input"
+                maxlength="4"
+                inputmode="numeric"
+                placeholder="새 4자리 재입력"
+                value="${escapeHtml(pinChangeDraft.confirmPin)}"
+                autocomplete="off"
+              />
+            </div>
+          </div>
+
+          <div class="pc-options-row">
+            <label class="pc-show-toggle">
+              <input type="checkbox" id="chkModalShowPin" ${pinChangeShowDigits ? 'checked' : ''} />
+              <span>입력 숫자 표시</span>
+            </label>
+          </div>
+
+          <button
+            type="button"
+            class="btn-classic gold pc-submit-btn"
+            id="btnSubmitModalPinChange"
+            ${pinChangeInFlight ? 'disabled' : ''}
+          >
+            ${pinChangeInFlight ? '⏳ 비밀번호 갱신 중...' : '🔑 새 비밀번호(PIN) 변경 저장'}
+          </button>
+        </div>
+
+        <div class="pc-security-notes">
+          <div>• 비밀번호는 서버에 단방향 암호화(bcrypt) 해시로만 저장되며 평문은 기록되지 않습니다.</div>
+          <div>• 인게임에서 변경해도 현재 사냥·자동사냥 세션은 끊기지 않고 유지되며, 다른 기기에 남아 있던 이전 세션만 자동 만료됩니다.</div>
+          <div>• 현재 비밀번호를 5회 연속 잘못 입력하면 계정 보호를 위해 60초간 잠금됩니다.</div>
+        </div>
+      </div>
+    `;
+
+    const curEl = body.querySelector('#inputModalCurrentPin');
+    const newEl = body.querySelector('#inputModalNewPin');
+    const cfmEl = body.querySelector('#inputModalConfirmPin');
+    const showChk = body.querySelector('#chkModalShowPin');
+    const submitBtn = body.querySelector('#btnSubmitModalPinChange');
+
+    const bindDigitInput = (el, key) => {
+      if (!el) return;
+      el.addEventListener('input', () => {
+        const cleaned = sanitizePinDigits(el.value);
+        if (el.value !== cleaned) el.value = cleaned;
+        pinChangeDraft[key] = cleaned;
+      });
+      el.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          submitBtn?.click();
+        }
+      });
+    };
+
+    bindDigitInput(curEl, 'currentPin');
+    bindDigitInput(newEl, 'newPin');
+    bindDigitInput(cfmEl, 'confirmPin');
+
+    if (showChk) {
+      showChk.addEventListener('change', () => {
+        pinChangeShowDigits = Boolean(showChk.checked);
+        const t = pinChangeShowDigits ? 'text' : 'password';
+        [curEl, newEl, cfmEl].forEach((el) => {
+          if (el) el.type = t;
+        });
+      });
+    }
+
+    if (submitBtn) {
+      submitBtn.onclick = async () => {
+        if (pinChangeInFlight) return;
+        const pre = validatePinChangeInput({
+          currentPin: pinChangeDraft.currentPin,
+          newPin: pinChangeDraft.newPin,
+          confirmPin: pinChangeDraft.confirmPin,
+          requireIdentity: false
+        });
+        if (!pre.ok) {
+          pinChangeFeedback = { tone: 'err', text: `⚠ ${pre.error}` };
+          renderPinChangeModal(GameEngine.getState());
+          return;
+        }
+
+        pinChangeInFlight = true;
+        submitBtn.disabled = true;
+        try {
+          const res = await GameEngine.changeCharacterPin?.({
+            currentPin: pre.currentPin,
+            newPin: pre.newPin,
+            confirmPin: pre.newPin
+          });
+          if (res?.ok) {
+            pinChangeDraft = { currentPin: '', newPin: '', confirmPin: '' };
+            pinChangeFeedback = {
+              tone: 'ok',
+              text: '✓ 비밀번호(4자리 PIN)가 안전하게 변경되었습니다. 다음 접속부터 새 PIN을 사용하세요.'
+            };
+          } else {
+            pinChangeFeedback = {
+              tone: 'err',
+              text: `⚠ ${res?.error || '비밀번호 변경에 실패했습니다.'}`
+            };
+          }
+        } finally {
+          pinChangeInFlight = false;
+          if (activeModalType === 'pinchange') {
+            renderPinChangeModal(GameEngine.getState());
+          }
+        }
+      };
     }
   }
 

@@ -180,7 +180,8 @@ function assembleGameEngine() {
     fetchMarketBoard: { value: combat.fetchMarketBoard },
     registerMarketListing: { value: combat.registerMarketListing },
     buyMarketListing: { value: combat.buyMarketListing },
-    cancelMarketListing: { value: combat.cancelMarketListing }
+    cancelMarketListing: { value: combat.cancelMarketListing },
+    changeCharacterPin: { value: combat.changeCharacterPin }
   });
 }
 
