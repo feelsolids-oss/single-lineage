@@ -184,8 +184,8 @@ describe('[Phase C13] 10-슬롯 장비 확장 · 인벤토리 스크롤 고정 �
     });
     expect(sig2).toBe(sig1);
 
-    // 모의 DOM에서 인플레이스 크로니아 패치 검증
-    const curStrong = { textContent: '1,000 크로니아' };
+    // 모의 DOM에서 인플레이스 뎅 패치 검증
+    const curStrong = { textContent: '1,000 뎅' };
     const paneLeft = { scrollTop: 340 };
     const paneRight = { scrollTop: 120 };
     const mockBody = {
@@ -200,7 +200,7 @@ describe('[Phase C13] 10-슬롯 장비 확장 · 인벤토리 스크롤 고정 �
     };
 
     expect(tryPatchInventoryCurrencyOnly(mockBody, 1480)).toBe(true);
-    expect(curStrong.textContent).toBe('1,480 크로니아');
+    expect(curStrong.textContent).toBe('1,480 뎅');
     expect(mockBody.scrollTop).toBe(260);
     expect(paneLeft.scrollTop).toBe(340);
 

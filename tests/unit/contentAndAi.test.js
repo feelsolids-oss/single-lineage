@@ -764,8 +764,8 @@ describe('[FEAT-2] 보스 없는 초보 안전 파밍 사냥터(dawn_meadow) 로
       expect(state.monsters.some((m) => m.tpl.isBoss)).toBe(false);
 
       // 48마리 연속 처치 및 리스폰 틱 진행 (기존 18마리 보스 주기의 2.6배 초과)
+      // 비장비(뎅·소모품·재료)는 땅드랍 없이 즉시 인벤토리로 들어오고, 장비만 땅에 드랍된다.
       const startCur = player.cur;
-      let observedGroundDropCount = 0;
       for (let killIdx = 0; killIdx < 48; killIdx += 1) {
         if (state.monsters.length === 0) {
           for (let t = 0; t < 160; t += 1) {
@@ -778,8 +778,12 @@ describe('[FEAT-2] 보스 없는 초보 안전 파밍 사냥터(dawn_meadow) 로
         victim.x = player.x + 0.8;
         victim.y = player.y;
         victim.hp = 1;
+        const curBeforeKill = player.cur;
         combat.resolvePlayerHitOnMonster(victim, 2.0, { guaranteedHit: true });
-        observedGroundDropCount += state.groundDrops.length;
+        expect(player.cur).toBeGreaterThan(curBeforeKill);
+        for (const gd of state.groundDrops) {
+          expect(gd.kind).toBe('equip');
+        }
         loop.stepTick(0.05, 10000 + killIdx * 50, 10000 + killIdx * 50);
 
         expect(state.forestBossKillGauge).toBe(0);
@@ -788,7 +792,6 @@ describe('[FEAT-2] 보스 없는 초보 안전 파밍 사냥터(dawn_meadow) 로
 
       expect(player.stats.kills).toBe(48);
       expect(player.stats.bossKills).toBe(0);
-      expect(observedGroundDropCount).toBeGreaterThanOrEqual(48);
       expect(player.cur).toBeGreaterThan(startCur);
       expect(loop.getState().bossAlive).toBe(false);
     } finally {

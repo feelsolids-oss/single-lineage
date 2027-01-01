@@ -81,7 +81,7 @@ const RAW_ENTRIES = [
   { index: 25, key: 'flame_ember', hex: '#d95b16', group: 'arcane_highlight', glyph: 'P', label: '타오르는 잿불 (화염 코어·농축 약액)' },
   { index: 26, key: 'flame_amber', hex: '#f2992e', group: 'arcane_highlight', glyph: 'Q', label: '호박색 불꽃 (횃불 광원·화염 하이라이트)' },
   { index: 27, key: 'gold_antique', hex: '#b8861b', group: 'arcane_highlight', glyph: 'R', label: '고대 황금 암부 (금화 음영·성궤 장식)' },
-  { index: 28, key: 'gold_legend', hex: '#f2c94c', group: 'arcane_highlight', glyph: 'S', label: '전설 황금 명부 (크로니아 금화·왕관)' },
+  { index: 28, key: 'gold_legend', hex: '#f2c94c', group: 'arcane_highlight', glyph: 'S', label: '전설 황금 명부 (뎅 금화·왕관)' },
   { index: 29, key: 'holy_ivory', hex: '#fff7d6', group: 'arcane_highlight', glyph: 'T', label: '신성 백금광 (축복 인장·최상위 스페큘러)' },
   { index: 30, key: 'arcane_violet', hex: '#7c3aed', group: 'arcane_highlight', glyph: 'U', label: '심연 비전 자색 (영웅 등급·비술 마력)' },
   { index: 31, key: 'arcane_azure', hex: '#3b82f6', group: 'arcane_highlight', glyph: 'V', label: '룬 청색 마력 (희귀 등급·포탈·마정석)' },

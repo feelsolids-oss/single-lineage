@@ -9,6 +9,41 @@
 
 export const COMBAT_LOG_MAX_LINES = 70;
 export const ORB_CRISIS_THRESHOLD_PCT = 25;
+export const CURRENCY_LABEL = '뎅';
+
+/**
+ * 좌상단 프로필 버프창(.profile-footer-stats)에서 숨길 단기/MP 변동성 클래스 스킬 배지 목록
+ * - 마력 탄환(mana_bolt) 평타 대체 및 단기 지속(7~10초) MP 소모 클래스 스킬 버프는
+ *   MP 잔량 경계에서 점멸·레이아웃 출렁임을 유발하므로 좌상단 버프창에 표시하지 않는다.
+ */
+export const TOP_LEFT_SUPPRESSED_SKILL_BADGE_IDS = Object.freeze([
+  'hudBasicReplaceBadge',
+  'hudShieldBadge',
+  'hudCounterBadge',
+  'hudEvasionBadge',
+  'hudGaleBadge'
+]);
+
+const TOP_LEFT_SUPPRESSED_SKILL_BADGE_SET = new Set(TOP_LEFT_SUPPRESSED_SKILL_BADGE_IDS);
+
+export function shouldShowTopLeftBuffBadge(badgeId = '') {
+  const cleanId = String(badgeId || '').trim();
+  if (!cleanId) return false;
+  return !TOP_LEFT_SUPPRESSED_SKILL_BADGE_SET.has(cleanId);
+}
+
+/**
+ * 서버 과거 우편 본문이나 레거시 문구에 남아 있는 구 재화명('크로니아')을 '뎅'으로 자연스럽게 치환한다.
+ */
+export function normalizeCurrencyText(rawText = '') {
+  return String(rawText ?? '')
+    .replace(/크로니아가/g, '뎅이')
+    .replace(/크로니아를/g, '뎅을')
+    .replace(/크로니아로/g, '뎅으로')
+    .replace(/크로니아와/g, '뎅과')
+    .replace(/크로니아는/g, '뎅은')
+    .replace(/크로니아/g, '뎅');
+}
 
 export const OFFICIAL_CLASS_NAMES = Object.freeze({
   knight: '철갑기사',
@@ -221,7 +256,7 @@ export function classifyUnifiedLogEntry(rawMessage = '', rawCategory = 'info') {
     cat === 'drop' ||
     cat === 'legend' ||
     cat === 'enchant-ok' ||
-    /크로니아|획득|전리품|드롭|강화 성공|제작 완료/.test(raw)
+    /(?:^|[\s+\d,])뎅(?:[\s!.,)\]]|$)|크로니아|획득|전리품|드롭|강화 성공|제작 완료/.test(raw)
   ) {
     bucket = 'loot';
   } else {
@@ -255,7 +290,7 @@ export function tokenizeLogSegments(bodyText = '', bucket = 'combat') {
   }
 
   if (bucket === 'loot') {
-    const pattern = /(\+?\d[\d,]*\s*크로니아|\[[^\]]+\]|\+\d+\s*[가-힣A-Za-z0-9_ ]{1,16}|\b\d[\d,]*개)/g;
+    const pattern = /(\+?\d[\d,]*\s*(?:뎅|크로니아)|\[[^\]]+\]|\+\d+\s*[가-힣A-Za-z0-9_ ]{1,16}|\b\d[\d,]*개)/g;
     return splitByHighlightRegex(text, pattern, () => 'log-hl-gold');
   }
 

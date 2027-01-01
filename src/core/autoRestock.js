@@ -187,7 +187,7 @@ export function evaluateAutoReturnToHuntingMap({
     return {
       shouldReturn: false,
       code: 'INSUFFICIENT_POTIONS',
-      reason: '보충 후에도 회복약이 5개 미만(크로니아 부족)이므로 안전을 위해 마을에서 대기합니다.'
+      reason: '보충 후에도 회복약이 5개 미만(뎅 부족)이므로 안전을 위해 마을에서 대기합니다.'
     };
   }
 

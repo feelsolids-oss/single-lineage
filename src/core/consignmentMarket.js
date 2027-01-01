@@ -460,7 +460,7 @@ export function evaluateMarketListing({
     return {
       canList: false,
       code: 'INVALID_PRICE',
-      reason: `희망 판매가는 ${MARKET_MIN_PRICE.toLocaleString()} ~ ${MARKET_MAX_PRICE.toLocaleString()} 크로니아 사이여야 합니다.`
+      reason: `희망 판매가는 ${MARKET_MIN_PRICE.toLocaleString()} ~ ${MARKET_MAX_PRICE.toLocaleString()} 뎅 사이여야 합니다.`
     };
   }
 
@@ -595,7 +595,7 @@ export function evaluateMarketPurchase({
     return {
       canBuy: false,
       code: 'INSUFFICIENT_CRONIA',
-      reason: `크로니아가 부족합니다. (필요: ${listing.askPrice.toLocaleString()} / 보유: ${cur.toLocaleString()})`
+      reason: `뎅이 부족합니다. (필요: ${listing.askPrice.toLocaleString()} / 보유: ${cur.toLocaleString()})`
     };
   }
 

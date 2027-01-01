@@ -32,7 +32,7 @@ export const COLLECTION_MILESTONES = Object.freeze([
     hitBonus: 0,
     croniaGainBonus: 0.02,
     bossTelegraphReduction: 0,
-    summary: '최대 HP +30 · 크로니아 +2%'
+    summary: '최대 HP +30 · 뎅 +2%'
   }),
   Object.freeze({
     id: 'ms_25',
@@ -74,7 +74,7 @@ export const COLLECTION_MILESTONES = Object.freeze([
     hitBonus: 0,
     croniaGainBonus: 0.03,
     bossTelegraphReduction: 0,
-    summary: '공격 +3 · 방어 +3 · 크로니아 +3%'
+    summary: '공격 +3 · 방어 +3 · 뎅 +3%'
   }),
   Object.freeze({
     id: 'ms_100',
@@ -102,7 +102,7 @@ export const COLLECTION_MILESTONES = Object.freeze([
     hitBonus: 0.01,
     croniaGainBonus: 0.04,
     bossTelegraphReduction: 0,
-    summary: '공격 +5 · 방어 +5 · 최대 HP +150 · 치명 +2% · 명중 +1% · 크로니아 +4%'
+    summary: '공격 +5 · 방어 +5 · 최대 HP +150 · 치명 +2% · 명중 +1% · 뎅 +4%'
   })
 ]);
 
@@ -321,7 +321,7 @@ export function formatCollectionRewardSummary(reward) {
   if (reward.critBonus > 0) parts.push(`치명 +${Number((reward.critBonus * 100).toFixed(1))}%`);
   if (reward.hitBonus > 0) parts.push(`명중 +${Number((reward.hitBonus * 100).toFixed(1))}%`);
   if (reward.croniaGainBonus > 0) {
-    parts.push(`크로니아 +${Number((reward.croniaGainBonus * 100).toFixed(1))}%`);
+    parts.push(`뎅 +${Number((reward.croniaGainBonus * 100).toFixed(1))}%`);
   }
   if (reward.bossTelegraphReduction > 0) {
     parts.push(`보스장판 -${Number((reward.bossTelegraphReduction * 100).toFixed(1))}%`);

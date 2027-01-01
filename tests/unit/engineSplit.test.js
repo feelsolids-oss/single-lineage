@@ -123,16 +123,32 @@ describe('[PH-2] gameEngine.js 5모듈 분할 및 런타임 동등성 검증', (
     h.input.resetMovementInputs({ clearTargets: true });
     expect(Math.hypot(h.state.player.x - sx, h.state.player.y - sy)).toBeGreaterThan(0.05);
 
+    const prevCur = h.state.player.cur;
     const targetMob = Object.assign(h.state.monsters[0], { x: h.state.player.x + 0.8, y: h.state.player.y, hp: 1 });
     vi.spyOn(Math, 'random').mockReturnValue(0.1);
     h.combat.performNormalAttack(targetMob);
     expect(h.state.player.stats.kills).toBe(1);
-    expect(h.entities.getGroundDropCount('ash_forest')).toBeGreaterThan(0);
-
-    const prevCur = h.state.player.cur;
-    for (const d of h.state.groundDrops) Object.assign(d, { x: h.state.player.x, y: h.state.player.y });
-    while (h.state.groundDrops.length > 0) h.entities.pickupNearestOrInteract();
+    // 비장비(뎅·소모품·재료)는 처치 즉시 인벤토리/보유 뎅으로 직행하고, 장비만 땅에 드랍됨
     expect(h.state.player.cur).toBeGreaterThan(prevCur);
+    for (const d of h.state.groundDrops) {
+      expect(d.kind).toBe('equip');
+      Object.assign(d, { x: h.state.player.x, y: h.state.player.y });
+    }
+    h.entities.spawnGroundDrop(
+      {
+        kind: 'equip',
+        templateId: 'wp_knight_1',
+        name: GameData.EQUIP_TEMPLATES.wp_knight_1.name,
+        iconType: GameData.EQUIP_TEMPLATES.wp_knight_1.iconType,
+        rarity: 'common',
+        x: h.state.player.x,
+        y: h.state.player.y
+      },
+      'ash_forest'
+    );
+    expect(h.entities.getGroundDropCount('ash_forest')).toBeGreaterThan(0);
+    while (h.state.groundDrops.length > 0) h.entities.pickupNearestOrInteract();
+    expect(h.entities.getGroundDropCount('ash_forest')).toBe(0);
 
     const [leg1, leg2] = [GameData.instantiateEquip('sword_judgment', 3), GameData.instantiateEquip('sword_judgment', 0)];
     h.state.player.bagEquips.push(leg1, leg2);
@@ -173,7 +189,9 @@ describe('[PH-2] gameEngine.js 5모듈 분할 및 런타임 동등성 검증', (
     // (이전 BASELINE_C6: { kills: 47, totalExp: 9900, totalGold: 11361 } -> runA === runB 결정론·사망 0회·밸런스 밴드 전수 유지 검증)
     // [Phase C13-B] 10-슬롯 신규 장비(장갑·부츠·반지·목걸이) 드랍 전용 전환에 따른 초·중반 드롭 테이블 확장(PRNG 스트림 갱신) 반영 재기준화
     // (이전 BASELINE_C11: { kills: 41, totalExp: 9506, totalGold: 11137 } -> runA === runB 결정론·밸런스 밴드 전수 유지 검증)
-    const BASELINE_P5_2 = { kills: 34, totalExp: 7128, totalGold: 4418 };
+    // [Phase C24] 장비 제외 모든 재화(뎅)·소모품·재료 처치 즉시 인벤토리 획득 전환(바닥 좌표 PRNG 생략 및 무손실 직획득) 반영 재기준화
+    // (이전 BASELINE_C13B: { kills: 34, totalExp: 7128, totalGold: 4418 } -> runA === runB 결정론·밸런스 밴드 전수 유지 검증)
+    const BASELINE_P5_2 = { kills: 50, totalExp: 9768, totalGold: 17013 };
     const runTenMinHunt = async (seed) => {
       const randSpy = vi.spyOn(Math, 'random').mockImplementation(createSeededRng(seed));
       let simClockMs = 1_700_000_000_000;

@@ -415,6 +415,7 @@ describe('[P-OpenField-2] Phase 4-2 오픈필드 전투 연동: 공통 몹 어�
 
     const preKillsSum = clients.reduce((acc, c) => acc + (c.state.player.stats.kills || 0), 0);
     const preBossKillsSum = clients.reduce((acc, c) => acc + (c.state.player.stats.bossKills || 0), 0);
+    const preCurByClient = new Map(clients.map((c) => [c, c.state.player.cur || 0]));
 
     // 비호스트 3인이 동시에 막타 타격 패킷을 발사하고 호스트도 타격 시도!
     elfPeer.combat.resolvePlayerHitOnMonster(
@@ -445,10 +446,15 @@ describe('[P-OpenField-2] Phase 4-2 오픈필드 전투 연동: 공통 몹 어�
     expect(postKillsSum - preKillsSum).toBe(1);
     expect(postBossKillsSum - preBossKillsSum).toBe(1);
 
-    const totalDropsAcrossClients = clients.reduce((acc, c) => acc + c.state.groundDrops.length, 0);
-    const rewardedClients = clients.filter((c) => c.state.groundDrops.length > 0);
+    const rewardedClients = clients.filter(
+      (c) => (c.state.player.cur || 0) > (preCurByClient.get(c) || 0) || c.state.groundDrops.length > 0
+    );
     expect(rewardedClients).toHaveLength(1);
-    expect(totalDropsAcrossClients).toBeGreaterThanOrEqual(1);
+    for (const c of clients) {
+      for (const gd of c.state.groundDrops) {
+        expect(gd.kind).toBe('equip');
+      }
+    }
 
     for (const c of clients) {
       await c.loop.disconnectMultiplayer();

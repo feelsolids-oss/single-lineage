@@ -360,7 +360,7 @@ export function buildEnhanceAttemptViewModel({
   } else if (shortOfCatalyst) {
     disableReason = `+${catEval.requireCatalystFrom} 이상 강화에는 귀속 촉매 [${cleanCatalystName}]이(가) 부족합니다. (보유 ${catEval.availableQty.toLocaleString()} / 필요 ${requiredCatalystQty.toLocaleString()}개 · 지하 미궁 수급)`;
   } else if (shortOfFee) {
-    disableReason = `강화 수수료 크로니아가 부족합니다. (필요: ${fee.toLocaleString()} / 부족: ${(fee - cleanCur).toLocaleString()} 크로니아)`;
+    disableReason = `강화 수수료 뎅이 부족합니다. (필요: ${fee.toLocaleString()} / 부족: ${(fee - cleanCur).toLocaleString()} 뎅)`;
   }
 
   const canAttempt = Boolean(
@@ -376,8 +376,8 @@ export function buildEnhanceAttemptViewModel({
     : isLocked
       ? '🔒 잠금 보호 중 (강화 차단)'
       : leapActive
-        ? `⚡ 비전 도약 강화 시도 (+${curEnchant} → +${leapClampedTarget} · ${fee.toLocaleString()} 크로니아)`
-        : `🔨 모루 위에서 강화 시도 (${fee.toLocaleString()} 크로니아)`;
+        ? `⚡ 비전 도약 강화 시도 (+${curEnchant} → +${leapClampedTarget} · ${fee.toLocaleString()} 뎅)`
+        : `🔨 모루 위에서 강화 시도 (${fee.toLocaleString()} 뎅)`;
 
   return {
     hasTarget: true,

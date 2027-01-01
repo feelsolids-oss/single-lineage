@@ -235,7 +235,7 @@ export function createDropCodexPanelController({
     } else {
       if (entry.inShop) {
         sourceBadges.push(
-          `<span class="codex-tag shop">상점 ${entry.shopPrice ? `${entry.shopPrice.toLocaleString()} 크로니아` : '판매'}</span>`
+          `<span class="codex-tag shop">상점 ${entry.shopPrice ? `${entry.shopPrice.toLocaleString()} 뎅` : '판매'}</span>`
         );
       }
       if (entry.isCraftable) {
@@ -443,7 +443,7 @@ export function createDropCodexPanelController({
 
     const sourceTags = [];
     if (entry.inShop) {
-      sourceTags.push(`<span class="codex-tag shop">상점 구매 가능 (${entry.shopPrice.toLocaleString()} 크로니아)</span>`);
+      sourceTags.push(`<span class="codex-tag shop">상점 구매 가능 (${entry.shopPrice.toLocaleString()} 뎅)</span>`);
     }
     if (entry.isCraftable) {
       sourceTags.push('<span class="codex-tag craft">대장장이 철루 제작 가능</span>');

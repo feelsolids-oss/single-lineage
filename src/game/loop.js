@@ -1512,7 +1512,7 @@ export function createLoopDomain(ctx = {}) {
                 }
                 const bountyTaken = Math.max(0, Math.floor(Number(pkt.bountyCollected || 0)));
                 const bountyNote =
-                  bountyTaken > 0 ? ` · 혼돈 현상금 -${bountyTaken.toLocaleString()} 크로니아 징수` : '';
+                  bountyTaken > 0 ? ` · 혼돈 현상금 -${bountyTaken.toLocaleString()} 뎅 징수` : '';
                 const shackleNote = shackleSec > 0 ? ` · 성소 속박 ${shackleSec}초` : '';
                 const msg = `💀 [PvP 피격 후송] ${who}의 공격(${dmg} 피해)으로 [속삭임 섬]에 후송되었습니다.${bountyNote}${shackleNote}`;
                 actions.log?.(msg, 'warn');

@@ -130,8 +130,8 @@ export const EQUIP_AFFIXES_BY_ID = Object.freeze({
     lifeOnHit: 0,
     croniaGainBonus: 0.06,
     bossTelegraphReduction: 0,
-    summary: '크로니아 획득 +6%',
-    desc: '황금 인장이 새겨져 몬스터 처치 시 크로니아 획득량이 +6% 증가합니다.'
+    summary: '뎅 획득 +6%',
+    desc: '황금 인장이 새겨져 몬스터 처치 시 뎅 획득량이 +6% 증가합니다.'
   }),
   warding: Object.freeze({
     id: 'warding',

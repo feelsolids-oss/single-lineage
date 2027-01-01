@@ -74,7 +74,7 @@
         {
           "id": "npc_warehouse",
           "name": "창고지기 도린",
-          "roleTitle": "<아이템·크로니아 보관>",
+          "roleTitle": "<아이템·뎅 보관>",
           "spriteId": "npc_warehouse",
           "modal": "warehouse",
           "x": 9.0,

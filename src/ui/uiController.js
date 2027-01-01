@@ -148,7 +148,9 @@ import {
   computeOrbVitalMetrics,
   formatMinimapLocationLabel,
   buildPartyHudMembersModel,
-  classifyUnifiedLogEntry
+  classifyUnifiedLogEntry,
+  shouldShowTopLeftBuffBadge,
+  normalizeCurrencyText
 } from '../core/hudModel.js';
 
 export function buildTargetTagBadgesModel({
@@ -2433,7 +2435,7 @@ export function initUI() {
 
     renderLegendaryCooldownBadge(st.legendaryCooldown || null);
 
-    // 크로니아 & 버프 배지
+    // 뎅 & 버프 배지
     els.hudGoldText.textContent = Math.floor(p.cur ?? p.gold ?? 0).toLocaleString();
     if (d.activePoly && p.polymorph.remainSec > 0) {
       els.hudPolyBadge.classList.remove('hidden');
@@ -2503,7 +2505,7 @@ export function initUI() {
     }
 
     if (els.hudCounterBadge) {
-      if ((p.buffs?.counterStanceRemainSec || 0) > 0) {
+      if (shouldShowTopLeftBuffBadge('hudCounterBadge') && (p.buffs?.counterStanceRemainSec || 0) > 0) {
         els.hudCounterBadge.classList.remove('hidden');
         els.hudCounterBadge.textContent = `반격 ${Math.ceil(p.buffs.counterStanceRemainSec)}s`;
       } else {
@@ -2512,7 +2514,7 @@ export function initUI() {
     }
 
     if (els.hudEvasionBadge) {
-      if ((p.buffs?.shadowEvasionRemainSec || 0) > 0) {
+      if (shouldShowTopLeftBuffBadge('hudEvasionBadge') && (p.buffs?.shadowEvasionRemainSec || 0) > 0) {
         els.hudEvasionBadge.classList.remove('hidden');
         els.hudEvasionBadge.textContent = `회피 ${Math.ceil(p.buffs.shadowEvasionRemainSec)}s`;
       } else {
@@ -2521,7 +2523,7 @@ export function initUI() {
     }
 
     if (els.hudGaleBadge) {
-      if ((p.buffs?.galeBowRemainSec || 0) > 0) {
+      if (shouldShowTopLeftBuffBadge('hudGaleBadge') && (p.buffs?.galeBowRemainSec || 0) > 0) {
         els.hudGaleBadge.classList.remove('hidden');
         els.hudGaleBadge.textContent = `질풍 ${Math.ceil(p.buffs.galeBowRemainSec)}s`;
       } else {
@@ -2530,7 +2532,7 @@ export function initUI() {
     }
 
     if (els.hudShieldBadge) {
-      if ((p.buffs?.manaShieldRemainSec || 0) > 0) {
+      if (shouldShowTopLeftBuffBadge('hudShieldBadge') && (p.buffs?.manaShieldRemainSec || 0) > 0) {
         els.hudShieldBadge.classList.remove('hidden');
         els.hudShieldBadge.textContent = `보호막 ${Math.ceil(p.buffs.manaShieldRemainSec)}s`;
       } else {
@@ -2552,18 +2554,22 @@ export function initUI() {
     }
 
     if (els.hudBasicReplaceBadge) {
-      const basicStatus = resolveBasicReplaceHudStatus({
-        cls: GameData.CLASSES[p.classId],
-        player: p,
-        derivedStats: d
-      });
-      if (basicStatus?.visible) {
-        els.hudBasicReplaceBadge.classList.remove('hidden');
-        els.hudBasicReplaceBadge.textContent = basicStatus.shortLabel;
-        els.hudBasicReplaceBadge.title = `${basicStatus.detailText} (클릭해 스킬창 열기)`;
-        els.hudBasicReplaceBadge.classList.toggle('is-active', basicStatus.mode === 'active');
-        els.hudBasicReplaceBadge.classList.toggle('is-fallback', basicStatus.mode === 'fallback');
-        els.hudBasicReplaceBadge.classList.toggle('is-off', basicStatus.mode === 'off');
+      if (shouldShowTopLeftBuffBadge('hudBasicReplaceBadge')) {
+        const basicStatus = resolveBasicReplaceHudStatus({
+          cls: GameData.CLASSES[p.classId],
+          player: p,
+          derivedStats: d
+        });
+        if (basicStatus?.visible) {
+          els.hudBasicReplaceBadge.classList.remove('hidden');
+          els.hudBasicReplaceBadge.textContent = basicStatus.shortLabel;
+          els.hudBasicReplaceBadge.title = `${basicStatus.detailText} (클릭해 스킬창 열기)`;
+          els.hudBasicReplaceBadge.classList.toggle('is-active', basicStatus.mode === 'active');
+          els.hudBasicReplaceBadge.classList.toggle('is-fallback', basicStatus.mode === 'fallback');
+          els.hudBasicReplaceBadge.classList.toggle('is-off', basicStatus.mode === 'off');
+        } else {
+          els.hudBasicReplaceBadge.classList.add('hidden');
+        }
       } else {
         els.hudBasicReplaceBadge.classList.add('hidden');
       }
@@ -3483,11 +3489,11 @@ export function initUI() {
     const detailPane = split ? split.right : body;
     if (split) body.appendChild(split.wrap);
 
-    // 상단 보유 크로니아 & 안내 바 (우측 상세·조작 영역 상단 배치)
+    // 상단 보유 뎅 & 안내 바 (우측 상세·조작 영역 상단 배치)
     const goldBar = document.createElement('div');
     goldBar.className = 'inv-gold-bar';
     goldBar.innerHTML = `
-      <span>보유 크로니아: <strong data-inv-cur-display="true">${curVal.toLocaleString()} 크로니아</strong></span>
+      <span>보유 뎅: <strong data-inv-cur-display="true">${curVal.toLocaleString()} 뎅</strong></span>
       <span style="display:inline-flex; align-items:center; gap:8px; flex-wrap:wrap;">
         <span style="font-size:11px; color:#cbb894;">💡 두루마리 클릭 후 장비 선택 시 즉시 강화</span>
         <button type="button" class="btn-classic" id="btnOpenMarketFromInv" style="padding:3px 9px; font-size:11px;">🏛 위탁 장터</button>
@@ -3880,17 +3886,17 @@ export function initUI() {
               : ` (+${res.stepGain} 상승)`;
             lastEnchantFeedback = {
               vaporized: false,
-              text: `✨ 강화 성공! [+${res.newEnchant} ${res.item.name}] 달성!${jumpTxt} (수수료 -${res.fee.toLocaleString()} 크로니아)`
+              text: `✨ 강화 성공! [+${res.newEnchant} ${res.item.name}] 달성!${jumpTxt} (수수료 -${res.fee.toLocaleString()} 뎅)`
             };
           } else if (res.result === 'kept') {
             lastEnchantFeedback = {
               vaporized: false,
-              text: `🛡 강화 실패 — 질주 구간 보호로 [+${res.oldEnchant} ${res.item.name}] 장비·단계 유지 (수수료 -${res.fee.toLocaleString()} 크로니아)`
+              text: `🛡 강화 실패 — 질주 구간 보호로 [+${res.oldEnchant} ${res.item.name}] 장비·단계 유지 (수수료 -${res.fee.toLocaleString()} 뎅)`
             };
           } else {
             lastEnchantFeedback = {
               vaporized: true,
-              text: `💠 강화에 실패하여 장비가 푸른 빛을 내며 증발했습니다! (${res.lostName}, 수수료 -${res.fee.toLocaleString()} 크로니아)`
+              text: `💠 강화에 실패하여 장비가 푸른 빛을 내며 증발했습니다! (${res.lostName}, 수수료 -${res.fee.toLocaleString()} 뎅)`
             };
           }
 
@@ -3977,7 +3983,7 @@ export function initUI() {
           itemsById: GameData.ITEMS
         });
         const reforgeMatChipsHtml = [
-          `<span class="reforge-mat-chip ${reforgeEval.shortOfCronia ? 'is-short' : ''}">💰 ${reforgeEval.croniaCost.toLocaleString()} 크로니아</span>`,
+          `<span class="reforge-mat-chip ${reforgeEval.shortOfCronia ? 'is-short' : ''}">💰 ${reforgeEval.croniaCost.toLocaleString()} 뎅</span>`,
           ...reforgeEval.materialChecks.map(
             (m) =>
               `<span class="reforge-mat-chip ${m.sufficient ? '' : 'is-short'}">${escapeHtml(m.name)} ${m.ownedQty.toLocaleString()}/${m.requiredQty.toLocaleString()}</span>`
@@ -4047,7 +4053,7 @@ export function initUI() {
         btnReforge.disabled = !reforgeEval.canReforge || reforgeInFlight;
         btnReforge.textContent = reforgeInFlight
           ? '🔮 감정 재연마 중...'
-          : `🔮 감정 재연마 (${reforgeEval.croniaCost.toLocaleString()} 크로니아)`;
+          : `🔮 감정 재연마 (${reforgeEval.croniaCost.toLocaleString()} 뎅)`;
         btnReforge.onclick = async () => {
           if (reforgeInFlight || !reforgeEval.canReforge) return;
           reforgeInFlight = true;
@@ -4062,12 +4068,12 @@ export function initUI() {
               const nextTxt = nextAf ? `[${nextAf.prefix}] (${nextAf.summary})` : '[감정]';
               lastEnchantFeedback = {
                 vaporized: false,
-                text: `🔮 감정 재연마 완료! ${prevTxt} ➔ ${nextTxt} (-${Number(res.croniaCost || 0).toLocaleString()} 크로니아)`
+                text: `🔮 감정 재연마 완료! ${prevTxt} ➔ ${nextTxt} (-${Number(res.croniaCost || 0).toLocaleString()} 뎅)`
               };
             } else {
               lastEnchantFeedback = {
                 vaporized: false,
-                text: `⚠ ${res?.error || '감정 재연마에 실패했습니다.'}`
+                text: `⚠ ${normalizeCurrencyText(res?.error || '감정 재연마에 실패했습니다.')}`
               };
             }
           } finally {
@@ -4133,7 +4139,7 @@ export function initUI() {
         btnEnc.disabled = !normalVm.canAttempt;
         btnEnc.textContent = atCap
           ? normalVm.tierLabel
-          : `${item.equipCategory === 'weapon' ? '무기' : '방어구'} 강화 (${scrollCount}장 · ${normalFee.toLocaleString()} 크로니아)`;
+          : `${item.equipCategory === 'weapon' ? '무기' : '방어구'} 강화 (${scrollCount}장 · ${normalFee.toLocaleString()} 뎅)`;
         btnEnc.onclick = () => {
           const res = GameEngine.performEnchant(scrollKey, item.uid);
           if (!res.ok) {
@@ -4141,19 +4147,19 @@ export function initUI() {
           } else if (res.result === 'success') {
             lastEnchantFeedback = {
               vaporized: false,
-              text: `✨ [+${res.newEnchant} ${res.item.name}] +${res.stepGain} 강화 성공! (수수료 -${res.fee.toLocaleString()} 크로니아)`
+              text: `✨ [+${res.newEnchant} ${res.item.name}] +${res.stepGain} 강화 성공! (수수료 -${res.fee.toLocaleString()} 뎅)`
             };
           } else if (res.result === 'kept') {
             lastEnchantFeedback = {
               vaporized: false,
-              text: `🛡 강화 실패 — 질주 구간 보호로 [+${res.oldEnchant} ${res.item.name}] 장비·단계 유지 (수수료 -${res.fee.toLocaleString()} 크로니아)`
+              text: `🛡 강화 실패 — 질주 구간 보호로 [+${res.oldEnchant} ${res.item.name}] 장비·단계 유지 (수수료 -${res.fee.toLocaleString()} 뎅)`
             };
           } else if (res.result === 'vaporized') {
             lastEnchantFeedback = {
               vaporized: true,
               text: res.volatileDestroyed
-                ? `💥 불안정 고대 무구 강화 실패로 [${res.lostName}]이(가) 소멸하고 [심연 골편] +${res.salvageQty || 1}개가 환원되었습니다! (수수료 -${res.fee.toLocaleString()} 크로니아)`
-                : `💠 강화에 실패하여 장비가 푸른 빛을 내며 증발했습니다! (${res.lostName}, 수수료 -${res.fee.toLocaleString()} 크로니아)`
+                ? `💥 불안정 고대 무구 강화 실패로 [${res.lostName}]이(가) 소멸하고 [심연 골편] +${res.salvageQty || 1}개가 환원되었습니다! (수수료 -${res.fee.toLocaleString()} 뎅)`
+                : `💠 강화에 실패하여 장비가 푸른 빛을 내며 증발했습니다! (${res.lostName}, 수수료 -${res.fee.toLocaleString()} 뎅)`
             };
             selectedInvUid = null;
           }
@@ -4182,7 +4188,7 @@ export function initUI() {
           const btnLeap = document.createElement('button');
           btnLeap.className = 'btn-classic gold';
           btnLeap.disabled = !leapVm.canAttempt;
-          btnLeap.textContent = `⚡ 비전 도약 강화 (${leapScrollCount}장 · ${leapVm.leapTargetPreview} · ${leapVm.fee.toLocaleString()} 크로니아)`;
+          btnLeap.textContent = `⚡ 비전 도약 강화 (${leapScrollCount}장 · ${leapVm.leapTargetPreview} · ${leapVm.fee.toLocaleString()} 뎅)`;
           btnLeap.onclick = () => {
             const res = GameEngine.performEnchant(scrollKey, item.uid, undefined, {
               useLeapScroll: true
@@ -4192,19 +4198,19 @@ export function initUI() {
             } else if (res.result === 'success') {
               lastEnchantFeedback = {
                 vaporized: false,
-                text: `⚡ 비전 도약 +${res.stepGain} 강화 성공! [+${res.oldEnchant} → +${res.newEnchant} ${res.item.name}]! (수수료 -${res.fee.toLocaleString()} 크로니아)`
+                text: `⚡ 비전 도약 +${res.stepGain} 강화 성공! [+${res.oldEnchant} → +${res.newEnchant} ${res.item.name}]! (수수료 -${res.fee.toLocaleString()} 뎅)`
               };
             } else if (res.result === 'kept') {
               lastEnchantFeedback = {
                 vaporized: false,
-                text: `🛡 강화 실패 — 질주 구간 보호로 [+${res.oldEnchant} ${res.item.name}] 장비·단계 유지 (수수료 -${res.fee.toLocaleString()} 크로니아)`
+                text: `🛡 강화 실패 — 질주 구간 보호로 [+${res.oldEnchant} ${res.item.name}] 장비·단계 유지 (수수료 -${res.fee.toLocaleString()} 뎅)`
               };
             } else if (res.result === 'vaporized') {
               lastEnchantFeedback = {
                 vaporized: true,
                 text: res.volatileDestroyed
-                  ? `💥 불안정 고대 무구 강화 실패로 [${res.lostName}]이(가) 소멸하고 [심연 골편] +${res.salvageQty || 1}개가 환원되었습니다! (수수료 -${res.fee.toLocaleString()} 크로니아)`
-                  : `💠 강화에 실패하여 장비가 푸른 빛을 내며 증발했습니다! (${res.lostName}, 수수료 -${res.fee.toLocaleString()} 크로니아)`
+                  ? `💥 불안정 고대 무구 강화 실패로 [${res.lostName}]이(가) 소멸하고 [심연 골편] +${res.salvageQty || 1}개가 환원되었습니다! (수수료 -${res.fee.toLocaleString()} 뎅)`
+                  : `💠 강화에 실패하여 장비가 푸른 빛을 내며 증발했습니다! (${res.lostName}, 수수료 -${res.fee.toLocaleString()} 뎅)`
               };
               selectedInvUid = null;
             }
@@ -4219,7 +4225,7 @@ export function initUI() {
           const btnBless = document.createElement('button');
           btnBless.className = 'btn-classic gold';
           btnBless.disabled = !blessVm.canAttempt;
-          btnBless.textContent = `축복 강화 (${blessCount}장, +1~+3 도약 · ${blessFee.toLocaleString()} 크로니아)`;
+          btnBless.textContent = `축복 강화 (${blessCount}장, +1~+3 도약 · ${blessFee.toLocaleString()} 뎅)`;
           btnBless.onclick = () => {
             const res = GameEngine.performEnchant('blessed_scroll', item.uid);
             if (!res.ok) {
@@ -4227,17 +4233,17 @@ export function initUI() {
             } else if (res.result === 'success') {
               lastEnchantFeedback = {
                 vaporized: false,
-                text: `🌟 축복 +${res.stepGain} 도약 성공! -> [+${res.newEnchant} ${res.item.name}]! (수수료 -${res.fee.toLocaleString()} 크로니아)`
+                text: `🌟 축복 +${res.stepGain} 도약 성공! -> [+${res.newEnchant} ${res.item.name}]! (수수료 -${res.fee.toLocaleString()} 뎅)`
               };
             } else if (res.result === 'kept') {
               lastEnchantFeedback = {
                 vaporized: false,
-                text: `🛡 강화 실패 — 질주 구간 보호로 [+${res.oldEnchant} ${res.item.name}] 장비·단계 유지 (수수료 -${res.fee.toLocaleString()} 크로니아)`
+                text: `🛡 강화 실패 — 질주 구간 보호로 [+${res.oldEnchant} ${res.item.name}] 장비·단계 유지 (수수료 -${res.fee.toLocaleString()} 뎅)`
               };
             } else if (res.result === 'vaporized') {
               lastEnchantFeedback = {
                 vaporized: true,
-                text: `💠 강화에 실패하여 장비가 푸른 빛을 내며 증발했습니다! (${res.lostName}, 수수료 -${res.fee.toLocaleString()} 크로니아)`
+                text: `💠 강화에 실패하여 장비가 푸른 빛을 내며 증발했습니다! (${res.lostName}, 수수료 -${res.fee.toLocaleString()} 뎅)`
               };
               selectedInvUid = null;
             }
@@ -4648,7 +4654,7 @@ export function initUI() {
             }
             ${
               Number(d.croniaGainBonus || 0) > 0
-                ? `<div class="stat-line"><span>처치 크로니아 보너스</span><strong style="color:#eab308;">+${Math.round(d.croniaGainBonus * 100)}%</strong></div>`
+                ? `<div class="stat-line"><span>처치 뎅 보너스</span><strong style="color:#eab308;">+${Math.round(d.croniaGainBonus * 100)}%</strong></div>`
                 : ''
             }
           </div>
@@ -4682,9 +4688,9 @@ export function initUI() {
             ${shackleRemSec > 0 ? `<div class="stat-line"><span>현재 성소 속박</span><strong style="color:#f2c94c;">포탈 재진입 제한 ${shackleRemSec}초 남음</strong></div>` : ''}
             ${
               onSanctuary && alignSummary.canAtoneInSanctuary
-                ? `<div style="margin-top:8px;"><button type="button" class="btn-classic gold" id="btnOpenAtonementFromEq" style="width:100%;">🕯 [속죄 기원] 성소 크로니아 헌납 · 중립 정화 열기</button></div>`
+                ? `<div style="margin-top:8px;"><button type="button" class="btn-classic gold" id="btnOpenAtonementFromEq" style="width:100%;">🕯 [속죄 기원] 성소 뎅 헌납 · 중립 정화 열기</button></div>`
                 : alignSummary.canAtoneInSanctuary
-                  ? `<div style="margin-top:6px; font-size:11px; color:#cfa863;">💡 [속삭임 섬] 성소에서 크로니아를 헌납해 중립(300점) 경계까지 [속죄 기원]이 가능합니다.</div>`
+                  ? `<div style="margin-top:6px; font-size:11px; color:#cfa863;">💡 [속삭임 섬] 성소에서 뎅을 헌납해 중립(300점) 경계까지 [속죄 기원]이 가능합니다.</div>`
                   : ''
             }
           </div>
@@ -4852,7 +4858,7 @@ export function initUI() {
       ? `<div class="shop-feedback-line is-${atonementFeedback.tone === 'err' ? 'err' : 'ok'}">${escapeHtml(atonementFeedback.text)}</div>`
       : !ev.canAtone
         ? `<div class="shop-feedback-line is-err">${escapeHtml(ev.reason || '속죄 기원을 진행할 수 없습니다.')}</div>`
-        : `<div class="shop-feedback-line is-info">헌납한 크로니아는 영구 소각되며 최대 중립(${ATONEMENT_NEUTRAL_CAP_SCORE}점) 경계까지만 정화됩니다.</div>`;
+        : `<div class="shop-feedback-line is-info">헌납한 뎅은 영구 소각되며 최대 중립(${ATONEMENT_NEUTRAL_CAP_SCORE}점) 경계까지만 정화됩니다.</div>`;
 
     body.innerHTML = `
       <div class="${MODAL_SPLIT_CLASSES.container} ${splitCls}" data-modal-split="true" data-atonement-modal="true">
@@ -4866,14 +4872,14 @@ export function initUI() {
             <div class="stat-line"><span>정화 상한 경계</span><strong>중립 (${ATONEMENT_NEUTRAL_CAP_SCORE}점 · 질서 매수 불가)</strong></div>
             <div class="stat-line"><span>현재 도라 상점 할증</span><strong>+${alignSummary.shopSurchargePct}% (${alignSummary.shopSurchargeMult.toFixed(2)}x)</strong></div>
             <div class="stat-line"><span>현재 사망 경험치 차감</span><strong>${alignSummary.deathExpLossPct}%${alignSummary.sanctuaryShackleSec > 0 ? ` · 성소 속박 ${alignSummary.sanctuaryShackleSec}초` : ''}</strong></div>
-            <div class="stat-line"><span>단위 헌납 비용</span><strong>1점당 ${ATONEMENT_CRONIA_PER_POINT} 크로니아 (1단계 +${ATONEMENT_POINTS_PER_STEP}점)</strong></div>
+            <div class="stat-line"><span>단위 헌납 비용</span><strong>1점당 ${ATONEMENT_CRONIA_PER_POINT} 뎅 (1단계 +${ATONEMENT_POINTS_PER_STEP}점)</strong></div>
           </div>
         </div>
         <div class="${MODAL_SPLIT_CLASSES.rightPane}">
           <div class="atonement-card">
             <div class="shop-gold-strip">
-              <span>보유 크로니아</span>
-              <strong>${curVal.toLocaleString()} 크로니아</strong>
+              <span>보유 뎅</span>
+              <strong>${curVal.toLocaleString()} 뎅</strong>
             </div>
             <div class="atonement-step-row" role="group" aria-label="속죄 기원 단계 조절">
               <button type="button" class="btn-classic atonement-step-btn" id="btnAtoneStepDec" ${atonementInFlight || !alignSummary.canAtoneInSanctuary || atonementSteps <= 1 ? 'disabled' : ''}>-1단계</button>
@@ -4891,12 +4897,12 @@ export function initUI() {
                 <strong>${ev.prevScore}점 → ${ev.nextScore}점 [${escapeHtml(getAlignmentLabel(ev.nextScore))}]</strong>
               </div>
               <div class="atonement-cost-line">
-                <span>소모(헌납 소각) 크로니아</span>
-                <strong style="color:#f2c94c;">${ev.croniaCost.toLocaleString()} 크로니아</strong>
+                <span>소모(헌납 소각) 뎅</span>
+                <strong style="color:#f2c94c;">${ev.croniaCost.toLocaleString()} 뎅</strong>
               </div>
               <div class="atonement-cost-line">
-                <span>기원 후 잔여 크로니아</span>
-                <strong style="color:${ev.canAtone ? '#e6dec8' : '#c9302c'};">${ev.remainingCur.toLocaleString()} 크로니아</strong>
+                <span>기원 후 잔여 뎅</span>
+                <strong style="color:${ev.canAtone ? '#e6dec8' : '#c9302c'};">${ev.remainingCur.toLocaleString()} 뎅</strong>
               </div>
             </div>
             ${feedbackLine}
@@ -4905,7 +4911,7 @@ export function initUI() {
                 atonementInFlight
                   ? '성소 속죄 기원 진행 중...'
                   : ev.canAtone
-                    ? `🕯 속죄 기원 실행 (-${ev.croniaCost.toLocaleString()} 크로니아)`
+                    ? `🕯 속죄 기원 실행 (-${ev.croniaCost.toLocaleString()} 뎅)`
                     : '속죄 기원 불가'
               }
             </button>
@@ -4941,7 +4947,7 @@ export function initUI() {
           if (res?.ok) {
             atonementFeedback = {
               tone: 'ok',
-              text: `성향 +${res.recoveredPoints}점 정화 완료! (${res.previousScore} → ${res.alignmentScore} [${res.gradeLabel}], -${Number(res.burnedCur || 0).toLocaleString()} 크로니아)`
+              text: `성향 +${res.recoveredPoints}점 정화 완료! (${res.previousScore} → ${res.alignmentScore} [${res.gradeLabel}], -${Number(res.burnedCur || 0).toLocaleString()} 뎅)`
             };
             atonementSteps = 1;
           } else {
@@ -5036,7 +5042,7 @@ export function initUI() {
     const feeLineHtml =
       forgeVm.hasTarget && !atCap
         ? `<div class="forge-fee-line ${forgeVm.shortOfFee ? 'insufficient' : ''}">
-          💰 강화 수수료: <strong>${requiredFee.toLocaleString()} 크로니아</strong> (보유: ${curVal.toLocaleString()} 크로니아)
+          💰 강화 수수료: <strong>${requiredFee.toLocaleString()} 뎅</strong> (보유: ${curVal.toLocaleString()} 뎅)
         </div>`
         : '';
     const catalystLineHtml =
@@ -5048,7 +5054,7 @@ export function initUI() {
     const disableReason = forgeVm.disableReason;
     const canStrike = forgeVm.canAttempt;
 
-    body.innerHTML = `<div class="inv-gold-bar" style="flex-wrap:wrap;gap:6px"><span>보유 크로니아: <strong>${curVal.toLocaleString()} 크로니아</strong> · ${escapeHtml(catParams.catalystName)}: <strong>${catParams.catalystCount.toLocaleString()}개</strong> · 비전 도약 강화 서: <strong>${leapScrollCnt.toLocaleString()}개</strong></span><span style="font-size:11px;color:#cbb894">+7 이상 귀속 촉매 1개 소모 · 비전 도약 서 사용 시 +2 즉시 도약!</span></div>` +
+    body.innerHTML = `<div class="inv-gold-bar" style="flex-wrap:wrap;gap:6px"><span>보유 뎅: <strong>${curVal.toLocaleString()} 뎅</strong> · ${escapeHtml(catParams.catalystName)}: <strong>${catParams.catalystCount.toLocaleString()}개</strong> · 비전 도약 강화 서: <strong>${leapScrollCnt.toLocaleString()}개</strong></span><span style="font-size:11px;color:#cbb894">+7 이상 귀속 촉매 1개 소모 · 비전 도약 서 사용 시 +2 즉시 도약!</span></div>` +
       `<div class="sub-tabs">` +
       `<button class="sub-tab-btn ${forgeScrollId === 'weapon_scroll' ? 'active' : ''}" data-fscroll="weapon_scroll">무기 강화 두루마리 (${p.consumables.weapon_scroll || 0})</button>` +
       `<button class="sub-tab-btn ${forgeScrollId === 'armor_scroll' ? 'active' : ''}" data-fscroll="armor_scroll">방어구 강화 두루마리 (${p.consumables.armor_scroll || 0})</button>` +
@@ -5138,7 +5144,7 @@ export function initUI() {
       const txtBox = document.createElement('div');
       txtBox.innerHTML = `
         <div class="item-title ${eqLv >= 7 ? 'high-enchant' : ''}">${escapeHtml(eqFullTitle)}</div>
-        <div class="item-meta-line">${eqVm.atCap ? escapeHtml(eqVm.tierLabel) : `${eqVm.chancePctText} · ${escapeHtml(eqVm.statDelta.primaryStatText)} · ${eqVm.fee.toLocaleString()} 크로니아${eqCatInline}`}</div>
+        <div class="item-meta-line">${eqVm.atCap ? escapeHtml(eqVm.tierLabel) : `${eqVm.chancePctText} · ${escapeHtml(eqVm.statDelta.primaryStatText)} · ${eqVm.fee.toLocaleString()} 뎅${eqCatInline}`}</div>
         ${eqAffixHtml}
       `;
       top.appendChild(cvs);
@@ -5186,21 +5192,21 @@ export function initUI() {
           lastEnchantFeedback = {
             vaporized: false,
             shattered: false,
-            text: `✨ ${jumpLabel} [+${res.oldEnchant} → +${res.newEnchant} ${res.item.name}] (수수료 -${res.fee.toLocaleString()} 크로니아)`
+            text: `✨ ${jumpLabel} [+${res.oldEnchant} → +${res.newEnchant} ${res.item.name}] (수수료 -${res.fee.toLocaleString()} 뎅)`
           };
         } else if (res.result === 'kept') {
           lastEnchantFeedback = {
             vaporized: false,
             shattered: false,
-            text: `🛡 강화 실패 — 질주 구간 보호로 [+${res.oldEnchant} ${res.item.name}] 장비·단계 유지 (수수료 -${res.fee.toLocaleString()} 크로니아)`
+            text: `🛡 강화 실패 — 질주 구간 보호로 [+${res.oldEnchant} ${res.item.name}] 장비·단계 유지 (수수료 -${res.fee.toLocaleString()} 뎅)`
           };
         } else {
           lastEnchantFeedback = {
             vaporized: !res.volatileDestroyed,
             shattered: Boolean(res.volatileDestroyed),
             text: res.volatileDestroyed
-              ? `💥 불안정 고대 무구 강화 실패로 [${res.lostName}]이(가) 붉은 파편으로 소멸하고 [심연 골편] +${res.salvageQty || 1}개가 환원되었습니다! (수수료 -${res.fee.toLocaleString()} 크로니아)`
-              : `💠 강화에 실패하여 장비가 푸른 빛을 내며 증발했습니다! (${res.lostName}, 수수료 -${res.fee.toLocaleString()} 크로니아)`
+              ? `💥 불안정 고대 무구 강화 실패로 [${res.lostName}]이(가) 붉은 파편으로 소멸하고 [심연 골편] +${res.salvageQty || 1}개가 환원되었습니다! (수수료 -${res.fee.toLocaleString()} 뎅)`
+              : `💠 강화에 실패하여 장비가 푸른 빛을 내며 증발했습니다! (${res.lostName}, 수수료 -${res.fee.toLocaleString()} 뎅)`
           };
           forgeTargetUid = null;
         }
@@ -5326,7 +5332,7 @@ export function initUI() {
   function translateShopBuyError(code, fallback) {
     switch (code) {
       case 'INSUFFICIENT_CUR':
-        return '보유 크로니아가 부족합니다.';
+        return '보유 뎅이 부족합니다.';
       case 'STACK_LIMIT_EXCEEDED':
         return '아이템 최대 보유 한도(9,999개)를 초과할 수 없습니다.';
       case 'INVENTORY_FULL':
@@ -5342,7 +5348,7 @@ export function initUI() {
       case 'NETWORK_ERROR':
         return '네트워크 오류로 구매를 완료하지 못했습니다.';
       default:
-        return fallback || '구매 처리 중 오류가 발생했습니다.';
+        return normalizeCurrencyText(fallback || '구매 처리 중 오류가 발생했습니다.');
     }
   }
 
@@ -5356,8 +5362,8 @@ export function initUI() {
     if (shopTab === 'sell') {
       detailSlot.innerHTML = `
         <div class="shop-gold-strip">
-          <span>보유 크로니아</span>
-          <strong>${curVal.toLocaleString()} 크로니아</strong>
+          <span>보유 뎅</span>
+          <strong>${curVal.toLocaleString()} 뎅</strong>
         </div>
         <div class="modal-split-placeholder">
           좌측 목록에서 미장착 가방 장비를 선택해 즉시 판매할 수 있습니다.<br/>
@@ -5371,8 +5377,8 @@ export function initUI() {
     if (!tpl) {
       detailSlot.innerHTML = `
         <div class="shop-gold-strip">
-          <span>보유 크로니아</span>
-          <strong>${curVal.toLocaleString()} 크로니아</strong>
+          <span>보유 뎅</span>
+          <strong>${curVal.toLocaleString()} 뎅</strong>
         </div>
         <div class="modal-split-placeholder">구매할 상품을 좌측 목록에서 선택해주세요.</div>
       `;
@@ -5403,7 +5409,7 @@ export function initUI() {
     const buyLabel = shopBuyInFlight
       ? '구매 처리 중...'
       : summary.canBuy
-        ? `${summary.qty.toLocaleString()}개 구매 (${summary.totalCost.toLocaleString()} 크로니아)`
+        ? `${summary.qty.toLocaleString()}개 구매 (${summary.totalCost.toLocaleString()} 뎅)`
         : '구매 불가';
 
     const holderBadgeHtml = bounds.isDiscounted
@@ -5413,8 +5419,8 @@ export function initUI() {
       ? `<div class="shop-chaos-surcharge-banner" data-chaos-surcharge-badge="true"><span>⚠ [혼돈 할증 적용 중] ${escapeHtml(bounds.alignmentLabel)}</span><strong>+${bounds.surchargePct}% (${bounds.surchargeMult.toFixed(2)}x)</strong></div>`
       : '';
     const unitPriceLabelHtml = bounds.isSurcharged
-      ? `단가 ${bounds.unitPrice.toLocaleString()} 크로니아 <span class="shop-surcharge-inline">(기본 ${bounds.baseUnitPrice.toLocaleString()} · +${bounds.surchargePct}%)</span>`
-      : `단가 ${bounds.unitPrice.toLocaleString()} 크로니아`;
+      ? `단가 ${bounds.unitPrice.toLocaleString()} 뎅 <span class="shop-surcharge-inline">(기본 ${bounds.baseUnitPrice.toLocaleString()} · +${bounds.surchargePct}%)</span>`
+      : `단가 ${bounds.unitPrice.toLocaleString()} 뎅`;
     const surchargeBreakdownHtml = summary.isSurcharged && summary.surchargeAmount > 0
       ? `<div class="shop-cost-row"><span>혼돈 할증 소각</span><strong style="color:#f2c94c;">+${summary.surchargeAmount.toLocaleString()}</strong></div>`
       : '';
@@ -5422,8 +5428,8 @@ export function initUI() {
     detailSlot.innerHTML = `
       <div class="shop-detail-panel" data-shop-stackable="${bounds.isStackable ? 'true' : 'false'}" data-shop-surcharged="${bounds.isSurcharged ? 'true' : 'false'}">
         <div class="shop-gold-strip">
-          <span>보유 크로니아</span>
-          <strong>${curVal.toLocaleString()} 크로니아</strong>
+          <span>보유 뎅</span>
+          <strong>${curVal.toLocaleString()} 뎅</strong>
         </div>
         ${surchargeBadgeHtml}
         ${holderBadgeHtml}
@@ -5584,17 +5590,17 @@ export function initUI() {
         }
 
         SoundEngine.playGoldDrop();
-        const doneText = `${tpl.name} ${buyRes.qty.toLocaleString()}개 구매 완료 (-${buyRes.total_cost.toLocaleString()} 크로니아)`;
+        const doneText = `${tpl.name} ${buyRes.qty.toLocaleString()}개 구매 완료 (-${buyRes.total_cost.toLocaleString()} 뎅)`;
         shopFeedback = { tone: 'ok', text: doneText };
         GameEngine.log(
-          `[상점] ${tpl.name} ${buyRes.qty.toLocaleString()}개를 구매했습니다. (-${buyRes.total_cost.toLocaleString()} 크로니아)`,
+          `[상점] ${tpl.name} ${buyRes.qty.toLocaleString()}개를 구매했습니다. (-${buyRes.total_cost.toLocaleString()} 뎅)`,
           bounds.isStackable ? 'gold' : 'drop'
         );
       } else {
         // 오프라인/로컬 테스트 폴백
         const nowCur = Math.floor(p.cur ?? p.gold ?? 0);
         if (nowCur < summary.totalCost) {
-          shopFeedback = { tone: 'err', text: '보유 크로니아가 부족합니다.' };
+          shopFeedback = { tone: 'err', text: '보유 뎅이 부족합니다.' };
           return;
         }
         p.cur = nowCur - summary.totalCost;
@@ -5608,10 +5614,10 @@ export function initUI() {
         SoundEngine.playGoldDrop();
         shopFeedback = {
           tone: 'ok',
-          text: `${tpl.name} ${summary.qty.toLocaleString()}개 구매 완료 (-${summary.totalCost.toLocaleString()} 크로니아)`
+          text: `${tpl.name} ${summary.qty.toLocaleString()}개 구매 완료 (-${summary.totalCost.toLocaleString()} 뎅)`
         };
         GameEngine.log(
-          `[상점] ${tpl.name} ${summary.qty.toLocaleString()}개를 구매했습니다. (-${summary.totalCost.toLocaleString()} 크로니아)`,
+          `[상점] ${tpl.name} ${summary.qty.toLocaleString()}개를 구매했습니다. (-${summary.totalCost.toLocaleString()} 뎅)`,
           bounds.isStackable ? 'gold' : 'drop'
         );
         GameEngine.saveCurrentCharacter?.(true);
@@ -5694,7 +5700,7 @@ export function initUI() {
         txt.innerHTML = `
           <div class="item-title">${escapeHtml(tpl.name)} <span style="font-size:11px; color:#93c5fd;">(보유: ${(p.consumables[id] || 0).toLocaleString()})</span></div>
           <div class="item-meta-line">${escapeHtml(tpl.desc)}</div>
-          <div class="item-meta-line" style="color:#ffd86b; font-weight:700;">단가: ${effConsPrice.toLocaleString()} 크로니아${consSurcharged ? ` <span class="shop-surcharge-inline">[혼돈 할증 적용 중]</span>` : ''}</div>
+          <div class="item-meta-line" style="color:#ffd86b; font-weight:700;">단가: ${effConsPrice.toLocaleString()} 뎅${consSurcharged ? ` <span class="shop-surcharge-inline">[혼돈 할증 적용 중]</span>` : ''}</div>
         `;
         left.appendChild(cvs);
         left.appendChild(txt);
@@ -5750,7 +5756,7 @@ export function initUI() {
         txt.innerHTML = `
           <div class="item-title">[${tpl.rarity === 'rare' ? '희귀' : '일반'}] ${escapeHtml(tpl.name)} ${usable ? '<span style="color:#4ade80; font-size:10.5px;">(착용가능)</span>' : '<span style="color:#9ca3af; font-size:10.5px;">(타직업)</span>'}</div>
           <div class="item-meta-line">공격 +${tpl.atk || 0} / 방어 +${tpl.def || 0} | ${escapeHtml(tpl.desc)}</div>
-          <div class="item-meta-line" style="color:#ffd86b; font-weight:700;">가격: ${effEqPrice.toLocaleString()} 크로니아 · 1개 고정${eqSurcharged ? ` <span class="shop-surcharge-inline">[혼돈 할증 적용 중]</span>` : ''}</div>
+          <div class="item-meta-line" style="color:#ffd86b; font-weight:700;">가격: ${effEqPrice.toLocaleString()} 뎅 · 1개 고정${eqSurcharged ? ` <span class="shop-surcharge-inline">[혼돈 할증 적용 중]</span>` : ''}</div>
         `;
         left.appendChild(cvs);
         left.appendChild(txt);
@@ -5853,7 +5859,7 @@ export function initUI() {
             <div class="item-title">${eqLocked ? '🔒 ' : ''}${escapeHtml(sellFullName)}</div>
             ${sellAffixText ? `<div class="item-meta-line" style="color:#a78bfa;">✦ ${escapeHtml(sellAffixText)}</div>` : ''}
             ${eqLocked ? `<div class="item-meta-line" style="color:#fde68a;">🔒 잠금 보호 중 (판매 차단)</div>` : ''}
-            <div class="item-meta-line" style="color:#f2c94c;">매입가: ${sellVal.toLocaleString()} 크로니아</div>
+            <div class="item-meta-line" style="color:#f2c94c;">매입가: ${sellVal.toLocaleString()} 뎅</div>
           `;
           left.appendChild(cvs);
           left.appendChild(infoDiv);
@@ -5870,7 +5876,7 @@ export function initUI() {
             p.cur = Math.floor(p.cur ?? p.gold ?? 0) + sellVal;
             p.gold = p.cur;
             SoundEngine.playGoldDrop();
-            GameEngine.log(`[상점] ${sellFullName}을(를) 판매하여 +${sellVal.toLocaleString()} 크로니아를 받았습니다.`, 'gold');
+            GameEngine.log(`[상점] ${sellFullName}을(를) 판매하여 +${sellVal.toLocaleString()} 뎅을 받았습니다.`, 'gold');
             GameEngine.saveCurrentCharacter(true);
             updateHud();
             renderShopModal(GameEngine.getState());
@@ -5884,7 +5890,7 @@ export function initUI() {
   }
 
   // --------------------------------------------------------------------------
-  // [모달 6] 창고지기 도린의 금고 (아이템 및 크로니아 보관 + 즉시 저장)
+  // [모달 6] 창고지기 도린의 금고 (아이템 및 뎅 보관 + 즉시 저장)
   // --------------------------------------------------------------------------
   function renderWarehouseModal(st) {
     const p = st.player;
@@ -5895,7 +5901,7 @@ export function initUI() {
 
     body.innerHTML = `
       <div class="inv-gold-bar">
-        <span>가방 크로니아: <strong>${bagCur.toLocaleString()}</strong> | 창고 보관 크로니아: <strong>${whCur.toLocaleString()}</strong></span>
+        <span>가방 뎅: <strong>${bagCur.toLocaleString()}</strong> | 창고 보관 뎅: <strong>${whCur.toLocaleString()}</strong></span>
         <div style="display:flex; gap:5px;">
           <button class="btn-classic" id="btnDepGold" ${bagCur < 1000 ? 'disabled' : ''}>1,000 맡기기</button>
           <button class="btn-classic" id="btnWitGold" ${whCur < 1000 ? 'disabled' : ''}>1,000 찾기</button>
@@ -6291,7 +6297,7 @@ export function initUI() {
             <div style="font-size:13px; font-weight:800; color:#ffd86b; margin-bottom:6px;">⚔ [AUTO] 자동사냥 세부 동작</div>
             ${buildAutoPolicyPanelHtml(cfg)}
             <div class="setting-row">
-              <span>주변 크로니아 및 드롭 아이템 자동 줍기</span>
+              <span>주변 드롭 장비 자동 줍기 (뎅·소모품·재료는 처치 즉시 획득)</span>
               <input type="checkbox" id="chkAutoLoot" ${cfg.autoLoot ? 'checked' : ''} />
             </div>
           </div>
@@ -6456,7 +6462,7 @@ export function initUI() {
     ITEM_LOCKED: '잠금(🔒) 보호 중인 장비는 잠금 해제 후 거래·우편·공용 창고에 등록할 수 있습니다.',
     ITEM_BOUND: '귀속 아이템은 1:1 거래·우편·결의단 공용 창고로 이전할 수 없습니다.',
     ITEM_IN_WAREHOUSE: '창고 물품은 가방으로 꺼낸 뒤 이용할 수 있습니다.',
-    INSUFFICIENT_CURRENCY: '보유 크로니아가 부족합니다.',
+    INSUFFICIENT_CURRENCY: '보유 뎅이 부족합니다.',
     INSUFFICIENT_ITEM_QTY: '보유 아이템 수량이 부족합니다.',
     OFFER_VERSION_MISMATCH: '제시 내역이 변경되어 확정 버전이 갱신되었습니다.',
     SELF_MAIL_NOT_ALLOWED: '자기 자신에게는 발송할 수 없습니다.',
@@ -6470,7 +6476,7 @@ export function initUI() {
     FORBIDDEN_NOT_GUILD_MEMBER: '결의단 단원 전용입니다 (403).',
     FORBIDDEN_INSUFFICIENT_ROLE: '단장 권한이 필요합니다 (403).',
     FORBIDDEN_WAREHOUSE_ROLE: '공용 창고 출고는 단장·간부 전용입니다 (403).',
-    INSUFFICIENT_WAREHOUSE_CURRENCY: '공용 창고 크로니아가 부족합니다.',
+    INSUFFICIENT_WAREHOUSE_CURRENCY: '공용 창고 뎅이 부족합니다.',
     INSUFFICIENT_WAREHOUSE_ITEM: '공용 창고 아이템 수량이 부족합니다.',
     WAREHOUSE_NOT_EMPTY: '공용 창고 자산을 모두 출고한 뒤 해산할 수 있습니다.',
     SAFE_ZONE_PROTECTED: '안전지대 보호 — 안전지대에서는 PvP 공격이 차단됩니다.',
@@ -6481,7 +6487,8 @@ export function initUI() {
 
   const formatClassLabel = (cid) => GameData.CLASSES[cid]?.name || CLASS_KOR_MAP[cid] || '모험가';
   const formatGuildRoleLabel = (r) => (r === 'leader' || r === 'master' ? '단장' : r === 'officer' ? '간부' : '단원');
-  const translateSocialError = (c, fb = '요청을 처리할 수 없습니다.') => SOCIAL_ERR_MAP[c] || fb;
+  const translateSocialError = (c, fb = '요청을 처리할 수 없습니다.') =>
+    SOCIAL_ERR_MAP[c] || normalizeCurrencyText(fb);
   const pillHtml = (cls, txt) => `<span class="social-pill${cls ? ` ${cls}` : ''}">${txt}</span>`;
   const btnHtml = (cls, attr, txt) => `<button type="button" class="btn-classic${cls ? ` ${cls}` : ''}" ${attr}>${txt}</button>`;
   const boxHtml = (title, right, body, extra = '') =>
@@ -6717,7 +6724,7 @@ export function initUI() {
       ? `<div id="socialActionBanner" class="social-banner ${escapeHtml(socialFeedback.tone || 'warn')}">${escapeHtml(socialFeedback.text)}</div>`
       : '<div id="socialActionBanner" class="social-banner warn hidden"></div>';
 
-    return `<div class="inv-gold-bar social-flex" style="margin-bottom:8px"><span>보유: <strong>${curVal.toLocaleString()} 크로니아</strong></span><span>성향: ${pillHtml(tier === 'lawful' ? 'ok' : tier === 'chaotic' ? 'danger' : '', escapeHtml(alignLbl))}</span>${zPill}</div>` +
+    return `<div class="inv-gold-bar social-flex" style="margin-bottom:8px"><span>보유: <strong>${curVal.toLocaleString()} 뎅</strong></span><span>성향: ${pillHtml(tier === 'lawful' ? 'ok' : tier === 'chaotic' ? 'danger' : '', escapeHtml(alignLbl))}</span>${zPill}</div>` +
       (els.modalTabsSlot ? '' : tabsHtml) +
       banner +
       boxHtml(
@@ -6899,7 +6906,7 @@ export function initUI() {
       if (tradeOfferDraft.tradeId !== tr.id) tradeOfferDraft = { tradeId: tr.id, cur: myCur, selectedKeys: {}, qtys: {}, lastSeenVersion: ver };
       tradeOfferDraft.lastSeenVersion = ver;
       const fmt = (arr) => (arr.length ? arr.map((it) => `<div>• ${escapeHtml(formatSocialItemLabel(it.item_id, it.enhance ?? it.enchant ?? 0, it.qty ?? 1, it.affix_id ?? it.affixId))}</div>`).join('') : '<div class="social-muted">아이템 없음</div>');
-      const card = (who, ok, c, arr) => `<div class="social-card${ok ? ' ok' : ''}"><div class="social-box-title"><span>${who}</span>${pillHtml(ok ? 'ok' : '', ok ? '✓ 확정 완료' : '미확정')}</div><div>💰 ${c.toLocaleString()} 크로니아</div>${fmt(arr)}</div>`;
+      const card = (who, ok, c, arr) => `<div class="social-card${ok ? ' ok' : ''}"><div class="social-box-title"><span>${who}</span>${pillHtml(ok ? 'ok' : '', ok ? '✓ 확정 완료' : '미확정')}</div><div>💰 ${c.toLocaleString()} 뎅</div>${fmt(arr)}</div>`;
       const rst = ver > 0 && !myOk && !prtOk ? `<div class="social-banner warn">⚠ 제시 내역 변경으로 양측 확정이 해제되었습니다 (오퍼 버전 v${ver}).</div>` : '';
       html =
         rst +
@@ -6907,7 +6914,7 @@ export function initUI() {
           `🤝 ${escapeHtml(pName)}님과의 1:1 거래`,
           pillHtml('warn', `오퍼 버전 v${ver}`),
           `<div class="social-two-col">${card('내 제시 목록', myOk, myCur, myIt)}${card(`${escapeHtml(pName)} 제시 목록`, prtOk, prtCur, prtIt)}</div>` +
-            `<div class="social-flex" style="margin-bottom:6px"><span class="social-sub">제시 크로니아:</span><input type="number" id="inputTradeOfferCur" class="social-input" min="0" max="${curHold}" value="${Math.max(0, Math.floor(Number(tradeOfferDraft.cur) || 0))}" style="width:130px"/></div>` +
+            `<div class="social-flex" style="margin-bottom:6px"><span class="social-sub">제시 뎅:</span><input type="number" id="inputTradeOfferCur" class="social-input" min="0" max="${curHold}" value="${Math.max(0, Math.floor(Number(tradeOfferDraft.cur) || 0))}" style="width:130px"/></div>` +
             buildBagChecklistHtml(st.player, tradeOfferDraft, 'trade', '거래') +
             `<div class="social-flex" style="justify-content:space-between">${btnHtml('', 'id="btnTradeSetOffer"', '제시 내역 등록/갱신')}<div class="social-flex">${btnHtml('gold', `id="btnTradeConfirm" ${myOk ? 'disabled' : ''}`, myOk ? `상대 확정 대기 (v${ver})` : `거래 확정 (v${ver})`)}${btnHtml('danger', 'id="btnTradeCancel"', '거래 취소')}</div></div>`
         );
@@ -6940,7 +6947,7 @@ export function initUI() {
           if (res.settled) {
             tradeOfferDraft = { tradeId: '', cur: 0, selectedKeys: {}, qtys: {}, lastSeenVersion: -1 };
             SoundEngine.playGoldDrop();
-            GameEngine.log('🤝 [1:1 거래 체결] 크로니아와 아이템이 교환되었습니다!', 'enchant-ok');
+            GameEngine.log('🤝 [1:1 거래 체결] 뎅과 아이템이 교환되었습니다!', 'enchant-ok');
             return '✓ 거래가 최종 체결되어 자산이 동기화되었습니다!';
           }
           return `✓ 거래 확정 등록 (v${ver}) — 상대 확정을 대기합니다.`;
@@ -6971,11 +6978,11 @@ export function initUI() {
     let sub = '';
     if (mailSubTab === 'compose') {
       sub =
-        '<div class="social-banner warn">💡 발송 즉시 첨부 크로니아와 아이템이 에스크로 차감되며 수신자 수령 시 지급됩니다.</div>' +
+        '<div class="social-banner warn">💡 발송 즉시 첨부 뎅과 아이템이 에스크로 차감되며 수신자 수령 시 지급됩니다.</div>' +
         boxHtml(
           '✍ 새 우편 작성 (최대 5종 첨부)',
           '',
-          `<div style="display:grid;gap:6px;margin-bottom:8px"><input type="text" id="inputMailRecipient" class="social-input" maxlength="16" placeholder="수신 캐릭터 닉네임" value="${escapeHtml(mailComposeDraft.recipientName)}"/><input type="text" id="inputMailTitle" class="social-input" maxlength="80" placeholder="우편 제목" value="${escapeHtml(mailComposeDraft.title)}"/><textarea id="inputMailBody" class="social-textarea" maxlength="500" placeholder="우편 본문">${escapeHtml(mailComposeDraft.body)}</textarea><div class="social-flex"><span class="social-sub">첨부 크로니아:</span><input type="number" id="inputMailCur" class="social-input" min="0" max="${curHold}" value="${Math.max(0, Math.floor(Number(mailComposeDraft.cur) || 0))}" style="width:130px"/></div></div>` +
+          `<div style="display:grid;gap:6px;margin-bottom:8px"><input type="text" id="inputMailRecipient" class="social-input" maxlength="16" placeholder="수신 캐릭터 닉네임" value="${escapeHtml(mailComposeDraft.recipientName)}"/><input type="text" id="inputMailTitle" class="social-input" maxlength="80" placeholder="우편 제목" value="${escapeHtml(mailComposeDraft.title)}"/><textarea id="inputMailBody" class="social-textarea" maxlength="500" placeholder="우편 본문">${escapeHtml(mailComposeDraft.body)}</textarea><div class="social-flex"><span class="social-sub">첨부 뎅:</span><input type="number" id="inputMailCur" class="social-input" min="0" max="${curHold}" value="${Math.max(0, Math.floor(Number(mailComposeDraft.cur) || 0))}" style="width:130px"/></div></div>` +
             buildBagChecklistHtml(st.player, mailComposeDraft, 'mail', '첨부') +
             btnHtml('gold', 'id="btnMailSend"', '📨 에스크로 우편 발송')
         );
@@ -7001,12 +7008,12 @@ export function initUI() {
         const clm = Boolean(d.claimed_at);
         const blk = mailSubTab === 'inbox' && has && !clm;
         const att = has
-          ? `<div class="social-card" style="margin-bottom:8px"><div class="social-sub">첨부 (${clm ? '수령 완료' : '에스크로 보관 중'})</div>${dc > 0 ? `<div>• 💰 ${dc.toLocaleString()} 크로니아</div>` : ''}${di.map((it) => `<div>• 📦 ${escapeHtml(formatSocialItemLabel(it.item_id, it.enhance ?? it.enchant ?? 0, it.qty ?? 1, it.affix_id ?? it.affixId))}</div>`).join('')}</div>`
+          ? `<div class="social-card" style="margin-bottom:8px"><div class="social-sub">첨부 (${clm ? '수령 완료' : '에스크로 보관 중'})</div>${dc > 0 ? `<div>• 💰 ${dc.toLocaleString()} 뎅</div>` : ''}${di.map((it) => `<div>• 📦 ${escapeHtml(formatSocialItemLabel(it.item_id, it.enhance ?? it.enchant ?? 0, it.qty ?? 1, it.affix_id ?? it.affixId))}</div>`).join('')}</div>`
           : '';
         const acts = mailSubTab === 'inbox'
           ? `<div class="social-flex">${has ? btnHtml('gold', `id="btnMailClaim" ${has && !clm ? '' : 'disabled'}`, clm ? '수령 완료' : '첨부 수령') : ''}${btnHtml('danger', `id="btnMailDelete" ${blk ? 'disabled' : ''}`, '우편 삭제')}${blk ? '<span class="social-sub">🔒 미수령 첨부 보호</span>' : ''}</div>`
           : '';
-        det = `<div><strong>${escapeHtml(d.title || '')}</strong><div class="social-sub" style="margin-bottom:6px">${escapeHtml(d.sender_name || '')} → ${escapeHtml(d.recipient_name || '')}</div><div class="social-card" style="margin-bottom:8px;white-space:pre-wrap">${escapeHtml(d.body || '(본문 없음)')}</div>${att}${acts}</div>`;
+        det = `<div><strong>${escapeHtml(d.title || '')}</strong><div class="social-sub" style="margin-bottom:6px">${escapeHtml(d.sender_name || '')} → ${escapeHtml(d.recipient_name || '')}</div><div class="social-card" style="margin-bottom:8px;white-space:pre-wrap">${escapeHtml(normalizeCurrencyText(d.body || '(본문 없음)'))}</div>${att}${acts}</div>`;
       }
       sub = boxHtml(mailSubTab === 'sent' ? '📤 발신함' : '📥 수신함', '', `<div class="social-scroll">${rows}</div>`) + boxHtml('📜 우편 상세', '', det, ' id="mailDetailPane"');
     }
@@ -7056,7 +7063,7 @@ export function initUI() {
           if (rd?.ok && rd.mail) selectedMailDetail = rd.mail;
           await reloadMailBoxData();
           SoundEngine.playGoldDrop();
-          GameEngine.log('✉ [우편 첨부 수령] 크로니아 및 아이템을 수령했습니다!', 'enchant-ok');
+          GameEngine.log('✉ [우편 첨부 수령] 뎅 및 아이템을 수령했습니다!', 'enchant-ok');
           return '✓ 첨부 자산을 수령했습니다!';
         }));
         bindGuardedClick(body, '#btnMailDelete', async () => {
@@ -7091,7 +7098,7 @@ export function initUI() {
         ? pub.map((g) => `<div class="social-row"><div><strong>🚩 ${escapeHtml(g.name || '결의단')}</strong> <span class="social-sub">(단장: ${escapeHtml(g.leader_name || '')} · ${Number(g.member_count || 1)}/${Number(g.max_members || 10)}명)</span></div>${btnHtml('gold btn-guild-join', `data-guild-id="${escapeHtml(g.id)}"`, '가입하기')}</div>`).join('')
         : '<div class="social-muted">창설된 결의단이 없습니다.</div>';
       html =
-        boxHtml('🚩 새 결의단 창설', pillHtml('warn', '창설 비용: 1,000 크로니아'), `<div style="display:grid;gap:6px;margin-bottom:8px"><input type="text" id="inputGuildName" class="social-input" maxlength="16" placeholder="결의단 이름 (2~16자)" value="${escapeHtml(guildCreateDraft.name)}"/><input type="text" id="inputGuildNotice" class="social-input" maxlength="120" placeholder="결의단 강령 (선택)" value="${escapeHtml(guildCreateDraft.notice)}"/></div>${btnHtml('gold', `id="btnGuildCreate" ${okFee ? '' : 'disabled'}`, okFee ? '결의단 창설 (1,000 크로니아)' : '크로니아 부족 (1,000 필요)')}`) +
+        boxHtml('🚩 새 결의단 창설', pillHtml('warn', '창설 비용: 1,000 뎅'), `<div style="display:grid;gap:6px;margin-bottom:8px"><input type="text" id="inputGuildName" class="social-input" maxlength="16" placeholder="결의단 이름 (2~16자)" value="${escapeHtml(guildCreateDraft.name)}"/><input type="text" id="inputGuildNotice" class="social-input" maxlength="120" placeholder="결의단 강령 (선택)" value="${escapeHtml(guildCreateDraft.notice)}"/></div>${btnHtml('gold', `id="btnGuildCreate" ${okFee ? '' : 'disabled'}`, okFee ? '결의단 창설 (1,000 뎅)' : '뎅 부족 (1,000 필요)')}`) +
         boxHtml(`📜 활성 결의단 목록 (${pub.length}개)`, '', pubHtml);
     } else {
       if (guildWarehouseCache.guildId !== String(guild.id) && !socialUiBusy) {
@@ -7137,7 +7144,7 @@ export function initUI() {
         ) +
         boxHtml(
           '🏛 결의단 공용 창고',
-          pillHtml('warn', `보관 크로니아: ${whCur.toLocaleString()} 크로니아`),
+          pillHtml('warn', `보관 뎅: ${whCur.toLocaleString()} 뎅`),
           `<div class="social-scroll" style="padding:6px">${whList}</div><div class="social-two-col" style="margin-bottom:0">` +
             `<div class="social-card"><div class="social-sub" style="margin-bottom:5px">⬇ 입고 (전 단원 가능)</div><div style="display:grid;gap:5px"><input type="number" id="inputGuildDepCur" class="social-input" min="0" max="${curHold}" value="${Math.max(0, Math.floor(Number(guildDepDraft.cur) || 0))}"/><select id="selGuildDepItem" class="social-select">${depOpts}</select><input type="number" id="inputGuildDepQty" class="social-input" min="1" max="9999" value="${Math.max(1, Math.floor(Number(guildDepDraft.qty) || 1))}"/>${btnHtml('gold', 'id="btnGuildDeposit"', '공용 창고 입고')}</div></div>` +
             `<div class="social-card"><div class="social-sub" style="margin-bottom:5px">⬆ 출고 (단장·간부 전용)</div>${canWd ? '' : '<div class="social-sub" style="color:#fca5a5;margin-bottom:5px">🔒 단장·간부 전용(403 권한 제한)</div>'}<div style="display:grid;gap:5px"><input type="number" id="inputGuildWdCur" class="social-input" min="0" max="${whCur}" value="${Math.max(0, Math.floor(Number(guildWdDraft.cur) || 0))}" ${canWd ? '' : 'disabled'}/><select id="selGuildWdItem" class="social-select" ${canWd ? '' : 'disabled'}>${wdOpts}</select><input type="number" id="inputGuildWdQty" class="social-input" min="1" max="9999" value="${Math.max(1, Math.floor(Number(guildWdDraft.qty) || 1))}" ${canWd ? '' : 'disabled'}/>${btnHtml('gold', `id="btnGuildWithdraw" ${canWd ? '' : 'disabled'}`, canWd ? '공용 창고 출고' : '출고 불가 (단장·간부 전용 403)')}</div></div></div>`
@@ -7177,8 +7184,8 @@ export function initUI() {
         guildCreateDraft = { name: '', notice: '' };
         await reloadGuildWarehouseData(r.guild_id || r.guild?.id);
         SoundEngine.playGoldDrop();
-        GameEngine.log(`🚩 결의단 [${name}] 창설! (-1,000 크로니아)`, 'enchant-ok');
-        return `🚩 결의단 [${name}] 창설 완료! (-1,000 크로니아)`;
+        GameEngine.log(`🚩 결의단 [${name}] 창설! (-1,000 뎅)`, 'enchant-ok');
+        return `🚩 결의단 [${name}] 창설 완료! (-1,000 뎅)`;
       });
     });
     body.querySelectorAll('.btn-guild-join').forEach((b) => {
@@ -7213,7 +7220,7 @@ export function initUI() {
                   }
             ]
           : [];
-        if (cur <= 0 && !items.length) { socialFeedback = { tone: 'err', text: '입고할 크로니아 또는 아이템을 선택하세요.' }; return; }
+        if (cur <= 0 && !items.length) { socialFeedback = { tone: 'err', text: '입고할 뎅 또는 아이템을 선택하세요.' }; return; }
         await execMut(() => SocialService.depositGuildWarehouse({ cur, items }), { flushBefore: true, reloadAfter: true, broadcastDomain: 'guild' }, async () => { guildDepDraft = { cur: 0, itemKey: '', qty: 1 }; await reloadGuildWarehouseData(guild.id); SoundEngine.playGoldDrop(); return '🏛 공용 창고 입고 완료!'; });
       });
       bindVal(body, '#inputGuildWdCur', (v) => { guildWdDraft.cur = Math.max(0, Math.floor(Number(v) || 0)); });
@@ -7224,7 +7231,7 @@ export function initUI() {
         const cur = Math.max(0, Math.floor(Number(guildWdDraft.cur) || 0));
         const whRow = guildWdDraft.whId && guildWarehouseCache.items.find((i) => String(i.id) === guildWdDraft.whId);
         const items = guildWdDraft.whId ? [{ warehouse_item_id: guildWdDraft.whId, qty: Math.max(1, Math.min(Math.max(1, Number(whRow?.qty || 1)), Math.floor(Number(guildWdDraft.qty) || 1))) }] : [];
-        if (cur <= 0 && !items.length) { socialFeedback = { tone: 'err', text: '출고할 크로니아 또는 아이템을 선택하세요.' }; return; }
+        if (cur <= 0 && !items.length) { socialFeedback = { tone: 'err', text: '출고할 뎅 또는 아이템을 선택하세요.' }; return; }
         await execMut(() => SocialService.withdrawGuildWarehouse({ cur, items }), { flushBefore: false, reloadAfter: true, broadcastDomain: 'guild' }, async () => { guildWdDraft = { cur: 0, whId: '', qty: 1 }; await reloadGuildWarehouseData(guild.id); SoundEngine.playGoldDrop(); return '🏛 공용 창고 출고 완료!'; });
       });
     }
@@ -7782,7 +7789,7 @@ export function initUI() {
         psSnapBeforeExit.itemsGained > 0)
     ) {
       GameEngine.log?.(
-        `📊 [절전 해제 요약] 누적 EXP +${psSnapBeforeExit.expGained.toLocaleString()} · 크로니아 +${psSnapBeforeExit.goldGained.toLocaleString()} · 전리품 ${psSnapBeforeExit.itemsGained}개 — [방치 사냥 리포트(H)]에서 전체 결산 내역을 확인하세요.`,
+        `📊 [절전 해제 요약] 누적 EXP +${psSnapBeforeExit.expGained.toLocaleString()} · 뎅 +${psSnapBeforeExit.goldGained.toLocaleString()} · 전리품 ${psSnapBeforeExit.itemsGained}개 — [방치 사냥 리포트(H)]에서 전체 결산 내역을 확인하세요.`,
         'exp'
       );
     }

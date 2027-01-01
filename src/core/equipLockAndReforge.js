@@ -202,7 +202,7 @@ export function evaluateEquipReforge({
   } else if (shortOfCronia) {
     canReforge = false;
     code = 'INSUFFICIENT_CRONIA';
-    reason = `감정 재연마 비용 크로니아가 부족합니다. (필요 ${recipe.croniaCost.toLocaleString()} / 보유 ${currentCur.toLocaleString()})`;
+    reason = `감정 재연마 비용 뎅이 부족합니다. (필요 ${recipe.croniaCost.toLocaleString()} / 보유 ${currentCur.toLocaleString()})`;
   }
 
   return {

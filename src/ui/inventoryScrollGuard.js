@@ -137,7 +137,7 @@ export function tryPatchInventoryCurrencyOnly(bodyEl, curVal) {
     bodyEl.querySelector('.inv-gold-bar strong');
   if (!target) return false;
   const safeCur = Math.max(0, Math.floor(Number(curVal || 0)));
-  target.textContent = `${safeCur.toLocaleString()} 크로니아`;
+  target.textContent = `${safeCur.toLocaleString()} 뎅`;
   return true;
 }
 

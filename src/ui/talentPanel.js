@@ -263,7 +263,7 @@ export function createTalentPanelController({
     const goldSpan = targetDoc.createElement('span');
     goldSpan.id = 'talentCurrencyText';
     goldSpan.className = `talent-gold-text${shortOfGold ? ' insufficient' : ''}`;
-    goldSpan.textContent = `💰 ${curBalance.toLocaleString()} 크로니아`;
+    goldSpan.textContent = `💰 ${curBalance.toLocaleString()} 뎅`;
 
     const respecBtn = targetDoc.createElement('button');
     respecBtn.type = 'button';
@@ -274,14 +274,14 @@ export function createTalentPanelController({
     if (respecConfirmArmed && talentState.canRespec) {
       respecBtn.classList.add('danger', 'confirm-armed');
       respecBtn.dataset.confirmArmed = 'true';
-      respecBtn.textContent = `확인 (${respecCost.toLocaleString()} 크로니아)`;
+      respecBtn.textContent = `확인 (${respecCost.toLocaleString()} 뎅)`;
     } else {
       respecBtn.dataset.confirmArmed = 'false';
-      respecBtn.textContent = `초기화 (비용: ${respecCost.toLocaleString()} 크로니아)`;
+      respecBtn.textContent = `초기화 (비용: ${respecCost.toLocaleString()} 뎅)`;
     }
 
     if (shortOfGold) {
-      respecBtn.title = `보유 크로니아가 부족합니다 (필요: ${respecCost.toLocaleString()} 크로니아)`;
+      respecBtn.title = `보유 뎅이 부족합니다 (필요: ${respecCost.toLocaleString()} 뎅)`;
     } else if (talentState.allocatedPoints <= 0) {
       respecBtn.title = '투자된 특성 포인트가 없습니다';
     } else {

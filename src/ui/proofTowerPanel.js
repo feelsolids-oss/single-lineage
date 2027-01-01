@@ -157,7 +157,7 @@ export function createProofTowerPanelController({
     let lastResultHtml = '';
     if (lastRes && lastRes.outcome === 'victory') {
       const nextSt = lastRes.stage < PROOF_TOWER_MAX_STAGE ? lastRes.stage + 1 : null;
-      const rewParts = [`+${Number(lastRes.rewardCur || 0).toLocaleString()} 크로니아`];
+      const rewParts = [`+${Number(lastRes.rewardCur || 0).toLocaleString()} 뎅`];
       for (const it of lastRes.rewardItems || []) {
         rewParts.push(`${resolveItemName(it.item_id || it.itemId)} +${it.qty}`);
       }
@@ -206,7 +206,7 @@ export function createProofTowerPanelController({
             <div class="pt-wk-desc">
               ${
                 weekly.eligible
-                  ? `<strong>+${weekly.cronia.toLocaleString()} 크로니아</strong> · ${escapeHtml(weeklyItemsText)}`
+                  ? `<strong>+${weekly.cronia.toLocaleString()} 뎅</strong> · ${escapeHtml(weeklyItemsText)}`
                   : escapeHtml(weeklyItemsText)
               }
             </div>
@@ -336,7 +336,7 @@ export function createProofTowerPanelController({
       .join('');
 
     const rewardChipsHtml = [
-      `<span class="pt-reward-chip is-cronia">💰 <strong>+${curSpec.reward.cronia.toLocaleString()} 크로니아</strong></span>`,
+      `<span class="pt-reward-chip is-cronia">💰 <strong>+${curSpec.reward.cronia.toLocaleString()} 뎅</strong></span>`,
       ...(curSpec.reward.items || []).map((it) => renderRewardChipHtml(it.itemId, it.qty, it.bound))
     ].join('');
 
@@ -428,7 +428,7 @@ export function createProofTowerPanelController({
             <div class="pt-reward-box">
               <div class="pt-rb-head">
                 <span>🎁 최초 돌파 확정 보상 ${cleared ? '<em class="pt-claimed-tag">(✓ 수령 완료)</em>' : '<em class="pt-unclaimed-tag">(미수령 · 최초 1회 확정)</em>'}</span>
-                <span class="pt-repeat-hint">반복 돌파 시 +${curSpec.reward.repeatCronia.toLocaleString()} 크로니아</span>
+                <span class="pt-repeat-hint">반복 돌파 시 +${curSpec.reward.repeatCronia.toLocaleString()} 뎅</span>
               </div>
               <div class="pt-reward-chips">${rewardChipsHtml}</div>
             </div>
@@ -587,7 +587,7 @@ export function createProofTowerPanelController({
           } else {
             feedback = {
               tone: 'ok',
-              text: `🎁 주간 도달 정산 완료! +${Number(res.rewardCur || 0).toLocaleString()} 크로니아 및 보급품이 가방에 지급되었습니다.`
+              text: `🎁 주간 도달 정산 완료! +${Number(res.rewardCur || 0).toLocaleString()} 뎅 및 보급품이 가방에 지급되었습니다.`
             };
           }
         } finally {

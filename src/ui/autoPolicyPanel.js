@@ -81,8 +81,8 @@ export function buildAutoPolicyPanelHtml(cfg = {}) {
       <div class="ap-row">
         <span class="ap-label">자동 보급 주력 회복약 품목</span>
         <select id="selAutoRestockPotionId" class="social-select" aria-label="자동 보급 회복약 선택">
-          <option value="red_potion" ${s.autoRestockPotionId === 'red_potion' ? 'selected' : ''}>붉은 회복약 (기본 45 크로니아)</option>
-          <option value="conc_potion" ${s.autoRestockPotionId === 'conc_potion' ? 'selected' : ''}>농축 회복약 (기본 140 크로니아)</option>
+          <option value="red_potion" ${s.autoRestockPotionId === 'red_potion' ? 'selected' : ''}>붉은 회복약 (기본 45 뎅)</option>
+          <option value="conc_potion" ${s.autoRestockPotionId === 'conc_potion' ? 'selected' : ''}>농축 회복약 (기본 140 뎅)</option>
         </select>
       </div>
       <div class="ap-row ap-slider">
@@ -94,7 +94,7 @@ export function buildAutoPolicyPanelHtml(cfg = {}) {
         <input type="range" id="rngAutoRestockScrollQty" min="${rScrQty.min}" max="${rScrQty.max}" step="${rScrQty.step}" value="${s.autoRestockKeepReturnScrolls}" />
       </div>
       <div class="ap-row ap-slider">
-        <span class="ap-label">최소 비상 보존 크로니아 <strong id="lblAutoRestockMinGold">${s.autoRestockMinReserveGold.toLocaleString()}</strong></span>
+        <span class="ap-label">최소 비상 보존 뎅 <strong id="lblAutoRestockMinGold">${s.autoRestockMinReserveGold.toLocaleString()}</strong></span>
         <input type="range" id="rngAutoRestockMinGold" min="${rMinGold.min}" max="${rMinGold.max}" step="${rMinGold.step}" value="${s.autoRestockMinReserveGold}" />
       </div>
       <div class="ap-row">

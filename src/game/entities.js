@@ -2289,10 +2289,10 @@ export function createEntitiesDomain(ctx = {}) {
       PowerSaveManager.recordGoldGain(d.amount);
       HuntingReportTracker.recordGoldLoot(d.amount);
       SoundEngine.playGoldDrop();
-      actions.log?.(`💰 ${d.amount.toLocaleString()} 크로니아를 획득했습니다.`, 'gold');
+      actions.log?.(`💰 ${d.amount.toLocaleString()} 뎅을 획득했습니다.`, 'gold');
     } else if (d.kind === 'consumable' || d.kind === 'material') {
       const qty = Math.max(1, Math.floor(Number(d.amount ?? d.count ?? 1)));
-      player.consumables[d.itemId] = (player.consumables[d.itemId] || 0) + qty;
+      player.consumables[d.itemId] = Math.min(9999, (player.consumables[d.itemId] || 0) + qty);
       PowerSaveManager.recordItemGain(d.name || d.itemId, qty);
       HuntingReportTracker.recordMaterialGain(
         GameData.CONSUMABLES?.[d.itemId]?.name || d.name || d.itemId,
@@ -2326,7 +2326,7 @@ export function createEntitiesDomain(ctx = {}) {
         SoundEngine.playGoldDrop();
         const rarityLabel = getEquipSellRarityLabel(tpl);
         actions.log?.(
-          `💰 [자동 판매] [${fullName}] (${rarityLabel}) 즉시 매각 ➔ +${sellVal.toLocaleString()} 크로니아`,
+          `💰 [자동 판매] [${fullName}] (${rarityLabel}) 즉시 매각 ➔ +${sellVal.toLocaleString()} 뎅`,
           'gold'
         );
         actions.flushPriorityNetState?.('pickup');

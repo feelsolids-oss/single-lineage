@@ -139,7 +139,7 @@ export function createConsignmentMarketPanelController({
     if (!activeContainer) return;
     const clean = Math.max(0, Math.floor(Number(curValue) || 0));
     activeContainer.querySelectorAll('[data-market-cur-display="true"]').forEach((el) => {
-      el.textContent = `${clean.toLocaleString()} 크로니아`;
+      el.textContent = `${clean.toLocaleString()} 뎅`;
     });
   }
 
@@ -191,7 +191,7 @@ export function createConsignmentMarketPanelController({
             </div>
             <div class="cm-row-price-col">
               <strong class="cm-price-val ${!row.isMine && !canAfford ? 'is-short' : ''}">${row.askPrice.toLocaleString()}</strong>
-              <span class="cm-price-unit">크로니아 ${unitText}</span>
+              <span class="cm-price-unit">뎅 ${unitText}</span>
             </div>
           </button>
         `;
@@ -253,18 +253,18 @@ export function createConsignmentMarketPanelController({
           </div>
           ${
             selectedRow.qty > 1
-              ? `<div class="cm-receipt-row"><span>개당 단가</span><span>${selectedRow.unitPrice.toLocaleString()} 크로니아</span></div>`
+              ? `<div class="cm-receipt-row"><span>개당 단가</span><span>${selectedRow.unitPrice.toLocaleString()} 뎅</span></div>`
               : ''
           }
           <div class="cm-receipt-row total">
             <span>즉시 구매 총액</span>
-            <strong class="gold">${selectedRow.askPrice.toLocaleString()} 크로니아</strong>
+            <strong class="gold">${selectedRow.askPrice.toLocaleString()} 뎅</strong>
           </div>
           ${
             !selectedRow.isMine
               ? `<div class="cm-receipt-row">
-                   <span>구매 후 잔여 크로니아</span>
-                   <strong class="${curVal >= selectedRow.askPrice ? 'ok' : 'err'}">${(curVal - selectedRow.askPrice).toLocaleString()} 크로니아</strong>
+                   <span>구매 후 잔여 뎅</span>
+                   <strong class="${curVal >= selectedRow.askPrice ? 'ok' : 'err'}">${(curVal - selectedRow.askPrice).toLocaleString()} 뎅</strong>
                  </div>`
               : ''
           }
@@ -286,7 +286,7 @@ export function createConsignmentMarketPanelController({
                 id="btnMarketBuySelected"
                 ${!buyEval.canBuy || actionBusy ? 'disabled' : ''}
               >
-                💰 ${selectedRow.askPrice.toLocaleString()} 크로니아 즉시 구매
+                💰 ${selectedRow.askPrice.toLocaleString()} 뎅 즉시 구매
               </button>
             `
         }
@@ -397,7 +397,7 @@ export function createConsignmentMarketPanelController({
             if (res?.ok) {
               feedback = {
                 tone: 'ok',
-                text: `✓ [${res.itemLabel}] 즉시 구매 완료! (-${Number(res.paidCur || 0).toLocaleString()} 크로니아 · 가방 지급 완료)`
+                text: `✓ [${res.itemLabel}] 즉시 구매 완료! (-${Number(res.paidCur || 0).toLocaleString()} 뎅 · 가방 지급 완료)`
               };
             } else {
               feedback = {
@@ -688,7 +688,7 @@ export function createConsignmentMarketPanelController({
           }
 
           <div class="cm-field-group">
-            <label for="inputMarketRegPrice">희망 판매 총액 (${MARKET_MIN_PRICE} ~ ${MARKET_MAX_PRICE.toLocaleString()} 크로니아)</label>
+            <label for="inputMarketRegPrice">희망 판매 총액 (${MARKET_MIN_PRICE} ~ ${MARKET_MAX_PRICE.toLocaleString()} 뎅)</label>
             <div class="cm-inline-inputs">
               <input type="number" id="inputMarketRegPrice" class="cm-num-input price" min="${MARKET_MIN_PRICE}" max="${MARKET_MAX_PRICE}" step="10" value="${registerAskPrice}" />
             </div>
@@ -703,15 +703,15 @@ export function createConsignmentMarketPanelController({
           <div class="cm-receipt-box" id="cmRegReceiptBox">
             <div class="cm-receipt-row">
               <span>희망 판매 총액${registerQty > 1 ? ` (개당 ${unitPreview.toLocaleString()})` : ''}</span>
-              <strong data-reg-ask>${feePreview.askPrice.toLocaleString()} 크로니아</strong>
+              <strong data-reg-ask>${feePreview.askPrice.toLocaleString()} 뎅</strong>
             </div>
             <div class="cm-receipt-row">
               <span>정산 소각 수수료 (${feePreview.feePctText}${feePreview.hasSanctuaryDiscount ? ' · ⚜성소 수호 감면' : ''})</span>
-              <span class="warn" data-reg-fee>-${feePreview.feeCur.toLocaleString()} 크로니아</span>
+              <span class="warn" data-reg-fee>-${feePreview.feeCur.toLocaleString()} 뎅</span>
             </div>
             <div class="cm-receipt-row total">
               <span>판매 완료 시 우편 수령액</span>
-              <strong class="gold" data-reg-net>+${feePreview.netProceeds.toLocaleString()} 크로니아</strong>
+              <strong class="gold" data-reg-net>+${feePreview.netProceeds.toLocaleString()} 뎅</strong>
             </div>
             <div class="cm-receipt-row">
               <span>위탁 게시 기한</span>
@@ -792,9 +792,9 @@ export function createConsignmentMarketPanelController({
       const netEl = detailHost.querySelector('[data-reg-net]');
       const guardEl = detailHost.querySelector('#cmRegGuardMsg');
       const submitBtn = detailHost.querySelector('#btnMarketSubmitRegister');
-      if (askEl) askEl.textContent = `${fee.askPrice.toLocaleString()} 크로니아`;
-      if (feeEl) feeEl.textContent = `-${fee.feeCur.toLocaleString()} 크로니아`;
-      if (netEl) netEl.textContent = `+${fee.netProceeds.toLocaleString()} 크로니아`;
+      if (askEl) askEl.textContent = `${fee.askPrice.toLocaleString()} 뎅`;
+      if (feeEl) feeEl.textContent = `-${fee.feeCur.toLocaleString()} 뎅`;
+      if (netEl) netEl.textContent = `+${fee.netProceeds.toLocaleString()} 뎅`;
       if (guardEl) {
         guardEl.className = liveEval.canList ? 'cm-guard-note' : 'cm-guard-note err';
         guardEl.textContent = liveEval.canList
@@ -869,7 +869,7 @@ export function createConsignmentMarketPanelController({
           if (res?.ok) {
             feedback = {
               tone: 'ok',
-              text: `✓ [${selectedEntry.fullName}${registerQty > 1 ? ` x${registerQty}` : ''}] 위탁 등록 완료! (희망가 ${Number(res.askPrice || registerAskPrice).toLocaleString()} · 우편 예상 정산액 ${Number(res.netProceeds || 0).toLocaleString()} 크로니아)`
+              text: `✓ [${selectedEntry.fullName}${registerQty > 1 ? ` x${registerQty}` : ''}] 위탁 등록 완료! (희망가 ${Number(res.askPrice || registerAskPrice).toLocaleString()} · 우편 예상 정산액 ${Number(res.netProceeds || 0).toLocaleString()} 뎅)`
             };
             selectedRegisterKey = '';
           } else {
@@ -913,7 +913,7 @@ export function createConsignmentMarketPanelController({
                       ${expPill}
                     </div>
                     <div class="cm-row-sub-line">
-                      <span>희망가 <strong>${row.askPrice.toLocaleString()}</strong> 크로니아</span>
+                      <span>희망가 <strong>${row.askPrice.toLocaleString()}</strong> 뎅</span>
                       <span>판매 시 우편 정산: <strong class="gold">+${row.netProceeds.toLocaleString()}</strong> (수수료 ${row.feeCur.toLocaleString()})</span>
                     </div>
                   </div>
@@ -951,8 +951,8 @@ export function createConsignmentMarketPanelController({
                     <div class="cm-row-sub-line">
                       ${
                         isSold
-                          ? `<span>구매 영웅: <strong>${escapeHtml(row.buyerName || '모험가')}</strong> · 정산 대금 <strong class="gold">+${row.netProceeds.toLocaleString()} 크로니아</strong> 우편 발송됨</span>`
-                          : `<span>판매가 ${row.askPrice.toLocaleString()} 크로니아 매물 가방 회수됨</span>`
+                          ? `<span>구매 영웅: <strong>${escapeHtml(row.buyerName || '모험가')}</strong> · 정산 대금 <strong class="gold">+${row.netProceeds.toLocaleString()} 뎅</strong> 우편 발송됨</span>`
+                          : `<span>판매가 ${row.askPrice.toLocaleString()} 뎅 매물 가방 회수됨</span>`
                       }
                     </div>
                   </div>
@@ -967,7 +967,7 @@ export function createConsignmentMarketPanelController({
         <div class="cm-mail-callout">
           <div>
             <strong>✉ 판매 대금 에스크로 우편 정산 안내</strong>
-            <div class="cm-callout-sub">다른 영웅이 내 매물을 구매하면 사냥 중에도 끊김 없이 <strong>에스크로 우편함</strong>으로 정산 크로니아가 즉시 도착합니다.</div>
+            <div class="cm-callout-sub">다른 영웅이 내 매물을 구매하면 사냥 중에도 끊김 없이 <strong>에스크로 우편함</strong>으로 정산 뎅이 즉시 도착합니다.</div>
           </div>
           <button type="button" class="btn-classic gold" id="btnMarketJumpMail">
             ✉ 우편함 열기${unclaimedMails > 0 ? ` (${unclaimedMails})` : ''}
@@ -1053,7 +1053,7 @@ export function createConsignmentMarketPanelController({
       <div class="consignment-market-root" data-consignment-market="true">
         <div class="cm-top-bar">
           <div class="cm-top-stats">
-            <span>보유: <strong class="gold" data-market-cur-display="true">${curVal.toLocaleString()} 크로니아</strong></span>
+            <span>보유: <strong class="gold" data-market-cur-display="true">${curVal.toLocaleString()} 뎅</strong></span>
             <span class="cm-fee-pill ${feeInfo.hasSanctuaryDiscount ? 'is-holder' : ''}">
               ${feeInfo.hasSanctuaryDiscount ? '⚜ 성소 수호 수수료 3%' : '정산 수수료 5%'}
             </span>

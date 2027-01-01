@@ -940,15 +940,15 @@ describe('[P5-4] 컴팩트 직업 특성 트리 UI — HUD 배지·6노드 렌�
       // A. 미투자(0pt) 상태 -> 초기화 버튼 비활성
       let respecBtn = h.doc.getElementById('btnTalentRespec');
       expect(respecBtn.disabled).toBe(true);
-      expect(respecBtn.textContent).toBe('초기화 (비용: 0 크로니아)');
+      expect(respecBtn.textContent).toBe('초기화 (비용: 0 뎅)');
 
-      // 비전 응축 4pt 투자 -> 초기화 비용 = 300 + 4*250 + 20*40 = 2,100 크로니아
+      // 비전 응축 4pt 투자 -> 초기화 비용 = 300 + 4*250 + 20*40 = 2,100 뎅
       for (let i = 0; i < 4; i += 1) {
         h.els.modalBodyContent.querySelector('[data-allocate-talent="wizard_ember_focus"]').click();
       }
       expect(h.els.hudBadgeTalent.textContent).toBe('+5');
 
-      // B. 보유 크로니아가 부족할 때(2,090 < 2,100) -> 버튼 비활성 차단
+      // B. 보유 뎅이 부족할 때(2,090 < 2,100) -> 버튼 비활성 차단
       h.state.player.cur = 2090;
       h.state.player.gold = 2090;
       h.panel.render(h.els.modalBodyContent);
@@ -958,33 +958,33 @@ describe('[P5-4] 컴팩트 직업 특성 트리 UI — HUD 배지·6노드 렌�
       respecBtn.click();
       expect(h.state.player.talents).toEqual({ wizard_ember_focus: 4 });
 
-      // C. 충분한 크로니아(5,000) 보유 시: 1차 클릭 -> 인라인 확인 상태 전환(차감 없음) & 타임아웃 시 자동 해제
+      // C. 충분한 뎅(5,000) 보유 시: 1차 클릭 -> 인라인 확인 상태 전환(차감 없음) & 타임아웃 시 자동 해제
       h.state.player.cur = 5000;
       h.state.player.gold = 5000;
       h.panel.render(h.els.modalBodyContent);
 
       respecBtn = h.doc.getElementById('btnTalentRespec');
       expect(respecBtn.disabled).toBe(false);
-      expect(respecBtn.textContent).toBe('초기화 (비용: 2,100 크로니아)');
+      expect(respecBtn.textContent).toBe('초기화 (비용: 2,100 뎅)');
 
       respecBtn.click(); // 1차 클릭 (무장)
       expect(h.panel.isRespecArmed()).toBe(true);
       expect(h.state.player.cur).toBe(5000);
       respecBtn = h.doc.getElementById('btnTalentRespec');
       expect(respecBtn.dataset.confirmArmed).toBe('true');
-      expect(respecBtn.textContent).toBe('확인 (2,100 크로니아)');
+      expect(respecBtn.textContent).toBe('확인 (2,100 뎅)');
 
       // 4초 경과 시 오터치 보호 타이머로 자동 무장 해제
       vi.advanceTimersByTime(4100);
       expect(h.panel.isRespecArmed()).toBe(false);
       respecBtn = h.doc.getElementById('btnTalentRespec');
-      expect(respecBtn.textContent).toBe('초기화 (비용: 2,100 크로니아)');
+      expect(respecBtn.textContent).toBe('초기화 (비용: 2,100 뎅)');
 
-      // D. 다시 1차 클릭 -> 즉시 2차 클릭 시 resetTalents 실행 (크로니아 -2,100 차감, 9pt 환급, 세이브 반영)
+      // D. 다시 1차 클릭 -> 즉시 2차 클릭 시 resetTalents 실행 (뎅 -2,100 차감, 9pt 환급, 세이브 반영)
       savedPatches.length = 0;
       respecBtn.click();
       respecBtn = h.doc.getElementById('btnTalentRespec');
-      expect(respecBtn.textContent).toBe('확인 (2,100 크로니아)');
+      expect(respecBtn.textContent).toBe('확인 (2,100 뎅)');
       respecBtn.click();
 
       expect(h.state.player.cur).toBe(2900);

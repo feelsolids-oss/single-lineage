@@ -111,7 +111,7 @@ export function buildHuntingReportHtml(snap, { autoHunt = false, autoRestockEnab
         </div>
 
         <div class="hr-kpi-card">
-          <div class="hr-kpi-label">💰 순수익 크로니아</div>
+          <div class="hr-kpi-label">💰 순수익 뎅</div>
           <div class="hr-kpi-value gold">${netSign}${s.netGold.toLocaleString()}</div>
           <div class="hr-kpi-sub">시간당 <strong>${rateSign}${s.goldPerHour.toLocaleString()}/h</strong> · 루팅 +${s.lootGold.toLocaleString()}</div>
         </div>
@@ -132,7 +132,7 @@ export function buildHuntingReportHtml(snap, { autoHunt = false, autoRestockEnab
       <div class="hr-restock-banner">
         <div class="hr-restock-top">
           <strong>🔄 위기 귀환 & 자동 물약 보급 루프 요약</strong>
-          <span>위기 귀환 <strong>${s.emergencyReturns}회</strong> · 보급 구매 <strong>${s.autoRestockRuns}회</strong> · 사냥터 복귀 <strong>${s.autoReturnTrips}회</strong> · 보급 지출 <strong>-${s.autoRestockSpentGold.toLocaleString()} 크로니아</strong></span>
+          <span>위기 귀환 <strong>${s.emergencyReturns}회</strong> · 보급 구매 <strong>${s.autoRestockRuns}회</strong> · 사냥터 복귀 <strong>${s.autoReturnTrips}회</strong> · 보급 지출 <strong>-${s.autoRestockSpentGold.toLocaleString()} 뎅</strong></span>
         </div>
         <div class="hr-restock-items">보급 내역: ${restockItemsText}</div>
       </div>

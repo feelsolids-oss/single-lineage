@@ -144,7 +144,7 @@ function formatRejectReasonText(evalRes) {
       return `부족 재료: ${names}`;
     }
     case CRAFT_REJECT_CODES.INSUFFICIENT_CRONIA:
-      return `크로니아가 ${evalRes.deficitCronia.toLocaleString()} 부족합니다.`;
+      return `뎅이 ${evalRes.deficitCronia.toLocaleString()} 부족합니다.`;
     case CRAFT_REJECT_CODES.STACK_CAP_EXCEEDED:
       return '최대 보유 수량(9,999개)을 초과할 수 없습니다.';
     case CRAFT_REJECT_CODES.INVENTORY_FULL:
@@ -305,7 +305,7 @@ export function createCraftingPanelController({
               } else if (unitEval.code === CRAFT_REJECT_CODES.INSUFFICIENT_MATERIALS) {
                 statusPillHtml = `<span class="craft-status-pill is-short">재료 부족</span>`;
               } else if (unitEval.code === CRAFT_REJECT_CODES.INSUFFICIENT_CRONIA) {
-                statusPillHtml = `<span class="craft-status-pill is-short">크로니아 부족</span>`;
+                statusPillHtml = `<span class="craft-status-pill is-short">뎅 부족</span>`;
               } else {
                 statusPillHtml = `<span class="craft-status-pill is-short">가방 한도</span>`;
               }
@@ -327,7 +327,7 @@ export function createCraftingPanelController({
                     </div>
                     <div class="craft-row-meta">
                       <span class="craft-grade-pill grade-${escapeHtml(gradeKey)}">${escapeHtml(gradeLabel)}</span>
-                      <span>${Number(recipe.croniaCost || 0).toLocaleString()} 크로니아</span>
+                      <span>${Number(recipe.croniaCost || 0).toLocaleString()} 뎅</span>
                       ${isLearnedTome ? `<span class="craft-learned-pill">습득 완료</span>` : ''}
                     </div>
                   </div>
@@ -443,21 +443,21 @@ export function createCraftingPanelController({
           ? `<div class="craft-feedback is-err">⚠ ${escapeHtml(rejectReason)}</div>`
           : isLearnedTome
             ? `<div class="craft-feedback is-info">💡 이미 습득한 스킬의 각인서입니다. 합성 후 동료 거래·우편·결의단 창고 지원용으로 활용할 수 있습니다.</div>`
-            : `<div class="craft-feedback is-ok">✓ 모든 재료와 크로니아가 준비되었습니다. 서버 단일 트랜잭션으로 즉시 제작합니다.</div>`;
+            : `<div class="craft-feedback is-ok">✓ 모든 재료와 뎅이 준비되었습니다. 서버 단일 트랜잭션으로 즉시 제작합니다.</div>`;
 
       const submitLabel = craftInFlight
         ? '⚒ 모루 단조 처리 중...'
         : evalRes.canCraft
-          ? `⚒ [${selectedItem.name}] ${totalOut > 1 ? `${totalOut}개 ` : ''}제작하기 (${reqCronia.toLocaleString()} 크로니아)`
-          : '제작 재료 또는 크로니아 부족';
+          ? `⚒ [${selectedItem.name}] ${totalOut > 1 ? `${totalOut}개 ` : ''}제작하기 (${reqCronia.toLocaleString()} 뎅)`
+          : '제작 재료 또는 뎅 부족';
 
       const iconKey = selectedItem.iconType || selectedItem.sprite || selectedItem.id;
 
       scaffold.right.innerHTML = `
         <div class="craft-detail-panel">
           <div class="craft-gold-strip ${croniaShort ? 'is-short' : ''}">
-            <span>보유 <strong>${curVal.toLocaleString()}</strong> 크로니아</span>
-            <span>필요 <strong>${reqCronia.toLocaleString()}</strong> 크로니아</span>
+            <span>보유 <strong>${curVal.toLocaleString()}</strong> 뎅</span>
+            <span>필요 <strong>${reqCronia.toLocaleString()}</strong> 뎅</span>
           </div>
 
           <div class="craft-result-card">
@@ -595,7 +595,7 @@ export function createCraftingPanelController({
           if (res?.ok) {
             setFeedback(
               'ok',
-              `⚒ [${res.resultItemName}] ${res.resultQty}개 제작 완료! (-${Number(res.totalCost || 0).toLocaleString()} 크로니아)`
+              `⚒ [${res.resultItemName}] ${res.resultQty}개 제작 완료! (-${Number(res.totalCost || 0).toLocaleString()} 뎅)`
             );
             const stAfter = getState?.();
             if (stAfter?.player && isStackableResult) {

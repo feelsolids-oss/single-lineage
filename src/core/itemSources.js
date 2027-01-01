@@ -100,7 +100,7 @@ export function formatItemSourceLines(sources, { maxDrops = 4 } = {}) {
   if (!sources) return lines;
   if (sources.shop) {
     lines.push(
-      `🏪 속삭임 섬 잡화 상점 판매${sources.shopPrice ? ` (${sources.shopPrice.toLocaleString()} 크로니아)` : ''}`
+      `🏪 속삭임 섬 잡화 상점 판매${sources.shopPrice ? ` (${sources.shopPrice.toLocaleString()} 뎅)` : ''}`
     );
   }
   if (sources.crafts.length > 0) {

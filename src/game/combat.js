@@ -4156,20 +4156,24 @@ export function createCombatDomain(ctx = {}) {
       grantExp(rewardExp, mobTpl.name);
     }
 
+    let directLootChanged = false;
+    let directRareItemLooted = false;
     if (goldAmt > 0) {
-      actions.spawnGroundDrop?.({
-        kind: 'gold',
-        amount: goldAmt,
-        name: `${goldAmt.toLocaleString()} 크로니아`,
-        iconType: 'gold',
-        rarity: 'common',
-        x: dropX + (Math.random() - 0.5) * 0.5,
-        y: dropY + (Math.random() - 0.5) * 0.5
-      });
+      player.cur = Math.min(
+        999999999,
+        Math.max(0, Math.floor((player.cur ?? player.gold ?? 0) + goldAmt))
+      );
+      player.gold = player.cur;
+      directLootChanged = true;
+      state.saveGate?.markDirty?.('GOLD_LOOT');
+      PowerSaveManager.recordGoldGain(goldAmt);
+      HuntingReportTracker.recordGoldLoot(goldAmt);
+      actions.log?.(`💰 ${goldAmt.toLocaleString()} 뎅을 획득했습니다.`, 'gold');
     }
 
     let legendaryCandidateTpl = null;
     let droppedAnyItem = false;
+    let directLootedAnyItem = false;
     const rolledEntries = GameData.RULES.rollDrops(mobTpl.drops || [], Math.random, {
       dropWeightMult: frenzyRewards.dropWeightMult
     });
@@ -4202,27 +4206,60 @@ export function createCombatDomain(ctx = {}) {
           x: dropX + (Math.random() - 0.5) * 0.9,
           y: dropY + (Math.random() - 0.5) * 0.9
         });
-      } else if (GameData.CONSUMABLES[dropId]) {
-        const cTpl = GameData.CONSUMABLES[dropId];
-        droppedAnyItem = true;
-        actions.spawnGroundDrop?.({
-          kind: cTpl.slot === 'material' ? 'material' : 'consumable',
-          itemId: cTpl.id,
-          amount: qty,
-          count: qty,
-          name: qty > 1 ? `${cTpl.name} x${qty}` : cTpl.name,
-          iconType: cTpl.iconType,
-          rarity: cTpl.rarity,
-          x: dropX + (Math.random() - 0.5) * 0.9,
-          y: dropY + (Math.random() - 0.5) * 0.9
-        });
+      } else {
+        const cTpl =
+          GameData.CONSUMABLES?.[dropId] ||
+          GameData.MATERIALS?.[dropId] ||
+          GameData.SKILL_TOMES?.[dropId] ||
+          GameData.COMPANION_CONTRACTS?.[dropId] ||
+          (!GameData.EQUIP_TEMPLATES?.[dropId] ? GameData.ITEMS?.[dropId] : null);
+        if (!cTpl) return;
+        const cleanQty = Math.max(1, Math.floor(Number(qty || 1)));
+        if (!player.consumables || typeof player.consumables !== 'object') {
+          player.consumables = {};
+        }
+        const prevQty = Math.max(0, Math.floor(Number(player.consumables[cTpl.id] || 0)));
+        const nextQty = Math.min(9999, prevQty + cleanQty);
+        const addedQty = Math.max(0, nextQty - prevQty);
+        if (addedQty > 0) {
+          player.consumables[cTpl.id] = nextQty;
+          directLootChanged = true;
+          directLootedAnyItem = true;
+          state.saveGate?.markDirty?.('ITEM_LOOT');
+          PowerSaveManager.recordItemGain(cTpl.name, addedQty);
+          HuntingReportTracker.recordMaterialGain(cTpl.name, addedQty);
+          actions.log?.(`📦 [${cTpl.name}] ${addedQty}개를 획득했습니다.`, 'drop');
+          if (
+            cTpl.rarity === 'hero' ||
+            cTpl.rarity === 'legend' ||
+            cTpl.grade === 'unique' ||
+            cTpl.grade === 'legendary' ||
+            cTpl.kind === 'skill_tome' ||
+            cTpl.kind === 'companion_contract'
+          ) {
+            directRareItemLooted = true;
+          }
+        }
       }
     });
 
-    if (droppedAnyItem) {
+    if (droppedAnyItem || directLootedAnyItem) {
       SoundEngine.playItemDrop(false);
-    } else {
+    } else if (goldAmt > 0) {
       SoundEngine.playGoldDrop();
+    }
+
+    if (directLootChanged) {
+      actions.flushPriorityNetState?.('pickup');
+      state.callbacks?.onInventoryChanged?.();
+      state.callbacks?.onHudUpdate?.();
+      if (directRareItemLooted && !mobTpl.isBoss) {
+        const nowLootMs = Date.now();
+        if (!state.lastDirectRareLootSaveAt || nowLootMs - state.lastDirectRareLootSaveAt >= 5000) {
+          state.lastDirectRareLootSaveAt = nowLootMs;
+          actions.saveCurrentCharacter?.(true);
+        }
+      }
     }
 
     if (mobTpl.isBoss) {
@@ -5300,7 +5337,7 @@ export function createCombatDomain(ctx = {}) {
     );
     const curBalance = Math.max(0, Math.floor(Number(player.cur ?? player.gold ?? 0)));
     if (curBalance < fee) {
-      const shortMsg = `강화 수수료가 부족합니다. (필요: ${fee.toLocaleString()} 크로니아 / 보유: ${curBalance.toLocaleString()} 크로니아)`;
+      const shortMsg = `강화 수수료가 부족합니다. (필요: ${fee.toLocaleString()} 뎅 / 보유: ${curBalance.toLocaleString()} 뎅)`;
       actions.log?.(`⚠ ${shortMsg}`, 'warn');
       return {
         ok: false,
@@ -5415,7 +5452,7 @@ export function createCombatDomain(ctx = {}) {
             ? ` (축복 +${stepGain} 도약 대성공!!)`
             : ' (축복 +1 상승)'
           : '';
-      const okMsg = `✨ [+${oldEnchant} ${targetItem.name}] ➔ [+${targetItem.enchant} ${targetItem.name}] 강화 성공!${jumpNote} (수수료 -${fee.toLocaleString()} 크로니아)`;
+      const okMsg = `✨ [+${oldEnchant} ${targetItem.name}] ➔ [+${targetItem.enchant} ${targetItem.name}] 강화 성공!${jumpNote} (수수료 -${fee.toLocaleString()} 뎅)`;
       actions.log?.(okMsg, 'enchant-ok');
 
       if (targetItem.enchant >= 7) {
@@ -5463,7 +5500,7 @@ export function createCombatDomain(ctx = {}) {
       actions.spawnBurstParticles?.(player.x, player.y, '#cbd5e1', 14);
       actions.addFloatingText?.(player.x, player.y - 0.2, `+${oldEnchant} 유지`, 'miss');
 
-      const keptMsg = `🛡 강화 실패 — 질주 구간 보호로 [+${oldEnchant} ${targetItem.name}] 장비와 강화 단계가 유지되었습니다. (수수료 -${fee.toLocaleString()} 크로니아)`;
+      const keptMsg = `🛡 강화 실패 — 질주 구간 보호로 [+${oldEnchant} ${targetItem.name}] 장비와 강화 단계가 유지되었습니다. (수수료 -${fee.toLocaleString()} 뎅)`;
       actions.log?.(keptMsg, 'warn');
 
       actions.saveCurrentCharacter?.(true);
@@ -5526,7 +5563,7 @@ export function createCombatDomain(ctx = {}) {
       actions.spawnBurstParticles?.(player.x, player.y, VALTRA_PALETTE_BY_KEY.holy_ivory, 12);
       actions.addFloatingText?.(player.x, player.y - 0.2, '고대 무구 소멸...', 'player_hit');
 
-      const shatterMsg = `💥 불안정 고대 무구 강화 실패로 [${lostName}]이(가) 붉은 균열과 함께 소멸하고 [${salvageName}] +${salvageQty}개가 환원되었습니다. (수수료 -${fee.toLocaleString()} 크로니아)`;
+      const shatterMsg = `💥 불안정 고대 무구 강화 실패로 [${lostName}]이(가) 붉은 균열과 함께 소멸하고 [${salvageName}] +${salvageQty}개가 환원되었습니다. (수수료 -${fee.toLocaleString()} 뎅)`;
       actions.log?.(shatterMsg, 'enchant-vapor');
 
       if (oldEnchant >= 4 && state.session) {
@@ -5562,7 +5599,7 @@ export function createCombatDomain(ctx = {}) {
     actions.spawnBurstParticles?.(player.x, player.y, '#93c5fd', 32);
     actions.addFloatingText?.(player.x, player.y - 0.2, '장비 증발...', 'miss');
 
-    const vaporMsg = `💠 강화에 실패하여 장비가 푸른 빛을 내며 증발했습니다! (${lostName}, 수수료 -${fee.toLocaleString()} 크로니아)`;
+    const vaporMsg = `💠 강화에 실패하여 장비가 푸른 빛을 내며 증발했습니다! (${lostName}, 수수료 -${fee.toLocaleString()} 뎅)`;
     actions.log?.(vaporMsg, 'enchant-vapor');
 
     if (oldEnchant >= 6 && state.session) {
@@ -6375,7 +6412,7 @@ export function createCombatDomain(ctx = {}) {
         preEval.code === 'INSUFFICIENT_MATERIALS'
           ? '제작 재료가 부족합니다.'
           : preEval.code === 'INSUFFICIENT_CRONIA'
-            ? '제작 비용(크로니아)이 부족합니다.'
+            ? '제작 비용(뎅)이 부족합니다.'
             : preEval.code === 'INVENTORY_FULL'
               ? '가방 빈 슬롯이 부족합니다.'
               : preEval.code === 'STACK_CAP_EXCEEDED'
@@ -6434,7 +6471,7 @@ export function createCombatDomain(ctx = {}) {
         'crit'
       );
       actions.log?.(
-        `⚒ [제작 완료] [${preEval.resultItem.name}] ${rpcRes.result_qty}개 제작 성공! (-${Number(rpcRes.total_cost || preEval.totalCroniaCost).toLocaleString()} 크로니아)`,
+        `⚒ [제작 완료] [${preEval.resultItem.name}] ${rpcRes.result_qty}개 제작 성공! (-${Number(rpcRes.total_cost || preEval.totalCroniaCost).toLocaleString()} 뎅)`,
         'enchant-ok'
       );
       return {
@@ -6616,9 +6653,9 @@ export function createCombatDomain(ctx = {}) {
           rpcRes?.code === 'NOT_IN_SANCTUARY'
             ? '속삭임 섬 성소에서만 속죄 기원을 올릴 수 있습니다.'
             : rpcRes?.code === 'ALREADY_NEUTRAL_OR_ABOVE'
-              ? '중립 이상의 성향에서는 크로니아로 질서 성향을 매수할 수 없습니다.'
+              ? '중립 이상의 성향에서는 뎅으로 질서 성향을 매수할 수 없습니다.'
               : rpcRes?.code === 'INSUFFICIENT_CUR'
-                ? '속죄 기원에 필요한 크로니아가 부족합니다.'
+                ? '속죄 기원에 필요한 뎅이 부족합니다.'
                 : rpcRes?.error || '서버에서 속죄 기원 요청이 거부되었습니다.';
         actions.log?.(`⚠ [속죄 기원 실패] ${failMsg}`, 'warn');
         return {
@@ -6664,7 +6701,7 @@ export function createCombatDomain(ctx = {}) {
         'heal'
       );
       actions.log?.(
-        `🕯 [속죄 기원] ${Number(rpcRes.burned_cur || preEval.croniaCost).toLocaleString()} 크로니아를 성소에 헌납하여 성향이 ${rpcRes.previous_score} → ${player.alignment} [${nextLabel}]로 정화되었습니다!`,
+        `🕯 [속죄 기원] ${Number(rpcRes.burned_cur || preEval.croniaCost).toLocaleString()} 뎅을 성소에 헌납하여 성향이 ${rpcRes.previous_score} → ${player.alignment} [${nextLabel}]로 정화되었습니다!`,
         'enchant-ok'
       );
       return {
@@ -7076,7 +7113,7 @@ export function createCombatDomain(ctx = {}) {
           const settledCheck = await SocialService.getTradeState(prevActiveTradeId).catch(() => null);
           if (settledCheck?.ok && settledCheck?.trade?.status === 'completed') {
             await reloadAuthoritativeCharacter({ preserveLocalPosition: true });
-            actions.log?.('🤝 1:1 거래가 최종 체결되어 크로니아와 인벤토리가 최신화되었습니다!', 'enchant-ok');
+            actions.log?.('🤝 1:1 거래가 최종 체결되어 뎅과 인벤토리가 최신화되었습니다!', 'enchant-ok');
           }
         }
       }
@@ -7885,7 +7922,7 @@ export function createCombatDomain(ctx = {}) {
       );
       if (Number(res.bounty_payout || 0) > 0) {
         actions.log?.(
-          `💰 [혼돈 현상금] ${targetName} 처치 보상 +${Number(res.bounty_payout).toLocaleString()} 크로니아 수령! (징수 ${Number(res.bounty_collected || 0).toLocaleString()} 중 세금 ${Number(res.bounty_tax_burned || 0).toLocaleString()} 소각)`,
+          `💰 [혼돈 현상금] ${targetName} 처치 보상 +${Number(res.bounty_payout).toLocaleString()} 뎅 수령! (징수 ${Number(res.bounty_collected || 0).toLocaleString()} 중 세금 ${Number(res.bounty_tax_burned || 0).toLocaleString()} 소각)`,
           'gold'
         );
       } else if (res.is_just_execution && res.repeat_kill_blocked) {
@@ -7978,7 +8015,7 @@ export function createCombatDomain(ctx = {}) {
     const summaryParts = ['common', 'rare', 'hero']
       .filter((r) => (part.byRarityCounts[r] || 0) > 0)
       .map((r) => `${EQUIP_SELL_RARITY_LABELS[r]} ${part.byRarityCounts[r]}개`);
-    const msg = `💰 [일괄 판매] 미강화(+0) 가방 장비 ${part.soldCount}개(${summaryParts.join(' · ')}) 매각 완료 ➔ +${part.totalGold.toLocaleString()} 크로니아`;
+    const msg = `💰 [일괄 판매] 미강화(+0) 가방 장비 ${part.soldCount}개(${summaryParts.join(' · ')}) 매각 완료 ➔ +${part.totalGold.toLocaleString()} 뎅`;
     actions.log?.(msg, 'gold');
 
     actions.saveCurrentCharacter?.(true);
@@ -8196,7 +8233,7 @@ export function createCombatDomain(ctx = {}) {
         'crit'
       );
       actions.log?.(
-        `🔮 [감정 재연마] [+${itemEnhance} ${baseName}] ${prevLabel} ➔ ${nextLabel} (${nextSummary}) 부여! (-${Number(rpcRes.cronia_cost || preEval.croniaCost).toLocaleString()} 크로니아)`,
+        `🔮 [감정 재연마] [+${itemEnhance} ${baseName}] ${prevLabel} ➔ ${nextLabel} (${nextSummary}) 부여! (-${Number(rpcRes.cronia_cost || preEval.croniaCost).toLocaleString()} 뎅)`,
         'enchant-ok'
       );
 
@@ -8477,7 +8514,7 @@ export function createCombatDomain(ctx = {}) {
         SoundEngine.playGoldDrop?.();
         const itemSummary = purchasedItems.map((it) => `${it.name} +${it.qty}개`).join(' · ');
         actions.log?.(
-          `🧪 [자동 보급 완료] ${itemSummary} 구매 (-${spentGold.toLocaleString()} 크로니아)`,
+          `🧪 [자동 보급 완료] ${itemSummary} 구매 (-${spentGold.toLocaleString()} 뎅)`,
           'gold'
         );
       }
@@ -8876,7 +8913,7 @@ export function createCombatDomain(ctx = {}) {
         await fetchMarketBoard();
         const qtyLabel = preEval.qty > 1 ? ` x${preEval.qty.toLocaleString()}` : '';
         actions.log?.(
-          `⚖ [위탁 등록 완료] [${targetEntry.fullName}${qtyLabel}] ➔ 희망가 ${preEval.askPrice.toLocaleString()} 크로니아 등록! (판매 시 우편 수령액: ${Number(rpcRes.net_proceeds ?? preEval.netProceeds).toLocaleString()} 크로니아)`,
+          `⚖ [위탁 등록 완료] [${targetEntry.fullName}${qtyLabel}] ➔ 희망가 ${preEval.askPrice.toLocaleString()} 뎅 등록! (판매 시 우편 수령액: ${Number(rpcRes.net_proceeds ?? preEval.netProceeds).toLocaleString()} 뎅)`,
           'gold'
         );
         state.callbacks?.onInventoryChanged?.();
@@ -9042,7 +9079,7 @@ export function createCombatDomain(ctx = {}) {
           'gold'
         );
         actions.log?.(
-          `⚖ [위탁 즉시 구매] [${itemLabel}] 매물을 ${Number(rpcRes.paid_cur).toLocaleString()} 크로니아에 구매했습니다! (정산 대금은 [${rpcRes.seller_name}] 영웅의 우편함으로 발송)`,
+          `⚖ [위탁 즉시 구매] [${itemLabel}] 매물을 ${Number(rpcRes.paid_cur).toLocaleString()} 뎅에 구매했습니다! (정산 대금은 [${rpcRes.seller_name}] 영웅의 우편함으로 발송)`,
           'gold'
         );
         state.callbacks?.onInventoryChanged?.();
@@ -9213,7 +9250,7 @@ export function createCombatDomain(ctx = {}) {
     if (!res.ok) return res;
     recalcStats();
     actions.log?.(
-      `♻ [특성 초기화] ${res.cost.toLocaleString()} 크로니아를 소모하여 특성 ${res.refundedPoints}포인트를 초기화했습니다.`,
+      `♻ [특성 초기화] ${res.cost.toLocaleString()} 뎅을 소모하여 특성 ${res.refundedPoints}포인트를 초기화했습니다.`,
       'info'
     );
     state.callbacks?.onHudUpdate?.();
@@ -9586,7 +9623,7 @@ export function createCombatDomain(ctx = {}) {
       };
 
       actions.log?.(
-        `🏆 [증명의 탑 ${stageNum}단계 돌파!] 기록 ${formatProofTowerDuration(rpcRes.elapsed_ms)}${rpcRes.is_new_record ? ' (최단 신기록!)' : ''} · 보상 +${Number(rpcRes.reward_cur).toLocaleString()} 크로니아${rpcRes.first_clear ? ' 및 최초 돌파 보급품 수령!' : ''}`,
+        `🏆 [증명의 탑 ${stageNum}단계 돌파!] 기록 ${formatProofTowerDuration(rpcRes.elapsed_ms)}${rpcRes.is_new_record ? ' (최단 신기록!)' : ''} · 보상 +${Number(rpcRes.reward_cur).toLocaleString()} 뎅${rpcRes.first_clear ? ' 및 최초 돌파 보급품 수령!' : ''}`,
         'gold'
       );
       state.callbacks?.onInventoryChanged?.();
@@ -9746,7 +9783,7 @@ export function createCombatDomain(ctx = {}) {
       }
       SoundEngine.playGoldDrop?.();
       actions.log?.(
-        `🎁 [증명의 탑 주간 정산] 최고 ${rpcRes.highest_stage}단계 달성 보상으로 +${Number(rpcRes.reward_cur).toLocaleString()} 크로니아 및 주간 보급품을 수령했습니다!`,
+        `🎁 [증명의 탑 주간 정산] 최고 ${rpcRes.highest_stage}단계 달성 보상으로 +${Number(rpcRes.reward_cur).toLocaleString()} 뎅 및 주간 보급품을 수령했습니다!`,
         'gold'
       );
       state.callbacks?.onInventoryChanged?.();

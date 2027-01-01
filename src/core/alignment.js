@@ -840,7 +840,7 @@ export function evaluateAlignmentAtonement({
     return {
       canAtone: false,
       code: 'ALREADY_NEUTRAL_OR_ABOVE',
-      reason: '중립 이상의 성향에서는 크로니아로 질서 성향을 매수할 수 없습니다.',
+      reason: '중립 이상의 성향에서는 뎅으로 질서 성향을 매수할 수 없습니다.',
       prevScore,
       nextScore: prevScore,
       prevGrade: prevSpec.id,
@@ -866,7 +866,7 @@ export function evaluateAlignmentAtonement({
     return {
       canAtone: false,
       code: 'INSUFFICIENT_CUR',
-      reason: `속죄 기원에 필요한 크로니아가 부족합니다. (필요 ${croniaCost.toLocaleString()} 크로니아)`,
+      reason: `속죄 기원에 필요한 뎅이 부족합니다. (필요 ${croniaCost.toLocaleString()} 뎅)`,
       prevScore,
       nextScore,
       prevGrade: prevSpec.id,

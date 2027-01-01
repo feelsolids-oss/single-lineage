@@ -279,7 +279,7 @@ export function computeShopPurchaseBounds({
         : '가방 빈 슬롯이 부족합니다.';
   } else if (maxByGold <= 0) {
     disabledCode = 'INSUFFICIENT_CUR';
-    disabledReason = `크로니아 부족 (최소 ${unitPrice.toLocaleString()} 필요)`;
+    disabledReason = `뎅 부족 (최소 ${unitPrice.toLocaleString()} 필요)`;
   }
 
   return {
@@ -539,7 +539,7 @@ export function computeShopPurchaseSummary(keypadState, bounds) {
     remainingGold,
     canBuy,
     disabledCode: canBuy ? null : 'INSUFFICIENT_CUR',
-    disabledReason: canBuy ? null : `크로니아 부족 (${totalCost.toLocaleString()} 필요)`
+    disabledReason: canBuy ? null : `뎅 부족 (${totalCost.toLocaleString()} 필요)`
   };
 }
 

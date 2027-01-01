@@ -2192,7 +2192,7 @@ export const StorageService = (() => {
         ok: false,
         source: 'validation',
         code: 'INVALID_PRICE',
-        error: '희망 판매가는 10 ~ 500,000,000 크로니아 사이여야 합니다.'
+        error: '희망 판매가는 10 ~ 500,000,000 뎅 사이여야 합니다.'
       };
     }
 
