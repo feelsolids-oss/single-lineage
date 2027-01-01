@@ -159,6 +159,18 @@
 
   <!-- 인게임 메인 HUD 레이어 -->
   <div id="hudLayer" class="hud-layer hidden">
+    <!-- 전투 집중 모드(전체 UI 숨김) 시 좌상단에 홀로 남는 인터페이스 복원 버튼 -->
+    <button
+      type="button"
+      id="btnHudRestoreFloating"
+      class="hud-restore-floating-btn hidden"
+      aria-pressed="true"
+      title="전체 인터페이스 다시 펼치기 (전투 화면 집중 해제)"
+    >
+      <span class="hrf-ico" aria-hidden="true">👁</span>
+      <span class="hrf-lbl">UI 펼치기</span>
+    </button>
+
     <!-- 상단 중앙: 서버 전광판 배너 -->
     <div class="top-center-wrap">
       <div class="server-marquee-frame" id="serverMarqueeFrame">
@@ -185,7 +197,7 @@
 
       <!-- 잿빛 숲 보스 출현 게이지 -->
       <div id="bossGaugeBar" class="boss-gauge-bar hidden">
-        <span id="bossGaugeText">☠ 잿불왕 무덤군주 강림까지: 0 / 18 처치</span>
+        <span id="bossGaugeText">☠ 잿불왕 무덤군주 강림까지: 0 / 500 처치</span>
       </div>
 
       <!-- 증명의 탑 실시간 타임어택 상태 바 -->
@@ -237,19 +249,44 @@
 
       <div class="profile-footer-stats">
         <span>💰 <strong id="hudGoldText">5,000</strong> 뎅</span>
-        <span id="hudPolyBadge" class="buff-pill hidden">변신중</span>
-        <span id="hudHasteBadge" class="buff-pill haste hidden">가속</span>
-        <span id="hudHolyWaterBadge" class="buff-pill holy hidden">성수</span>
-        <span id="hudCounterBadge" class="buff-pill stance hidden">반격</span>
-        <span id="hudEvasionBadge" class="buff-pill evasion hidden">회피</span>
-        <span id="hudGaleBadge" class="buff-pill gale hidden">질풍</span>
-        <span id="hudShieldBadge" class="buff-pill shield hidden">보호막</span>
-        <span id="hudPartySynergyBadge" class="buff-pill party-synergy hidden" title="이종 직업 파티 시너지">파티 +0%</span>
-        <span id="hudShackleBadge" class="buff-pill shackle hidden" title="혼돈 사망 후송 성소 속박 (포탈 재진입 제한)">성소 속박</span>
-        <button type="button" id="hudCompanionBadge" class="buff-pill companion hidden" title="활성 동행 상태 및 소환 관리 열기 (Y)">🐾 동행</button>
-        <button type="button" id="hudTacticalFormBadge" class="buff-pill tactical-form hidden" title="전술 형상 도감 및 선호 외형 열기 (V)">⚜ 형상</button>
-        <button type="button" id="hudAtonementBtn" class="buff-pill atonement hidden" title="속삭임 섬 성소에서 속죄 기원 열기">🕯 속죄 기원</button>
-        <button type="button" id="hudBasicReplaceBadge" class="buff-pill basic-replace hidden" title="마력 탄환 평타 대체 상태 (클릭해 스킬창 열기)">평타</button>
+        <div class="profile-footer-actions">
+          <button type="button" id="hudAtonementBtn" class="buff-pill atonement hidden" title="속삭임 섬 성소에서 속죄 기원 열기">🕯 속죄 기원</button>
+          <button
+            type="button"
+            id="btnHudVisibilityToggle"
+            class="hud-visibility-inline-btn"
+            aria-pressed="false"
+            title="전체 인터페이스 숨기기 (온전히 전투 화면에만 집중)"
+          >
+            👁 UI 숨김
+          </button>
+        </div>
+      </div>
+
+      <!-- 좌상단 통합 버프창 (1·2단 가속, 초록 가속, 전술 형상, 동행, 파티 시너지, 성소 속박 집결) -->
+      <div id="topLeftBuffWindow" class="top-left-buff-window hidden" aria-label="활성 버프 창">
+        <span class="tl-buff-head" aria-hidden="true">✦ 버프</span>
+        <div id="topLeftBuffList" class="top-left-buff-list">
+          <span id="orbBuffStage1Badge" class="buff-pill tempo-stage1 hidden" title="1단 가속 (신속의 비약)">
+            <span class="otb-ico" id="orbBuffStage1Icon"></span>
+            <span class="otb-txt" id="orbBuffStage1Text">1단 가속 05:00</span>
+          </span>
+          <span id="orbBuffStage2Badge" class="buff-pill tempo-stage2 hidden" title="클래스 전용 2단 가속">
+            <span class="otb-ico" id="orbBuffStage2Icon"></span>
+            <span class="otb-txt" id="orbBuffStage2Text">2단 가속 05:00</span>
+          </span>
+          <span id="hudHasteBadge" class="buff-pill haste hidden">가속</span>
+          <button type="button" id="hudTacticalFormBadge" class="buff-pill tactical-form hidden" title="전술 형상 도감 및 선호 외형 열기 (V)">⚜ 형상</button>
+          <span id="hudPolyBadge" class="buff-pill hidden">변신중</span>
+          <button type="button" id="hudCompanionBadge" class="buff-pill companion hidden" title="활성 동행 상태 및 소환 관리 열기 (Y)">🐾 동행</button>
+          <span id="hudPartySynergyBadge" class="buff-pill party-synergy hidden" title="이종 직업 파티 시너지">파티 +0%</span>
+          <span id="hudShackleBadge" class="buff-pill shackle hidden" title="혼돈 사망 후송 성소 속박 (포탈 재진입 제한)">성소 속박</span>
+          <span id="hudCounterBadge" class="buff-pill stance hidden">반격</span>
+          <span id="hudEvasionBadge" class="buff-pill evasion hidden">회피</span>
+          <span id="hudGaleBadge" class="buff-pill gale hidden">질풍</span>
+          <span id="hudShieldBadge" class="buff-pill shield hidden">보호막</span>
+          <button type="button" id="hudBasicReplaceBadge" class="buff-pill basic-replace hidden" title="마력 탄환 평타 대체 상태 (클릭해 스킬창 열기)">평타</button>
+        </div>
       </div>
 
       <!-- 파티 소속 시 최대 4인 파티원 초상화 & HP/MP 카드 리스트 -->
@@ -347,6 +384,9 @@
           </button>
           <button type="button" class="popover-menu-item" data-modal="pinchange" title="캐릭터 비밀번호(4자리 PIN) 변경">
             <span class="p-ico">🔑</span><span>비밀번호(PIN) 변경</span>
+          </button>
+          <button type="button" class="popover-menu-item" id="btnPopoverHudHideToggle" title="전체 인터페이스를 숨기고 전투 화면에만 집중합니다">
+            <span class="p-ico">👁</span><span id="popoverHudHideLabel">전체 UI 숨기기 (전투 집중)</span>
           </button>
           <button type="button" class="popover-menu-item" id="btnUiScaleToggle" title="인터페이스(HUD) 크기 배율 전환 (자동 / 64% / 74% / 85% / 100%)">
             <span class="p-ico">🔍</span><span id="uiScaleToggleLabel">UI 크기: 자동</span>
@@ -447,21 +487,6 @@
 
     <!-- 하단 중앙: 다크 판타지 석재·금속 아치형 좌우 유리 오브(Orb) 액션바 -->
     <div class="bottom-classic-hud">
-      <!-- Phase C10: 오브 액션바 상단 활성 가속(1·2단) & 전술 형상(MM:SS) 배지 도크 -->
-      <div id="orbTempoBuffDock" class="orb-tempo-buff-dock hidden" aria-label="활성 가속 및 전술 형상 상태">
-        <span id="orbBuffStage1Badge" class="orb-tempo-badge stage1 hidden" title="1단 가속 (신속의 비약)">
-          <span class="otb-ico" id="orbBuffStage1Icon"></span>
-          <span class="otb-txt" id="orbBuffStage1Text">1단 가속 05:00</span>
-        </span>
-        <span id="orbBuffStage2Badge" class="orb-tempo-badge stage2 hidden" title="클래스 전용 2단 가속">
-          <span class="otb-ico" id="orbBuffStage2Icon"></span>
-          <span class="otb-txt" id="orbBuffStage2Text">2단 가속 05:00</span>
-        </span>
-        <button type="button" id="orbBuffFormBadge" class="orb-tempo-badge form hidden" title="전술 형상 도감 및 선호 외형 열기 (V)">
-          <span class="otb-ico" id="orbBuffFormIcon"></span>
-          <span class="otb-txt" id="orbBuffFormText">전술 형상 10:00</span>
-        </button>
-      </div>
       <div class="hud-orb-arch-deck hud-main-deck">
         <!-- 좌측: 진홍색 유리 HP 오브 -->
         <div class="vital-orb hp-orb" id="orbHpVessel" title="생명력 (HP 25% 이하 위기 맥동)">

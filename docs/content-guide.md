@@ -122,7 +122,7 @@
   "bossSpawnX": 24.5,
   "bossSpawnY": 24.5,
   "bossMonsterId": "ember_tomb_lord",
-  "killsForBoss": 18,
+  "killsForBoss": 500,
   "seed": 604812,
   "bgm": "field_mist",
   "ambient": "forest_wind",

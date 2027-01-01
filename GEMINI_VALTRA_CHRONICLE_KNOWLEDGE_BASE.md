@@ -56,7 +56,7 @@
 | 그래픽 규격 (트랙 B 하이브리드) | **고전 성채 타이틀 표지(`640×360` + 실시간 쌍횃불·불씨·검문장) + 엔티티 아틀라스 58종 중 43종 + 통합 아이템 아이콘 155종(`512×320`) + 10바이옴 월드 지형·2.5D 절벽(`1344×1140`) & 환경 프롭(`960×640`) 고디테일 PNG 완비**(전술 형상 6종 `768×512` 전 단계 2관절 교차 보행 리깅 + 보스 6종 `960×640` + 일반 몬스터 22종 `672×448` + 동행 4종 `480×320` + 마을 NPC 3종 `672×448` + 포탈·성소 제단 2종 + `item_icons_atlas.png` + `world_terrain_tiles_atlas.png` + `world_env_props_atlas.png` + `title_citadel_cover.png`, 미로드/오프라인 시 절차적 폴백) · **영웅/전설 드롭 다층 빛기둥 & +7~+30 5단계 직업별 무기 검기 오라** · **궁극기 4종·18종 스킬 & 6보스 예고 장판/폭발 다크 판타지 VFX** · **`VALTRA_PALETTE_32` 다크 판타지 톤** · 석판·청동 리벳 로그인 성문·10슬롯 캐릭터 페이퍼돌 장비창·9-Slice UI·오브 HUD |
 | 반응형 뷰포트 | `layoutMode.js` 3모드(`portrait` 세로 / `square` 정사각·폴더블 / `landscape` 가로) + 저높이(`<= 500px`) 2단 분할 성문·모달 |
 | 사운드 규격 | `soundEngine.js` 100% Web Audio 절차적 합성 (BGM `title/town/field/boss` 4테마, 성문 석판 걸쇠·석문 개방 뿔피리·4직업 공격/스킬/궁극기 4종/치명타·도약 강화·고룡 포효/화염 브레스 합성음, 동시 8채널·50ms 스로틀·3계층 음소거) |
-| 콘텐츠 볼륨 | **4개 클래스(총 18개 스킬)** · **10개 장비 슬롯(무기·보조·투구·갑옷·망토·장갑·부츠·반지1·반지2·목걸이)** · **8종 드랍 장비 감정 접두 옵션** · **인게임 드랍처 도감 & 사냥터 바로가기(`G`)** · **12개 맵** · **28종 몬스터(보스 6종 · 전 보스 18패턴 광역 공격 & 카이팅 방지 충격파)** · **103종 아이템(상점 32종 · 축복의 강화 서 및 신규 장갑/부츠/반지/목걸이 드랍/보상 전용)** · **23개 제작 레시피** · **4종 동행** · **6단계 전술 형상** |
+| 콘텐츠 볼륨 | **4개 클래스(총 18개 스킬)** · **10개 장비 슬롯(무기·보조·투구·갑옷·망토·장갑·부츠·반지1·반지2·목걸이)** · **8종 드랍 장비 감정 접두 옵션(예리한·맹공의·견고한·회복의·정화의·흡혈의·탐욕의·결계의)** · **인게임 드랍처 도감 & 사냥터 바로가기(`G`)** · **12개 맵(보스 출현 잡몹 500마리당 1회)** · **28종 몬스터(보스 6종 · 전 보스 18패턴 광역 공격 & 카이팅 방지 충격파)** · **102종 아이템(상점 31종 · 정화의 성수 제거 · 축복의 강화 서 및 신규 장갑/부츠/반지/목걸이 드랍/보상 전용)** · **23개 제작 레시피** · **4종 동행** · **6단계 전술 형상** · **좌상단 통합 버프창 & 전투 화면 집중(전체 UI 숨김/펼치기) 토글** |
 | 검증 현황 | SQL 마이그레이션 **31개**(**활성 코어 테이블 18개(레거시 매핑 포함 물리 19개 상한 고정)** / RPC **50개**), Vitest 단위 테스트 **66개 파일 · 393개 케이스** 전원 PASS |
 
 ---
@@ -80,7 +80,7 @@ single-lineage/
 │  ├─ core/                       # [순수 규칙 SSOT — DOM/Canvas/네트워크 의존 0건]
 │  │  ├─ gameEngine.js            # <= 200줄 엔진 조립 파사드 (window.GameEngine 노출, 시그니처 불변)
 │  │  ├─ equipmentSlots.js        # 10-슬롯 장비 SSOT(무기·보조·투구·갑옷·망토·장갑·부츠·반지1/2·목걸이) & 레거시 이관
-│  │  ├─ equipAffixes.js          # 드랍 장비 감정 접두 옵션 8종(예리/맹공/견고/생명/비전/흡혈/탐욕/결계) 롤링·스탯 합산 SSOT
+│  │  ├─ equipAffixes.js          # 드랍 장비 감정 접두 옵션 8종(예리/맹공/견고/회복/정화/흡혈/탐욕/결계) 롤링·스탯 합산 SSOT
 │  │  ├─ dropCodex.js             # 인게임 드랍처 도감 카탈로그·부위/등급/드랍전용 필터·사냥터 원클릭 이동 검증 SSOT
 │  │  ├─ rules.js                 # 전투 데미지·명중·회피·강화·종족/원소 상성·수호 결의단 오라 통합 수식
 │  │  ├─ levelCurve.js            # Lv.1~60 3구간 필요 경험치 및 고레벨 스탯 스케일링
@@ -276,7 +276,7 @@ single-lineage/
 
 ### 4.15 인게임 드랍처 도감 · 사냥터 바로가기 & 드랍 장비 감정 접두 옵션 8종 (`Phase C14`)
 - **인게임 드랍처 도감 & 사냥터 원클릭 이동 (`dropCodex.js`, `dropCodexPanel.js`, 단축키 `G`)**: 드랍 전용 10-슬롯 장비(장갑·부츠·반지·목걸이·영웅 망토)와 무기·방어구·제작 재료·비전 각인서·동행 계약석의 몬스터별 드랍 확률(`%`), 보스 여부, 출현 사냥터를 11개 부위 탭·5개 등급 탭·`드랍 전용만` 필터·실시간 검색(포커스/한글 IME 보존 인플레이스 갱신)으로 조회하고, 현재 위치·성소 속박 여부를 검증해 `[🌀 사냥터 이동]` 버튼 1클릭으로 목표 파밍 사냥터에 즉시 진입할 수 있다(메뉴 팝오버, 인벤토리 상단/아이템 상세 `[획득처 도감]`, 페이퍼돌 장비창 부위별 `[드랍 사냥터 찾기]` 양방향 연동).
-- **드랍 장비 감정(랜덤 추가 접두 옵션 8종) (`equipAffixes.js`, `character_items.affix_id`)**: 몬스터·보스가 드랍하는 장비에 등급 비례 확률(일반 `28%`, 희귀 `45%`, 영웅 `65%`, 전설 `85%`, 보스 처치 시 `+15%p` 가산 — Web Crypto CSPRNG 사용으로 `Math.random` 시뮬레이션 시드 무교란)로 8종의 다크 판타지 접두사(`예리한` `keen` 치명+2%·명중+1%, `맹공의` `fierce` 공격+3, `견고한` `sturdy` 방어+3, `생명의` `vital` 최대 HP+45, `비전의` `arcane` 최대 MP+35·공격+1, `흡혈의` `vampiric` 적중 시 HP+3 회복, `탐욕의` `avarice` 처치 크로니아+6%[합산 상한 +36%], `결계의` `warding` 보스 예고 장판 피해-3%·방어+1)가 부여된다. 신규 테이블 추가 없이 `public.character_items.affix_id` 컬럼과 `CHECK` 제약, `calc_character_combat_stats`, `api_get_character`, `api_save_progress`에 100% 멱등 동기화했다.
+- **드랍 장비 감정(랜덤 추가 접두 옵션 8종) (`equipAffixes.js`, `character_items.affix_id`)**: 몬스터·보스가 드랍하는 장비에 등급 비례 확률(일반 `28%`, 희귀 `45%`, 영웅 `65%`, 전설 `85%`, 보스 처치 시 `+15%p` 가산 — Web Crypto CSPRNG 사용으로 `Math.random` 시뮬레이션 시드 무교란)로 8종의 다크 판타지 접두사(`예리한` `keen` 치명+2%·명중+1%, `맹공의` `fierce` 공격+3, `견고한` `sturdy` 방어+3, `회복의` `vital` 초당 MP 회복+3, `정화의` `arcane` 언데드 추가 타격치+10%, `흡혈의` `vampiric` 적중 시 HP+3 회복, `탐욕의` `avarice` 처치 뎅+6%[합산 상한 +36%], `결계의` `warding` 보스 예고 장판 피해-3%·방어+1)가 부여된다. 신규 테이블 추가 없이 `public.character_items.affix_id` 컬럼과 `CHECK` 제약, `calc_character_combat_stats`, `api_get_character`, `api_save_progress`에 100% 멱등 동기화했다.
 
 ### 4.16 증명의 탑 1~20단계 · 최초 돌파/주간 정산 · 단계 랭킹 (`Phase C23`)
 - **증명의 탑 (`proofTower.js`, `proofTowerPanel.js`, 단축키 `U`)**: `속삭임 섬`에서 입장하는 1~20단계 솔로 결투 성단(`proof_tower`, 비열거형 인스턴스 맵으로 기존 12개 오픈필드 불변 및 Realtime 패킷 0건). 매 단계는 제한시간(`75~105초`) 내에 **[웨이브 1: 전위 결사대]** 섬멸 후 **[웨이브 2: 단계 수문장(+정예 호위)]** 을 격파하는 실전 타임어택으로 진행되며, 실패·전투 불능 시 경험치·성향·성소 속박 페널티가 0건이고 즉시 `속삭임 섬`으로 안전 복귀한다. 20단계 최종 수문장 `영겁의 증명자 아페이론`은 10슬롯 전 부위 고강화·전투 감정 접두·장비 수집 도감(130인장) 완성을 요구하는 최종 엔드 목표로 설계되었다.
@@ -293,7 +293,13 @@ single-lineage/
 ### 4.19 보스 광역 공격 추가 · 보스 패턴 자동회피 삭제 · 중복 주문서 단일화 · 축복의 강화 서 상점 판매 삭제 (`Phase C26`)
 - **보스 광역 공격 및 카이팅/지형 끼임 차단 (`data/monsters.json`, `melee.js`, `combat.js`, `skillAndBossVfx.js`)**: 6종 전 보스에 반경 `10.5~11.5`타일 광역 원형 패턴(총 18개 보스 패턴)을 추가하고, 보스가 근접 사거리 밖에서 추격이 지연(`0.65초` 이상)되거나 장애물·지형에 가로막힐(`0.35초` 이상) 경우 접선 우회 기동과 함께 회피 불가 광역 충격파(`boss_aoe`, `cannotEvade: true`, 반경 `12+`타일)를 방출하여 저레벨 캐릭터의 원거리 걸어치기·지형 버그 사냥을 원천 차단했다.
 - **보스 예고 장판 자동회피 삭제 (`entities.js`)**: 자동사냥(`autoHunt = true`) 중 보스 예고 장판을 자동으로 이탈하던 AI 기동을 제거하여 보스 패턴 회피는 오직 플레이어의 수동 이동 조작으로만 수행되도록 변경했다.
-- **중복 주문서 단일 통합 & 축복의 강화 서 상점 제외 (`movementScrolls.js`, `storage.js`, `shopPurchase.js`, `data/items.json`, `data/drops.json`, `20270101193000_phase_c26_boss_aoe_scroll_unify_shop_sync.sql`)**: 기존 배포 아이템 ID는 보존하면서 `귀환 주문서`(`return_scroll`) → `속삭임 귀환서`(`whisper_return_scroll`), `순간이동 주문서`(`teleport_scroll`) → `무작위 도약서`(`random_leap_scroll`), `변신 두루마리`(`poly_scroll`) → `형상 각인 서`(`form_imprint_scroll`)로 클라이언트·드랍·DB(`character_items`, `guild_warehouse_items`) 수량을 100% 멱등 병합하고, `축복의 강화 서`(`blessed_scroll`)를 상점 판매 목록에서 제외(보스 드랍 및 증명의 탑 보상 전용화, 상점 카탈로그 **32종** 확정)했다.
+- **중복 주문서 단일 통합 & 축복의 강화 서 상점 제외 (`movementScrolls.js`, `storage.js`, `shopPurchase.js`, `data/items.json`, `data/drops.json`, `20270101193000_phase_c26_boss_aoe_scroll_unify_shop_sync.sql`)**: 기존 배포 아이템 ID는 보존하면서 `귀환 주문서`(`return_scroll`) → `속삭임 귀환서`(`whisper_return_scroll`), `순간이동 주문서`(`teleport_scroll`) → `무작위 도약서`(`random_leap_scroll`), `변신 두루마리`(`poly_scroll`) → `형상 각인 서`(`form_imprint_scroll`)로 클라이언트·드랍·DB(`character_items`, `guild_warehouse_items`) 수량을 100% 멱등 병합하고, `축복의 강화 서`(`blessed_scroll`)를 상점 판매 목록에서 제외(보스 드랍 및 증명의 탑 보상 전용화)했다.
+
+### 4.20 감정 접두 개편(정화의·회복의) · 보스 500킬 강림 · 정화의 성수 제거 · 좌상단 통합 버프창 & 전투 화면 집중 토글 (`Phase C27`)
+- **감정 접두 옵션 개편 (`equipAffixes.js`, `combat.js`, `gameData.js`, `paperDollView.js`)**: 기존 DB `affix_id` 식별자(`arcane`, `vital`)를 보존하여 기배포 아이템 유실 없이 `비전의`(`arcane`)를 **`정화의` (`언데드 추가 타격치 +10%`)** 로, `생명의`(`vital`)를 **`회복의` (`초당 MP 회복 +3`)** 로 개편했다.
+- **보스 강림 기준 500킬 전환 (`data/maps.json`, `mapGen.js`, `sim-balance.mjs`)**: 보스가 존재하는 전 사냥터·던전(9개 지역)의 보스 등장 조건(`killsForBoss`)을 일반 몬스터 **500마리 처치당 1회 등장**으로 변경했다.
+- **정화의 성수(`holy_water`) 완전 제거 (`data/items.json` 102종, `data/drops.json`, `shopPurchase.js` 상점 31종, `sanctuaryWar.js`, `autoPolicyPanel.js`, `storage.js`, `20270101203000_phase_c27_affix_purify_recovery_holy_water_remove.sql`)**: 상점·드랍·성소 승리 보급·오토 설정·세이브 직렬화에서 `정화의 성수`를 전면 제거하고, 기존 캐릭터 보유분은 DB 마이그레이션 시 상점 원가(`260 뎅/개`)로 100% 자동 환급 정리했다.
+- **좌상단 통합 버프창 & 전투 화면 집중 토글 (`index.html`, `hudModel.js`, `uiController.js`, `style.css`)**: 하단 오브 액션바 위에 분산되어 있던 1·2단 가속 배지를 포함한 전 활성 버프를 좌상단 프로필 하단 **`#topLeftBuffWindow`** 로 통합하고, 클릭 한 번으로 복원 버튼(`#btnHudRestoreFloating`, `👁 UI 펼치기`)을 제외한 모든 HUD·채팅창을 숨겨 온전히 전투 화면에만 집중했다가 다시 펼칠 수 있는 토글 버튼(`#btnHudVisibilityToggle`, `👁 UI 숨김`)을 추가했다.
 
 ---
 
@@ -324,9 +330,9 @@ single-lineage/
 
 | 분류 | RPC 함수명 | 핵심 역할 및 잠금/검증 규칙 |
 | --- | --- | --- |
-| 헬스/인증 | `api_health()`, `api_auth_character(p_room, p_name, p_pin)` | 스키마 버전(`20270101193000_phase_c26_boss_aoe_scroll_unify_shop_sync`), `equip_slot_count = 10`, `equip_affix_count = 8`, `drop_codex_enabled = true`, `shop_catalog_count = 32`, `scroll_unification_enabled = true`, `blessed_scroll_shop_removed = true`, 20인 정원 및 PIN 잠금 검증 |
+| 헬스/인증 | `api_health()`, `api_auth_character(p_room, p_name, p_pin)` | 스키마 버전(`20270101203000_phase_c27_affix_purify_recovery_holy_water_remove`), `equip_slot_count = 10`, `equip_affix_count = 8`, `drop_codex_enabled = true`, `shop_catalog_count = 31`, `holy_water_removed = true`, `boss_kills_threshold = 500`, 20인 정원 및 PIN 잠금 검증 |
 | 로드/저장 | `api_get_character(p_token)`, `api_save_progress(p_token, p_patch)` | 12개 정규 맵 화이트리스트, 10-슬롯 `equip_slot` 검증(장착 시 `ring1`/`ring2` 분리 강제), `affix_id` 8종 화이트리스트 검증 및 서버 `calc_character_combat_stats` 스탯 동기화, `bound_abyss_crystal` 귀속 강제, `unlocked_skills`/`unlocked_companions` 덮어쓰기 차단, `active_tempo_buffs`·고룡/고대/10슬롯 장비 요구 레벨 검증, 수호 결의단 HP `+3%` 반영 |
-| 상점/제작 | `api_shop_buy(p_token, p_item_id, p_qty)`, `api_craft_item(p_session_token, p_recipe_id, p_qty)` | 상점 32종 1:1 카탈로그(`축복의 강화 서` 및 신규 장갑/부츠/반지/목걸이 드랍·보상 전용, 중복 주문서 통합), 혼돈 할증(`+20/+35%`) 우선 및 비혼돈 수호 결의단 `-5%` 감면, 23종 제작 원자 차감/지급 |
+| 상점/제작 | `api_shop_buy(p_token, p_item_id, p_qty)`, `api_craft_item(p_session_token, p_recipe_id, p_qty)` | 상점 31종 1:1 카탈로그(`정화의 성수` 제거, `축복의 강화 서` 및 신규 장갑/부츠/반지/목걸이 드랍·보상 전용, 중복 주문서 통합), 혼돈 할증(`+20/+35%`) 우선 및 비혼돈 수호 결의단 `-5%` 감면, 23종 제작 원자 차감/지급 |
 | 스킬/동행 | `api_learn_skill_tome(p_session_token, p_tome_item_id)`, `api_unlock_companion(p_session_token, p_contract_item_id)` | 비전 각인서 4종 / 동행 계약석 4종 소모 및 영구 해금 |
 | 성향/PvP | `api_alignment_get`, `api_alignment_recover`, `api_atone_alignment`, `api_pvp_attack` | `character_id` 오름차순 교착 방지 잠금, 20% 소각 현상금, 성소 속박, 각인전 `active` 결의단 교전 면책 |
 | 소셜/스냅샷 | `api_social_snapshot(p_session_token, p_mail_limit)` | 45초 단일 폴링으로 성향·파티·거래·우편·결의단·`sanctuary_war`(수호 결의단 & 상위 점수) 일괄 반환 |

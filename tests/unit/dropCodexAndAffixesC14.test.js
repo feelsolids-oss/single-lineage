@@ -110,30 +110,36 @@ describe('[Phase C14] 드랍처 도감·사냥터 바로가기 & 드랍 장비 �
     hero.equipment.boots = GameData.instantiateEquip('boots_warden', 0, 'sturdy'); // DEF +3
     hero.equipment.ring1 = GameData.instantiateEquip('ring_iron_oath', 0, 'vampiric'); // lifeOnHit +3
     hero.equipment.ring2 = GameData.instantiateEquip('ring_ember_ruby', 0, 'avarice'); // cronia +6%
-    hero.equipment.necklace = GameData.instantiateEquip('neck_warden_pendant', 0, 'arcane'); // MP +35, ATK +1
+    hero.equipment.necklace = GameData.instantiateEquip('neck_warden_pendant', 0, 'arcane'); // 정화의: 언데드 피해 +10%
+    hero.equipment.cloak = GameData.instantiateEquip('ar_cloak_1', 0, 'vital'); // 회복의: 초당 MP 회복 +3
 
     const agg = aggregateEquippedAffixModifiers(hero.equipment);
-    expect(agg.count).toBe(5);
-    expect(agg.atk).toBe(4);
+    expect(agg.count).toBe(6);
+    expect(agg.atk).toBe(3);
     expect(agg.def).toBe(3);
     expect(agg.bonusHp).toBe(0);
-    expect(agg.bonusMp).toBe(35);
+    expect(agg.bonusMp).toBe(0);
     expect(agg.lifeOnHit).toBe(3);
+    expect(agg.mpRegenBonus).toBe(3);
+    expect(agg.undeadBonus).toBeCloseTo(0.1, 5);
     expect(agg.croniaGainBonus).toBeCloseTo(0.06, 5);
 
     const boosted = GameData.calcPlayerStats(hero);
     expect(boosted.lifeOnHit).toBe(3);
+    expect(boosted.mpRegenBonus).toBe(3);
+    expect(boosted.undeadAffixBonus).toBeCloseTo(0.1, 5);
     expect(boosted.croniaGainBonus).toBeCloseTo(0.06, 5);
-    expect(boosted.atk).toBeGreaterThan(baseline.atk + 3);
+    expect(boosted.atk).toBeGreaterThan(baseline.atk + 2);
     expect(boosted.def).toBeGreaterThan(baseline.def + 2);
 
     // 장비 템플릿 동일·감정 옵션만 제거한 대조군과 비교해 감정 스탯만 정확히 더해져야 함
     const plain = GameData.createNewCharacter('발트라검성', 'knight');
-    for (const slot of ['gloves', 'boots', 'ring1', 'ring2', 'necklace']) {
+    for (const slot of ['gloves', 'boots', 'ring1', 'ring2', 'necklace', 'cloak']) {
       plain.equipment[slot] = { ...hero.equipment[slot], affixId: null };
     }
     const plainStats = GameData.calcPlayerStats(plain);
-    expect(boosted.maxMp - plainStats.maxMp).toBe(35);
+    expect(boosted.mpRegenBonus - plainStats.mpRegenBonus).toBe(3);
+    expect(boosted.undeadAffixBonus - (plainStats.undeadAffixBonus || 0)).toBeCloseTo(0.1, 5);
     expect(plainStats.lifeOnHit || 0).toBe(0);
 
     // 탐욕의(avarice) 5개 = +30% (상한 36% 이내), 7개 이상은 36% 상한 클램프
@@ -219,7 +225,7 @@ describe('[Phase C14] 드랍처 도감·사냥터 바로가기 & 드랍 장비 �
       hydrated,
       GameData.EQUIP_TEMPLATES
     );
-    expect(compatBoots[0]?.displayName).toContain('생명의');
+    expect(compatBoots[0]?.displayName).toContain('회복의');
 
     const sigBefore = computeInventoryDomSignature(hydrated, { selectedInvUid: null });
     hydrated.equipment.ring1.affixId = 'fierce';

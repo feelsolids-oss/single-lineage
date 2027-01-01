@@ -32,6 +32,8 @@ export const EQUIP_AFFIXES_BY_ID = Object.freeze({
     critBonus: 0.02,
     hitBonus: 0.01,
     lifeOnHit: 0,
+    mpRegenBonus: 0,
+    undeadBonus: 0,
     croniaGainBonus: 0,
     bossTelegraphReduction: 0,
     summary: '치명 +2% · 명중 +1%',
@@ -48,6 +50,8 @@ export const EQUIP_AFFIXES_BY_ID = Object.freeze({
     critBonus: 0,
     hitBonus: 0,
     lifeOnHit: 0,
+    mpRegenBonus: 0,
+    undeadBonus: 0,
     croniaGainBonus: 0,
     bossTelegraphReduction: 0,
     summary: '공격 +3',
@@ -64,6 +68,8 @@ export const EQUIP_AFFIXES_BY_ID = Object.freeze({
     critBonus: 0,
     hitBonus: 0,
     lifeOnHit: 0,
+    mpRegenBonus: 0,
+    undeadBonus: 0,
     croniaGainBonus: 0,
     bossTelegraphReduction: 0,
     summary: '방어 +3',
@@ -71,35 +77,39 @@ export const EQUIP_AFFIXES_BY_ID = Object.freeze({
   }),
   vital: Object.freeze({
     id: 'vital',
-    prefix: '생명의',
-    color: '#4ade80',
+    prefix: '회복의',
+    color: '#38bdf8',
     atk: 0,
     def: 0,
-    bonusHp: 45,
+    bonusHp: 0,
     bonusMp: 0,
     critBonus: 0,
     hitBonus: 0,
     lifeOnHit: 0,
+    mpRegenBonus: 3,
+    undeadBonus: 0,
     croniaGainBonus: 0,
     bossTelegraphReduction: 0,
-    summary: '최대 HP +45',
-    desc: '생명력 맥동이 깃들어 최대 HP가 +45 추가됩니다.'
+    summary: '초당 MP 회복 +3',
+    desc: '마력 순환 각인이 깃들어 초당 MP 회복량이 +3 증가합니다.'
   }),
   arcane: Object.freeze({
     id: 'arcane',
-    prefix: '비전의',
-    color: '#c084fc',
-    atk: 1,
+    prefix: '정화의',
+    color: '#fde68a',
+    atk: 0,
     def: 0,
     bonusHp: 0,
-    bonusMp: 35,
+    bonusMp: 0,
     critBonus: 0,
     hitBonus: 0,
     lifeOnHit: 0,
+    mpRegenBonus: 0,
+    undeadBonus: 0.1,
     croniaGainBonus: 0,
     bossTelegraphReduction: 0,
-    summary: '최대 MP +35 · 공격 +1',
-    desc: '비전 마력 회로가 새겨져 최대 MP +35, 공격력 +1이 추가됩니다.'
+    summary: '언데드 피해 +10%',
+    desc: '성스러운 정화 인장이 새겨져 언데드 대상 추가 타격치가 +10% 증가합니다.'
   }),
   vampiric: Object.freeze({
     id: 'vampiric',
@@ -112,6 +122,8 @@ export const EQUIP_AFFIXES_BY_ID = Object.freeze({
     critBonus: 0,
     hitBonus: 0,
     lifeOnHit: 3,
+    mpRegenBonus: 0,
+    undeadBonus: 0,
     croniaGainBonus: 0,
     bossTelegraphReduction: 0,
     summary: '적중 시 HP +3 회복',
@@ -128,6 +140,8 @@ export const EQUIP_AFFIXES_BY_ID = Object.freeze({
     critBonus: 0,
     hitBonus: 0,
     lifeOnHit: 0,
+    mpRegenBonus: 0,
+    undeadBonus: 0,
     croniaGainBonus: 0.06,
     bossTelegraphReduction: 0,
     summary: '뎅 획득 +6%',
@@ -144,6 +158,8 @@ export const EQUIP_AFFIXES_BY_ID = Object.freeze({
     critBonus: 0,
     hitBonus: 0,
     lifeOnHit: 0,
+    mpRegenBonus: 0,
+    undeadBonus: 0,
     croniaGainBonus: 0,
     bossTelegraphReduction: 0.03,
     summary: '보스장판 -3% · 방어 +1',
@@ -200,15 +216,23 @@ export const SLOT_AFFIX_WEIGHTS = Object.freeze({
   })
 });
 
+const EQUIP_AFFIX_ALIAS_MAP = Object.freeze({
+  purifying: 'arcane',
+  recovery: 'vital'
+});
+
 export function isValidEquipAffixId(affixId) {
   if (typeof affixId !== 'string') return false;
-  return EQUIP_AFFIX_SET.has(affixId.trim().toLowerCase());
+  const clean = affixId.trim().toLowerCase();
+  const mapped = EQUIP_AFFIX_ALIAS_MAP[clean] || clean;
+  return EQUIP_AFFIX_SET.has(mapped);
 }
 
 export function normalizeEquipAffixId(affixId) {
   if (typeof affixId !== 'string') return null;
   const clean = affixId.trim().toLowerCase();
-  return EQUIP_AFFIX_SET.has(clean) ? clean : null;
+  const mapped = EQUIP_AFFIX_ALIAS_MAP[clean] || clean;
+  return EQUIP_AFFIX_SET.has(mapped) ? mapped : null;
 }
 
 export function getEquipAffix(affixId) {
@@ -311,6 +335,8 @@ export function aggregateEquippedAffixModifiers(equipment = null) {
     critBonus: 0,
     hitBonus: 0,
     lifeOnHit: 0,
+    mpRegenBonus: 0,
+    undeadBonus: 0,
     croniaGainBonus: 0,
     bossTelegraphReduction: 0,
     entries: []
@@ -329,6 +355,8 @@ export function aggregateEquippedAffixModifiers(equipment = null) {
     totals.critBonus += affix.critBonus;
     totals.hitBonus += affix.hitBonus;
     totals.lifeOnHit += affix.lifeOnHit;
+    totals.mpRegenBonus += Number(affix.mpRegenBonus || 0);
+    totals.undeadBonus = Number((totals.undeadBonus + Number(affix.undeadBonus || 0)).toFixed(4));
     totals.croniaGainBonus += affix.croniaGainBonus;
     totals.bossTelegraphReduction += affix.bossTelegraphReduction;
     totals.entries.push({

@@ -101,10 +101,12 @@ describe('[Phase C24] 좌상단 버프창 단기 스킬 비노출 · 재화 명�
       expect(shouldShowTopLeftBuffBadge(suppressedId)).toBe(false);
     }
 
-    // 장기 아이템/시스템 상태 배지는 좌상단 노출 유지
+    // 장기 아이템/시스템 상태 배지는 좌상단 노출 유지 (정화의 성수 배지는 C27에서 제거)
     expect(shouldShowTopLeftBuffBadge('hudPolyBadge')).toBe(true);
     expect(shouldShowTopLeftBuffBadge('hudHasteBadge')).toBe(true);
-    expect(shouldShowTopLeftBuffBadge('hudHolyWaterBadge')).toBe(true);
+    expect(shouldShowTopLeftBuffBadge('hudHolyWaterBadge')).toBe(false);
+    expect(shouldShowTopLeftBuffBadge('orbBuffStage1Badge')).toBe(true);
+    expect(shouldShowTopLeftBuffBadge('orbBuffStage2Badge')).toBe(true);
     expect(shouldShowTopLeftBuffBadge('hudTacticalFormBadge')).toBe(true);
     expect(shouldShowTopLeftBuffBadge('hudCompanionBadge')).toBe(true);
     expect(shouldShowTopLeftBuffBadge('hudPartySynergyBadge')).toBe(true);

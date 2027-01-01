@@ -21,6 +21,8 @@ describe('아이템 획득처 조회', () => {
     expect(lines.join('\n')).toMatch(/%/);
   });
   it('상점 판매 품목은 상점 안내가 포함된다', () => {
-    expect(formatItemSourceLines(resolveItemSources('holy_water', ctx())).join('\n')).toContain('상점');
+    expect(formatItemSourceLines(resolveItemSources('haste_potion', ctx())).join('\n')).toContain('상점');
+    expect(resolveItemSources('holy_water', ctx()).shop).toBe(false);
+    expect(resolveItemSources('holy_water', ctx()).drops).toHaveLength(0);
   });
 });

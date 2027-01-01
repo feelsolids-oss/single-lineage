@@ -74,6 +74,8 @@ function buildSingleSlotEntry(slot, side, item, equipTemplates, enchantRules) {
       totalMp: 0,
       critBonus: 0,
       hitBonus: 0,
+      mpRegenBonus: 0,
+      undeadBonus: 0,
       bossTelegraphReduction: 0
     };
   }
@@ -92,6 +94,8 @@ function buildSingleSlotEntry(slot, side, item, equipTemplates, enchantRules) {
   const totalMp = Math.floor(Number(tpl?.bonusMp || 0) + Number(affix?.bonusMp || 0));
   const critBonus = Number(tpl?.critBonus || 0) + Number(affix?.critBonus || 0);
   const hitBonus = Number(tpl?.hitBonus || item.hitBonus || 0) + Number(affix?.hitBonus || 0);
+  const mpRegenBonus = Number(affix?.mpRegenBonus || 0);
+  const undeadBonus = Number(affix?.undeadBonus || 0);
   const bossTelegraphReduction =
     Number(tpl?.bossTelegraphReduction || 0) + Number(affix?.bossTelegraphReduction || 0);
   const baseName = item.name || tpl?.name || item.templateId || slot;
@@ -119,6 +123,8 @@ function buildSingleSlotEntry(slot, side, item, equipTemplates, enchantRules) {
     totalMp,
     critBonus,
     hitBonus,
+    mpRegenBonus,
+    undeadBonus,
     bossTelegraphReduction
   };
 }

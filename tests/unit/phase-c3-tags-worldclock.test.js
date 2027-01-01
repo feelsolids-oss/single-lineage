@@ -284,24 +284,20 @@ describe('[Phase C3] 종족·원소 약점 태그 · 정화의 성수 축성 버
     );
     expect(badClassRes.ok).toBe(false);
 
-    // 정화의 성수 스펙·상점 카탈로그·언데드 전용 드롭 연결 확인
-    const holyTpl = GameData.CONSUMABLES[HOLY_WATER_ITEM_ID];
-    expect(holyTpl).toBeDefined();
-    expect(holyTpl.name).toBe('정화의 성수');
-    expect(holyTpl.duration).toBe(HOLY_WATER_DURATION_SEC);
-    expect(holyTpl.vsTags).toEqual({ undead: HOLY_WATER_UNDEAD_BONUS, demon: 0.15 });
-    expect(GameData.SHOP_CATALOG.consumables).toContain(HOLY_WATER_ITEM_ID);
+    // 정화의 성수(holy_water) 제거 확인 (상점·아이템·드랍 전 구간 0건)
+    expect(GameData.CONSUMABLES[HOLY_WATER_ITEM_ID]).toBeUndefined();
+    expect(GameData.SHOP_CATALOG.consumables).not.toContain(HOLY_WATER_ITEM_ID);
 
     const loaded = loadAllContent(DEFAULT_CONTENT_DOCS, { logger: null });
     expect(
       loaded.DROP_TABLES.drops_skeleton_archer.some((e) => e.itemId === HOLY_WATER_ITEM_ID)
-    ).toBe(true);
+    ).toBe(false);
     expect(
       loaded.DROP_TABLES.drops_ash_necromancer.some((e) => e.itemId === HOLY_WATER_ITEM_ID)
-    ).toBe(true);
+    ).toBe(false);
     expect(
       loaded.DROP_TABLES.drops_ember_tomb_lord.some((e) => e.itemId === HOLY_WATER_ITEM_ID)
-    ).toBe(true);
+    ).toBe(false);
     expect(
       loaded.DROP_TABLES.drops_flame_imp.some((e) => e.itemId === HOLY_WATER_ITEM_ID)
     ).toBe(false);
@@ -511,8 +507,7 @@ describe('[Phase C3] 종족·원소 약점 태그 · 정화의 성수 축성 버
     expect(decoded.monsterId).toBe('skeleton_archer');
   });
 
-  it('5) autoPolicy & autoSettingsStore: 언데드 교전 시에만 정화의 성수 자동 복용(야수·골렘·속삭임 섬 낭비 0건) 및 v1 하위 호환을 보장해야 한다', async () => {
-    // 1. valtra.autoSettings.v1 하위 호환: 구버전 저장본에 autoUseHolyWater 누락 시 기본값 true 복원
+  it('5) autoPolicy & autoSettingsStore: 정화의 성수 제거 이후 오토 소비 0건 및 구버전 autoSettings 하위 호환을 보장해야 한다', async () => {
     expect(AUTO_SETTINGS_STORAGE_KEY).toBe('valtra.autoSettings.v1');
     expect(AUTO_SETTINGS_SCHEMA_VERSION).toBe(1);
     const legacyV1Payload = JSON.stringify({
@@ -521,27 +516,22 @@ describe('[Phase C3] 종족·원소 약점 태그 · 정화의 성수 축성 버
         autoPotionPct: 65,
         autoReturnPct: 25,
         mpReservePct: 20,
-        autoGreenPotion: true
+        autoGreenPotion: true,
+        autoUseHolyWater: true
       }
     });
     const restored = deserializeAutoSettings(legacyV1Payload);
     expect(restored.autoPotionPct).toBe(65);
     expect(restored.autoGreenPotion).toBe(true);
-    expect(restored.autoUseHolyWater).toBe(true);
+    expect(restored.autoUseHolyWater).toBeUndefined();
+    expect(sanitizeAutoSettings(null).autoUseHolyWater).toBeUndefined();
+    expect(normalizeAutoSettings({ autoUseHolyWater: true }).autoUseHolyWater).toBeUndefined();
 
-    const toggledOff = deserializeAutoSettings(
-      serializeAutoSettings({ ...restored, autoUseHolyWater: false })
-    );
-    expect(toggledOff.autoUseHolyWater).toBe(false);
-    expect(sanitizeAutoSettings(null).autoUseHolyWater).toBe(true);
-    expect(normalizeAutoSettings({ autoUseHolyWater: false }).autoUseHolyWater).toBe(false);
-
-    const panelHtml = buildAutoPolicyPanelHtml({ autoUseHolyWater: true });
-    expect(panelHtml).toContain('chkAutoUseHolyWater');
-    expect(panelHtml).toContain('언데드 교전 시 정화의 성수 자동 사용');
+    const panelHtml = buildAutoPolicyPanelHtml({});
+    expect(panelHtml).not.toContain('chkAutoUseHolyWater');
+    expect(panelHtml).not.toContain('정화의 성수');
     expect(panelHtml).not.toMatch(/style="[^"]*\d+px/);
 
-    // 2. 순수 의사결정(evaluateAutoHolyWater & decideAutoActions) 검증
     const baseSnap = {
       autoHunt: true,
       hp: 180,
@@ -549,92 +539,20 @@ describe('[Phase C3] 종족·원소 약점 태그 · 정화의 성수 축성 버
       mp: 60,
       maxMp: 80,
       inSafeZone: false,
-      settings: { autoUseHolyWater: true },
+      settings: {},
       stock: { holy_water: 3 },
       buffs: { holyWaterRemainSec: 0 },
       hasTarget: true
     };
-
-    // 야수(이리수인)·골렘(돌 골렘)·화염 단독(불꽃 임프) 타겟 -> 발동 0건
-    for (const nonUndeadTags of [['beast'], ['construct'], ['fire'], ['demon'], ['humanoid'], []]) {
-      const plan = decideAutoActions({ ...baseSnap, targetTags: nonUndeadTags });
+    for (const tags of [['beast'], ['undead'], ['undead', 'fire'], []]) {
+      const plan = decideAutoActions({ ...baseSnap, targetTags: tags });
       expect(plan.consumables.some((c) => c.id === HOLY_WATER_ITEM_ID)).toBe(false);
     }
-
-    // whisper_isle 안전지대 -> 언데드 태그가 주어져도 발동 0건
-    const safePlan = decideAutoActions({
-      ...baseSnap,
-      inSafeZone: true,
-      targetTags: ['undead']
+    expect(evaluateAutoHolyWater({ hp: 100, holyWaterStock: 5, targetTags: ['undead'] })).toEqual({
+      shouldConsume: false,
+      reason: 'HOLY_WATER_REMOVED',
+      waitingForStock: false
     });
-    expect(safePlan.consumables).toHaveLength(0);
-
-    // 언데드 및 복합 태그 보스(['undead', 'fire']) -> 즉시 1개 발동
-    const undeadPlan = decideAutoActions({ ...baseSnap, targetTags: ['undead'] });
-    expect(undeadPlan.consumables.some((c) => c.id === HOLY_WATER_ITEM_ID)).toBe(true);
-    const bossPlan = decideAutoActions({ ...baseSnap, targetTags: ['undead', 'fire'] });
-    expect(bossPlan.consumables.some((c) => c.id === HOLY_WATER_ITEM_ID)).toBe(true);
-
-    // 버프 이미 활성 중(holyWaterRemainSec > 0) 또는 토글 OFF -> 중복 발동 0건
-    expect(
-      decideAutoActions({
-        ...baseSnap,
-        targetTags: ['undead'],
-        buffs: { holyWaterRemainSec: 120 }
-      }).consumables.some((c) => c.id === HOLY_WATER_ITEM_ID)
-    ).toBe(false);
-    expect(
-      evaluateAutoHolyWater({
-        autoUseHolyWater: false,
-        hp: 100,
-        inSafeZone: false,
-        holyWaterRemainSec: 0,
-        holyWaterStock: 5,
-        targetTags: ['undead']
-      }).shouldConsume
-    ).toBe(false);
-
-    // 3. 인게임 런타임 combat.updateAutoBuffs 통합 검증
-    const h = createHeadlessHarness();
-    const hero = GameData.createNewCharacter('성수검증기사', 'knight');
-    hero.consumables.holy_water = 3;
-    hero.autoSettings.autoUseHolyWater = true;
-    h.loop.startSession('1234', hero.nickname, '1111', hero);
-    h.loop.stopLoop();
-    h.combat.recalcStats();
-
-    // (a) 속삭임 섬 안전지대 -> 소모 0건
-    h.entities.enterMap('whisper_isle', undefined, undefined, true);
-    h.state.actorState.autoHunt = true;
-    h.combat.updateAutoBuffs();
-    expect(hero.consumables.holy_water).toBe(3);
-    expect(hero.buffs.holyWaterRemainSec).toBe(0);
-
-    // (b) 잿빛 숲에서 돌 골렘(construct) 타겟팅 -> 소모 0건
-    h.entities.enterMap('ash_forest', 20, 20, true);
-    h.state.monsters.forEach((m) => {
-      m.x = 45;
-      m.y = 45;
-      m.aiState = 'idle';
-    });
-    const golemMob = createMonsterState(GameData.MONSTERS.stone_golem, { x: 21, y: 20 }, 'test_golem');
-    const skelMob = createMonsterState(GameData.MONSTERS.skeleton_archer, { x: 21, y: 20 }, 'test_skel');
-    h.state.monsters.push(golemMob, skelMob);
-    h.state.actorState.autoHunt = true;
-    h.state.actorState.targetMonster = golemMob;
-    h.combat.updateAutoBuffs();
-    expect(hero.consumables.holy_water).toBe(3);
-    expect(hero.buffs.holyWaterRemainSec).toBe(0);
-
-    // (c) 해골 병사 궁수(undead) 타겟 전환 -> 즉시 1개 소모 및 300초 축성 버프 활성, 연속 틱 중복 소모 0건
-    h.state.actorState.targetMonster = skelMob;
-    h.combat.updateAutoBuffs();
-    expect(hero.consumables.holy_water).toBe(2);
-    expect(hero.buffs.holyWaterRemainSec).toBe(300);
-    h.combat.updateAutoBuffs();
-    expect(hero.consumables.holy_water).toBe(2);
-
-    await h.loop.disconnectMultiplayer();
   });
 
   it('6) 32색 팔레트 조명·약점 FX·OLED 절전 생략 및 타겟 태그 HUD 모델 무결성을 보장해야 한다', async () => {

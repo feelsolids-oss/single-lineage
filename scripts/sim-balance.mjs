@@ -74,9 +74,9 @@ export const TARGET_BANDS = Object.freeze({
   avgCroniaSinkRatio: { min: 0.45, max: 0.85 },
   avgCroniaBurnRateLv60: { min: 0.45, max: 0.80 },
 
-  // [지표 4: 전설 아이템 드롭률 및 엔드 구간(Lv.41~60) 기대 획득 수 밴드]
-  endgameLegendariesPerHour: { min: 6.5, max: 16.0 },
-  expectedEndgameLegendariesPerPlayer: { min: 20.0, max: 75.0 },
+  // [지표 4: 전설 아이템 드롭률 및 엔드 구간(Lv.41~60) 기대 획득 수 밴드 — 보스 500킬 강림 주기 기준]
+  endgameLegendariesPerHour: { min: 0.22, max: 0.70 },
+  expectedEndgameLegendariesPerPlayer: { min: 0.75, max: 2.80 },
 
   // [G3-1 이종 직업 파티 시너지 4인 풀조합 · 탱커 기여도 하한 밴드]
   partySynergyDpsGainRatioLv60: { min: 1.12, max: 1.4 },
@@ -708,8 +708,8 @@ export function calcLegendariesPerHour(simContext = {}) {
   const huntingMaps = (mapsList || []).filter((m) => m && !m.safe && Number(m.killsForBoss) > 0);
   const killsForBoss =
     huntingMaps.length > 0
-      ? huntingMaps.reduce((acc, m) => acc + Number(m.killsForBoss || 18), 0) / huntingMaps.length
-      : 18;
+      ? huntingMaps.reduce((acc, m) => acc + Number(m.killsForBoss || 500), 0) / huntingMaps.length
+      : 500;
 
   const bossDropTable = bossMonster ? dropTables[bossMonster.dropTable] || [] : [];
   let missProb = 1.0;

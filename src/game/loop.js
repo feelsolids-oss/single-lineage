@@ -589,10 +589,7 @@ export function createLoopDomain(ctx = {}) {
       }
     }
     if ((player.buffs.holyWaterRemainSec || 0) > 0) {
-      player.buffs.holyWaterRemainSec = Math.max(0, player.buffs.holyWaterRemainSec - dt);
-      if (player.buffs.holyWaterRemainSec === 0) {
-        actions.log?.('[정화의 성수] 성광 축성 효과가 종료되었습니다.', 'info');
-      }
+      player.buffs.holyWaterRemainSec = 0;
     }
     if ((player.buffs.counterStanceRemainSec || 0) > 0) {
       player.buffs.counterStanceRemainSec = Math.max(0, player.buffs.counterStanceRemainSec - dt);
@@ -1717,7 +1714,7 @@ export function createLoopDomain(ctx = {}) {
       };
     } else {
       player.buffs.hasteRemainSec = Math.max(0, Number(player.buffs.hasteRemainSec) || 0);
-      player.buffs.holyWaterRemainSec = Math.max(0, Number(player.buffs.holyWaterRemainSec) || 0);
+      player.buffs.holyWaterRemainSec = 0;
       player.buffs.counterStanceRemainSec = Math.max(
         0,
         Number(player.buffs.counterStanceRemainSec) || 0

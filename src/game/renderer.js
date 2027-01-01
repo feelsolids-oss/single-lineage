@@ -2873,16 +2873,15 @@ export function createRendererDomain(ctx = {}) {
       return sources;
     }
 
-    // 2) 내 캐릭터 등불 시야원 (성수 축성 중일 때는 성광 아이보리-황금 톤)
+    // 2) 내 캐릭터 등불 시야원
     if (player && Number.isFinite(Number(player.x)) && Number.isFinite(Number(player.y))) {
-      const holyActive = (Number(player.buffs?.holyWaterRemainSec) || 0) > 0;
       pushSource(
         player.x,
         player.y,
         20,
         152 * zoom,
-        holyActive ? 'holy_ivory' : 'gold_legend',
-        holyActive ? 'gold_legend' : 'flame_amber',
+        'gold_legend',
+        'flame_amber',
         1.0
       );
     }

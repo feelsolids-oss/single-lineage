@@ -60,7 +60,6 @@ export const SANCTUARY_HOLDER_BOSS_DAMAGE_REDUCTION = 0.04; // -4%
 export const SANCTUARY_VICTORY_SUPPLY_PACKAGE = Object.freeze([
   Object.freeze({ itemId: 'blessed_scroll', name: '축복의 강화 서', qty: 2, bound: false }),
   Object.freeze({ itemId: 'soul_bond_stone', name: '영혼 결속석', qty: 10, bound: false }),
-  Object.freeze({ itemId: 'holy_water', name: '정화의 성수', qty: 8, bound: false }),
   Object.freeze({ itemId: 'whisper_return_scroll', name: '속삭임 귀환 서', qty: 10, bound: false })
 ]);
 

@@ -660,7 +660,8 @@ export const GameData = (() => {
       hitRate,
       doubleHitChance,
       evasionBonus: tempoModifiers.evasionBonus,
-      mpRegenBonus: tempoModifiers.mpRegenBonus,
+      mpRegenBonus: (Number(tempoModifiers.mpRegenBonus) || 0) + (Number(affixModifiers.mpRegenBonus) || 0),
+      undeadAffixBonus: Number(affixModifiers.undeadBonus) || 0,
       bossTelegraphReduction: Math.min(
         0.25,
         (Number(tempoModifiers.bossTelegraphReduction) || 0) + equipTelegraphReduction

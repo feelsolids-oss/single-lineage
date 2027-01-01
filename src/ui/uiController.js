@@ -153,6 +153,7 @@ import {
   buildPartyHudMembersModel,
   classifyUnifiedLogEntry,
   shouldShowTopLeftBuffBadge,
+  resolveHudVisibilityState,
   normalizeCurrencyText
 } from '../core/hudModel.js';
 
@@ -486,9 +487,14 @@ export function initUI() {
     topMpFill: document.getElementById('topMpFill'),
     topMpText: document.getElementById('topMpText'),
     hudGoldText: document.getElementById('hudGoldText'),
+    btnHudVisibilityToggle: document.getElementById('btnHudVisibilityToggle'),
+    btnHudRestoreFloating: document.getElementById('btnHudRestoreFloating'),
+    btnPopoverHudHideToggle: document.getElementById('btnPopoverHudHideToggle'),
+    popoverHudHideLabel: document.getElementById('popoverHudHideLabel'),
+    topLeftBuffWindow: document.getElementById('topLeftBuffWindow'),
+    topLeftBuffList: document.getElementById('topLeftBuffList'),
     hudPolyBadge: document.getElementById('hudPolyBadge'),
     hudHasteBadge: document.getElementById('hudHasteBadge'),
-    hudHolyWaterBadge: document.getElementById('hudHolyWaterBadge'),
     hudCounterBadge: document.getElementById('hudCounterBadge'),
     hudEvasionBadge: document.getElementById('hudEvasionBadge'),
     hudGaleBadge: document.getElementById('hudGaleBadge'),
@@ -569,16 +575,12 @@ export function initUI() {
     orbHpVessel: document.getElementById('orbHpVessel'),
     orbMpVessel: document.getElementById('orbMpVessel'),
     orbHeroIdentity: document.getElementById('orbHeroIdentity'),
-    orbTempoBuffDock: document.getElementById('orbTempoBuffDock'),
     orbBuffStage1Badge: document.getElementById('orbBuffStage1Badge'),
     orbBuffStage1Icon: document.getElementById('orbBuffStage1Icon'),
     orbBuffStage1Text: document.getElementById('orbBuffStage1Text'),
     orbBuffStage2Badge: document.getElementById('orbBuffStage2Badge'),
     orbBuffStage2Icon: document.getElementById('orbBuffStage2Icon'),
     orbBuffStage2Text: document.getElementById('orbBuffStage2Text'),
-    orbBuffFormBadge: document.getElementById('orbBuffFormBadge'),
-    orbBuffFormIcon: document.getElementById('orbBuffFormIcon'),
-    orbBuffFormText: document.getElementById('orbBuffFormText'),
     hudTacticalFormBadge: document.getElementById('hudTacticalFormBadge'),
     orbHpFill: document.getElementById('orbHpFill'),
     orbMpFill: document.getElementById('orbMpFill'),
@@ -1164,7 +1166,6 @@ export function initUI() {
 
     if (els.orbBuffStage1Icon) mountPixelIconInElement(els.orbBuffStage1Icon, 'ui_haste_s1', 12);
     if (els.orbBuffStage2Icon) mountPixelIconInElement(els.orbBuffStage2Icon, 'ui_haste_s2', 12);
-    if (els.orbBuffFormIcon) mountPixelIconInElement(els.orbBuffFormIcon, 'ui_tactical_form', 12);
 
     if (els.btnCloseModal) {
       mountPixelIconInElement(els.btnCloseModal, 'ui_close', 14);
@@ -1481,11 +1482,51 @@ export function initUI() {
     return nextState;
   }
 
+  let isFullHudHidden = false;
+
+  function applyFullHudHidden(nextHidden) {
+    isFullHudHidden = Boolean(nextHidden);
+    const vis = resolveHudVisibilityState(isFullHudHidden);
+    if (els.hudLayer) {
+      els.hudLayer.classList.toggle('is-hud-hidden', vis.hidden);
+    }
+    if (els.btnHudRestoreFloating) {
+      els.btnHudRestoreFloating.classList.toggle('hidden', !vis.hidden);
+      els.btnHudRestoreFloating.setAttribute('aria-pressed', vis.ariaPressed);
+    }
+    if (els.btnHudVisibilityToggle) {
+      els.btnHudVisibilityToggle.setAttribute('aria-pressed', vis.ariaPressed);
+    }
+    if (els.popoverHudHideLabel) {
+      els.popoverHudHideLabel.textContent = vis.popoverButtonLabel;
+    }
+    if (vis.hidden) {
+      setSettingsPopoverOpen(false);
+      if (els.modalBackdrop && !els.modalBackdrop.classList.contains('hidden')) {
+        closeModal();
+      }
+      if (els.enchantCursorBanner && !els.enchantCursorBanner.classList.contains('hidden')) {
+        els.enchantCursorBanner.classList.add('hidden');
+      }
+    }
+    scheduleHudLayoutSync();
+  }
+
   function syncHudLayoutVars() {
     hudLayoutRaf = 0;
     if (typeof document === 'undefined') return;
     const layoutState = syncAdaptiveLayoutMode();
     if (!els.hudLayer || els.hudLayer.classList.contains('hidden')) return;
+    if (isFullHudHidden || els.hudLayer.classList.contains('is-hud-hidden')) {
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+        window.dispatchEvent(
+          new CustomEvent('valtra-hud-insets', {
+            detail: { top: 0, bottom: 0 }
+          })
+        );
+      }
+      return;
+    }
     const root = document.documentElement;
     const leftEl = document.querySelector('.top-left-profile');
     const rightEl = document.querySelector('.top-right-cluster');
@@ -2456,7 +2497,7 @@ export function initUI() {
       els.hudHasteBadge.classList.add('hidden');
     }
 
-    // Phase C10: 1단 가속 · 2단 가속 · 전술 형상(MM:SS) 하단 오브 액션바 도크 & 좌상단 배지 동기화
+    // Phase C10 & C27: 1단 가속 · 2단 가속 · 전술 형상(MM:SS) 좌상단 통합 버프창 동기화
     const s1RemSec = Math.max(0, Number(p.buffs?.hasteStage1RemainSec) || 0);
     const s2RemSec = Math.max(0, Number(p.buffs?.hasteStage2RemainSec) || 0);
     const tfRemSec = Math.max(0, Number(p.buffs?.tacticalFormRemainSec) || 0);
@@ -2479,33 +2520,12 @@ export function initUI() {
         els.orbBuffStage2Badge.classList.add('hidden');
       }
     }
-    if (els.orbBuffFormBadge && els.orbBuffFormText) {
-      if (tfRemSec > 0 && activeTfSpec) {
-        els.orbBuffFormBadge.classList.remove('hidden');
-        els.orbBuffFormText.textContent = `${activeTfSpec.name} ${formatTempoDurationMmSs(tfRemSec)}`;
-      } else {
-        els.orbBuffFormBadge.classList.add('hidden');
-      }
-    }
-    if (els.orbTempoBuffDock) {
-      const anyTempoBuff = s1RemSec > 0 || s2RemSec > 0 || (tfRemSec > 0 && Boolean(activeTfSpec));
-      els.orbTempoBuffDock.classList.toggle('hidden', !anyTempoBuff);
-    }
     if (els.hudTacticalFormBadge) {
       if (tfRemSec > 0 && activeTfSpec) {
         els.hudTacticalFormBadge.classList.remove('hidden');
         els.hudTacticalFormBadge.textContent = `⚜ ${activeTfSpec.name} ${formatTempoDurationMmSs(tfRemSec)}`;
       } else {
         els.hudTacticalFormBadge.classList.add('hidden');
-      }
-    }
-
-    if (els.hudHolyWaterBadge) {
-      if ((p.buffs?.holyWaterRemainSec || 0) > 0) {
-        els.hudHolyWaterBadge.classList.remove('hidden');
-        els.hudHolyWaterBadge.textContent = `성수 ${Math.ceil(p.buffs.holyWaterRemainSec)}s`;
-      } else {
-        els.hudHolyWaterBadge.classList.add('hidden');
       }
     }
 
@@ -2580,6 +2600,17 @@ export function initUI() {
       }
     }
 
+    if (els.topLeftBuffWindow && els.topLeftBuffList) {
+      const wasBuffWinHidden = els.topLeftBuffWindow.classList.contains('hidden');
+      const hasVisibleBuff = Array.from(els.topLeftBuffList.children).some(
+        (child) => !child.classList.contains('hidden')
+      );
+      els.topLeftBuffWindow.classList.toggle('hidden', !hasVisibleBuff);
+      if (wasBuffWinHidden !== !hasVisibleBuff) {
+        scheduleHudLayoutSync();
+      }
+    }
+
     const worldClock = st.worldClock || DEFAULT_DAY_WORLD_CLOCK;
     if (els.hudWorldClockBadge) {
       const phaseId = worldClock.phaseId || 'day';
@@ -2587,7 +2618,7 @@ export function initUI() {
       els.hudWorldClockBadge.textContent = badgeText;
       els.hudWorldClockBadge.className = `world-clock-badge phase-${phaseId}`;
       els.hudWorldClockBadge.title = `월드 시간대: ${badgeText}${
-        phaseId === 'night' ? ' (야간 언데드 폭주 · 처치 보상 +15% · 정화의 성수 효율 상승)' : ''
+        phaseId === 'night' ? ' (야간 언데드 폭주 · 처치 보상 +15% · 정화의 장비 언데드 피해 유효)' : ''
       }`;
     }
 
@@ -4038,7 +4069,7 @@ export function initUI() {
           ${detailAffixHtml}
           <div style="font-size:12px; color:#d6cfc2; margin-bottom:5px;">${tpl.desc}</div>
           <div style="font-size:11.5px; color:#86efac;">
-            공격력 +${(tpl.atk || 0) + bonus.atk + (detailAffix?.atk || 0)} | 방어력 +${(tpl.def || 0) + bonus.def + (detailAffix?.def || 0)} | 추가 HP +${(tpl.bonusHp || 0) + bonus.hp + (detailAffix?.bonusHp || 0)}
+            공격력 +${(tpl.atk || 0) + bonus.atk + (detailAffix?.atk || 0)} | 방어력 +${(tpl.def || 0) + bonus.def + (detailAffix?.def || 0)} | 추가 HP +${(tpl.bonusHp || 0) + bonus.hp + (detailAffix?.bonusHp || 0)}${detailAffix?.mpRegenBonus ? ` | 초당 MP +${detailAffix.mpRegenBonus}` : ''}${detailAffix?.undeadBonus ? ` | 언데드 피해 +${Math.round(detailAffix.undeadBonus * 100)}%` : ''}
           </div>
           ${detailReforgeBoxHtml}
           ${detailTierHtml}
@@ -4470,6 +4501,12 @@ export function initUI() {
     }
     if (activeSlotEntry.hitBonus > 0) {
       activeStatParts.push(`명중 +${Math.round(activeSlotEntry.hitBonus * 100)}%`);
+    }
+    if (activeSlotEntry.mpRegenBonus > 0) {
+      activeStatParts.push(`초당 MP +${activeSlotEntry.mpRegenBonus}`);
+    }
+    if (activeSlotEntry.undeadBonus > 0) {
+      activeStatParts.push(`언데드 피해 +${Math.round(activeSlotEntry.undeadBonus * 100)}%`);
     }
     if (activeSlotEntry.bossTelegraphReduction > 0) {
       activeStatParts.push(`보스장판 -${Math.round(activeSlotEntry.bossTelegraphReduction * 100)}%`);
@@ -6201,7 +6238,7 @@ export function initUI() {
               <input type="range" id="rngAutoPot" min="20" max="90" step="5" value="${cfg.autoPotionPct}" />
             </div>
             <div class="setting-row">
-              <span>이동·축성 보유: <strong>속삭임 귀환 서 ${getUnifiedScrollStock(p.consumables, 'return')}장</strong> · <strong>무작위 도약 서 ${getUnifiedScrollStock(p.consumables, 'leap')}장</strong> · <strong>정화의 성수 ${p.consumables.holy_water || 0}개</strong></span>
+              <span>이동 주문서 보유: <strong>속삭임 귀환 서 ${getUnifiedScrollStock(p.consumables, 'return')}장</strong> · <strong>무작위 도약 서 ${getUnifiedScrollStock(p.consumables, 'leap')}장</strong></span>
             </div>
           </div>
 
@@ -7389,10 +7426,27 @@ export function initUI() {
       });
     }
 
-    if (els.orbBuffFormBadge) {
-      els.orbBuffFormBadge.addEventListener('click', () => {
+    if (els.btnHudVisibilityToggle) {
+      els.btnHudVisibilityToggle.addEventListener('click', (e) => {
+        e.stopPropagation();
         SoundEngine.unlock();
-        openModal('tacticalform');
+        applyFullHudHidden(!isFullHudHidden);
+      });
+    }
+
+    if (els.btnHudRestoreFloating) {
+      els.btnHudRestoreFloating.addEventListener('click', (e) => {
+        e.stopPropagation();
+        SoundEngine.unlock();
+        applyFullHudHidden(false);
+      });
+    }
+
+    if (els.btnPopoverHudHideToggle) {
+      els.btnPopoverHudHideToggle.addEventListener('click', (e) => {
+        e.stopPropagation();
+        SoundEngine.unlock();
+        applyFullHudHidden(!isFullHudHidden);
       });
     }
 

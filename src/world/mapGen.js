@@ -587,7 +587,7 @@ export function buildMapFromDefinition(mapDef = {}) {
   const resolvedBossId = explicitNoBoss ? null : (mapDef.bossMonsterId ?? 'ember_tomb_lord');
   const resolvedKillsForBoss = explicitNoBoss
     ? 0
-    : Math.max(1, Number(mapDef.killsForBoss ?? 18));
+    : Math.max(1, Number(mapDef.killsForBoss ?? 500));
   const hasBoss = Boolean(!safe && resolvedBossId && resolvedKillsForBoss > 0);
 
   const monsterSyncMode = resolveMapMonsterSyncMode({ ...mapDef, safe });

@@ -277,7 +277,7 @@ function flushPositionKeepalive(player, roomCode, { includeInventory = true } = 
       polymorph: player.polymorph || { activeId: null, remainSec: 0 },
       buffs: {
         hasteRemainSec: Math.max(0, Number(player.buffs?.hasteRemainSec) || 0),
-        holyWaterRemainSec: Math.max(0, Number(player.buffs?.holyWaterRemainSec) || 0),
+        holyWaterRemainSec: 0,
         companionRemainSec: player.activeCompanionId
           ? Math.max(0, Math.round(getPlayerSummonRemainingSec(player)))
           : 0

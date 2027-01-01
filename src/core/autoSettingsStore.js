@@ -39,7 +39,6 @@ export const AUTO_SETTING_BOOL_DEFAULTS = Object.freeze({
   autoLoot: true,
   autoGreenPotion: false,
   autoPolymorph: false,
-  autoUseHolyWater: true,
   autoReturnEnabled: true,
   autoReturnRequireNoPotion: true,
   autoLeapOnDanger: false,

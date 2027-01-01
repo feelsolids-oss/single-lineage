@@ -10642,3 +10642,146 @@ html[data-low-height="true"] .orb-tempo-badge {
   color: #a89980;
   line-height: 1.4;
 }
+
+/* ==========================================================================
+   Phase C27: 좌상단 통합 버프창 & 전체 인터페이스 숨김/펼치기(전투 화면 집중 모드)
+   ========================================================================== */
+.profile-footer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+}
+
+.hud-visibility-inline-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  border: 1px solid rgba(196, 154, 69, 0.72);
+  background: linear-gradient(180deg, rgba(38, 30, 21, 0.92), rgba(16, 13, 10, 0.95));
+  color: #f3e4c2;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1.25;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.hud-visibility-inline-btn:hover {
+  border-color: #ffd452;
+  color: #fff7d6;
+}
+
+.hud-visibility-inline-btn:active {
+  transform: translateY(1px);
+}
+
+.top-left-buff-window {
+  margin-top: 3px;
+  padding: 3px 4px;
+  border-top: 1px solid rgba(143, 111, 59, 0.3);
+  border-radius: 3px;
+  background: rgba(11, 10, 8, 0.56);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tl-buff-head {
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: #c8b08a;
+  line-height: 1.1;
+}
+
+.top-left-buff-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 3px;
+}
+
+.top-left-buff-list .buff-pill {
+  max-width: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-variant-numeric: tabular-nums;
+}
+
+.buff-pill.tempo-stage1 {
+  background: rgba(20, 48, 28, 0.88);
+  border-color: #22c55e;
+  color: #dcfce7;
+}
+
+.buff-pill.tempo-stage2 {
+  background: rgba(52, 28, 12, 0.88);
+  border-color: #f2992e;
+  color: #fde68a;
+}
+
+.buff-pill .otb-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+}
+
+/* 전투 화면 집중 모드: 복원 버튼(#btnHudRestoreFloating)을 제외한 모든 HUD 및 채팅창 즉시 숨김 */
+.hud-layer.is-hud-hidden > :not(#btnHudRestoreFloating) {
+  display: none !important;
+}
+
+.hud-restore-floating-btn {
+  position: fixed;
+  top: max(6px, env(safe-area-inset-top, 0px));
+  left: max(6px, env(safe-area-inset-left, 0px));
+  z-index: 45;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  padding: 4px 10px;
+  border-radius: 15px;
+  border: 1px solid rgba(242, 201, 76, 0.72);
+  background: rgba(12, 11, 9, 0.72);
+  backdrop-filter: blur(2px);
+  color: #fff7d6;
+  font-size: 11px;
+  font-weight: 800;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.7);
+  opacity: 0.78;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: opacity 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+}
+
+.hud-restore-floating-btn:hover,
+.hud-restore-floating-btn:focus-visible {
+  opacity: 1;
+  border-color: #fff7d6;
+}
+
+.hud-restore-floating-btn:active {
+  transform: scale(0.97);
+}
+
+html[data-layout-mode="portrait"] .hud-visibility-inline-btn,
+html[data-low-height="true"] .hud-visibility-inline-btn {
+  font-size: 8.5px;
+  padding: 0 4px;
+}
+
+html[data-layout-mode="portrait"] .top-left-buff-window,
+html[data-low-height="true"] .top-left-buff-window {
+  padding: 2px 3px;
+  margin-top: 2px;
+}

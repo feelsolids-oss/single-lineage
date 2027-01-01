@@ -233,7 +233,6 @@ export function normalizeAutoSettings(raw) {
     'autoReturnEnabled',
     'autoReturnRequireNoPotion',
     'autoLeapOnDanger',
-    'autoUseHolyWater',
     'autoSummonCompanion',
     'autoHasteStage1',
     'autoHasteStage2',

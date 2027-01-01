@@ -288,6 +288,7 @@ export const StorageService = (() => {
     let consSlot = 0;
     const unifiedConsumables = consolidateLegacyScrollConsumables(characterData.consumables || {});
     Object.entries(unifiedConsumables).forEach(([itemId, count]) => {
+      if (itemId === 'holy_water') return;
       const qty = Math.floor(Number(count) || 0);
       if (qty > 0 && consSlot <= 49) {
         items.push({
@@ -425,7 +426,7 @@ export const StorageService = (() => {
         polymorph: d.polymorph || { activeId: null, remainSec: 0 },
         buffs: {
           hasteRemainSec: Math.max(0, Number(d.buffs?.hasteRemainSec) || 0),
-          holyWaterRemainSec: Math.max(0, Number(d.buffs?.holyWaterRemainSec) || 0),
+          holyWaterRemainSec: 0,
           companionRemainSec: cleanActiveCompanionId
             ? Math.max(0, Math.round(getPlayerSummonRemainingSec(d)))
             : 0
@@ -511,6 +512,7 @@ export const StorageService = (() => {
         (!isKnownEquip && !row.equip_slot && (row.bag_slot === null || Number(row.bag_slot) < 50));
 
       if (looksLikeConsumable) {
+        if (row.item_id === 'holy_water') return;
         const canonicalConsId = resolveCanonicalScrollId(row.item_id);
         consumables[canonicalConsId] = Math.min(
           9999,
@@ -591,7 +593,7 @@ export const StorageService = (() => {
       },
       buffs: {
         hasteRemainSec: Math.max(0, Number(prefs.buffs?.hasteRemainSec) || 0),
-        holyWaterRemainSec: Math.max(0, Number(prefs.buffs?.holyWaterRemainSec) || 0),
+        holyWaterRemainSec: 0,
         companionRemainSec: companionSummonRemainingSec,
         hasteStage1RemainSec: activeTempoBuffs.stage1RemainSec,
         hasteStage2ItemId: activeTempoBuffs.stage2ItemId,

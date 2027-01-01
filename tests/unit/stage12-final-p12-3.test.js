@@ -178,6 +178,7 @@ describe('[P12-3] 12단계 최종 마감: 장기 오토·0014 폴링 절감·엣
 
         const prevPrimaryCd = h.state.actorState.primarySkillCd || 0;
         const prevSecondaryCd = h.state.actorState.secondarySkillCd || 0;
+        const prevSingleHealCd = h.state.actorState.skillCooldowns?.single_heal || 0;
         h.loop.stepTick(0.05, simMs, simMs);
 
         const as = h.state.actorState;
@@ -185,7 +186,10 @@ describe('[P12-3] 12단계 최종 마감: 장기 오토·0014 폴링 절감·엣
           primaryCastSuccess += 1;
           minMpAfterPrimaryCast = Math.min(minMpAfterPrimaryCast, ch.mp);
         }
-        if (prevSecondaryCd <= 0 && (as.secondarySkillCd || 0) > 0) {
+        if (
+          (prevSecondaryCd <= 0 && (as.secondarySkillCd || 0) > 0) ||
+          (prevSingleHealCd <= 0 && (as.skillCooldowns?.single_heal || 0) > 0)
+        ) {
           secondaryCastSuccess += 1;
         }
         expect(ch.mp).toBeGreaterThanOrEqual(0);

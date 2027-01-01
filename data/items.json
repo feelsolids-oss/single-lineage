@@ -294,26 +294,6 @@
       "desc": "300초 동안 공격 속도 +20%, 이동 속도 +15% 가속 효과를 얻습니다."
     },
     {
-      "id": "holy_water",
-      "name": "정화의 성수",
-      "shortName": "정화성수",
-      "slot": "consumable",
-      "kind": "consumable",
-      "grade": "common",
-      "price": 260,
-      "sellPrice": 52,
-      "stackable": true,
-      "weight": 2,
-      "sprite": "potion_holy",
-      "duration": 300,
-      "vsTags": {
-        "undead": 0.18,
-        "demon": 0.15
-      },
-      "shopCategory": "consumables",
-      "desc": "300초 동안 무기에 성광을 축성하여 언데드(+18%) 및 마족(+15%) 태그 대상 공격 시 추가 피해를 입힙니다."
-    },
-    {
       "id": "blessed_scroll",
       "name": "축복의 강화 서",
       "shortName": "축복강화서",

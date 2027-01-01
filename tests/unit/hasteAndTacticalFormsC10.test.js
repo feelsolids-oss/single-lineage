@@ -315,7 +315,7 @@ describe('[Phase C10] 1·2단 가속 소모품 도핑 & 6단계 레벨별 전술
       { id: FORM_IMPRINT_SCROLL_ID, price: 420 }
     ];
 
-    expect(Object.keys(CANONICAL_SHOP_CATALOG_PRICES)).toHaveLength(32);
+    expect(Object.keys(CANONICAL_SHOP_CATALOG_PRICES)).toHaveLength(31);
     for (const spec of expectedNewItems) {
       const itemDef = GameData.ITEMS[spec.id];
       expect(itemDef).toBeTruthy();
@@ -358,11 +358,11 @@ describe('[Phase C10] 1·2단 가속 소모품 도핑 & 6단계 레벨별 전술
       sqlPrices[match[1]] = Number(match[2]);
     }
     expect(Object.keys(sqlPrices)).toHaveLength(36);
-    const retiredShopIds = new Set(['teleport_scroll', 'return_scroll', 'poly_scroll', 'blessed_scroll']);
+    const retiredShopIds = new Set(['teleport_scroll', 'return_scroll', 'poly_scroll', 'blessed_scroll', 'holy_water']);
     const activeC10Prices = Object.fromEntries(
       Object.entries(sqlPrices).filter(([itemId]) => !retiredShopIds.has(itemId))
     );
-    expect(Object.keys(activeC10Prices)).toHaveLength(32);
+    expect(Object.keys(activeC10Prices)).toHaveLength(31);
     expect(CANONICAL_SHOP_CATALOG_PRICES).toEqual(activeC10Prices);
   });
 

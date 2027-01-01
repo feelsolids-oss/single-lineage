@@ -536,39 +536,8 @@ export function evaluateAutoCrisisEscape({
  * - 비언데드(야수/골렘/마족/화염 단독/무타겟 등) 사냥터 발동 0건
  * - 이미 성수 버프가 활성(holyWaterRemainSec > 0) 중이면 중복 복용 0건
  */
-export function evaluateAutoHolyWater({
-  autoUseHolyWater = true,
-  hp = 0,
-  inSafeZone = false,
-  holyWaterRemainSec = 0,
-  holyWaterStock = 0,
-  targetTags = null,
-  engagedUndead = false
-} = {}) {
-  if (autoUseHolyWater === false) {
-    return { shouldConsume: false, reason: 'TOGGLE_OFF', waitingForStock: false };
-  }
-  if (!(Number(hp) > 0)) {
-    return { shouldConsume: false, reason: 'PLAYER_DEAD', waitingForStock: false };
-  }
-  if (inSafeZone) {
-    return { shouldConsume: false, reason: 'SAFE_ZONE_BLOCKED', waitingForStock: false };
-  }
-  const hasUndeadTag =
-    (Array.isArray(targetTags) &&
-      targetTags.some((t) => typeof t === 'string' && t.trim().toLowerCase() === 'undead')) ||
-    engagedUndead === true;
-  if (!hasUndeadTag) {
-    return { shouldConsume: false, reason: 'NOT_UNDEAD_TARGET', waitingForStock: false };
-  }
-  if (Number(holyWaterRemainSec) > 0) {
-    return { shouldConsume: false, reason: 'BUFF_ACTIVE', waitingForStock: false };
-  }
-  const cleanStock = Math.max(0, Math.floor(Number(holyWaterStock) || 0));
-  if (cleanStock < 1) {
-    return { shouldConsume: false, reason: 'OUT_OF_STOCK', waitingForStock: true };
-  }
-  return { shouldConsume: true, reason: 'UNDEAD_ENGAGED', waitingForStock: false };
+export function evaluateAutoHolyWater() {
+  return { shouldConsume: false, reason: 'HOLY_WATER_REMOVED', waitingForStock: false };
 }
 
 /**
@@ -1056,23 +1025,6 @@ export function decideAutoActions(snap = {}) {
       : Array.isArray(snap.target?.tags)
         ? snap.target.tags
         : null;
-  const holyCheck = evaluateAutoHolyWater({
-    autoUseHolyWater: settings.autoUseHolyWater !== false,
-    hp,
-    inSafeZone,
-    holyWaterRemainSec: buffs.holyWaterRemainSec || 0,
-    holyWaterStock: stock.holy_water || 0,
-    targetTags: resolvedTargetTags,
-    engagedUndead: Boolean(snap.engagedUndead)
-  });
-  if (holyCheck.shouldConsume) {
-    consumables.push({
-      id: 'holy_water',
-      priority: 3,
-      category: 'sanctify_undead',
-      reason: holyCheck.reason
-    });
-  }
 
   // [Phase C6] 비안전지대 전용 동행체 자동 재소환 (속삭임 섬 안전지대 소모 0건)
   const companionSummonCheck = evaluateAutoCompanionSummon({

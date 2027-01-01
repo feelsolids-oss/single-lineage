@@ -26,10 +26,40 @@ export const TOP_LEFT_SUPPRESSED_SKILL_BADGE_IDS = Object.freeze([
 
 const TOP_LEFT_SUPPRESSED_SKILL_BADGE_SET = new Set(TOP_LEFT_SUPPRESSED_SKILL_BADGE_IDS);
 
+/**
+ * 좌상단 통합 버프창(#topLeftBuffWindow)에 집결되는 장기·상태 버프 배지 표준 ID 목록
+ */
+export const TOP_LEFT_CONSOLIDATED_BUFF_BADGE_IDS = Object.freeze([
+  'orbBuffStage1Badge',
+  'orbBuffStage2Badge',
+  'hudHasteBadge',
+  'hudTacticalFormBadge',
+  'hudPolyBadge',
+  'hudCompanionBadge',
+  'hudPartySynergyBadge',
+  'hudShackleBadge'
+]);
+
 export function shouldShowTopLeftBuffBadge(badgeId = '') {
   const cleanId = String(badgeId || '').trim();
   if (!cleanId) return false;
+  if (cleanId === 'hudHolyWaterBadge') return false;
   return !TOP_LEFT_SUPPRESSED_SKILL_BADGE_SET.has(cleanId);
+}
+
+/**
+ * 전체 인터페이스 숨김/펼치기(전투 집중 모드) 뷰모델을 순수 산출한다.
+ */
+export function resolveHudVisibilityState(isHidden = false) {
+  const hidden = Boolean(isHidden);
+  return {
+    hidden,
+    inlineButtonLabel: '👁 UI 숨김',
+    floatingRestoreLabel: '👁 UI 펼치기',
+    popoverButtonLabel: hidden ? '전체 UI 펼치기' : '전체 UI 숨기기 (전투 집중)',
+    ariaPressed: hidden ? 'true' : 'false',
+    cameraInsets: hidden ? { top: 0, bottom: 0 } : null
+  };
 }
 
 /**

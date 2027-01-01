@@ -301,16 +301,19 @@ describe('[Phase C26] 보스 광역 공격·자동회피 삭제·주문서 통�
     }
   });
 
-  it('3) 축복의 강화 서(blessed_scroll)와 구형 중복 주문서 3종이 상점 판매 목록(32종) 및 C26 SQL api_shop_buy에서 완전히 제외된다', () => {
+  it('3) 축복의 강화 서(blessed_scroll)·정화의 성수(holy_water)와 구형 중복 주문서 3종이 상점 판매 목록(31종) 및 최신 SQL api_shop_buy에서 완전히 제외된다', () => {
     const removedShopIds = ['blessed_scroll', 'return_scroll', 'teleport_scroll', 'poly_scroll'];
     const shopIds = [
       ...GameData.SHOP_CATALOG.consumables,
       ...GameData.SHOP_CATALOG.equipment
     ];
 
-    expect(shopIds).toHaveLength(32);
-    expect(Object.keys(CANONICAL_SHOP_CATALOG_PRICES)).toHaveLength(32);
+    expect(shopIds).toHaveLength(31);
+    expect(Object.keys(CANONICAL_SHOP_CATALOG_PRICES)).toHaveLength(31);
     expect(new Set(shopIds)).toEqual(new Set(Object.keys(CANONICAL_SHOP_CATALOG_PRICES)));
+    expect(GameData.ITEMS.holy_water).toBeUndefined();
+    expect(shopIds).not.toContain('holy_water');
+    expect(CANONICAL_SHOP_CATALOG_PRICES.holy_water).toBeUndefined();
 
     for (const removedId of removedShopIds) {
       expect(GameData.ITEMS[removedId]).toBeDefined(); // 기존 배포 아이템 ID 자체는 보존(불변식 ③)
@@ -331,12 +334,12 @@ describe('[Phase C26] 보스 광역 공격·자동회피 삭제·주문서 통�
       expect(CANONICAL_SHOP_CATALOG_PRICES[keptId]).toBeGreaterThan(0);
     }
 
-    // C26 SQL 마이그레이션 api_shop_buy 카탈로그 32종 1:1 일치 검증
+    // C27 SQL 마이그레이션 api_shop_buy 카탈로그 31종 1:1 일치 검증
     const sqlPath = path.join(
       REPO_ROOT,
       'supabase',
       'migrations',
-      '20270101193000_phase_c26_boss_aoe_scroll_unify_shop_sync.sql'
+      '20270101203000_phase_c27_affix_purify_recovery_holy_water_remove.sql'
     );
     expect(fs.existsSync(sqlPath)).toBe(true);
     const sqlSrc = fs.readFileSync(sqlPath, 'utf8');
@@ -348,10 +351,10 @@ describe('[Phase C26] 보스 광역 공격·자동회피 삭제·주문서 통�
     while ((match = tupleRe.exec(sqlSrc)) !== null) {
       sqlPrices[match[1]] = Number(match[2]);
     }
-    expect(Object.keys(sqlPrices)).toHaveLength(32);
+    expect(Object.keys(sqlPrices)).toHaveLength(31);
     expect(sqlPrices).toEqual(CANONICAL_SHOP_CATALOG_PRICES);
-    expect(sqlSrc).toContain("'shop_catalog_count', 32");
-    expect(sqlSrc).toContain("'blessed_scroll_shop_removed', true");
+    expect(sqlSrc).toContain("'shop_catalog_count', 31");
+    expect(sqlSrc).toContain("'holy_water_removed', true");
     expect(sqlSrc).toContain("notify pgrst, 'reload schema'");
   });
 });

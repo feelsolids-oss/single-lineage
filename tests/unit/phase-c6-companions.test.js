@@ -488,7 +488,6 @@ describe('[Phase C6] 1인 1슬롯 사역마·원소 정령 동행 계약·소환
     const restored = deserializeAutoSettings(legacyV1Raw);
     expect(restored.mpReservePct).toBe(35);
     expect(restored.autoSurvivalSkill).toBe(false);
-    expect(restored.autoUseHolyWater).toBe(true);
     expect(restored.autoReturnEnabled).toBe(true);
     expect(restored.autoReturnHpPct).toBe(20);
     expect(restored.autoLeapOnDanger).toBe(true);
@@ -504,7 +503,6 @@ describe('[Phase C6] 1인 1슬롯 사역마·원소 정령 동행 계약·소환
     const roundTripped = loadStoredAutoSettings(fakeStorage);
     expect(roundTripped.autoSummonCompanion).toBe(false);
     expect(roundTripped.pvpDefensePolicy).toBe('self_defense');
-    expect(roundTripped.autoUseHolyWater).toBe(true);
 
     const panelHtml = buildAutoPolicyPanelHtml(roundTripped);
     expect(panelHtml).toContain('chkAutoSummonCompanion');

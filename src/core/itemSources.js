@@ -11,7 +11,6 @@ const SHOP_CONSUMABLE_PRICE_FALLBACK = Object.freeze({
   weapon_scroll: 2600,
   armor_scroll: 2000,
   haste_potion: 320,
-  holy_water: 260,
   soul_bond_stone: 320,
   swift_elixir: 180,
   valor_draught: 340,

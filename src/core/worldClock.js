@@ -180,7 +180,7 @@ export function resolveWorldClock(nowMs) {
    ========================================================================== */
 
 export const NIGHT_UNDEAD_FRENZY_ANNOUNCEMENT =
-  '[월드] 밤의 장막이 내려 언데드 몬스터가 붉은 안광을 띠며 폭주합니다! (처치 보상 +15% · 정화의 성수 효율 상승)';
+  '[월드] 밤의 장막이 내려 언데드 몬스터가 붉은 안광을 띠며 폭주합니다! (처치 보상 +15% · 정화의 장비 언데드 피해 유효)';
 
 export const NIGHT_UNDEAD_FRENZY_SPECS = Object.freeze({
   inactive: Object.freeze({

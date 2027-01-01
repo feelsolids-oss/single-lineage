@@ -905,7 +905,8 @@ export function createCombatDomain(ctx = {}) {
       hitRate,
       doubleHitChance,
       evasionBonus: tempoModifiers.evasionBonus,
-      mpRegenBonus: tempoModifiers.mpRegenBonus,
+      mpRegenBonus: (Number(tempoModifiers.mpRegenBonus) || 0) + (Number(affixModifiers.mpRegenBonus) || 0),
+      undeadAffixBonus: Number(affixModifiers.undeadBonus) || 0,
       bossTelegraphReduction: Math.min(
         0.25,
         (Number(tempoModifiers.bossTelegraphReduction) || 0) + equipTelegraphReduction
@@ -1212,65 +1213,7 @@ export function createCombatDomain(ctx = {}) {
       );
     }
 
-    // [Phase C3] 언데드 교전/타겟팅 시에만 정화의 성수 자동 복용 (비언데드 및 안전지대 낭비 0건)
     const curMap = GameData.MAPS[player.mapId];
-    const inSafeZone = Boolean(
-      !curMap ||
-        curMap.isSafeZone ||
-        curMap.safe ||
-        actions.isPointInSafePad?.(curMap, player.x, player.y)
-    );
-    const holyStock = Math.max(0, Math.floor(Number(player.consumables?.[HOLY_WATER_ITEM_ID] || 0)));
-    const autoHolyOn = player.autoSettings.autoUseHolyWater !== false;
-    if (holyStock >= 1 || !autoHolyOn) {
-      state.autoBuffWaitLogged.holy_water = false;
-    }
-
-    const activeTarget =
-      actorState.targetMonster && actorState.targetMonster.hp > 0
-        ? actorState.targetMonster
-        : null;
-    const targetTags = activeTarget ? activeTarget.tpl?.tags || activeTarget.tags || [] : null;
-    let engagedUndead = false;
-    if (!activeTarget && (autoHunt || inCombat) && !inSafeZone) {
-      const monsters = state.monsters || [];
-      for (let i = 0; i < monsters.length; i += 1) {
-        const m = monsters[i];
-        if (
-          m &&
-          m.hp > 0 &&
-          isEngagedMonster(m) &&
-          Math.hypot(m.x - player.x, m.y - player.y) <= 8 &&
-          Array.isArray(m.tpl?.tags) &&
-          m.tpl.tags.includes('undead')
-        ) {
-          engagedUndead = true;
-          break;
-        }
-      }
-    }
-
-    if (autoHunt || inCombat || activeTarget) {
-      const holyCheck = evaluateAutoHolyWater({
-        autoUseHolyWater: autoHolyOn,
-        hp: player.hp,
-        inSafeZone,
-        holyWaterRemainSec: Number(player.buffs.holyWaterRemainSec || 0),
-        holyWaterStock: holyStock,
-        targetTags,
-        engagedUndead
-      });
-      if (holyCheck.shouldConsume) {
-        state.autoBuffWaitLogged.holy_water = false;
-        useConsumableItem(HOLY_WATER_ITEM_ID, true);
-      } else if (holyCheck.waitingForStock && !state.autoBuffWaitLogged.holy_water) {
-        state.autoBuffWaitLogged.holy_water = true;
-        actions.log?.(
-          '[자동 축성] 정화의 성수가 소진되어 재보충 시까지 일반 타격으로 교전을 지속합니다. (AUTO 유지)',
-          'info'
-        );
-      }
-    }
 
     // [Phase C6] 비안전지대에서 활성 동행이 지정되어 있고 소환 시간이 만료되었으며 영혼 결속석을 보유 중일 때만 자동 재소환
     // (속삭임 섬 안전지대에서는 절대 자동 소모되지 않음)
@@ -1499,7 +1442,7 @@ export function createCombatDomain(ctx = {}) {
       },
       buffs: {
         secondaryActive: stanceActive,
-        holyWaterRemainSec: player.buffs?.holyWaterRemainSec || 0,
+        holyWaterRemainSec: 0,
         counterStanceRemainSec: player.buffs?.counterStanceRemainSec || 0,
         shadowEvasionRemainSec: player.buffs?.shadowEvasionRemainSec || 0,
         galeBowRemainSec: player.buffs?.galeBowRemainSec || 0,
@@ -1718,14 +1661,25 @@ export function createCombatDomain(ctx = {}) {
 
   function resolveEquippedWeaponVsTags() {
     const weaponInst = state.player?.equipment?.weapon;
-    if (!weaponInst) return null;
-    const tpl =
-      GameData.EQUIP_TEMPLATES[weaponInst.templateId || weaponInst.itemId] || weaponInst;
-    return tpl?.vsTags || weaponInst.vsTags || null;
+    const tpl = weaponInst
+      ? GameData.EQUIP_TEMPLATES[weaponInst.templateId || weaponInst.itemId] || weaponInst
+      : null;
+    const baseVs = tpl?.vsTags || weaponInst?.vsTags || null;
+    const undeadAffix =
+      Number(state.derivedStats?.undeadAffixBonus) ||
+      Number(state.derivedStats?.affixModifiers?.undeadBonus) ||
+      Number(aggregateEquippedAffixModifiers(state.player?.equipment).undeadBonus) ||
+      0;
+    if (!baseVs && !(undeadAffix > 0)) return null;
+    const merged = baseVs ? { ...baseVs } : {};
+    if (undeadAffix > 0) {
+      merged.undead = Number(((Number(merged.undead) || 0) + undeadAffix).toFixed(4));
+    }
+    return merged;
   }
 
   function isHolyWaterBuffActive() {
-    return (Number(state.player?.buffs?.holyWaterRemainSec) || 0) > 0;
+    return false;
   }
 
   function resolvePlayerHitOnMonster(mob, damageMult = 1.0, opts = {}) {
@@ -5207,21 +5161,6 @@ export function createCombatDomain(ctx = {}) {
         isAuto
           ? `[자동 버프] 속도 향상 물약을 자동 사용하여 가속 효과를 갱신했습니다! (${tpl.duration}초)`
           : `[속도 향상 물약] 몸이 가벼워지며 공격속도와 이동속도가 빨라집니다! (${tpl.duration}초)`,
-        'drop'
-      );
-    } else if (itemId === HOLY_WATER_ITEM_ID) {
-      player.consumables[itemId] -= 1;
-      const dur = Math.max(1, Number(tpl.duration) || HOLY_WATER_DURATION_SEC);
-      player.buffs.holyWaterRemainSec = dur;
-      SoundEngine.playPotionDrink();
-      if (!isAuto) {
-        actions.spawnBurstParticles?.(player.x, player.y, VALTRA_PALETTE_BY_KEY.holy_ivory, 16);
-      }
-      actions.addFloatingText?.(player.x, player.y - 0.15, '성수 축성!', 'weakness');
-      actions.log?.(
-        isAuto
-          ? `[자동 축성] 언데드 교전을 감지하여 [정화의 성수]를 자동 사용했습니다! (${dur}초간 언데드 대상 피해 +18%)`
-          : `[정화의 성수] 무기에 성광이 축성되어 ${dur}초 동안 언데드 대상 추가 피해 +18% 효과가 부여됩니다!`,
         'drop'
       );
     } else if (itemId === 'teleport_scroll') {

@@ -41,7 +41,6 @@ export function buildAutoPolicyPanelHtml(cfg = {}) {
       </div>
       ${checkRow('chkAutoAttackSkill', '공격 스킬 자동 사용', s.autoAttackSkill)}
       ${checkRow('chkAutoSurvivalSkill', '생존·회복 스킬 자동 사용', s.autoSurvivalSkill)}
-      ${checkRow('chkAutoUseHolyWater', '언데드 교전 시 정화의 성수 자동 사용', s.autoUseHolyWater)}
 
       <div class="ap-title">⚡ 1·2단 가속 & 전술 형상 자동 도핑 정책</div>
       ${checkRow('chkAutoHasteStage1', '1단 가속 [신속의 비약] 만료 시 자동 사용 (공용 300초)', s.autoHasteStage1)}
@@ -132,10 +131,6 @@ export function bindAutoPolicyPanel(root, onChange, hooks = {}) {
   if (atk) atk.onchange = (e) => onChange({ autoAttackSkill: Boolean(e.target.checked) });
   const sur = root?.querySelector('#chkAutoSurvivalSkill');
   if (sur) sur.onchange = (e) => onChange({ autoSurvivalSkill: Boolean(e.target.checked) });
-  const holy = root?.querySelector('#chkAutoUseHolyWater');
-  if (holy) {
-    holy.onchange = (e) => onChange({ autoUseHolyWater: Boolean(e.target.checked) });
-  }
   const hs1 = root?.querySelector('#chkAutoHasteStage1');
   if (hs1) hs1.onchange = (e) => onChange({ autoHasteStage1: Boolean(e.target.checked) });
   const hs2 = root?.querySelector('#chkAutoHasteStage2');

@@ -134,7 +134,7 @@ describe('[P-G2-2] Lv.60 밸런스 밴드 재설정 · 4클래스 엔드 구간 
       ['endgameBoss4pTtkLv60Sec', TARGET_BANDS.endgameBoss4pTtkLv60Sec.max + 20], // 보스 정체
       ['endgameDpsSpreadRatioLv60', TARGET_BANDS.endgameDpsSpreadRatioLv60.max + 0.25], // 클래스 DPS 편차 초과
       ['avgCroniaBurnRateLv60', 0.94], // 과소각·파산 위험
-      ['endgameLegendariesPerHour', 0.5] // 전설 공급 고갈
+      ['endgameLegendariesPerHour', 0.05] // 전설 공급 고갈
     ];
 
     for (const [metricKey, badVal] of breachCases) {
