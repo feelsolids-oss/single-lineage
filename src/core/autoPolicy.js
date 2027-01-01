@@ -1069,6 +1069,17 @@ export function decideAutoActions(snap = {}) {
     }
   }
 
+  if (!skill && engagedCount >= 1) {
+    const counterSk = canCastReady('counter_stance', 'survival');
+    if (
+      counterSk &&
+      !isStanceBuffActive('counter_stance') &&
+      canSpendAttackMp({ mp: mpCur, maxMp: mpCap, mpCost: counterSk.mpCost, reserveRatio }).allowed
+    ) {
+      skill = makeSkillAction(counterSk, 3, 'buff');
+    }
+  }
+
   if (!skill && (hasTarget || engagedCount >= 1)) {
     const roarSk = canCastReady('ironwall_roar', 'survival');
     if (

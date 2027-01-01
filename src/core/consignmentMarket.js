@@ -36,7 +36,8 @@ export const MARKET_LISTING_DURATION_HOURS = 72;
 export const MARKET_BASE_FEE_BPS = 500; // 기본 5% 정산 소각 수수료
 export const MARKET_SANCTUARY_FEE_BPS = 300; // 성소 수호 결의단(비혼돈) 3% 감면 수수료
 export const MARKET_CHAOTIC_THRESHOLD = 300;
-export const MARKET_BAG_SLOT_CAP = 50;
+export const MARKET_BAG_SLOT_CAP = 150;
+export const MARKET_STACK_BAG_SLOT_CAP = 50;
 export const MARKET_STACK_QTY_CAP = 9999;
 export const MARKET_ESCROW_SENDER_NAME = '속삭임 섬 위탁 거래소';
 
@@ -620,16 +621,19 @@ export function evaluateMarketPurchase({
     };
   }
 
-  if (listing.isEquip) {
-    const bagEquipCnt = Array.isArray(buyer.bagEquips) ? buyer.bagEquips.length : 0;
-    if (bagEquipCnt >= MARKET_BAG_SLOT_CAP) {
-      return {
-        canBuy: false,
-        code: 'BUYER_BAG_FULL',
-        reason: `장비 가방(${MARKET_BAG_SLOT_CAP}칸)이 가득 차 구매할 수 없습니다. 가방을 먼저 비워주세요.`
-      };
-    }
-  } else {
+  const bagEquipCnt = Array.isArray(buyer.bagEquips) ? buyer.bagEquips.length : 0;
+  if (bagEquipCnt >= MARKET_BAG_SLOT_CAP) {
+    return {
+      canBuy: false,
+      code: 'BUYER_BAG_FULL',
+      reason:
+        bagEquipCnt > MARKET_BAG_SLOT_CAP
+          ? `장비 가방 용량 초과(${bagEquipCnt}/${MARKET_BAG_SLOT_CAP}칸) — 가방을 비우기 전까지 새로운 아이템을 구매할 수 없습니다.`
+          : `장비 가방(${MARKET_BAG_SLOT_CAP}칸)이 가득 차 구매할 수 없습니다. 가방을 먼저 비워주세요.`
+    };
+  }
+
+  if (!listing.isEquip) {
     const consumables = buyer.consumables && typeof buyer.consumables === 'object' ? buyer.consumables : {};
     const existingQty = Math.max(0, Math.floor(Number(consumables[listing.itemId]) || 0));
     if (existingQty > 0) {
@@ -642,11 +646,11 @@ export function evaluateMarketPurchase({
       }
     } else {
       const stackKinds = Object.values(consumables).filter((n) => Math.floor(Number(n) || 0) > 0).length;
-      if (stackKinds >= MARKET_BAG_SLOT_CAP) {
+      if (stackKinds >= MARKET_STACK_BAG_SLOT_CAP) {
         return {
           canBuy: false,
           code: 'BUYER_BAG_FULL',
-          reason: `소모품·재료 가방(${MARKET_BAG_SLOT_CAP}종)이 가득 차 구매할 수 없습니다.`
+          reason: `소모품·재료 가방(${MARKET_STACK_BAG_SLOT_CAP}종)이 가득 차 구매할 수 없습니다.`
         };
       }
     }

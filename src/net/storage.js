@@ -331,14 +331,15 @@ export const StorageService = (() => {
       }
     });
 
-    // 3. 인벤토리 미장착 장비 (bag_slot: 50..99, 최대 50칸)
-    // 레거시/비정상 상태에서 50개를 초과했을 경우 잠금·고강화·감정옵션·희귀 장비를 우선 보존
+    // 3. 인벤토리 미장착 장비 (기본 150칸 bag_slot: 50..199 + 초과 줍기 영속 버퍼 200..999, 최대 950건)
+    // 비정상 초과(950개 초과) 시 잠금·고강화·감정옵션/미감정·희귀 장비를 우선 보존
     let bagSlot = 50;
+    const MAX_PERSISTED_BAG_EQUIPS = 950;
     const rawBagEquips = (characterData.bagEquips || []).filter(
       (eq) => eq && (eq.templateId || eq.itemId)
     );
     let bagEquipsToSave = rawBagEquips;
-    if (rawBagEquips.length > 50) {
+    if (rawBagEquips.length > MAX_PERSISTED_BAG_EQUIPS) {
       const rarityRank = { legend: 4, legendary: 4, hero: 3, rare: 2, uncommon: 1, common: 0 };
       const ranked = rawBagEquips.map((eq, idx) => {
         const isLocked = eq.locked === true || eq.is_locked === true ? 1 : 0;
@@ -354,12 +355,12 @@ export const StorageService = (() => {
         return { eq, idx, score };
       });
       ranked.sort((a, b) => (b.score !== a.score ? b.score - a.score : a.idx - b.idx));
-      const keepIdx = new Set(ranked.slice(0, 50).map((r) => r.idx));
+      const keepIdx = new Set(ranked.slice(0, MAX_PERSISTED_BAG_EQUIPS).map((r) => r.idx));
       bagEquipsToSave = rawBagEquips.filter((_, idx) => keepIdx.has(idx));
     }
     bagEquipsToSave.forEach((eq) => {
       const itemId = eq?.templateId || eq?.itemId;
-      if (eq && itemId && bagSlot <= 99) {
+      if (eq && itemId && bagSlot <= 999) {
         const canonical = getCanonicalItemSlot(itemId, eq.slot);
         const slot = VALID_ITEM_EQUIP_SLOTS.includes(canonical) ? canonical : null;
         const identified = isEquipIdentified(eq);
@@ -384,11 +385,11 @@ export const StorageService = (() => {
       }
     });
 
-    // 4. 개인 창고 보관 장비 (bag_slot: 100..199)
-    let whSlot = 100;
+    // 4. 개인 창고 보관 장비 (bag_slot: 1000..1099, 최대 100칸 — 가방 초과 줍기 50..999와 완전 분리)
+    let whSlot = 1000;
     (characterData.warehouse?.equips || []).forEach((eq) => {
       const itemId = eq?.templateId || eq?.itemId;
-      if (eq && itemId && whSlot <= 199) {
+      if (eq && itemId && whSlot <= 1099) {
         const canonical = getCanonicalItemSlot(itemId, eq.slot);
         const slot = VALID_ITEM_EQUIP_SLOTS.includes(canonical) ? canonical : null;
         const identified = isEquipIdentified(eq);
@@ -413,8 +414,8 @@ export const StorageService = (() => {
       }
     });
 
-    // 10 장착 + 50 소모품 + 50 가방장비 + 100 창고장비 = 최대 210건 수용
-    return items.slice(0, 220);
+    // 10 장착 + 50 소모품 + 950 가방장비(기본 150 + 초과 줍기 800) + 100 창고장비 = 최대 1,110건 수용
+    return items.slice(0, 1150);
   }
 
   function buildProgressPatch(characterData) {

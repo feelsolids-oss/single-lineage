@@ -3908,7 +3908,7 @@ export function initUI() {
       }</span>
       <span style="display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap;">
         <button type="button" class="btn-classic arcane" id="btnOpenIdentifyRangeCodex" style="padding:2px 8px; font-size:10.5px;">📊 감정 최소~최대 수치표</button>
-        <span style="font-size:11px; color:${p.bagEquips.length >= 50 ? '#fca5a5' : '#cbd5e1'};">미장착 가방: <strong>${p.bagEquips.length} / 50칸</strong></span>
+        <span style="font-size:11px; color:${p.bagEquips.length >= 150 ? '#fca5a5' : '#cbd5e1'};">미장착 가방: <strong>${p.bagEquips.length} / 150칸</strong>${p.bagEquips.length > 150 ? ` <span style="color:#fbbf24;">(초과 +${p.bagEquips.length - 150} · 구매 제한)</span>` : ''}</span>
       </span>
     `;
     listPane.appendChild(sec2Title);
@@ -5634,8 +5634,15 @@ export function initUI() {
         return '보유 뎅이 부족합니다.';
       case 'STACK_LIMIT_EXCEEDED':
         return '아이템 최대 보유 한도(9,999개)를 초과할 수 없습니다.';
-      case 'INVENTORY_FULL':
+      case 'INVENTORY_FULL': {
+        const bagCnt = GameEngine.getState()?.player?.bagEquips?.length || 0;
+        if (bagCnt >= 150) {
+          return bagCnt > 150
+            ? `가방 용량 초과(${bagCnt}/150칸) — 가방을 비우기 전까지 새 아이템을 구매할 수 없습니다.`
+            : '가방(150칸)이 가득 찼습니다 — 가방을 비우기 전까지 새 아이템을 구매할 수 없습니다.';
+        }
         return '가방 빈 슬롯이 부족합니다.';
+      }
       case 'QTY_LIMIT_EXCEEDED':
         return '1회 최대 구매 수량은 999개입니다.';
       case 'NON_STACKABLE_QTY_LIMIT':
@@ -5666,7 +5673,7 @@ export function initUI() {
         </div>
         <div class="modal-split-placeholder">
           좌측 목록에서 미장착 가방 장비를 선택해 즉시 판매할 수 있습니다.<br/>
-          보유 미장착 장비: <strong>${p.bagEquips.length}개</strong> / 50칸
+          보유 미장착 장비: <strong>${p.bagEquips.length}개</strong> / 150칸${p.bagEquips.length >= 150 ? '<br/><span style="color:#fca5a5;">※ 가방(150칸)을 비워야 새 아이템 구매가 활성화됩니다.</span>' : ''}
         </div>
       `;
       return;
@@ -6311,9 +6318,9 @@ export function initUI() {
         div.appendChild(left);
         div.appendChild(wdBtn);
         div.querySelector('button').onclick = () => {
-          if ((p.bagEquips?.length || 0) >= 50) {
+          if ((p.bagEquips?.length || 0) >= 150) {
             GameEngine.log(
-              `⚠ 장비 가방(50/50칸)이 가득 차 창고에서 [${eq.name}]을(를) 찾을 수 없습니다.`,
+              `⚠ 장비 가방(${p.bagEquips.length}/150칸)이 가득 차 창고에서 [${eq.name}]을(를) 찾을 수 없습니다.`,
               'warn'
             );
             return;

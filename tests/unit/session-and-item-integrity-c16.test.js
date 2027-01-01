@@ -144,12 +144,12 @@ describe('[Phase C16] 세션 자동복원 무손실 · 50칸 가방 보호 · �
     expect(equippedRows.every((r) => typeof r.affix_id === 'string' && r.affix_id.length > 0)).toBe(true);
   });
 
-  it('2) 장비 가방 50칸 가득 찬 상태에서 unequipSlot 및 일반 장비 드랍 줍기는 아이템을 소실시키지 않고 안전 차단해야 한다', () => {
+  it('2) 장비 가방 150칸 가득 찬 상태에서 unequipSlot은 안전 차단하되, 필드 장비 드랍 줍기는 150칸 초과 시에도 계속 활성화되어야 한다', () => {
     const player = GameData.createNewCharacter('가방보호테스터', 'dark', '1234', '1111');
     player.level = 60;
     player.equipment.ring1 = GameData.instantiateEquip('ring_abyss_seal', 9);
     player.equipment.ring1.slot = 'ring1';
-    player.bagEquips = Array.from({ length: 50 }, (_, i) => ({
+    player.bagEquips = Array.from({ length: 150 }, (_, i) => ({
       ...GameData.instantiateEquip('ar_boots_1', 0),
       uid: `bag_eq_${i}`
     }));
@@ -180,28 +180,27 @@ describe('[Phase C16] 세션 자동복원 무손실 · 50칸 가방 보호 · �
     expect(unequipRes.ok).toBe(false);
     expect(unequipRes.code).toBe('BAG_FULL');
     expect(player.equipment.ring1?.templateId).toBe('ring_abyss_seal');
-    expect(player.bagEquips).toHaveLength(50);
+    expect(player.bagEquips).toHaveLength(150);
+    expect(logs.some((m) => m.includes('150/150칸'))).toBe(true);
 
     const entities = createEntitiesDomain({ state, actions });
     const picked = entities.collectDrop(0);
-    expect(picked).toBe(false);
-    expect(state.groundDrops).toHaveLength(1);
-    expect(player.bagEquips).toHaveLength(50);
-    expect(logs.some((m) => m.includes('50/50칸'))).toBe(true);
+    expect(picked).toBe(true);
+    expect(state.groundDrops).toHaveLength(0);
+    expect(player.bagEquips).toHaveLength(151);
   });
 
-  it('3) serializeCharacterItems는 최대 220건(10장착+40소모품+50가방+80창고=180건)을 절삭 없이 보존하고, 50칸 초과 비상 상태에서는 고강화·감정 장비를 우선 보존해야 한다', () => {
+  it('3) serializeCharacterItems는 150칸+초과 줍기 가방 장비(50..999)와 개인 창고(1000..1099)를 절삭 없이 완전 분리 보존하고, 950칸 초과 비상 상태에서는 고강화·감정 장비를 우선 보존해야 한다', () => {
     const ch = GameData.createNewCharacter('대용량테스터', 'wizard', '1234', '1111');
     ch.level = 60;
     ch.consumables = {};
     for (let i = 0; i < 40; i += 1) {
       ch.consumables[`cons_${i}`] = 10;
     }
-    ch.bagEquips = Array.from({ length: 50 }, (_, i) => ({
+    ch.bagEquips = Array.from({ length: 165 }, (_, i) => ({
       ...GameData.instantiateEquip('ar_boots_1', 0),
       uid: `low_${i}`
     }));
-    // 51번째로 고강화 감정 목걸이가 들어온 비상 상황
     const preciousNeck = {
       ...GameData.instantiateEquip('neck_archwyrm_fang', 12),
       uid: 'precious_neck',
@@ -219,13 +218,13 @@ describe('[Phase C16] 세션 자동복원 무손실 · 50칸 가방 보호 · �
     };
 
     const patch = StorageService.buildProgressPatch(ch);
-    const bagRows = patch.items.filter((r) => !r.equipped && r.bag_slot >= 50 && r.bag_slot <= 99);
-    const whRows = patch.items.filter((r) => !r.equipped && r.bag_slot >= 100);
+    const bagRows = patch.items.filter((r) => !r.equipped && r.bag_slot >= 50 && r.bag_slot <= 999);
+    const whRows = patch.items.filter((r) => !r.equipped && r.bag_slot >= 1000);
 
-    expect(bagRows).toHaveLength(50);
+    expect(bagRows).toHaveLength(166);
     expect(bagRows.some((r) => r.item_id === 'neck_archwyrm_fang' && r.enhance === 12 && r.affix_id === 'fierce')).toBe(true);
     expect(whRows).toHaveLength(80);
-    expect(patch.items.length).toBeGreaterThan(150);
+    expect(patch.items.length).toBeGreaterThan(250);
   });
 
   it('4) 활성 1:1 거래 중 주기 자동저장은 보류되고, 서버가 TRADE_SETTLED_RELOAD_REQUIRED를 반환하면 즉시 권위 상태를 재조회해야 한다', async () => {

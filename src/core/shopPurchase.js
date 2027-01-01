@@ -19,8 +19,11 @@ import { EQUIPMENT_SLOT_ORDER } from './equipmentSlots.js';
 export const SHOP_MAX_BULK_QTY = 999;
 export const SHOP_CONSUMABLE_MAX_STACK = 9999;
 export const SHOP_CONSUMABLE_SLOTS = 50; // bag_slot 0..49
-export const SHOP_EQUIP_BAG_SLOTS = 50; // bag_slot 50..99
-export const SHOP_TOTAL_ITEM_ROWS_MAX = 150;
+export const SHOP_EQUIP_BAG_SLOTS = 150; // bag_slot 50..199 (초과 줍기 버퍼 200..999, 창고 1000..1099)
+export const EQUIP_BAG_OVERFLOW_MAX_SLOTS = 950; // bag_slot 50..999 영속화 안전 상한
+export const PERSONAL_WAREHOUSE_SLOT_BASE = 1000; // bag_slot 1000..1099 개인 창고
+export const PERSONAL_WAREHOUSE_MAX_SLOTS = 100;
+export const SHOP_TOTAL_ITEM_ROWS_MAX = 1150;
 
 export const SHOP_QUICK_DELTAS = Object.freeze([10, 50, 100]);
 
@@ -153,6 +156,29 @@ export function computeShopInventoryCapacity({
   const itemId = String(item.id || item.templateId || '').trim();
   const totalRows = countTotalInventoryRows(player);
   const hasGlobalRowRoom = totalRows < Math.max(1, toNonNegInt(totalRowCap, SHOP_TOTAL_ITEM_ROWS_MAX));
+  const resolvedEquipCap = Math.max(1, toNonNegInt(equipSlotCap, SHOP_EQUIP_BAG_SLOTS));
+  const usedEquipSlots = Array.isArray(player?.bagEquips) ? player.bagEquips.length : 0;
+
+  // 가방이 150칸에 도달했거나 초과 줍기로 150칸을 넘은 상태에서는 비우기 전까지 새 아이템(소모품·장비 모두) 구매 차단
+  if (usedEquipSlots >= resolvedEquipCap) {
+    const currentOwned =
+      stackable && player?.consumables && typeof player.consumables === 'object'
+        ? toNonNegInt(player.consumables[itemId], 0)
+        : 0;
+    const resolvedMaxStack = stackable
+      ? Math.max(1, toNonNegInt(item.maxStack ?? maxStack, SHOP_CONSUMABLE_MAX_STACK))
+      : 1;
+    return {
+      capacity: 0,
+      currentOwned,
+      freeSlots: 0,
+      maxStack: resolvedMaxStack,
+      usedEquipSlots,
+      equipSlotCap: resolvedEquipCap,
+      bagPurchaseLocked: true,
+      reasonCode: 'INVENTORY_FULL'
+    };
+  }
 
   if (stackable) {
     const resolvedMaxStack = Math.max(
@@ -199,18 +225,17 @@ export function computeShopInventoryCapacity({
     };
   }
 
-  // 비중첩 장비: 1회 구매 상한 1개, bag_slot 50..99 잔여 슬롯 필요
-  const usedEquipSlots = Array.isArray(player?.bagEquips) ? player.bagEquips.length : 0;
-  const freeEquipSlots = Math.max(
-    0,
-    Math.max(1, toNonNegInt(equipSlotCap, SHOP_EQUIP_BAG_SLOTS)) - usedEquipSlots
-  );
+  // 비중첩 장비: 1회 구매 상한 1개, bag_slot 50..199 잔여 슬롯 필요
+  const freeEquipSlots = Math.max(0, resolvedEquipCap - usedEquipSlots);
   const canFitOne = hasGlobalRowRoom && freeEquipSlots > 0;
   return {
     capacity: canFitOne ? 1 : 0,
     currentOwned: 0,
     freeSlots: freeEquipSlots,
     maxStack: 1,
+    usedEquipSlots,
+    equipSlotCap: resolvedEquipCap,
+    bagPurchaseLocked: !canFitOne,
     reasonCode: canFitOne ? null : 'INVENTORY_FULL'
   };
 }
@@ -273,10 +298,16 @@ export function computeShopPurchaseBounds({
     disabledReason = '구매할 수 없는 상품입니다.';
   } else if (maxByInventory <= 0) {
     disabledCode = inv.reasonCode || 'INVENTORY_FULL';
-    disabledReason =
-      disabledCode === 'STACK_LIMIT_EXCEEDED'
-        ? `최대 보유 한도(${inv.maxStack.toLocaleString()}개)에 도달했습니다.`
-        : '가방 빈 슬롯이 부족합니다.';
+    if (disabledCode === 'STACK_LIMIT_EXCEEDED') {
+      disabledReason = `최대 보유 한도(${inv.maxStack.toLocaleString()}개)에 도달했습니다.`;
+    } else if (inv.bagPurchaseLocked) {
+      disabledReason =
+        inv.usedEquipSlots > inv.equipSlotCap
+          ? `가방 용량 초과(${inv.usedEquipSlots}/${inv.equipSlotCap}칸) — 가방을 비우기 전까지 새 아이템을 구매할 수 없습니다.`
+          : `가방(${inv.equipSlotCap}칸)이 가득 찼습니다 — 가방을 비우기 전까지 새 아이템을 구매할 수 없습니다.`;
+    } else {
+      disabledReason = '가방 빈 슬롯이 부족합니다.';
+    }
   } else if (maxByGold <= 0) {
     disabledCode = 'INSUFFICIENT_CUR';
     disabledReason = `뎅 부족 (최소 ${unitPrice.toLocaleString()} 필요)`;

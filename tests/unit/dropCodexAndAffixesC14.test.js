@@ -175,10 +175,10 @@ describe('[Phase C14] 드랍처 도감·사냥터 바로가기 & 드랍 장비 �
     const ringRow = patch.items.find((r) => r.equipped && r.equip_slot === 'ring1');
     const glovesRow = patch.items.find((r) => r.equipped && r.equip_slot === 'gloves');
     const bagBootRow = patch.items.find(
-      (r) => !r.equipped && Number(r.bag_slot) < 100 && r.item_id === 'boots_ash_strider'
+      (r) => !r.equipped && Number(r.bag_slot) < 1000 && r.item_id === 'boots_ash_strider'
     );
     const whNeckRow = patch.items.find(
-      (r) => !r.equipped && Number(r.bag_slot) >= 100 && r.item_id === 'neck_archwyrm_fang'
+      (r) => !r.equipped && Number(r.bag_slot) >= 1000 && r.item_id === 'neck_archwyrm_fang'
     );
 
     expect(ringRow?.affix_id).toBe('keen');
@@ -187,8 +187,8 @@ describe('[Phase C14] 드랍처 도감·사냥터 바로가기 & 드랍 장비 �
     expect(whNeckRow?.affix_id).toBe('vampiric');
 
     // api_get_character RPC 응답 형태(items / warehouse 분리)로 역직렬화 시 affixId 100% 복원 확인
-    const rpcItems = patch.items.filter((r) => r.equipped || Number(r.bag_slot ?? -1) < 100);
-    const rpcWarehouse = patch.items.filter((r) => !r.equipped && Number(r.bag_slot ?? -1) >= 100);
+    const rpcItems = patch.items.filter((r) => r.equipped || Number(r.bag_slot ?? -1) < 1000);
+    const rpcWarehouse = patch.items.filter((r) => !r.equipped && Number(r.bag_slot ?? -1) >= 1000);
     const hydrated = StorageService.hydrateCharacter({
       character: {
         id: '00000000-0000-0000-0000-000000000140',

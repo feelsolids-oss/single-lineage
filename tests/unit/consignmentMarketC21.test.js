@@ -298,9 +298,9 @@ describe('[Phase C21] 속삭임 섬 무인 위탁 거래소(장터 게시판) �
       }).code
     ).toBe('INSUFFICIENT_CRONIA');
 
-    // 장비 가방 50칸 포화 차단
+    // 장비 가방 150칸 포화 차단
     buyer.cur = 200000;
-    buyer.bagEquips = Array.from({ length: 50 }, (_, idx) => ({
+    buyer.bagEquips = Array.from({ length: 150 }, (_, idx) => ({
       uid: `eq_${idx}`,
       templateId: 'wp_knight_1',
       enchant: 0

@@ -244,14 +244,14 @@ describe('[Phase C4] 대장장이 철루 제작 공방(crafting.js · api_craft_
       }).code
     ).toBe(CRAFT_REJECT_CODES.INVALID_QTY);
 
-    // 4. 장비 가방 50칸 포화 및 스택 9,999 상한 거부
+    // 4. 장비 가방 150칸 포화 및 스택 9,999 상한 거부
     expect(
       evaluateCraftRecipe({
         recipe: weaponRecipe,
         qty: 1,
         cur: 200000,
         stocks: { ash_iron_ore: 30, ancient_bone_shard: 20, hellfire_ember: 10 },
-        bagEquipCount: 50,
+        bagEquipCount: 150,
         itemsById
       }).code
     ).toBe(CRAFT_REJECT_CODES.INVENTORY_FULL);

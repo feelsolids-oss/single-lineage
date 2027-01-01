@@ -622,13 +622,13 @@ export function createCombatDomain(ctx = {}) {
         const fullLegendName = formatAffixedEquipName(eTpl.name, rolledAffixId, 0, {
           identified: explicitPreIdentified
         });
-        if ((player.bagEquips?.length || 0) >= 50) {
+        if ((player.bagEquips?.length || 0) >= 950) {
           if (!player.warehouse) player.warehouse = { cur: 0, gold: 0, equips: [] };
           if (!Array.isArray(player.warehouse.equips)) player.warehouse.equips = [];
           if (player.warehouse.equips.length < 100) {
             player.warehouse.equips.push(newEquip);
             actions.log?.(
-              `📦 장비 가방(50/50칸)이 가득 차 전설 장비 [${fullLegendName}]을(를) 개인 창고에 자동 보관했습니다!`,
+              `📦 가방 초과 보관 상한(950개)에 도달해 전설 장비 [${fullLegendName}]을(를) 개인 창고에 자동 보관했습니다!`,
               'legend'
             );
           } else {
@@ -5768,8 +5768,8 @@ export function createCombatDomain(ctx = {}) {
     player.equipment = normalizeEquipmentMap(player.equipment);
     const cur = player.equipment[slot];
     if (!cur) return { ok: false, code: 'EMPTY_SLOT' };
-    if ((player.bagEquips?.length || 0) >= 50) {
-      const msg = `장비 가방(50/50칸)이 가득 차 [${cur.name}] 장착을 해제할 수 없습니다. 불필요한 장비를 판매하거나 창고에 보관해주세요.`;
+    if ((player.bagEquips?.length || 0) >= 150) {
+      const msg = `장비 가방(${player.bagEquips.length}/150칸)이 가득 차 [${cur.name}] 장착을 해제할 수 없습니다. 불필요한 장비를 판매하거나 창고에 보관해주세요.`;
       actions.log?.(`⚠ ${msg}`, 'warn');
       return { ok: false, code: 'BAG_FULL', msg };
     }
@@ -9607,8 +9607,8 @@ export function createCombatDomain(ctx = {}) {
         callerCharacterId: callerId
       });
       if (norm.isEquip) {
-        if ((player.bagEquips?.length || 0) >= 50) {
-          return { ok: false, code: 'BAG_FULL', error: '장비 가방(50칸)을 비운 뒤 회수해주세요.' };
+        if ((player.bagEquips?.length || 0) >= 150) {
+          return { ok: false, code: 'BAG_FULL', error: '장비 가방(150칸)을 비운 뒤 회수해주세요.' };
         }
         const inst = GameData.instantiateEquip(norm.itemId, norm.enhance, norm.affixId, {
           identified: norm.identified,

@@ -1460,15 +1460,17 @@ export function createEntitiesDomain(ctx = {}) {
     const simNow = state.worldTime || 0;
     const isTemporarilyExcluded = (obj) => (unreachableUntilByTarget.get(obj) || 0) > simNow;
 
-    const MAX_EQUIP_BAG_SLOTS = 50;
-    const isEquipBagFull = (player.bagEquips?.length || 0) >= MAX_EQUIP_BAG_SLOTS;
+    // 가방 150칸을 초과해도 드롭 장비 줍기는 계속 활성화 (DB 영속 상한 950칸 이내)
+    const MAX_EQUIP_BAG_OVERFLOW_SLOTS = 950;
+    const isEquipBagHardOverflowFull =
+      (player.bagEquips?.length || 0) >= MAX_EQUIP_BAG_OVERFLOW_SLOTS;
 
     if (player.autoSettings.autoLoot && state.groundDrops.length > 0) {
       let nearestDrop = null;
       let minDropDist = 5.2;
       state.groundDrops.forEach((d) => {
         if (isTemporarilyExcluded(d)) return;
-        if (isEquipBagFull && d.kind === 'equip') {
+        if (isEquipBagHardOverflowFull && d.kind === 'equip') {
           const tpl = GameData.EQUIP_TEMPLATES[d.templateId];
           const isLegendDrop = Boolean(tpl && (tpl.rarity === 'legend' || tpl.grade === 'legendary'));
           const hasWhSpace = (player.warehouse?.equips?.length || 0) < 100;
@@ -2019,7 +2021,8 @@ export function createEntitiesDomain(ctx = {}) {
     const d = state.groundDrops[index];
     if (!d || !player) return false;
 
-    const MAX_EQUIP_BAG_SLOTS = 50;
+    const MAX_EQUIP_BAG_SLOTS = 150;
+    const MAX_EQUIP_BAG_OVERFLOW_SLOTS = 950;
     let autoSoldDrop = false;
     if (d.kind === 'equip') {
       const tpl = GameData.EQUIP_TEMPLATES[d.templateId];
@@ -2037,14 +2040,16 @@ export function createEntitiesDomain(ctx = {}) {
           settings: player.autoSettings,
           isBound: Boolean(GameData.isBoundItem?.(d.templateId))
         });
-      const bagFull = (player.bagEquips?.length || 0) >= MAX_EQUIP_BAG_SLOTS;
+      // 기본 150칸을 넘어도 줍기는 활성화하며, 영속 안전 한도(950칸) 도달 시에만 보호 차단
+      const bagHardCeilingReached =
+        (player.bagEquips?.length || 0) >= MAX_EQUIP_BAG_OVERFLOW_SLOTS;
       const whHasSpace = (player.warehouse?.equips?.length || 0) < 100;
-      if (!autoSoldDrop && bagFull && (!isLegend || !whHasSpace)) {
+      if (!autoSoldDrop && bagHardCeilingReached && (!isLegend || !whHasSpace)) {
         const nowMs = Date.now();
         if (!state.lastEquipBagFullLogAt || nowMs - state.lastEquipBagFullLogAt >= 10000) {
           state.lastEquipBagFullLogAt = nowMs;
           actions.log?.(
-            `⚠ 장비 가방(${MAX_EQUIP_BAG_SLOTS}/${MAX_EQUIP_BAG_SLOTS}칸)이 가득 차 [${tpl.name}]을(를) 획득할 수 없습니다. 불필요한 장비를 판매하거나 등급별 자동 판매를 켜주세요.`,
+            `⚠ 가방 초과 보관 상한(${MAX_EQUIP_BAG_OVERFLOW_SLOTS}개)에 도달해 [${tpl.name}]을(를) 더 이상 획득할 수 없습니다. 장비를 판매하거나 정리해주세요.`,
             'warn'
           );
         }
@@ -2129,6 +2134,16 @@ export function createEntitiesDomain(ctx = {}) {
       };
       player.bagEquips.push(newEquip);
       state.saveGate?.markDirty?.('EQUIP_PICKUP');
+      if (player.bagEquips.length > MAX_EQUIP_BAG_SLOTS) {
+        const nowOverMs = Date.now();
+        if (!state.lastEquipBagOverflowLogAt || nowOverMs - state.lastEquipBagOverflowLogAt >= 15000) {
+          state.lastEquipBagOverflowLogAt = nowOverMs;
+          actions.log?.(
+            `📦 가방 기본 용량(${MAX_EQUIP_BAG_SLOTS}칸)을 초과해 획득했습니다 (현재 ${player.bagEquips.length}/${MAX_EQUIP_BAG_SLOTS}칸 · 가방을 비우기 전까지 새 아이템 구매 불가)`,
+            'warn'
+          );
+        }
+      }
       PowerSaveManager.recordItemGain(fullName, 1);
       HuntingReportTracker.recordEquipPickup({
         itemId: tpl.templateId,

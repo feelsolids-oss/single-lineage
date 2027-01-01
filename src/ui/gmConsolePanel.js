@@ -328,7 +328,7 @@ export function createGmConsolePanelController({
           🧰 강화·감정·제작·도핑 올인원 보급 세트 지급 (25종 전량 귀속)
         </button>
         <button type="button" class="gmc-btn danger-soft" data-gm-act="clear_bag" ${busy ? 'disabled' : ''}>
-          🗑 가방 미장착 아이템 비우기 (잠금 장비 보호 · 현재 장비가방 ${bagCount}/50칸)
+          🗑 가방 미장착 아이템 비우기 (잠금 장비 보호 · 현재 장비가방 ${bagCount}/150칸)
         </button>
       </div>
 

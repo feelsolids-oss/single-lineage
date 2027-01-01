@@ -315,8 +315,8 @@ describe('[Phase C19] 장비 잠금(🔒) 보호 & 감정 재연마(🔮 리롤)
 
     const patch = StorageService.buildProgressPatch(player);
     const equippedItems = patch.items.filter((r) => r.equipped === true);
-    const bagItems = patch.items.filter((r) => !r.equipped && r.bag_slot >= 50 && r.bag_slot < 100);
-    const whItems = patch.items.filter((r) => !r.equipped && r.bag_slot >= 100);
+    const bagItems = patch.items.filter((r) => !r.equipped && r.bag_slot >= 50 && r.bag_slot < 1000);
+    const whItems = patch.items.filter((r) => !r.equipped && r.bag_slot >= 1000);
 
     const hydrated = StorageService.hydrateCharacter({
       character: {

@@ -56,7 +56,7 @@ export function buildAutoPolicyPanelHtml(cfg = {}) {
       <div class="ap-title">🐾 사역마·원소 정령 동행 자동 정책</div>
       ${checkRow('chkAutoSummonCompanion', '사냥터 동행 자동 재소환 (만료 시 영혼 결속석 1개 자동 소모 · 안전지대 미소모)', s.autoSummonCompanion)}
 
-      <div class="ap-title">💰 드롭 장비 등급별 자동 판매 (가방 50칸 포화 방지 · 전설 영구 보호)</div>
+      <div class="ap-title">💰 드롭 장비 등급별 자동 판매 (가방 150칸 초과 방지 · 전설 영구 보호)</div>
       ${checkRow('chkAutoSellCommon', '일반(Common) 등급 드롭 장비 즉시 자동 판매', s.autoSellCommon)}
       ${checkRow('chkAutoSellRare', '희귀(Rare) 등급 드롭 장비 즉시 자동 판매', s.autoSellRare)}
       ${checkRow('chkAutoSellHero', '영웅(Hero) 등급 드롭 장비 즉시 자동 판매', s.autoSellHero)}

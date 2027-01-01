@@ -87,7 +87,7 @@ describe('[Phase C18] 감정 옵션(흡혈의 등 8종 affix_id) 탭 종료·드
 
     const savedWeapon = fullItems.find((r) => r.item_id === 'wp_knight_3' && r.equipped === true);
     const savedRing = fullItems.find((r) => r.item_id === 'ring_abyss_seal' && r.bag_slot === 50);
-    const savedWhCloak = fullItems.find((r) => r.item_id === 'cloak_abyss_veil' && r.bag_slot === 100);
+    const savedWhCloak = fullItems.find((r) => r.item_id === 'cloak_abyss_veil' && r.bag_slot === 1000);
     expect(savedWeapon?.affix_id).toBe('vampiric');
     expect(savedRing?.affix_id).toBe('keen');
     expect(savedWhCloak?.affix_id).toBe('avarice');

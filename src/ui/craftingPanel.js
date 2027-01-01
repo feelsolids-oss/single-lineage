@@ -432,7 +432,7 @@ export function createCraftingPanelController({
         : `
           <div class="craft-fixed-qty-line">
             <span>단조 수량: <strong>1개 고정</strong> (장비 아이템)</span>
-            <span>미장착 가방: <strong>${Array.isArray(p.bagEquips) ? p.bagEquips.length : 0} / 50칸</strong></span>
+            <span>미장착 가방: <strong>${Array.isArray(p.bagEquips) ? p.bagEquips.length : 0} / 150칸</strong></span>
           </div>
         `;
 

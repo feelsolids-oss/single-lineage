@@ -195,7 +195,9 @@ describe('[PH-2] gameEngine.js 5모듈 분할 및 런타임 동등성 검증', (
     // (이전 BASELINE_C24: { kills: 50, totalExp: 9768, totalGold: 17013 } -> runA === runB 결정론·밸런스 밴드 전수 유지 검증)
     // [Phase C27] 보스 출현 조건 잡몹 500마리당 1회 전환 및 정화의 성수 제거 반영 재기준화
     // (이전 BASELINE_C26: { kills: 46, totalExp: 9464, totalGold: 12022 } -> 10분 솔로 사냥 중 일반몹 연속 파밍으로 kills=93, runA === runB 결정론·밸런스 밴드 전수 유지 검증)
-    const BASELINE_P5_2 = { kills: 93, totalExp: 22750, totalGold: 12642 };
+    // [Phase C31] 철갑기사 반격 태세 쿨타임 8초(지속 8초) 상시 유지 및 가방 150칸+초과 줍기 정책 반영 재기준화
+    // (이전 BASELINE_C27: { kills: 93, totalExp: 22750, totalGold: 12642 } -> 반격 태세 상시 유지 반영, runA === runB 결정론·밸런스 밴드 전수 유지 검증)
+    const BASELINE_P5_2 = { kills: 86, totalExp: 23244, totalGold: 12701 };
     const runTenMinHunt = async (seed) => {
       const randSpy = vi.spyOn(Math, 'random').mockImplementation(createSeededRng(seed));
       let simClockMs = 1_700_000_000_000;
