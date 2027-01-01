@@ -1232,14 +1232,17 @@ export function createLoopDomain(ctx = {}) {
   function bindPageExitFlush() {
     if (state.pageExitBound || typeof window === 'undefined' || !window.addEventListener) return;
     state.pageExitBound = true;
-    const flush = () => {
+    const flush = (isHiddenOnly = false) => {
       actions.flushPartyExpBatchNow?.('PAGE_EXIT');
       actions.flushSanctuaryScoreBatchNow?.('PAGE_EXIT');
+      if (isHiddenOnly && state.player && state.session?.nickname) {
+        saveCurrentCharacter(true).catch?.(() => {});
+      }
     };
-    window.addEventListener('pagehide', flush);
+    window.addEventListener('pagehide', () => flush(false));
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => {
-        if (document.hidden) flush();
+        if (document.hidden) flush(true);
       });
     }
   }
@@ -1314,7 +1317,18 @@ export function createLoopDomain(ctx = {}) {
     }
 
     SessionManager.bindUnloadFlush(() =>
-      state.player ? { player: state.player, roomCode: state.session.secretCode, session: state.session } : null
+      state.player
+        ? {
+            player: state.player,
+            roomCode: state.session?.secretCode,
+            session: state.session,
+            canFlushInventory: !(
+              state.socialMutationLockCount > 0 ||
+              (state.socialState?.trade &&
+                ['requested', 'active'].includes(state.socialState.trade.status))
+            )
+          }
+        : null
     );
     SessionManager.recordPositionSnapshot(player, state.session.secretCode);
     state.lastSnapshotX = player.x;
@@ -1794,6 +1808,20 @@ export function createLoopDomain(ctx = {}) {
     }
     if (state.socialPollTimer) clearInterval(state.socialPollTimer);
     startPollers();
+    SessionManager.bindUnloadFlush(() =>
+      state.player
+        ? {
+            player: state.player,
+            roomCode: state.session?.secretCode,
+            session: state.session,
+            canFlushInventory: !(
+              state.socialMutationLockCount > 0 ||
+              (state.socialState?.trade &&
+                ['requested', 'active'].includes(state.socialState.trade.status))
+            )
+          }
+        : null
+    );
     bindPageExitFlush();
     state.callbacks?.onHudUpdate?.();
     connectMultiplayer().catch(() => {});

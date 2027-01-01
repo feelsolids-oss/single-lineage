@@ -428,6 +428,8 @@ export const StorageService = (() => {
 
     return {
       uid: `eq_v2_${row.id || seq}_${Math.random().toString(36).slice(2, 6)}`,
+      rowId: row.id ?? null,
+      bagSlot: row.bag_slot ?? null,
       templateId: row.item_id,
       itemId: row.item_id,
       name: tpl?.name || row.item_id,

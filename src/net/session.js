@@ -225,10 +225,41 @@ function readPositionSnapshot() {
   };
 }
 
-function flushPositionKeepalive(player, roomCode) {
+function flushPositionKeepalive(player, roomCode, { includeInventory = true } = {}) {
   const snap = recordPositionSnapshot(player, roomCode);
   if (!snap || !getToken()) {
     return Promise.resolve({ ok: false, code: 'NO_SESSION' });
+  }
+
+  const hasInventoryShape = Boolean(
+    player &&
+      (Array.isArray(player.bagEquips) ||
+        (player.equipment && typeof player.equipment === 'object') ||
+        (player.consumables && typeof player.consumables === 'object'))
+  );
+
+  if (
+    includeInventory !== false &&
+    hasInventoryShape &&
+    typeof StorageService?.buildProgressPatch === 'function'
+  ) {
+    try {
+      const fullPatch = StorageService.buildProgressPatch({
+        ...player,
+        mapId: snap.mapId,
+        x: snap.x,
+        y: snap.y
+      });
+      // 브라우저 fetch keepalive 64KB 제한 이내(일반 210슬롯 기준 약 10~18KB)면
+      // 탭 종료·새로고침 즉시 아이템 및 감정 옵션(affix_id)까지 무손실 저장
+      if (fullPatch && JSON.stringify(fullPatch).length <= 56000) {
+        return callAuthedRpc(
+          'api_save_progress',
+          { p_patch: fullPatch },
+          { keepalive: true, timeoutMs: 2500 }
+        );
+      }
+    } catch (_) {}
   }
 
   const patch = {
@@ -275,7 +306,9 @@ function bindUnloadFlush(getStateFn) {
     try {
       const st = unloadStateGetter ? unloadStateGetter() : null;
       if (st?.player) {
-        flushPositionKeepalive(st.player, st.session?.secretCode || st.roomCode);
+        flushPositionKeepalive(st.player, st.session?.secretCode || st.roomCode, {
+          includeInventory: st.canFlushInventory !== false
+        });
       }
     } catch (_) {}
   });

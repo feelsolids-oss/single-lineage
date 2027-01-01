@@ -2215,7 +2215,7 @@ export function createEntitiesDomain(ctx = {}) {
       if (!tpl) return false;
       const isLegend = tpl.rarity === 'legend' || tpl.grade === 'legendary';
       if (isLegend) {
-        actions.tryClaimLegendaryDrop?.(tpl, d.monsterId || null)?.catch?.(() => {});
+        actions.tryClaimLegendaryDrop?.(tpl, d.monsterId || null, d)?.catch?.(() => {});
         return true;
       }
       const affixId = normalizeEquipAffixId(d.affixId);
@@ -2256,6 +2256,7 @@ export function createEntitiesDomain(ctx = {}) {
         enchant: 0
       };
       player.bagEquips.push(newEquip);
+      state.saveGate?.markDirty?.('EQUIP_PICKUP');
       PowerSaveManager.recordItemGain(fullName, 1);
       SoundEngine.playItemDrop(Boolean(affixId));
       if (affixId) {
@@ -2265,6 +2266,17 @@ export function createEntitiesDomain(ctx = {}) {
         );
       } else {
         actions.log?.(`⚔ 장비 [${tpl.name}]을(를) 획득했습니다!`, 'drop');
+      }
+      // 감정 옵션(흡혈의 등) 또는 영웅 이상 장비 획득 시 탭 즉시 종료에도 유실되지 않도록 즉시 비동기 저장
+      const nowPickupMs = Date.now();
+      if (
+        affixId ||
+        tpl.rarity === 'hero' ||
+        !state.lastEquipPickupSaveAt ||
+        nowPickupMs - state.lastEquipPickupSaveAt >= 5000
+      ) {
+        state.lastEquipPickupSaveAt = nowPickupMs;
+        actions.saveCurrentCharacter?.(true);
       }
     }
 

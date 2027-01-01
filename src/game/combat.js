@@ -534,11 +534,18 @@ export function createCombatDomain(ctx = {}) {
           syncedAtMs: Date.now()
         };
 
-        const rolledAffixId = rollDropEquipAffix({
-          rarity: 'legend',
-          isBossDrop: true,
-          slot: eTpl.slot
-        });
+        const hasPreRolledAffix = Boolean(
+          dropOrigin &&
+            typeof dropOrigin === 'object' &&
+            ('affixId' in dropOrigin || 'affix_id' in dropOrigin)
+        );
+        const rolledAffixId = hasPreRolledAffix
+          ? normalizeEquipAffixId(dropOrigin.affixId ?? dropOrigin.affix_id)
+          : rollDropEquipAffix({
+              rarity: 'legend',
+              isBossDrop: true,
+              slot: eTpl.slot
+            });
         const newEquip = {
           uid: `eq_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           templateId: itemId,

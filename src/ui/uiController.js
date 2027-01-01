@@ -87,6 +87,7 @@ import {
 } from './tacticalFormPanel.js';
 import { createDropCodexPanelController } from './dropCodexPanel.js';
 import {
+  normalizeEquipAffixId,
   getEquipAffix,
   formatAffixedEquipName,
   formatEquipAffixBadgeText
@@ -5124,9 +5125,12 @@ export function initUI() {
           cvs.width = 32;
           cvs.height = 32;
           drawUiIconToCanvas(cvs, eq.iconType || tpl?.iconType || tpl?.sprite || eq.templateId);
+          const sellFullName = formatAffixedEquipName(eq.name, eq.affixId, eq.enchant);
+          const sellAffixText = eq.affixId ? formatEquipAffixBadgeText(eq.affixId) : '';
           const infoDiv = document.createElement('div');
           infoDiv.innerHTML = `
-            <div class="item-title">${eq.enchant > 0 ? '+' + eq.enchant + ' ' : ''}${escapeHtml(eq.name)}</div>
+            <div class="item-title">${escapeHtml(sellFullName)}</div>
+            ${sellAffixText ? `<div class="item-meta-line" style="color:#a78bfa;">✦ ${escapeHtml(sellAffixText)}</div>` : ''}
             <div class="item-meta-line" style="color:#f2c94c;">매입가: ${sellVal.toLocaleString()} 크로니아</div>
           `;
           left.appendChild(cvs);
@@ -5142,7 +5146,7 @@ export function initUI() {
             p.cur = Math.floor(p.cur ?? p.gold ?? 0) + sellVal;
             p.gold = p.cur;
             SoundEngine.playGoldDrop();
-            GameEngine.log(`[상점] ${eq.name}을(를) 판매하여 +${sellVal.toLocaleString()} 크로니아를 받았습니다.`, 'gold');
+            GameEngine.log(`[상점] ${sellFullName}을(를) 판매하여 +${sellVal.toLocaleString()} 크로니아를 받았습니다.`, 'gold');
             GameEngine.saveCurrentCharacter(true);
             updateHud();
             renderShopModal(GameEngine.getState());
@@ -5230,7 +5234,10 @@ export function initUI() {
         mountPixelIconInElement(frame, eq.iconType || tpl?.iconType || tpl?.sprite || 'sword', 20);
         const titleSpan = document.createElement('span');
         titleSpan.className = 'item-title';
-        titleSpan.textContent = `${eq.enchant > 0 ? '+' + eq.enchant + ' ' : ''}${eq.name}`;
+        titleSpan.textContent = formatAffixedEquipName(eq.name, eq.affixId, eq.enchant);
+        if (eq.affixId) {
+          titleSpan.title = formatEquipAffixBadgeText(eq.affixId);
+        }
         left.appendChild(frame);
         left.appendChild(titleSpan);
         const depBtn = document.createElement('button');
@@ -5263,7 +5270,10 @@ export function initUI() {
         mountPixelIconInElement(frame, eq.iconType || tpl?.iconType || tpl?.sprite || 'sword', 20);
         const titleSpan = document.createElement('span');
         titleSpan.className = 'item-title';
-        titleSpan.textContent = `${eq.enchant > 0 ? '+' + eq.enchant + ' ' : ''}${eq.name}`;
+        titleSpan.textContent = formatAffixedEquipName(eq.name, eq.affixId, eq.enchant);
+        if (eq.affixId) {
+          titleSpan.title = formatEquipAffixBadgeText(eq.affixId);
+        }
         left.appendChild(frame);
         left.appendChild(titleSpan);
         const wdBtn = document.createElement('button');
@@ -5738,12 +5748,14 @@ export function initUI() {
   const boxHtml = (title, right, body, extra = '') =>
     `<div class="social-box"${extra}><div class="social-box-title"><span>${title}</span>${right || ''}</div>${body}</div>`;
 
-  function formatSocialItemLabel(itemId, enhance = 0, qty = 1) {
+  function formatSocialItemLabel(itemId, enhance = 0, qty = 1, affixId = null) {
     const id = String(itemId || '');
     const tpl = GameData.EQUIP_TEMPLATES[id] || GameData.CONSUMABLES[id] || null;
     const enh = Math.max(0, Math.floor(Number(enhance) || 0));
     const cnt = Math.max(1, Math.floor(Number(qty) || 1));
-    return `${enh > 0 ? `+${enh} ` : ''}${tpl?.name || id || '물품'}${cnt > 1 ? ` x${cnt.toLocaleString()}` : ''}`;
+    const cleanAffix = normalizeEquipAffixId(affixId);
+    const baseLabel = formatAffixedEquipName(tpl?.name || id || '물품', cleanAffix, enh);
+    return `${baseLabel}${cnt > 1 ? ` x${cnt.toLocaleString()}` : ''}`;
   }
 
   function setBadgeCount(id, count) {
@@ -5791,23 +5803,29 @@ export function initUI() {
       const eq = player?.equipment?.[s];
       if (!eq) return;
       const enh = Math.max(0, Math.floor(Number(eq.enchant ?? eq.enhance ?? 0)));
+      const cleanAffix = normalizeEquipAffixId(eq.affixId ?? eq.affix_id);
       equipped.push({
         slot: s,
         slotLabel: getEquipmentSlotLabel(s),
-        label: `${enh > 0 ? `+${enh} ` : ''}${eq.name || eq.itemId || s}`
+        label: formatAffixedEquipName(eq.name || eq.itemId || s, cleanAffix, enh)
       });
     });
     (player?.bagEquips || []).forEach((eq, idx) => {
       const itemId = String(eq?.templateId || eq?.itemId || '');
       if (!itemId) return;
       const enh = Math.max(0, Math.floor(Number(eq.enchant ?? eq.enhance ?? 0)));
+      const cleanAffix = normalizeEquipAffixId(eq.affixId ?? eq.affix_id);
+      const baseName = eq.name || GameData.EQUIP_TEMPLATES?.[itemId]?.name || itemId;
+      const affixSummary = cleanAffix ? ` (${formatEquipAffixBadgeText(cleanAffix)})` : '';
       const entry = {
-        key: `eq_${idx}_${itemId}_${enh}`,
+        key: `eq_${idx}_${itemId}_${enh}_${cleanAffix || 'plain'}`,
         isEquip: true,
+        bagSlot: 50 + idx,
+        affixId: cleanAffix,
         itemId,
         enhance: enh,
         maxQty: 1,
-        label: `${enh > 0 ? `+${enh} ` : ''}${eq.name || formatSocialItemLabel(itemId, 0, 1)}`
+        label: `${formatAffixedEquipName(baseName, cleanAffix, enh)}${affixSummary}`
       };
       const isBound = Boolean(
         eq?.bound || eq?.isBound || GameData.ITEMS?.[itemId]?.bound || GameData.isBoundItem?.(eq)
@@ -5864,7 +5882,21 @@ export function initUI() {
   function collectDraftItems(player, draft) {
     return collectTradeableInventoryEntries(player)
       .tradeable.filter((e) => draft.selectedKeys[e.key])
-      .map((e) => ({ item_id: e.itemId, enhance: e.enhance, qty: e.isEquip ? 1 : Math.max(1, Math.min(e.maxQty, Math.floor(Number(draft.qtys[e.key] || 1)))) }));
+      .map((e) =>
+        e.isEquip
+          ? {
+              item_id: e.itemId,
+              enhance: e.enhance,
+              bag_slot: e.bagSlot,
+              affix_id: e.affixId || null,
+              qty: 1
+            }
+          : {
+              item_id: e.itemId,
+              enhance: e.enhance,
+              qty: Math.max(1, Math.min(e.maxQty, Math.floor(Number(draft.qtys[e.key] || 1))))
+            }
+      );
   }
 
   async function runGuardedSocialUiAction(btn, taskFn) {
@@ -6118,7 +6150,7 @@ export function initUI() {
       const ver = Math.max(0, Math.floor(Number(tr.offer_version) || 0));
       if (tradeOfferDraft.tradeId !== tr.id) tradeOfferDraft = { tradeId: tr.id, cur: myCur, selectedKeys: {}, qtys: {}, lastSeenVersion: ver };
       tradeOfferDraft.lastSeenVersion = ver;
-      const fmt = (arr) => (arr.length ? arr.map((it) => `<div>• ${escapeHtml(formatSocialItemLabel(it.item_id, it.enhance ?? it.enchant ?? 0, it.qty ?? 1))}</div>`).join('') : '<div class="social-muted">아이템 없음</div>');
+      const fmt = (arr) => (arr.length ? arr.map((it) => `<div>• ${escapeHtml(formatSocialItemLabel(it.item_id, it.enhance ?? it.enchant ?? 0, it.qty ?? 1, it.affix_id ?? it.affixId))}</div>`).join('') : '<div class="social-muted">아이템 없음</div>');
       const card = (who, ok, c, arr) => `<div class="social-card${ok ? ' ok' : ''}"><div class="social-box-title"><span>${who}</span>${pillHtml(ok ? 'ok' : '', ok ? '✓ 확정 완료' : '미확정')}</div><div>💰 ${c.toLocaleString()} 크로니아</div>${fmt(arr)}</div>`;
       const rst = ver > 0 && !myOk && !prtOk ? `<div class="social-banner warn">⚠ 제시 내역 변경으로 양측 확정이 해제되었습니다 (오퍼 버전 v${ver}).</div>` : '';
       html =
@@ -6221,7 +6253,7 @@ export function initUI() {
         const clm = Boolean(d.claimed_at);
         const blk = mailSubTab === 'inbox' && has && !clm;
         const att = has
-          ? `<div class="social-card" style="margin-bottom:8px"><div class="social-sub">첨부 (${clm ? '수령 완료' : '에스크로 보관 중'})</div>${dc > 0 ? `<div>• 💰 ${dc.toLocaleString()} 크로니아</div>` : ''}${di.map((it) => `<div>• 📦 ${escapeHtml(formatSocialItemLabel(it.item_id, it.enhance ?? it.enchant ?? 0, it.qty ?? 1))}</div>`).join('')}</div>`
+          ? `<div class="social-card" style="margin-bottom:8px"><div class="social-sub">첨부 (${clm ? '수령 완료' : '에스크로 보관 중'})</div>${dc > 0 ? `<div>• 💰 ${dc.toLocaleString()} 크로니아</div>` : ''}${di.map((it) => `<div>• 📦 ${escapeHtml(formatSocialItemLabel(it.item_id, it.enhance ?? it.enchant ?? 0, it.qty ?? 1, it.affix_id ?? it.affixId))}</div>`).join('')}</div>`
           : '';
         const acts = mailSubTab === 'inbox'
           ? `<div class="social-flex">${has ? btnHtml('gold', `id="btnMailClaim" ${has && !clm ? '' : 'disabled'}`, clm ? '수령 완료' : '첨부 수령') : ''}${btnHtml('danger', `id="btnMailDelete" ${blk ? 'disabled' : ''}`, '우편 삭제')}${blk ? '<span class="social-sub">🔒 미수령 첨부 보호</span>' : ''}</div>`
@@ -6346,8 +6378,8 @@ export function initUI() {
               .map((b) => `<option value="" disabled>[귀속 · 입고 불가] ${escapeHtml(b.label)}</option>`)
               .join('')
           : '');
-      const wdOpts = '<option value="">-- 출고 아이템 선택 --</option>' + whItems.map((w) => `<option value="${escapeHtml(String(w.id || ''))}" ${guildWdDraft.whId === String(w.id || '') ? 'selected' : ''}>${escapeHtml(formatSocialItemLabel(w.item_id, w.enhance ?? 0, w.qty ?? 1))}</option>`).join('');
-      const whList = whItems.length ? whItems.map((w) => `<div>• 📦 ${escapeHtml(formatSocialItemLabel(w.item_id, w.enhance ?? 0, w.qty ?? 1))}</div>`).join('') : '<div class="social-muted">보관 아이템이 없습니다.</div>';
+      const wdOpts = '<option value="">-- 출고 아이템 선택 --</option>' + whItems.map((w) => `<option value="${escapeHtml(String(w.id || ''))}" ${guildWdDraft.whId === String(w.id || '') ? 'selected' : ''}>${escapeHtml(formatSocialItemLabel(w.item_id, w.enhance ?? 0, w.qty ?? 1, w.affix_id ?? w.affixId))}</option>`).join('');
+      const whList = whItems.length ? whItems.map((w) => `<div>• 📦 ${escapeHtml(formatSocialItemLabel(w.item_id, w.enhance ?? 0, w.qty ?? 1, w.affix_id ?? w.affixId))}</div>`).join('') : '<div class="social-muted">보관 아이템이 없습니다.</div>';
 
       html =
         boxHtml(
@@ -6416,7 +6448,23 @@ export function initUI() {
       bindGuardedClick(body, '#btnGuildDeposit', async () => {
         const cur = Math.max(0, Math.floor(Number(guildDepDraft.cur) || 0));
         const ch = collectTradeableInventoryEntries(st.player).tradeable.find((e) => e.key === guildDepDraft.itemKey);
-        const items = ch ? [{ item_id: ch.itemId, enhance: ch.enhance, qty: ch.isEquip ? 1 : Math.max(1, Math.min(ch.maxQty, Math.floor(Number(guildDepDraft.qty) || 1))) }] : [];
+        const items = ch
+          ? [
+              ch.isEquip
+                ? {
+                    item_id: ch.itemId,
+                    enhance: ch.enhance,
+                    bag_slot: ch.bagSlot,
+                    affix_id: ch.affixId || null,
+                    qty: 1
+                  }
+                : {
+                    item_id: ch.itemId,
+                    enhance: ch.enhance,
+                    qty: Math.max(1, Math.min(ch.maxQty, Math.floor(Number(guildDepDraft.qty) || 1)))
+                  }
+            ]
+          : [];
         if (cur <= 0 && !items.length) { socialFeedback = { tone: 'err', text: '입고할 크로니아 또는 아이템을 선택하세요.' }; return; }
         await execMut(() => SocialService.depositGuildWarehouse({ cur, items }), { flushBefore: true, reloadAfter: true, broadcastDomain: 'guild' }, async () => { guildDepDraft = { cur: 0, itemKey: '', qty: 1 }; await reloadGuildWarehouseData(guild.id); SoundEngine.playGoldDrop(); return '🏛 공용 창고 입고 완료!'; });
       });
