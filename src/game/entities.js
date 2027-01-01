@@ -1531,11 +1531,20 @@ export function createEntitiesDomain(ctx = {}) {
     const simNow = state.worldTime || 0;
     const isTemporarilyExcluded = (obj) => (unreachableUntilByTarget.get(obj) || 0) > simNow;
 
+    const MAX_EQUIP_BAG_SLOTS = 50;
+    const isEquipBagFull = (player.bagEquips?.length || 0) >= MAX_EQUIP_BAG_SLOTS;
+
     if (player.autoSettings.autoLoot && state.groundDrops.length > 0) {
       let nearestDrop = null;
       let minDropDist = 5.2;
       state.groundDrops.forEach((d) => {
         if (isTemporarilyExcluded(d)) return;
+        if (isEquipBagFull && d.kind === 'equip') {
+          const tpl = GameData.EQUIP_TEMPLATES[d.templateId];
+          const isLegendDrop = Boolean(tpl && (tpl.rarity === 'legend' || tpl.grade === 'legendary'));
+          const hasWhSpace = (player.warehouse?.equips?.length || 0) < 100;
+          if (!isLegendDrop || !hasWhSpace) return;
+        }
         if (
           liveTelegraphs.length > 0 &&
           liveTelegraphs.some((tg) =>
@@ -2142,7 +2151,31 @@ export function createEntitiesDomain(ctx = {}) {
   function collectDrop(index) {
     const player = state.player;
     const d = state.groundDrops[index];
-    if (!d || !player) return;
+    if (!d || !player) return false;
+
+    const MAX_EQUIP_BAG_SLOTS = 50;
+    if (d.kind === 'equip') {
+      const tpl = GameData.EQUIP_TEMPLATES[d.templateId];
+      if (!tpl) {
+        state.groundDrops.splice(index, 1);
+        return false;
+      }
+      const isLegend = tpl.rarity === 'legend' || tpl.grade === 'legendary';
+      const bagFull = (player.bagEquips?.length || 0) >= MAX_EQUIP_BAG_SLOTS;
+      const whHasSpace = (player.warehouse?.equips?.length || 0) < 100;
+      if (bagFull && (!isLegend || !whHasSpace)) {
+        const nowMs = Date.now();
+        if (!state.lastEquipBagFullLogAt || nowMs - state.lastEquipBagFullLogAt >= 10000) {
+          state.lastEquipBagFullLogAt = nowMs;
+          actions.log?.(
+            `⚠ 장비 가방(${MAX_EQUIP_BAG_SLOTS}/${MAX_EQUIP_BAG_SLOTS}칸)이 가득 차 [${tpl.name}]을(를) 획득할 수 없습니다. 불필요한 장비를 판매하거나 창고에 보관해주세요.`,
+            'warn'
+          );
+        }
+        return false;
+      }
+    }
+
     state.groundDrops.splice(index, 1);
 
     if (d.kind === 'gold') {

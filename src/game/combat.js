@@ -547,8 +547,22 @@ export function createCombatDomain(ctx = {}) {
           affixId: rolledAffixId,
           enchant: 0
         };
-        player.bagEquips.push(newEquip);
         const fullLegendName = formatAffixedEquipName(eTpl.name, rolledAffixId, 0);
+        if ((player.bagEquips?.length || 0) >= 50) {
+          if (!player.warehouse) player.warehouse = { cur: 0, gold: 0, equips: [] };
+          if (!Array.isArray(player.warehouse.equips)) player.warehouse.equips = [];
+          if (player.warehouse.equips.length < 100) {
+            player.warehouse.equips.push(newEquip);
+            actions.log?.(
+              `📦 장비 가방(50/50칸)이 가득 차 전설 장비 [${fullLegendName}]을(를) 개인 창고에 자동 보관했습니다!`,
+              'legend'
+            );
+          } else {
+            player.bagEquips.push(newEquip);
+          }
+        } else {
+          player.bagEquips.push(newEquip);
+        }
         PowerSaveManager.recordItemGain(fullLegendName, 1);
 
         SoundEngine.playItemDrop(true);
@@ -5447,7 +5461,12 @@ export function createCombatDomain(ctx = {}) {
     const player = state.player;
     player.equipment = normalizeEquipmentMap(player.equipment);
     const cur = player.equipment[slot];
-    if (!cur) return;
+    if (!cur) return { ok: false, code: 'EMPTY_SLOT' };
+    if ((player.bagEquips?.length || 0) >= 50) {
+      const msg = `장비 가방(50/50칸)이 가득 차 [${cur.name}] 장착을 해제할 수 없습니다. 불필요한 장비를 판매하거나 창고에 보관해주세요.`;
+      actions.log?.(`⚠ ${msg}`, 'warn');
+      return { ok: false, code: 'BAG_FULL', msg };
+    }
     player.equipment[slot] = null;
     cur.slot = getCanonicalItemSlot(cur.templateId || cur.itemId, cur.slot);
     player.bagEquips.push(cur);
@@ -5455,6 +5474,7 @@ export function createCombatDomain(ctx = {}) {
     actions.log?.(`[${cur.name}] 장착을 해제했습니다.`, 'info');
     actions.saveCurrentCharacter?.(true);
     state.callbacks?.onInventoryChanged?.();
+    return { ok: true, slot };
   }
 
   function applyPolymorph(polyId, isAuto = false) {
@@ -5754,6 +5774,7 @@ export function createCombatDomain(ctx = {}) {
       safeEnhance: typeof tpl?.safeEnhance === 'number' ? tpl.safeEnhance : undefined,
       requiredLevel: Number.isInteger(tpl?.requiredLevel) ? tpl.requiredLevel : undefined,
       hitBonus: tpl?.hitBonus ? Number(tpl.hitBonus) : undefined,
+      vsTags: tpl?.vsTags ? { ...tpl.vsTags } : undefined,
       affixId: normalizeEquipAffixId(row.affix_id ?? row.affixId),
       enchant: enhanceVal,
       enhance: enhanceVal
@@ -5783,6 +5804,7 @@ export function createCombatDomain(ctx = {}) {
     const needed = Math.max(1, calcExpNeeded(newLevel));
 
     player.id = c.id || player.id;
+    player.serverSyncedAt = rpcRes.server_time || c.updated_at || player.serverSyncedAt || null;
     player.level = newLevel;
     player.exp = newExp;
     player.expPct = isMaxLevel(newLevel)
@@ -5866,7 +5888,9 @@ export function createCombatDomain(ctx = {}) {
         }
         return;
       }
-      const isKnownCons = Boolean(GameData.CONSUMABLES[row.item_id]);
+      const isKnownCons = Boolean(
+        GameData.CONSUMABLES[row.item_id] || GameData.MATERIALS?.[row.item_id]
+      );
       const isKnownEquip = Boolean(GameData.EQUIP_TEMPLATES[row.item_id]);
       const isStackable =
         isKnownCons ||
@@ -5942,6 +5966,20 @@ export function createCombatDomain(ctx = {}) {
       }
     }
 
+    if (state.saveGate && typeof StorageService.buildProgressPatch === 'function') {
+      try {
+        const patch = StorageService.buildProgressPatch(player);
+        if (patch) {
+          state.saveGate.markSaved({
+            signature: buildSaveSignature(patch),
+            x: player.x,
+            y: player.y,
+            mapId: player.mapId,
+            nowSec: Number(state.worldTime) || 0
+          });
+        }
+      } catch (_) {}
+    }
     state.autoSaveTimer = 0;
     if (
       state.activeCharacterId &&
@@ -6164,7 +6202,11 @@ export function createCombatDomain(ctx = {}) {
         };
       }
 
-      if (Array.isArray(rpcRes.items)) {
+      const craftRowsHaveAffix =
+        Array.isArray(rpcRes.items) &&
+        (rpcRes.items.length === 0 ||
+          Object.prototype.hasOwnProperty.call(rpcRes.items[0] || {}, 'affix_id'));
+      if (craftRowsHaveAffix) {
         applyAuthoritativeInventorySnapshot({
           cur: rpcRes.cur,
           items: rpcRes.items,

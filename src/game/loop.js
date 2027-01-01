@@ -1804,6 +1804,13 @@ export function createLoopDomain(ctx = {}) {
     if (!force && state.socialMutationLockCount > 0) {
       return { ok: true, skipped: 'SOCIAL_MUTATION_IN_FLIGHT' };
     }
+    if (
+      !force &&
+      state.socialState?.trade &&
+      ['requested', 'active'].includes(state.socialState.trade.status)
+    ) {
+      return { ok: true, skipped: 'TRADE_IN_PROGRESS' };
+    }
     const gateNowSec = Number(state.worldTime) || 0;
     let gateSig = null;
     try {
@@ -1828,9 +1835,19 @@ export function createLoopDomain(ctx = {}) {
       state.session.pin,
       state.player
     );
+    if (res?.code === 'TRADE_SETTLED_RELOAD_REQUIRED') {
+      await actions.reloadAuthoritativeCharacter?.({ preserveLocalPosition: true });
+      await actions.refreshSocialState?.({ silent: true });
+      actions.log?.('🤝 체결된 1:1 거래 내역을 서버에서 안전하게 동기화했습니다.', 'enchant-ok');
+      return { ok: true, reloaded: true, code: res.code };
+    }
     if (!res || !res.ok) {
       actions.log?.('⚠ 서버 저장에 실패했습니다. 상단 경고 배너와 네트워크 상태를 확인해주세요.', 'warn');
     } else {
+      const nextSyncedAt = res.serverState?.synced_at || res.syncedAt || null;
+      if (nextSyncedAt && state.player) {
+        state.player.serverSyncedAt = nextSyncedAt;
+      }
       state.autoSaveTimer = 0;
       if (gateSig !== null) {
         state.saveGate.markSaved({

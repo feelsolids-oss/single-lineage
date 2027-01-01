@@ -293,9 +293,27 @@ export const StorageService = (() => {
       }
     });
 
-    // 3. 인벤토리 미장착 장비 (bag_slot: 50..99)
+    // 3. 인벤토리 미장착 장비 (bag_slot: 50..99, 최대 50칸)
+    // 레거시/비정상 상태에서 50개를 초과했을 경우 고강화·감정옵션·희귀 장비를 우선 보존
     let bagSlot = 50;
-    (characterData.bagEquips || []).forEach((eq) => {
+    const rawBagEquips = (characterData.bagEquips || []).filter(
+      (eq) => eq && (eq.templateId || eq.itemId)
+    );
+    let bagEquipsToSave = rawBagEquips;
+    if (rawBagEquips.length > 50) {
+      const rarityRank = { legend: 4, legendary: 4, hero: 3, rare: 2, uncommon: 1, common: 0 };
+      const ranked = rawBagEquips.map((eq, idx) => {
+        const enh = clampInt(eq.enchant ?? eq.enhance ?? 0, 0, MAX_EQUIP_ENHANCE);
+        const hasAffix = normalizeEquipAffixId(eq.affixId ?? eq.affix_id) ? 1 : 0;
+        const rRank = rarityRank[String(eq.rarity || eq.grade || 'common').toLowerCase()] || 0;
+        const score = enh * 1000 + hasAffix * 200 + rRank * 50;
+        return { eq, idx, score };
+      });
+      ranked.sort((a, b) => (b.score !== a.score ? b.score - a.score : a.idx - b.idx));
+      const keepIdx = new Set(ranked.slice(0, 50).map((r) => r.idx));
+      bagEquipsToSave = rawBagEquips.filter((_, idx) => keepIdx.has(idx));
+    }
+    bagEquipsToSave.forEach((eq) => {
       const itemId = eq?.templateId || eq?.itemId;
       if (eq && itemId && bagSlot <= 99) {
         const canonical = getCanonicalItemSlot(itemId, eq.slot);
@@ -335,7 +353,8 @@ export const StorageService = (() => {
       }
     });
 
-    return items.slice(0, 150);
+    // 10 장착 + 50 소모품 + 50 가방장비 + 100 창고장비 = 최대 210건 수용
+    return items.slice(0, 220);
   }
 
   function buildProgressPatch(characterData) {
@@ -356,6 +375,11 @@ export const StorageService = (() => {
       gd?.COMPANIONS_BY_ID
     );
 
+    const serverSyncedAt =
+      typeof d.serverSyncedAt === 'string' && d.serverSyncedAt.trim().length > 0
+        ? d.serverSyncedAt.trim()
+        : null;
+
     return {
       level: clampedLevel,
       exp: clampedExp,
@@ -368,6 +392,7 @@ export const StorageService = (() => {
       last_y: clampInt(d.y ?? d.last_y ?? 15, 0, 200),
       active_companion_id: cleanActiveCompanionId,
       active_tempo_buffs: buildActiveTempoBuffsPayload(d),
+      ...(serverSyncedAt ? { last_synced_at: serverSyncedAt } : {}),
       client_prefs: {
         x: typeof d.x === 'number' ? Number(d.x.toFixed(3)) : 13,
         y: typeof d.y === 'number' ? Number(d.y.toFixed(3)) : 15,
@@ -566,7 +591,8 @@ export const StorageService = (() => {
         gd?.TALENT_TREES
       ),
       guild: rpcPayload?.guild || null,
-      isSanctuaryHolder: Boolean(rpcPayload?.guild?.is_sanctuary_holder)
+      isSanctuaryHolder: Boolean(rpcPayload?.guild?.is_sanctuary_holder),
+      serverSyncedAt: rpcPayload?.server_time || c.updated_at || null
     };
   }
 
@@ -851,6 +877,15 @@ export const StorageService = (() => {
 
       if (!saveRes?.ok) {
         const errCode = saveRes?.code || 'SAVE_FAILED';
+        if (errCode === 'TRADE_SETTLED_RELOAD_REQUIRED') {
+          return {
+            ok: false,
+            remote: true,
+            needsReload: true,
+            code: errCode,
+            error: saveRes?.error || '체결된 1:1 거래 내역을 먼저 동기화해야 합니다.'
+          };
+        }
         if (errCode === 'INVALID_SESSION') {
           clearSession();
         }
@@ -864,7 +899,8 @@ export const StorageService = (() => {
         remote: true,
         accepted: saveRes.accepted || [],
         rejected: saveRes.rejected || [],
-        serverState: saveRes.server_state || null
+        serverState: saveRes.server_state || null,
+        syncedAt: saveRes.server_state?.synced_at || saveRes.server_time || null
       };
     } catch (err) {
       const isQuotaBlocked = Number(err?.status) === 402 || err?.code === 'HTTP_402';

@@ -7,12 +7,9 @@
 import { StorageService } from './storage.js';
 import { GameData } from '../data/gameData.js';
 import {
-  MAX_LEVEL,
-  isMaxLevel,
-  calcExpNeeded,
-  calcClassBaseStatsAtLevel,
   normalizeAutoSettings,
-  sanitizePlayerTalents
+  sanitizePlayerTalents,
+  getPlayerSummonRemainingSec
 } from '../core/rules.js';
 import { SUPABASE_URL, SUPABASE_ANON_KEY, NET_CONFIG } from './netConfig.js';
 
@@ -60,130 +57,12 @@ function writeRawStorage(key, value) {
   } catch (_) {}
 }
 
-function hydrateEquipRow(row, seq) {
-  const tpl = GameData?.EQUIP_TEMPLATES?.[row.item_id] || null;
-  const slot = row.equip_slot || tpl?.slot || 'weapon';
-  const equipCategory = tpl?.equipCategory || (slot === 'weapon' ? 'weapon' : 'armor');
-  const enhanceVal = Number(row.enhance || 0);
-
-  return {
-    uid: `eq_v2_${row.id || seq}_${Math.random().toString(36).slice(2, 6)}`,
-    templateId: row.item_id,
-    itemId: row.item_id,
-    name: tpl?.name || row.item_id,
-    slot,
-    equipCategory,
-    iconType: tpl?.iconType || (slot === 'weapon' ? 'sword_iron' : 'armor_plate'),
-    rarity: tpl?.rarity || 'common',
-    enchant: enhanceVal,
-    enhance: enhanceVal
-  };
-}
-
 function hydrateRestoredCharacter(rpcPayload) {
-  const c = rpcPayload?.character || {};
-  const prefs = c.client_prefs && typeof c.client_prefs === 'object' ? c.client_prefs : {};
-  const classId = c.class_id || 'knight';
-  const cls = GameData?.CLASSES?.[classId] || null;
-  const level = Math.max(1, Math.min(MAX_LEVEL, Math.floor(Number(c.level || 1))));
-  const exp = isMaxLevel(level) ? 0 : Math.max(0, Number(c.exp || 0));
-  const curVal = Number(c.cur ?? 5000);
-  const whCurVal = Number(c.warehouse_cur ?? 0);
-
-  const equipment = {
-    weapon: null,
-    helm: null,
-    armor: null,
-    sub: null
-  };
-  const consumables = {};
-  const bagEquips = [];
-  const warehouseEquips = [];
-
-  (rpcPayload?.items || []).forEach((row, idx) => {
-    if (!row || !row.item_id) return;
-    if (row.equipped) {
-      const inst = hydrateEquipRow(row, idx);
-      if (Object.prototype.hasOwnProperty.call(equipment, inst.slot)) {
-        equipment[inst.slot] = inst;
-      }
-      return;
-    }
-
-    const isKnownConsumable = Boolean(GameData?.CONSUMABLES?.[row.item_id]);
-    const isKnownEquip = Boolean(GameData?.EQUIP_TEMPLATES?.[row.item_id]);
-    const looksLikeConsumable =
-      isKnownConsumable ||
-      (!isKnownEquip && !row.equip_slot && (row.bag_slot === null || Number(row.bag_slot) < 50));
-
-    if (looksLikeConsumable) {
-      consumables[row.item_id] = (consumables[row.item_id] || 0) + Number(row.qty || 1);
-    } else {
-      bagEquips.push(hydrateEquipRow(row, idx));
-    }
-  });
-
-  (rpcPayload?.warehouse || []).forEach((row, idx) => {
-    if (!row || !row.item_id) return;
-    warehouseEquips.push(hydrateEquipRow(row, 1000 + idx));
-  });
-
-  const expNeeded = GameData?.getExpNeeded
-    ? GameData.getExpNeeded(level)
-    : calcExpNeeded(level);
-  const computedExpPct = isMaxLevel(level)
-    ? 100
-    : Number(Math.min(100, (exp / Math.max(1, expNeeded)) * 100).toFixed(2));
-  const baseStats = calcClassBaseStatsAtLevel(cls, level);
-  const defaultHp = baseStats.maxHp + 40;
-  const defaultMp = baseStats.maxMp + 20;
-
-  return {
-    id: c.id,
-    nickname: c.name,
-    name: c.name,
-    classId,
-    className: prefs.className || cls?.name || CLASS_LABELS[classId] || '철갑기사',
-    level,
-    exp,
-    expPct: typeof prefs.expPct === 'number' ? prefs.expPct : computedExpPct,
-    hp: typeof prefs.hp === 'number' ? prefs.hp : defaultHp,
-    mp: typeof prefs.mp === 'number' ? prefs.mp : defaultMp,
-    gold: curVal,
-    cur: curVal,
-    statPoints: Number(c.stat_points || 0),
-    powerScore: Number(c.power_score || 120),
-    alignment: Number(rpcPayload?.alignment ?? 500),
-    mapId: normalizeMapKey(c.last_map || 'whisper_isle'),
-    x: typeof prefs.x === 'number' ? prefs.x : Number(c.last_x ?? 13),
-    y: typeof prefs.y === 'number' ? prefs.y : Number(c.last_y ?? 15),
-    equipment,
-    consumables,
-    bagEquips,
-    warehouse: {
-      gold: whCurVal,
-      cur: whCurVal,
-      equips: warehouseEquips
-    },
-    autoSettings: normalizeAutoSettings(prefs.autoSettings),
-    polymorph: prefs.polymorph || {
-      activeId: null,
-      remainSec: 0
-    },
-    buffs: prefs.buffs || {
-      hasteRemainSec: 0
-    },
-    stats: prefs.stats || {
-      kills: 0,
-      bossKills: 0,
-      maxEnchantReached: 0
-    },
-    talents: sanitizePlayerTalents(
-      { classId, level, talents: prefs.talents },
-      GameData?.TALENT_TREES
-    ),
-    guild: rpcPayload?.guild || null
-  };
+  // 단일 진실 공급원(StorageService.hydrateCharacter)에 위임하여
+  // 10슬롯 장비·affix_id·unlockedSkills·동행체·가속/형상 버프·성소 수호 플래그 누락을 원천 차단
+  const hydrated = StorageService.hydrateCharacter(rpcPayload);
+  hydrated.mapId = normalizeMapKey(hydrated.mapId);
+  return hydrated;
 }
 
 function getSession() {
@@ -365,7 +244,13 @@ function flushPositionKeepalive(player, roomCode) {
       className: player.className || CLASS_LABELS[player.classId] || '철갑기사',
       autoSettings: normalizeAutoSettings(player.autoSettings),
       polymorph: player.polymorph || { activeId: null, remainSec: 0 },
-      buffs: player.buffs || { hasteRemainSec: 0 },
+      buffs: {
+        hasteRemainSec: Math.max(0, Number(player.buffs?.hasteRemainSec) || 0),
+        holyWaterRemainSec: Math.max(0, Number(player.buffs?.holyWaterRemainSec) || 0),
+        companionRemainSec: player.activeCompanionId
+          ? Math.max(0, Math.round(getPlayerSummonRemainingSec(player)))
+          : 0
+      },
       stats: player.stats || { kills: 0, bossKills: 0, maxEnchantReached: 0 },
       talents: sanitizePlayerTalents(player, GameData?.TALENT_TREES)
     }

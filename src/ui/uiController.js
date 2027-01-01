@@ -1454,6 +1454,7 @@ export function initUI() {
             ? 'ash_forest'
             : res.data.mapId;
 
+      let adjustedBySnap = false;
       if (
         localSnap &&
         Date.now() - Number(localSnap.savedAt || 0) <= 15000 &&
@@ -1467,13 +1468,16 @@ export function initUI() {
         const maxBound = (mapDef?.size || 40) - 1.5;
         res.data.x = Math.max(1.5, Math.min(maxBound, Number(localSnap.x)));
         res.data.y = Math.max(1.5, Math.min(maxBound, Number(localSnap.y)));
+        adjustedBySnap = true;
       }
 
       hideRoomFullBanner();
       els.loginErrorMsg.textContent = '';
       bootIntoWorld(restoredCode, restoredName, '', res.data);
       GameEngine.log(`⚡ 세션이 복구되어 이전 위치(${res.elapsedMs}ms)에서 이어합니다.`, 'exp');
-      GameEngine.saveCurrentCharacter(true);
+      if (adjustedBySnap) {
+        GameEngine.saveCurrentCharacter(true);
+      }
       return;
     }
 
@@ -5156,6 +5160,13 @@ export function initUI() {
         div.appendChild(left);
         div.appendChild(wdBtn);
         div.querySelector('button').onclick = () => {
+          if ((p.bagEquips?.length || 0) >= 50) {
+            GameEngine.log(
+              `⚠ 장비 가방(50/50칸)이 가득 차 창고에서 [${eq.name}]을(를) 찾을 수 없습니다.`,
+              'warn'
+            );
+            return;
+          }
           wh.equips.splice(idx, 1);
           p.bagEquips.push(eq);
           GameEngine.saveCurrentCharacter(true);
@@ -6009,18 +6020,21 @@ export function initUI() {
       await execMut(() => SocialService.requestTrade(tid), { flushBefore: true, reloadAfter: false, broadcastDomain: 'trade', targetCharacterId: tid }, () => { tradeRequestTargetDraft = ''; return '🤝 1:1 거래 요청을 보냈습니다.'; });
     });
     if (tr) {
-      bindGuardedClick(body, '#btnTradeAccept', () => execMut(() => SocialService.respondTrade(tr.id, true), { flushBefore: false, reloadAfter: false, broadcastDomain: 'trade' }, '🤝 거래를 수락했습니다.'));
-      bindGuardedClick(body, '#btnTradeReject', () => execMut(() => SocialService.respondTrade(tr.id, false), { flushBefore: false, reloadAfter: false, broadcastDomain: 'trade' }, '거래 요청을 거절했습니다.', 'warn'));
+      const peerTradeTargetId = String(tr.initiator_character_id) === myId
+        ? tr.partner_character_id
+        : tr.initiator_character_id;
+      bindGuardedClick(body, '#btnTradeAccept', () => execMut(() => SocialService.respondTrade(tr.id, true), { flushBefore: false, reloadAfter: false, broadcastDomain: 'trade', targetCharacterId: peerTradeTargetId }, '🤝 거래를 수락했습니다.'));
+      bindGuardedClick(body, '#btnTradeReject', () => execMut(() => SocialService.respondTrade(tr.id, false), { flushBefore: false, reloadAfter: false, broadcastDomain: 'trade', targetCharacterId: peerTradeTargetId }, '거래 요청을 거절했습니다.', 'warn'));
       bindVal(body, '#inputTradeOfferCur', (v) => { tradeOfferDraft.cur = Math.max(0, Math.floor(Number(v) || 0)); });
       bindBagChecklistEvents(body, tradeOfferDraft, 'trade');
       bindGuardedClick(body, '#btnTradeSetOffer', async () => {
         const items = collectDraftItems(st.player, tradeOfferDraft);
         if (items.length > 12) { socialFeedback = { tone: 'err', text: '최대 12종까지 등록 가능합니다.' }; return; }
-        await execMut(() => SocialService.setTradeOffer(tr.id, { cur: Math.max(0, Math.floor(Number(tradeOfferDraft.cur) || 0)), items }), { flushBefore: true, reloadAfter: false, broadcastDomain: 'trade' }, (r) => `📦 제시 내역 갱신 (오퍼 버전 v${r.offer_version})`);
+        await execMut(() => SocialService.setTradeOffer(tr.id, { cur: Math.max(0, Math.floor(Number(tradeOfferDraft.cur) || 0)), items }), { flushBefore: true, reloadAfter: false, broadcastDomain: 'trade', targetCharacterId: peerTradeTargetId }, (r) => `📦 제시 내역 갱신 (오퍼 버전 v${r.offer_version})`);
       });
       bindGuardedClick(body, '#btnTradeConfirm', async () => {
         const ver = Math.max(0, Math.floor(Number(tr.offer_version) || 0));
-        const r = await execMut(() => SocialService.confirmTrade(tr.id, ver), { flushBefore: false, reloadAfter: true, broadcastDomain: 'trade' }, (res) => {
+        const r = await execMut(() => SocialService.confirmTrade(tr.id, ver), { flushBefore: false, reloadAfter: true, broadcastDomain: 'trade', targetCharacterId: peerTradeTargetId }, (res) => {
           if (res.settled) {
             tradeOfferDraft = { tradeId: '', cur: 0, selectedKeys: {}, qtys: {}, lastSeenVersion: -1 };
             SoundEngine.playGoldDrop();
@@ -6031,7 +6045,7 @@ export function initUI() {
         });
         if (!r?.ok) await GameEngine.refreshSocialState?.({ silent: true });
       });
-      bindGuardedClick(body, '#btnTradeCancel', () => execMut(() => SocialService.cancelTrade(tr.id), { flushBefore: false, reloadAfter: false, broadcastDomain: 'trade' }, () => { tradeOfferDraft = { tradeId: '', cur: 0, selectedKeys: {}, qtys: {}, lastSeenVersion: -1 }; return '거래가 취소되었습니다.'; }, 'warn'));
+      bindGuardedClick(body, '#btnTradeCancel', () => execMut(() => SocialService.cancelTrade(tr.id), { flushBefore: false, reloadAfter: false, broadcastDomain: 'trade', targetCharacterId: peerTradeTargetId }, () => { tradeOfferDraft = { tradeId: '', cur: 0, selectedKeys: {}, qtys: {}, lastSeenVersion: -1 }; return '거래가 취소되었습니다.'; }, 'warn'));
     }
   }
 
