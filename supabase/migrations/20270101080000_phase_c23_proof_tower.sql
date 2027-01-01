@@ -37,6 +37,7 @@ security definer
 set search_path = public, extensions
 as $$
 begin
+  -- PostgreSQL FUNC_MAX_ARGS(100개 = 50 key-value 쌍) 상한을 초과하지 않도록 jsonb || 병합으로 반환
   return jsonb_build_object(
     'ok', true,
     'db_time', now(),
@@ -63,7 +64,8 @@ begin
     'map_count', 12,
     'equip_slot_count', 10,
     'equip_affixes_enabled', true,
-    'equip_affix_count', 8,
+    'equip_affix_count', 8
+  ) || jsonb_build_object(
     'drop_codex_enabled', true,
     'shop_max_bulk_qty', 999,
     'shop_catalog_count', 36,

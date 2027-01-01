@@ -605,6 +605,39 @@ function findSecurityWarningsInStmt(filename, stmt) {
       });
     }
   }
+
+  // PostgreSQL FUNC_MAX_ARGS(100개) 초과 가변 인자 호출(jsonb_build_object 등) 정적 검출
+  const variadicRx = /\b(jsonb?_build_(?:object|array))\s*\(/gi;
+  let vm;
+  while ((vm = variadicRx.exec(clean)) !== null) {
+    const fnName = vm[1];
+    const openIdx = vm.index + vm[0].length - 1;
+    let depth = 1;
+    let closeIdx = -1;
+    for (let k = openIdx + 1; k < clean.length; k += 1) {
+      if (clean[k] === '(') depth += 1;
+      else if (clean[k] === ')') {
+        depth -= 1;
+        if (depth === 0) {
+          closeIdx = k;
+          break;
+        }
+      }
+    }
+    if (closeIdx > openIdx) {
+      const inner = clean.slice(openIdx + 1, closeIdx);
+      const topArgs = splitTopLevelCommas(inner);
+      if (topArgs.length > 100) {
+        const relLine = (clean.slice(0, vm.index).match(/\n/g) || []).length;
+        warnings.push({
+          file: filename,
+          line: stmt.line + relLine,
+          rule: 'PG_FUNC_MAX_ARGS_100_EXCEEDED',
+          statement: `${fnName}(${topArgs.length} args > 100)`
+        });
+      }
+    }
+  }
   return warnings;
 }
 

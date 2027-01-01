@@ -221,4 +221,21 @@ describe('[P73-1] SQL 설정 고정 — 0001~0012 무결성(5건) 및 합성 위
       console.error = origErr;
     }
   });
+
+  // 9) 합성 위반 탐지 4: PostgreSQL FUNC_MAX_ARGS(100개) 초과 jsonb_build_object 검출
+  it('9) jsonb_build_object 인자가 100개(50 key-value 쌍)를 초과하면 PG_FUNC_MAX_ARGS_100_EXCEEDED로 검출되어야 한다', () => {
+    const pairs = Array.from({ length: 51 }, (_, idx) => `'k_${idx}', ${idx}`).join(', ');
+    const overLimitSql = [
+      'create or replace function public.api_too_many_json_args()',
+      'returns jsonb language plpgsql security definer set search_path = public as $$',
+      'begin',
+      `  return jsonb_build_object(${pairs});`,
+      'end;',
+      '$$;'
+    ].join('\n');
+
+    const audit = auditMigrationSql('0099_over_100_args.sql', overLimitSql, []);
+    expect(audit.securityWarnings).toHaveLength(1);
+    expect(audit.securityWarnings[0].rule).toBe('PG_FUNC_MAX_ARGS_100_EXCEEDED');
+  });
 });
