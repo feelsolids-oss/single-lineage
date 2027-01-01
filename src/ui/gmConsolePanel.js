@@ -885,8 +885,10 @@ export function createGmConsolePanelController({
         return;
       }
       runAction('post_notice', { message: msg, tone: noticeTone }).then(() => {
-        noticeText = '';
-        if (activeContainer) render(activeContainer);
+        if (feedback?.tone === 'ok') {
+          noticeText = '';
+          if (activeContainer) render(activeContainer);
+        }
       });
     });
 

@@ -15,6 +15,7 @@ import {
   filterGmItemCatalog,
   buildAllCollectionSealsList
 } from '../../src/core/gmConsole.js';
+import { createGmConsolePanelController } from '../../src/ui/gmConsolePanel.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -208,5 +209,64 @@ describe('[Phase C30] 운영자(is_gm) 전용 콘솔 및 9중 물리 경제·소
     expect(sql).toContain('and coalesce(c.is_gm, false) = false');
     expect(sql).toContain("'code', 'GM_ISOLATION_FORBIDDEN'");
     expect(sql).toContain("notify pgrst, 'reload schema'");
+  });
+
+  it('6) GM 콘솔 UI 패널 4대 탭 렌더링 및 HUD/메뉴 모달 트리거·renderActiveModal 정합성 검증', () => {
+    const makeContainer = () => ({
+      innerHTML: '',
+      querySelectorAll: () => [],
+      querySelector: () => null
+    });
+
+    const gmHero = GameData.createNewCharacter('카시오', 'wizard');
+    gmHero.isGm = true;
+    gmHero.level = 60;
+    GameEngine.startSession('1234', gmHero.nickname, '1111', gmHero);
+
+    const panel = createGmConsolePanelController({
+      getState: () => GameEngine.getState(),
+      getGmState: () => GameEngine.getGmState(),
+      executeGmCommand: (act, payload) => GameEngine.executeGmCommand(act, payload),
+      onCloseModal: () => {}
+    });
+
+    const box = makeContainer();
+    for (const tab of ['character', 'items', 'world', 'ops']) {
+      panel.openWithContext(tab);
+      panel.render(box);
+      expect(box.innerHTML).toContain('data-gm-console-modal="true"');
+      expect(box.innerHTML).toContain('운영자 격리 보호 활성');
+    }
+
+    // 비운영자 캐릭터는 콘솔 본문 대신 차단 안내만 렌더링
+    const normalHero = GameData.createNewCharacter('일반유저', 'knight');
+    GameEngine.startSession('1234', normalHero.nickname, '1111', normalHero);
+    panel.render(box);
+    expect(box.innerHTML).toContain('gmc-denied');
+
+    // uiController.js & index.html 모달 라우팅 회귀 감사:
+    // 1) renderActiveModal 내부 미선언 변수 `type === 'gmconsole'` 참조 금지 (`activeModalType === 'gmconsole'` 필수)
+    // 2) index.html의 모든 data-modal 버튼(특히 .gm-console-hud-pill)이 bindHudButtons 클릭 셀렉터에 포함되어야 함
+    const uiSrc = fs.readFileSync(path.join(REPO_ROOT, 'src', 'ui', 'uiController.js'), 'utf8');
+    const renderFnBlock = uiSrc.slice(
+      uiSrc.indexOf('function renderActiveModal()'),
+      uiSrc.indexOf('function renderPinChangeModal(')
+    );
+    expect(renderFnBlock).toContain("activeModalType === 'gmconsole'");
+    expect(renderFnBlock).not.toMatch(/\bif\s*\(\s*type\s*===\s*'gmconsole'/);
+    expect(uiSrc).toContain('.gm-console-hud-pill[data-modal]');
+
+    const htmlSrc = fs.readFileSync(path.join(REPO_ROOT, 'index.html'), 'utf8');
+    const modalButtons = [...htmlSrc.matchAll(/<button\b[^>]*\bdata-modal="([^"]+)"[^>]*>/g)];
+    expect(modalButtons.length).toBeGreaterThan(0);
+    for (const match of modalButtons) {
+      const tag = match[0];
+      const hasBoundClass =
+        tag.includes('menu-icon-btn') ||
+        tag.includes('popover-menu-item') ||
+        tag.includes('orb-dock-btn') ||
+        tag.includes('gm-console-hud-pill');
+      expect(hasBoundClass).toBe(true);
+    }
   });
 });

@@ -2486,7 +2486,13 @@ export function initUI() {
         const flags = [];
         if (gmSt?.godMode) flags.push('무적');
         if ((gmSt?.damageMultiplier || 1) > 1) flags.push(`${gmSt.damageMultiplier}x`);
-        els.hudGmConsoleBtn.textContent = flags.length > 0 ? `👑 GM · ${flags.join(' ')}` : '👑 GM 콘솔';
+        const isPortraitHud = document.documentElement?.dataset?.layoutMode === 'portrait';
+        els.hudGmConsoleBtn.textContent =
+          flags.length > 0
+            ? `👑GM·${flags.join(' ')}`
+            : isPortraitHud
+              ? '👑GM'
+              : '👑 GM 콘솔';
       }
     }
     if (els.btnPopoverGmConsole) {
@@ -3228,6 +3234,7 @@ export function initUI() {
       els.classicModalBox.classList.remove('is-craft-split');
       els.classicModalBox.classList.remove('is-companion-split');
       els.classicModalBox.classList.remove('is-tacticalform-split');
+      els.classicModalBox.classList.remove('is-gm-console-modal');
     }
     shopBuyInFlight = false;
     shopFeedback = null;
@@ -3316,7 +3323,8 @@ export function initUI() {
     if (!activeModalType) return;
     const st = GameEngine.getState();
     if (!st.player) return;
-    if (type === 'gmconsole' && !isGmCharacter(st.player)) {
+    if (activeModalType === 'gmconsole' && !isGmCharacter(st.player)) {
+      closeModal();
       return;
     }
 
@@ -3327,6 +3335,7 @@ export function initUI() {
         SPLIT_CAPABLE_MODALS.has(activeModalType) ||
           (activeModalType === 'forge' && forgeModeTab === 'craft')
       );
+      els.classicModalBox.classList.toggle('is-gm-console-modal', activeModalType === 'gmconsole');
     }
 
     if (
@@ -7575,14 +7584,19 @@ export function initUI() {
     }
 
     document
-      .querySelectorAll('.menu-icon-btn[data-modal], .popover-menu-item[data-modal], .orb-dock-btn[data-modal]')
+      .querySelectorAll(
+        '.menu-icon-btn[data-modal], .popover-menu-item[data-modal], .orb-dock-btn[data-modal], .gm-console-hud-pill[data-modal]'
+      )
       .forEach((btn) => {
-      btn.addEventListener('click', () => {
-        SoundEngine.unlock();
-        setSettingsPopoverOpen(false);
-        openModal(btn.dataset.modal);
+        btn.addEventListener('click', (e) => {
+          if (btn.classList.contains('gm-console-hud-pill')) {
+            e.stopPropagation();
+          }
+          SoundEngine.unlock();
+          setSettingsPopoverOpen(false);
+          openModal(btn.dataset.modal);
+        });
       });
-    });
 
     if (els.btnHudSettingsToggle && els.hudSettingsPopover) {
       els.btnHudSettingsToggle.addEventListener('click', (e) => {
@@ -7875,6 +7889,17 @@ export function initUI() {
             e.key === 'Escape' ||
             ((lower === 'v' || lower === 'p') && !e.ctrlKey && !e.metaKey && !e.altKey)
           ) {
+            e.preventDefault();
+            e.stopPropagation();
+            e.stopImmediatePropagation();
+            closeModal();
+            return;
+          }
+          if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+            e.stopPropagation();
+          }
+        } else if (activeModalType === 'gmconsole') {
+          if (e.key === 'Escape' || e.key === 'F9') {
             e.preventDefault();
             e.stopPropagation();
             e.stopImmediatePropagation();

@@ -6167,6 +6167,11 @@ export function createCombatDomain(ctx = {}) {
         rarity: tpl?.rarity || tpl?.grade || 'common',
         identified: isEquipIdentified(row)
       }),
+      affixTier: sanitizeEquipRandomStats(row.random_stats ?? row.randomStats, {
+        slot,
+        rarity: tpl?.rarity || tpl?.grade || 'common',
+        identified: isEquipIdentified(row)
+      }).affix_tier,
       affixId: isEquipIdentified(row) ? normalizeEquipAffixId(row.affix_id ?? row.affixId) : null,
       bound: Boolean(row.bound === true || isGmCharacter(state.player)),
       locked: Boolean(row.locked === true || row.is_locked === true),
