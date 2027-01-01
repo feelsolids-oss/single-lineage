@@ -191,13 +191,12 @@
       "slot": "consumable",
       "kind": "consumable",
       "grade": "common",
-      "price": 105,
-      "sellPrice": 20,
+      "price": 115,
+      "sellPrice": 22,
       "stackable": true,
       "weight": 1,
       "sprite": "scroll_blue",
-      "shopCategory": "consumables",
-      "desc": "현재 맵의 무작위 안전 지점으로 즉시 공간 이동합니다."
+      "desc": "[통합 호환] 무작위 도약 서로 통합된 구버전 이동 주문서입니다. 보유 수량은 무작위 도약 서로 자동 병합됩니다."
     },
     {
       "id": "return_scroll",
@@ -206,13 +205,12 @@
       "slot": "consumable",
       "kind": "consumable",
       "grade": "common",
-      "price": 145,
+      "price": 150,
       "sellPrice": 28,
       "stackable": true,
       "weight": 1,
       "sprite": "scroll_return",
-      "shopCategory": "consumables",
-      "desc": "안전지대인 [속삭임 섬] 광장으로 즉시 귀환합니다."
+      "desc": "[통합 호환] 속삭임 귀환 서로 통합된 구버전 귀환 주문서입니다. 보유 수량은 속삭임 귀환 서로 자동 병합됩니다."
     },
     {
       "id": "whisper_return_scroll",
@@ -329,8 +327,7 @@
       "sprite": "scroll_blessed",
       "enchantTarget": "any",
       "blessed": true,
-      "shopCategory": "consumables",
-      "desc": "무기·방어구 공용 축복 두루마리! 강화 성공 시 +1 ~ +3 랜덤 상승하며 성공 확률이 소폭 보정됩니다."
+      "desc": "무기·방어구 공용 축복 두루마리! 강화 성공 시 +1 ~ +3 랜덤 상승하며 성공 확률이 소폭 보정됩니다. (상점 미판매 · 보스 및 상위 사냥터 드랍 / 성소·증명의 탑 보상)"
     },
     {
       "id": "poly_scroll",
@@ -339,13 +336,12 @@
       "slot": "consumable",
       "kind": "consumable",
       "grade": "rare",
-      "price": 540,
-      "sellPrice": 100,
+      "price": 420,
+      "sellPrice": 75,
       "stackable": true,
       "weight": 1,
       "sprite": "scroll_poly",
-      "shopCategory": "consumables",
-      "desc": "[전술 형상] 창 또는 가방에서 사용하여 달성 레벨 구간 전술 형상으로 600초간 각인 변신합니다. (형상 각인 서 호환)"
+      "desc": "[통합 호환] 형상 각인 서로 통합된 구버전 변신 주문서입니다. 보유 수량은 형상 각인 서로 자동 병합됩니다."
     },
     {
       "id": "wp_knight_1",

@@ -6,8 +6,64 @@
 
 export const WHISPER_RETURN_SCROLL_ID = 'whisper_return_scroll';
 export const RANDOM_LEAP_SCROLL_ID = 'random_leap_scroll';
+export const FORM_IMPRINT_SCROLL_CANONICAL_ID = 'form_imprint_scroll';
 export const LEGACY_RETURN_SCROLL_ID = 'return_scroll';
 export const LEGACY_TELEPORT_SCROLL_ID = 'teleport_scroll';
+export const LEGACY_POLY_SCROLL_ID = 'poly_scroll';
+
+export const LEGACY_SCROLL_UNIFICATION_MAP = Object.freeze({
+  [LEGACY_RETURN_SCROLL_ID]: WHISPER_RETURN_SCROLL_ID,
+  [LEGACY_TELEPORT_SCROLL_ID]: RANDOM_LEAP_SCROLL_ID,
+  [LEGACY_POLY_SCROLL_ID]: FORM_IMPRINT_SCROLL_CANONICAL_ID
+});
+
+export function resolveCanonicalScrollId(itemId) {
+  const clean = String(itemId || '').trim();
+  return LEGACY_SCROLL_UNIFICATION_MAP[clean] || clean;
+}
+
+export function consolidateLegacyScrollConsumables(consumables = {}, maxStack = 9999) {
+  const src = consumables && typeof consumables === 'object' ? consumables : {};
+  const next = { ...src };
+  const cap = Math.max(1, Math.floor(Number(maxStack) || 9999));
+
+  for (const [legacyId, canonicalId] of Object.entries(LEGACY_SCROLL_UNIFICATION_MAP)) {
+    const legacyQty = Math.max(0, Math.floor(Number(next[legacyId]) || 0));
+    if (legacyQty > 0) {
+      const curCanonical = Math.max(0, Math.floor(Number(next[canonicalId]) || 0));
+      next[canonicalId] = Math.min(cap, curCanonical + legacyQty);
+    }
+    if (Object.prototype.hasOwnProperty.call(next, legacyId)) {
+      next[legacyId] = 0;
+    }
+  }
+  return next;
+}
+
+export function getUnifiedScrollStock(consumables = {}, kindOrId = 'return') {
+  const bag = consumables && typeof consumables === 'object' ? consumables : {};
+  const key = String(kindOrId || '').trim();
+  if (key === 'leap' || key === RANDOM_LEAP_SCROLL_ID || key === LEGACY_TELEPORT_SCROLL_ID) {
+    return (
+      Math.max(0, Math.floor(Number(bag[RANDOM_LEAP_SCROLL_ID]) || 0)) +
+      Math.max(0, Math.floor(Number(bag[LEGACY_TELEPORT_SCROLL_ID]) || 0))
+    );
+  }
+  if (
+    key === 'form' ||
+    key === FORM_IMPRINT_SCROLL_CANONICAL_ID ||
+    key === LEGACY_POLY_SCROLL_ID
+  ) {
+    return (
+      Math.max(0, Math.floor(Number(bag[FORM_IMPRINT_SCROLL_CANONICAL_ID]) || 0)) +
+      Math.max(0, Math.floor(Number(bag[LEGACY_POLY_SCROLL_ID]) || 0))
+    );
+  }
+  return (
+    Math.max(0, Math.floor(Number(bag[WHISPER_RETURN_SCROLL_ID]) || 0)) +
+    Math.max(0, Math.floor(Number(bag[LEGACY_RETURN_SCROLL_ID]) || 0))
+  );
+}
 
 export const RETURN_SCROLL_IDS = Object.freeze([
   WHISPER_RETURN_SCROLL_ID,

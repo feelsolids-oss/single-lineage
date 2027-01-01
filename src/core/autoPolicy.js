@@ -501,7 +501,12 @@ export function evaluateAutoCrisisEscape({
 
   const autoLeapEnabled = src.autoLeapOnDanger === true;
   const leapCdRem = Math.max(0, Number(cds.leap ?? cds.leapScrollCd ?? 0) || 0);
-  const leapItemId = (Number(bag.random_leap_scroll) || 0) > 0 ? 'random_leap_scroll' : null;
+  const leapItemId =
+    (Number(bag.random_leap_scroll) || 0) > 0
+      ? 'random_leap_scroll'
+      : (Number(bag.teleport_scroll) || 0) > 0
+        ? 'teleport_scroll'
+        : null;
   let shouldLeap = false;
   let leapReason = null;
   if (autoLeapEnabled && !shouldReturn && leapCdRem <= 0 && leapItemId && returnHpRatio > 0) {

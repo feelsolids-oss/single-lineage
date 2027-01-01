@@ -41,6 +41,8 @@ import {
   getPlayerSummonRemainingSec,
   normalizeActiveTempoBuffs,
   buildActiveTempoBuffsPayload,
+  resolveCanonicalScrollId,
+  consolidateLegacyScrollConsumables,
   isBoundItem
 } from '../core/rules.js';
 
@@ -282,9 +284,10 @@ export const StorageService = (() => {
       }
     });
 
-    // 2. 인벤토리 소모품 (bag_slot: 0..49)
+    // 2. 인벤토리 소모품 (bag_slot: 0..49, 중복 구버전 주문서는 통합 표준 ID로 병합 직렬화)
     let consSlot = 0;
-    Object.entries(characterData.consumables || {}).forEach(([itemId, count]) => {
+    const unifiedConsumables = consolidateLegacyScrollConsumables(characterData.consumables || {});
+    Object.entries(unifiedConsumables).forEach(([itemId, count]) => {
       const qty = Math.floor(Number(count) || 0);
       if (qty > 0 && consSlot <= 49) {
         items.push({
@@ -508,7 +511,11 @@ export const StorageService = (() => {
         (!isKnownEquip && !row.equip_slot && (row.bag_slot === null || Number(row.bag_slot) < 50));
 
       if (looksLikeConsumable) {
-        consumables[row.item_id] = (consumables[row.item_id] || 0) + Number(row.qty || 1);
+        const canonicalConsId = resolveCanonicalScrollId(row.item_id);
+        consumables[canonicalConsId] = Math.min(
+          9999,
+          (consumables[canonicalConsId] || 0) + Number(row.qty || 1)
+        );
       } else {
         bagEquips.push(hydrateEquipItem(row, idx));
       }

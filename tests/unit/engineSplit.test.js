@@ -191,7 +191,9 @@ describe('[PH-2] gameEngine.js 5모듈 분할 및 런타임 동등성 검증', (
     // (이전 BASELINE_C11: { kills: 41, totalExp: 9506, totalGold: 11137 } -> runA === runB 결정론·밸런스 밴드 전수 유지 검증)
     // [Phase C24] 장비 제외 모든 재화(뎅)·소모품·재료 처치 즉시 인벤토리 획득 전환(바닥 좌표 PRNG 생략 및 무손실 직획득) 반영 재기준화
     // (이전 BASELINE_C13B: { kills: 34, totalExp: 7128, totalGold: 4418 } -> runA === runB 결정론·밸런스 밴드 전수 유지 검증)
-    const BASELINE_P5_2 = { kills: 50, totalExp: 9768, totalGold: 17013 };
+    // [Phase C26] 보스 광역 공격 추가·보스 패턴 자동회피 삭제·중복 주문서 드롭 테이블 단일화 반영 재기준화
+    // (이전 BASELINE_C24: { kills: 50, totalExp: 9768, totalGold: 17013 } -> runA === runB 결정론·밸런스 밴드 전수 유지 검증)
+    const BASELINE_P5_2 = { kills: 46, totalExp: 9464, totalGold: 12022 };
     const runTenMinHunt = async (seed) => {
       const randSpy = vi.spyOn(Math, 'random').mockImplementation(createSeededRng(seed));
       let simClockMs = 1_700_000_000_000;

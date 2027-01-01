@@ -272,7 +272,6 @@ export function createTacticalFormPanelController({
       m.activeFormId || '',
       m.legacyPolyActive,
       m.scrollCnt > 0,
-      m.polyCnt > 0,
       m.s1Cnt > 0,
       m.s2Cnt > 0,
       m.s1Rem > 0,
@@ -285,10 +284,7 @@ export function createTacticalFormPanelController({
     ]);
   }
 
-  function formatScrollStockBreakdown(imprintCnt, polyCnt, scrollCnt) {
-    if (polyCnt > 0) {
-      return `${scrollCnt.toLocaleString()}장 (각인서 ${imprintCnt} · 변신서 ${polyCnt})`;
-    }
+  function formatScrollStockBreakdown(_imprintCnt, _polyCnt, scrollCnt) {
     return `${scrollCnt.toLocaleString()}장`;
   }
 

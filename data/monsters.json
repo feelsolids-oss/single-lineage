@@ -128,7 +128,7 @@
           "shape": "circle",
           "anchor": "self",
           "radius": 2.5,
-          "triggerRange": 2.4,
+          "triggerRange": 2.8,
           "windupSec": 1.2,
           "cooldownSec": 22.0,
           "damageMultiplier": 1.6
@@ -140,9 +140,20 @@
           "anchor": "self",
           "width": 1.8,
           "length": 5.6,
-          "triggerRange": 3.2,
+          "triggerRange": 5.6,
           "windupSec": 1.1,
           "cooldownSec": 16.0,
+          "damageMultiplier": 1.65
+        },
+        {
+          "id": "ember_tomb_cataclysm",
+          "name": "잿불 영지의 대폭발",
+          "shape": "circle",
+          "anchor": "self",
+          "radius": 10.5,
+          "triggerRange": 15.5,
+          "windupSec": 0.65,
+          "cooldownSec": 8.5,
           "damageMultiplier": 1.65
         }
       ]
@@ -423,7 +434,7 @@
           "shape": "circle",
           "anchor": "self",
           "radius": 2.7,
-          "triggerRange": 2.6,
+          "triggerRange": 2.9,
           "windupSec": 1.25,
           "cooldownSec": 20.0,
           "damageMultiplier": 1.65
@@ -435,9 +446,20 @@
           "anchor": "self",
           "width": 2.0,
           "length": 5.8,
-          "triggerRange": 3.4,
+          "triggerRange": 5.8,
           "windupSec": 1.15,
           "cooldownSec": 15.0,
+          "damageMultiplier": 1.7
+        },
+        {
+          "id": "morga_death_domain",
+          "name": "납골당 사령 대진동",
+          "shape": "circle",
+          "anchor": "self",
+          "radius": 10.8,
+          "triggerRange": 16.0,
+          "windupSec": 0.65,
+          "cooldownSec": 8.0,
           "damageMultiplier": 1.7
         }
       ]
@@ -524,7 +546,7 @@
           "shape": "circle",
           "anchor": "self",
           "radius": 3.0,
-          "triggerRange": 2.8,
+          "triggerRange": 3.2,
           "windupSec": 1.25,
           "cooldownSec": 19.0,
           "damageMultiplier": 1.75
@@ -536,10 +558,21 @@
           "anchor": "self",
           "width": 2.1,
           "length": 6.4,
-          "triggerRange": 3.8,
+          "triggerRange": 6.4,
           "windupSec": 1.1,
           "cooldownSec": 14.0,
           "damageMultiplier": 1.8
+        },
+        {
+          "id": "valkar_doom_tempest",
+          "name": "심연 패왕의 파멸장",
+          "shape": "circle",
+          "anchor": "self",
+          "radius": 11.2,
+          "triggerRange": 17.0,
+          "windupSec": 0.6,
+          "cooldownSec": 7.5,
+          "damageMultiplier": 1.82
         }
       ]
     },
@@ -621,7 +654,7 @@
           "shape": "circle",
           "anchor": "self",
           "radius": 3.1,
-          "triggerRange": 2.9,
+          "triggerRange": 3.2,
           "windupSec": 1.2,
           "cooldownSec": 18.0,
           "damageMultiplier": 1.72
@@ -633,10 +666,21 @@
           "anchor": "self",
           "width": 2.0,
           "length": 6.2,
-          "triggerRange": 3.7,
+          "triggerRange": 6.2,
           "windupSec": 1.1,
           "cooldownSec": 13.5,
           "damageMultiplier": 1.78
+        },
+        {
+          "id": "archon_judgment_domain",
+          "name": "성소 수호의 심판장",
+          "shape": "circle",
+          "anchor": "self",
+          "radius": 11.0,
+          "triggerRange": 16.0,
+          "windupSec": 0.65,
+          "cooldownSec": 8.0,
+          "damageMultiplier": 1.76
         }
       ]
     },
@@ -770,7 +814,7 @@
           "anchor": "self",
           "width": 2.2,
           "length": 6.6,
-          "triggerRange": 4.8,
+          "triggerRange": 6.6,
           "windupSec": 1.15,
           "cooldownSec": 13.5,
           "damageMultiplier": 1.78,
@@ -782,10 +826,21 @@
           "shape": "circle",
           "anchor": "self",
           "radius": 3.1,
-          "triggerRange": 3.0,
+          "triggerRange": 3.2,
           "windupSec": 1.2,
           "cooldownSec": 17.5,
           "damageMultiplier": 1.72
+        },
+        {
+          "id": "kargon_eruption_roar",
+          "name": "검은 비늘 광역 폭염",
+          "shape": "circle",
+          "anchor": "self",
+          "radius": 11.0,
+          "triggerRange": 16.5,
+          "windupSec": 0.65,
+          "cooldownSec": 8.0,
+          "damageMultiplier": 1.78
         }
       ]
     },
@@ -821,7 +876,7 @@
           "anchor": "self",
           "width": 2.8,
           "length": 7.4,
-          "triggerRange": 6.2,
+          "triggerRange": 7.4,
           "windupSec": 1.25,
           "cooldownSec": 13.0,
           "damageMultiplier": 1.9,
@@ -835,10 +890,22 @@
           "radius": 2.35,
           "multiCount": 3,
           "multiSpreadRadius": 3.4,
-          "triggerRange": 7.5,
+          "triggerRange": 12.0,
           "windupSec": 1.35,
           "cooldownSec": 16.0,
           "damageMultiplier": 1.82,
+          "fxStyle": "volcanic_eruption"
+        },
+        {
+          "id": "velkor_cataclysm_roar",
+          "name": "고룡의 종말 열풍",
+          "shape": "circle",
+          "anchor": "self",
+          "radius": 11.5,
+          "triggerRange": 17.5,
+          "windupSec": 0.6,
+          "cooldownSec": 7.5,
+          "damageMultiplier": 1.88,
           "fxStyle": "volcanic_eruption"
         }
       ]

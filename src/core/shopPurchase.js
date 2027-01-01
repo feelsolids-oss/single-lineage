@@ -25,22 +25,20 @@ export const SHOP_TOTAL_ITEM_ROWS_MAX = 150;
 export const SHOP_QUICK_DELTAS = Object.freeze([10, 50, 100]);
 
 /**
- * 도라의 잡화 상점 서버 권위 카탈로그 36종(소모품 18종 + 장비 18종) 기본 단가표 (data/items.json & api_shop_buy 1:1 동기화)
+ * 도라의 잡화 상점 서버 권위 카탈로그 32종(소모품 14종 + 장비 18종) 기본 단가표 (data/items.json & api_shop_buy 1:1 동기화)
+ * - 중복 주문서 3종(teleport_scroll, return_scroll, poly_scroll)은 각각 random_leap_scroll, whisper_return_scroll, form_imprint_scroll로 단일 통합
+ * - 축복의 강화 서(blessed_scroll)는 상점 판매에서 제외하고 보스·상위 사냥터 드랍 및 성소/증명의 탑 보상으로 획득
  */
 export const CANONICAL_SHOP_CATALOG_PRICES = Object.freeze({
-  // 중첩 가능 소모품 (18종: 기본 13종 + Phase C10 가속·전술 형상 5종)
+  // 중첩 가능 소모품 (14종: 통합 이동·전투·동행 9종 + Phase C10 가속·전술 형상 5종)
   red_potion: 45,
   conc_potion: 140,
-  teleport_scroll: 105,
-  return_scroll: 145,
   whisper_return_scroll: 150,
   random_leap_scroll: 115,
   weapon_scroll: 2600,
   armor_scroll: 2000,
   haste_potion: 320,
   holy_water: 260,
-  blessed_scroll: 13500,
-  poly_scroll: 540,
   soul_bond_stone: 320,
   swift_elixir: 180,
   valor_draught: 340,

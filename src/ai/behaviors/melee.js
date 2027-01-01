@@ -109,19 +109,26 @@ export function tryMoveDirection(mob, dirX, dirY, speed, dt, ctx = {}) {
   return false;
 }
 
+export const BOSS_AOE_OUT_RANGE_DELAY_SEC = 0.65;
+export const BOSS_AOE_BLOCKED_DELAY_SEC = 0.35;
+export const BOSS_AOE_DAMAGE_MULT = 1.25;
+
 export function stepMeleeBehavior(mob, ctx = {}, dt = 0.016) {
   const target = ctx.target;
   if (!mob || !isValidTarget(target)) {
     return { state: 'chase', moved: false, attacked: false, fleeing: false };
   }
 
-  const { speed, attackRange, attackInterval, atk } = getMonsterMetrics(mob, ctx);
+  const { speed, attackRange, attackInterval, leashRange, atk } = getMonsterMetrics(mob, ctx);
   const dist = ctx.distToTarget ?? Math.hypot(target.x - mob.x, target.y - mob.y);
+  const isBoss = Boolean(mob.tpl?.isBoss || mob.isProofTowerBoss);
 
   faceIsoPoint(mob, target.x, target.y);
   mob.isFleeing = false;
 
   if (dist <= attackRange) {
+    mob.bossOutRangeTimer = 0;
+    mob.bossBlockedTimer = 0;
     mob.aiState = 'attack';
     if ((mob.attackCd ?? 0) <= 0) {
       mob.attackCd = attackInterval;
@@ -132,7 +139,7 @@ export function stepMeleeBehavior(mob, ctx = {}, dt = 0.016) {
         attackType: mob.tpl?.attackType || 'melee',
         target,
         damage: atk,
-        isBoss: Boolean(mob.tpl?.isBoss)
+        isBoss
       });
       return { state: 'attack', moved: false, attacked: true, fleeing: false };
     }
@@ -141,8 +148,58 @@ export function stepMeleeBehavior(mob, ctx = {}, dt = 0.016) {
     return { state: 'attack', moved: false, attacked: false, fleeing: false };
   }
 
-  const moved = tryMoveDirection(mob, target.x - mob.x, target.y - mob.y, speed, dt, ctx);
+  const dx = target.x - mob.x;
+  const dy = target.y - mob.y;
+  let moved = tryMoveDirection(mob, dx, dy, speed, dt, ctx);
+
+  // 보스 지형 걸치기(prop snagging) 방지: 직진 및 축 슬라이딩이 모두 막혔을 때 대각·측면 우회 기동
+  if (!moved && isBoss && dist > 0.05) {
+    const baseAng = Math.atan2(dy, dx);
+    const detourAngles = [Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2];
+    for (let i = 0; i < detourAngles.length; i += 1) {
+      const ang = baseAng + detourAngles[i];
+      if (tryMoveDirection(mob, Math.cos(ang), Math.sin(ang), speed, dt, ctx)) {
+        moved = true;
+        break;
+      }
+    }
+  }
+
+  if (isBoss) {
+    mob.bossOutRangeTimer = (mob.bossOutRangeTimer || 0) + dt;
+    mob.bossBlockedTimer = moved ? 0 : (mob.bossBlockedTimer || 0) + dt;
+    const aoeRadius = Math.max(12.0, leashRange);
+    const shouldFireAntiKiteAoe =
+      dist <= aoeRadius &&
+      (mob.attackCd ?? 0) <= 0 &&
+      (mob.bossOutRangeTimer >= BOSS_AOE_OUT_RANGE_DELAY_SEC ||
+        (!moved && mob.bossBlockedTimer >= BOSS_AOE_BLOCKED_DELAY_SEC));
+
+    if (shouldFireAntiKiteAoe) {
+      mob.attackCd = attackInterval;
+      mob.attackAnimTimer = 0.32;
+      mob.aiState = 'chase';
+      mob.pose = 'attack';
+      ctx.onAttack?.(mob, {
+        kind: 'boss_aoe',
+        attackType: mob.tpl?.attackType || 'boss_flame',
+        target,
+        damage: Math.max(1, Math.round(atk * BOSS_AOE_DAMAGE_MULT)),
+        aoeRadius,
+        cannotEvade: true,
+        isBoss: true
+      });
+      return {
+        state: 'chase',
+        moved,
+        attacked: true,
+        bossAoe: true,
+        fleeing: false
+      };
+    }
+  }
+
   mob.aiState = 'chase';
-  mob.pose = moved ? 'walk' : 'idle';
+  mob.pose = (mob.attackAnimTimer ?? 0) > 0 ? 'attack' : moved ? 'walk' : 'idle';
   return { state: 'chase', moved, attacked: false, fleeing: false };
 }

@@ -406,16 +406,22 @@ export const BOSS_TELEGRAPH_THEMES = Object.freeze({
 const PATTERN_TO_BOSS_THEME = Object.freeze({
   ember_tomb_nova: 'ember_crypt',
   hellfire_ash_lance: 'ember_crypt',
+  ember_tomb_cataclysm: 'ember_crypt',
   morga_ossuary_quake: 'ossuary_bone',
   morga_bone_cleave: 'ossuary_bone',
+  morga_death_domain: 'ossuary_bone',
   valkar_abyssal_nova: 'abyssal_void',
   valkar_void_piercer: 'abyssal_void',
+  valkar_doom_tempest: 'abyssal_void',
   archon_sanctuary_pulse: 'sanctuary_archon',
   archon_relic_lance: 'sanctuary_archon',
+  archon_judgment_domain: 'sanctuary_archon',
   kargon_flame_breath: 'draconic_flame',
   kargon_crag_shockwave: 'draconic_flame',
+  kargon_eruption_roar: 'draconic_flame',
   velkor_inferno_breath: 'archwyrm_volcanic',
-  velkor_volcanic_eruption: 'archwyrm_volcanic'
+  velkor_volcanic_eruption: 'archwyrm_volcanic',
+  velkor_cataclysm_roar: 'archwyrm_volcanic'
 });
 
 const BOSS_ID_TO_THEME = Object.freeze({

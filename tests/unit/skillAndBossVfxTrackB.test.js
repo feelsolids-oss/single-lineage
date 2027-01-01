@@ -174,7 +174,7 @@ describe('[3순위] 궁극기·스킬 18종 & 6보스 예고 장판 다크 판�
         expect(VALTRA_PALETTE_BY_KEY).toHaveProperty(theme.coreKey);
       }
     }
-    expect(totalPatterns).toBe(12);
+    expect(totalPatterns).toBe(18);
     expect(Object.keys(BOSS_TELEGRAPH_THEMES).length).toBeGreaterThanOrEqual(7);
   });
 

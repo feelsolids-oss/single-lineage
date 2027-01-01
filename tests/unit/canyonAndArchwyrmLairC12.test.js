@@ -182,8 +182,8 @@ describe('[Phase C12] 최상위 야외 오픈필드(검은 비늘 협곡) & 심�
     const velkorState = createBossPatternState(velkor);
     const kargonState = createBossPatternState(kargon);
 
-    expect(velkorState.patterns).toHaveLength(2);
-    expect(kargonState.patterns).toHaveLength(2);
+    expect(velkorState.patterns).toHaveLength(3);
+    expect(kargonState.patterns).toHaveLength(3);
 
     const bossPos = { uid: 'boss_velkor_1', x: 27, y: 13, facing: 1 };
     const targetPos = { x: 31, y: 13 };

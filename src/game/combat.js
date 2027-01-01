@@ -3504,6 +3504,48 @@ export function createCombatDomain(ctx = {}) {
     const attackType = atkInfo?.attackType || mob.tpl.attackType || 'melee';
     const dmg = Number(atkInfo?.damage ?? mob.tpl.atk ?? 10);
 
+    if (kind === 'boss_aoe') {
+      const player = state.player;
+      const curMap = player ? GameData.MAPS[player.mapId] : null;
+      const aoeRadius = Math.max(6.0, Number(atkInfo?.aoeRadius || mob.tpl?.leashRange || 14.0));
+      state.groundEffects?.push({
+        type: 'meteor_ring',
+        x: mob.x,
+        y: mob.y,
+        radius: Math.min(8.5, aoeRadius),
+        life: 0.46,
+        maxLife: 0.46,
+        color: '#dc2626'
+      });
+      if (
+        !player ||
+        player.hp <= 0 ||
+        !curMap ||
+        curMap.isSafeZone ||
+        actions.isPointInSafePad?.(curMap, player.x, player.y)
+      ) {
+        return;
+      }
+      if (Math.hypot(player.x - mob.x, player.y - mob.y) <= aoeRadius + 1e-6) {
+        state.groundEffects?.push({
+          type: 'meteor_ring',
+          x: player.x,
+          y: player.y,
+          radius: 1.75,
+          life: 0.38,
+          maxLife: 0.38,
+          color: '#ef4444'
+        });
+        actions.spawnBurstParticles?.(player.x, player.y, '#ef4444', 10);
+        applyDamageToPlayer(dmg, true, {
+          attackKind: 'boss_aoe',
+          attacker: mob,
+          cannotEvade: atkInfo?.cannotEvade !== false
+        });
+      }
+      return;
+    }
+
     if (kind === 'projectile') {
       if (attackType === 'magic') {
         actions.spawnProjectile?.({
@@ -3554,16 +3596,19 @@ export function createCombatDomain(ctx = {}) {
 
     const attackKind = hitOpts?.attackKind || 'melee';
     const attacker = hitOpts?.attacker || null;
+    const cannotEvade = Boolean(hitOpts?.cannotEvade);
     const shadowEvadeActive = Boolean((player.buffs?.shadowEvasionRemainSec || 0) > 0);
     const darkSec = GameData.CLASSES.dark?.secondarySkill;
-    const evadeChance = resolvePlayerEvasionChance({
-      baseEvasion: 0.08 + Math.max(0, Number(derivedStats.evasionBonus) || 0),
-      shadowEvasionActive: shadowEvadeActive,
-      meleeEvasionBonus: Number(darkSec?.meleeEvasionBonus ?? 0.28),
-      rangedEvasionBonus: Number(darkSec?.rangedEvasionBonus ?? 0.28),
-      attackKind,
-      isBossHit
-    });
+    const evadeChance = cannotEvade
+      ? 0
+      : resolvePlayerEvasionChance({
+          baseEvasion: 0.08 + Math.max(0, Number(derivedStats.evasionBonus) || 0),
+          shadowEvasionActive: shadowEvadeActive,
+          meleeEvasionBonus: Number(darkSec?.meleeEvasionBonus ?? 0.28),
+          rangedEvasionBonus: Number(darkSec?.rangedEvasionBonus ?? 0.28),
+          attackKind,
+          isBossHit
+        });
 
     if (evadeChance > 0 && Math.random() < evadeChance) {
       actions.addFloatingText?.(
@@ -4966,11 +5011,14 @@ export function createCombatDomain(ctx = {}) {
     }
 
     if (itemId === WHISPER_RETURN_SCROLL_ID) {
+      const whisperStock = Math.max(0, Math.floor(Number(player.consumables?.[WHISPER_RETURN_SCROLL_ID]) || 0));
+      const legacyRetStock = Math.max(0, Math.floor(Number(player.consumables?.return_scroll) || 0));
+      const combinedRetStock = whisperStock + legacyRetStock;
       const curMap = GameData.MAPS[player.mapId];
       const evalRes = evaluateWhisperReturnScroll({
         currentMap: curMap,
         targetMap: GameData.MAPS.whisper_isle,
-        stock: count,
+        stock: combinedRetStock,
         isDead: player.hp <= 0
       });
       if (!evalRes.ok) {
@@ -4988,7 +5036,11 @@ export function createCombatDomain(ctx = {}) {
         return false;
       }
 
-      player.consumables[itemId] = evalRes.nextStock;
+      if (whisperStock > 0) {
+        player.consumables[WHISPER_RETURN_SCROLL_ID] = whisperStock - 1;
+      } else {
+        player.consumables.return_scroll = Math.max(0, legacyRetStock - 1);
+      }
       if (player.mapId === PROOF_TOWER_MAP_ID || state.proofTowerRun?.active) {
         failActiveProofTowerRun('FORFEIT');
         state.callbacks?.onInventoryChanged?.();
@@ -5011,12 +5063,15 @@ export function createCombatDomain(ctx = {}) {
     }
 
     if (itemId === RANDOM_LEAP_SCROLL_ID) {
+      const leapStock = Math.max(0, Math.floor(Number(player.consumables?.[RANDOM_LEAP_SCROLL_ID]) || 0));
+      const legacyTpStock = Math.max(0, Math.floor(Number(player.consumables?.teleport_scroll) || 0));
+      const combinedLeapStock = leapStock + legacyTpStock;
       const map = GameData.MAPS[player.mapId];
       const evalRes = evaluateRandomLeapScroll({
         map,
         fromX: player.x,
         fromY: player.y,
-        stock: count,
+        stock: combinedLeapStock,
         cooldownRemainSec: actorState.leapScrollCd || 0,
         isDead: player.hp <= 0,
         rng: typeof extraOpts?.rng === 'function' ? extraOpts.rng : Math.random,
@@ -5042,7 +5097,11 @@ export function createCombatDomain(ctx = {}) {
 
       const oldX = player.x;
       const oldY = player.y;
-      player.consumables[itemId] = evalRes.nextStock;
+      if (leapStock > 0) {
+        player.consumables[RANDOM_LEAP_SCROLL_ID] = leapStock - 1;
+      } else {
+        player.consumables.teleport_scroll = Math.max(0, legacyTpStock - 1);
+      }
       actorState.leapScrollCd = evalRes.cooldownSec;
 
       state.groundEffects?.push({
@@ -5111,7 +5170,13 @@ export function createCombatDomain(ctx = {}) {
       return true;
     }
 
-    if (count <= 0) {
+    const effectiveLegacyFallbackCount =
+      itemId === 'teleport_scroll'
+        ? count + Math.max(0, Math.floor(Number(player.consumables?.[RANDOM_LEAP_SCROLL_ID]) || 0))
+        : itemId === 'return_scroll'
+          ? count + Math.max(0, Math.floor(Number(player.consumables?.[WHISPER_RETURN_SCROLL_ID]) || 0))
+          : count;
+    if (effectiveLegacyFallbackCount <= 0) {
       if (!isAuto) actions.log?.(`[${tpl.name}] 수량이 부족합니다. 상점에서 구매할 수 있습니다.`, 'warn');
       return false;
     }
@@ -5160,7 +5225,14 @@ export function createCombatDomain(ctx = {}) {
         'drop'
       );
     } else if (itemId === 'teleport_scroll') {
-      player.consumables[itemId] -= 1;
+      if ((player.consumables.teleport_scroll || 0) > 0) {
+        player.consumables.teleport_scroll -= 1;
+      } else {
+        player.consumables[RANDOM_LEAP_SCROLL_ID] = Math.max(
+          0,
+          (player.consumables[RANDOM_LEAP_SCROLL_ID] || 0) - 1
+        );
+      }
       const map = GameData.MAPS[player.mapId];
       const pos = actions.findWalkablePointNear
         ? actions.findWalkablePointNear(map, map.size * 0.5, map.size * 0.5, map.size * 0.36)
@@ -5179,9 +5251,16 @@ export function createCombatDomain(ctx = {}) {
       actions.flushPriorityNetState?.('map_change', { anim: 'idle', snap: true });
       actions.triggerScreenFlash?.('rgba(147, 197, 253, 1)', 0.22);
       actions.spawnBurstParticles?.(player.x, player.y, '#93c5fd', 18);
-      actions.log?.('[순간이동 두루마리] 공간이 일그러지며 새로운 위치로 순간이동했습니다.', 'exp');
+      actions.log?.('[무작위 도약 서] 공간이 일그러지며 새로운 위치로 도약했습니다.', 'exp');
     } else if (itemId === 'return_scroll') {
-      player.consumables[itemId] -= 1;
+      if ((player.consumables.return_scroll || 0) > 0) {
+        player.consumables.return_scroll -= 1;
+      } else {
+        player.consumables[WHISPER_RETURN_SCROLL_ID] = Math.max(
+          0,
+          (player.consumables[WHISPER_RETURN_SCROLL_ID] || 0) - 1
+        );
+      }
       if (player.mapId === PROOF_TOWER_MAP_ID || state.proofTowerRun?.active) {
         failActiveProofTowerRun('FORFEIT');
         state.callbacks?.onInventoryChanged?.();

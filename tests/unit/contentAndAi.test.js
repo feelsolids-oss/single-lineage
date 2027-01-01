@@ -1423,7 +1423,7 @@ describe('[P5-1] 결정론적 보스 패턴 상태머신(idle -> telegraph -> ex
   });
 });
 
-describe('[P5-2] 보스 고유 패턴 JSON 주입 검증 및 결정론적 자동사냥 장판 회피(Telegraph Evasion) AI 검증', () => {
+describe('[P5-2] 보스 고유 패턴 JSON 주입 검증 및 보스 패턴 자동회피 미개입(수동 회피 전용) 검증', () => {
   function createEvasionHarness(classId = 'knight') {
     if (!SoundEngine.isMuted?.()) {
       SoundEngine.toggleMute?.();
@@ -1477,7 +1477,7 @@ describe('[P5-2] 보스 고유 패턴 JSON 주입 검증 및 결정론적 자동
     player.level = 28;
     player.autoSettings.autoPotionPct = 0;
     player.autoSettings.autoReturnPct = 0;
-    player.autoSettings.autoUseSkill = false; // 스턴 등으로 보스 시전이 끊기지 않도록 순수 회피 기동 검증
+    player.autoSettings.autoUseSkill = false;
     state.player = player;
     combat.recalcStats();
     player.hp = state.derivedStats.maxHp;
@@ -1492,7 +1492,7 @@ describe('[P5-2] 보스 고유 패턴 JSON 주입 검증 및 결정론적 자동
     return { state, actions, renderer, entities, combat, input, loop, player };
   }
 
-  it('1) data/monsters.json의 모든 보스 몬스터에 유효한 고유 patterns가 정의되어 스키마를 통과하고, 비보스 및 초보 사냥터(dawn_meadow)는 변경되지 않아야 한다', () => {
+  it('1) data/monsters.json의 모든 보스 몬스터에 유효한 고유 patterns(광역 원형 포함 3종 이상)가 정의되어 스키마를 통과하고, 비보스 및 초보 사냥터(dawn_meadow)는 변경되지 않아야 한다', () => {
     const strictValidation = validateMonstersDoc(DEFAULT_CONTENT_DOCS.monsters, {
       file: 'data/monsters.json',
       logger: null,
@@ -1507,10 +1507,11 @@ describe('[P5-2] 보스 고유 패턴 JSON 주입 검증 및 결정론적 자동
 
     for (const bossDef of bosses) {
       expect(Array.isArray(bossDef.patterns)).toBe(true);
-      expect(bossDef.patterns.length).toBeGreaterThanOrEqual(2);
+      expect(bossDef.patterns.length).toBeGreaterThanOrEqual(3);
       const shapes = new Set(bossDef.patterns.map((p) => p.shape));
       expect(shapes.has('circle')).toBe(true);
       expect(shapes.has('line') || shapes.has('cone')).toBe(true);
+      expect(bossDef.patterns.some((p) => p.shape === 'circle' && p.radius >= 10.5)).toBe(true);
 
       const runtimeBoss = createMonsterState(GameData.MONSTERS[bossDef.id], { x: 20, y: 20 }, `chk_${bossDef.id}`);
       expect(runtimeBoss.patternState).not.toBeNull();
@@ -1526,51 +1527,50 @@ describe('[P5-2] 보스 고유 패턴 JSON 주입 검증 및 결정론적 자동
     expect(GameData.MAPS.dawn_meadow.killsForBoss).toBe(0);
   });
 
-  it('2) Auto-Hunt ON 상태에서 circle(중심 겹침 포함)·line·cone 예고 장판 시전 시 execute 전 안전 영역으로 결정론적 이탈(피격 0) 후 즉시 교전에 복귀해야 한다', async () => {
-    const runEvasionScenario = (shape, overlapCenter = false) => {
+  it('2) Auto-Hunt ON 상태에서도 circle·line·cone 보스 예고 장판을 자동 회피하지 않고 제자리 교전을 유지하여 장판 범위에 있으면 그대로 피격되어야 한다', async () => {
+    const runNoAutoEvasionScenario = (shape) => {
       const randSpy = vi.spyOn(Math, 'random').mockImplementation(createSeededRng(20261220));
       try {
         const h = createEvasionHarness('knight');
         const { state, loop, player } = h;
-        // 주변 맵 오브젝트 간섭을 배제한 개활지 좌표 설정 (순수 스티어링 방향 검증)
         const savedProps = GameData.MAPS.ash_forest.props;
         GameData.MAPS.ash_forest.props = [];
         try {
           const pat =
             shape === 'circle'
               ? {
-                  id: 'evade_circle',
+                  id: 'no_evade_circle',
                   name: '잿불 원형진',
                   shape: 'circle',
                   anchor: 'self',
                   radius: 2.5,
                   triggerRange: 3.0,
-                  windupSec: 1.2,
+                  windupSec: 0.7,
                   cooldownSec: 10.0,
-                  fixedDamage: 300
+                  fixedDamage: 180
                 }
               : shape === 'line'
                 ? {
-                    id: 'evade_line',
+                    id: 'no_evade_line',
                     name: '업화 직선창',
                     shape: 'line',
                     width: 1.8,
                     length: 5.8,
                     triggerRange: 5.0,
-                    windupSec: 1.1,
+                    windupSec: 0.7,
                     cooldownSec: 10.0,
-                    fixedDamage: 300
+                    fixedDamage: 180
                   }
                 : {
-                    id: 'evade_cone',
+                    id: 'no_evade_cone',
                     name: '잿불 숨결',
                     shape: 'cone',
                     radius: 4.4,
                     angleDeg: 72,
                     triggerRange: 4.0,
-                    windupSec: 1.15,
+                    windupSec: 0.7,
                     cooldownSec: 10.0,
-                    fixedDamage: 300
+                    fixedDamage: 180
                   };
 
           const boss = createMonsterState(
@@ -1581,43 +1581,35 @@ describe('[P5-2] 보스 고유 패턴 JSON 주입 검증 및 결정론적 자동
               patterns: [pat]
             },
             { x: 20.0, y: 20.0, homeX: 20.0, homeY: 20.0 },
-            `boss_ev_${shape}`,
-            { attackCd: 999 } // 평타 분리 후 패턴 피격 0 여부를 정밀 검증
+            `boss_no_ev_${shape}`,
+            { attackCd: 999 }
           );
           state.monsters.push(boss);
 
-          player.x = overlapCenter ? 20.0 : 21.3;
+          player.x = 21.3;
           player.y = 20.0;
           state.actorState.autoHunt = true;
           state.actorState.targetMonster = boss;
 
           const startHp = player.hp;
-          const bossHpAtStart = boss.hp;
+          const startPos = { x: player.x, y: player.y };
           let executed = null;
           let posAtExecute = null;
-          let bossHpAtExecute = boss.hp;
-          let maxForwardPushX = player.x;
 
-          for (let tick = 1; tick <= 60; tick += 1) {
+          for (let tick = 1; tick <= 30; tick += 1) {
             loop.stepTick(0.05, 1000 + tick * 50, 1000 + tick * 50);
-            if (player.x > maxForwardPushX) maxForwardPushX = player.x;
             if (!executed && boss.patternState.lastExecution) {
               executed = { ...boss.patternState.lastExecution };
-              posAtExecute = {
-                x: Number(player.x.toFixed(4)),
-                y: Number(player.y.toFixed(4))
-              };
-              bossHpAtExecute = boss.hp;
+              posAtExecute = { x: player.x, y: player.y };
             }
           }
 
           return {
             executed,
+            startPos,
             posAtExecute,
             hpLost: startHp - player.hp,
-            maxForwardPushX: Number(maxForwardPushX.toFixed(4)),
-            bossDamagedBeforeOrAfter: boss.hp < bossHpAtStart,
-            bossDamagedAfterExecute: boss.hp < bossHpAtExecute
+            bossDamaged: boss.hp < 20000
           };
         } finally {
           GameData.MAPS.ash_forest.props = savedProps;
@@ -1627,44 +1619,29 @@ describe('[P5-2] 보스 고유 패턴 JSON 주입 검증 및 결정론적 자동
       }
     };
 
-    // A. circle 일반 근접 및 중심 완전 겹침(d === 0) 방사형 이탈 검증 + 결정론(runA === runB)
-    const circleA = runEvasionScenario('circle', false);
-    const circleB = runEvasionScenario('circle', false);
-    expect(circleA).toEqual(circleB);
-    expect(circleA.executed).toMatchObject({ hit: false, dodged: true, damage: 0 });
-    expect(circleA.hpLost).toBe(0);
-    expect(circleA.bossDamagedAfterExecute).toBe(true);
+    const circleRes = runNoAutoEvasionScenario('circle');
+    expect(circleRes.executed).toMatchObject({ hit: true, dodged: false, damage: 180 });
+    expect(circleRes.posAtExecute).toEqual(circleRes.startPos);
+    expect(circleRes.hpLost).toBeGreaterThan(0);
+    expect(circleRes.bossDamaged).toBe(true);
 
-    const circleOverlap = runEvasionScenario('circle', true);
-    expect(circleOverlap.executed).toMatchObject({ hit: false, dodged: true, damage: 0 });
-    expect(circleOverlap.hpLost).toBe(0);
-    expect(circleOverlap.bossDamagedAfterExecute).toBe(true);
+    const lineRes = runNoAutoEvasionScenario('line');
+    expect(lineRes.executed).toMatchObject({ hit: true, dodged: false, damage: 180 });
+    expect(lineRes.posAtExecute).toEqual(lineRes.startPos);
+    expect(lineRes.hpLost).toBeGreaterThan(0);
 
-    // B. line 장판: 직선 끝(20 + 5.8 = 25.8)까지 밀려나지 않고 수직 측면(|y - 20| > 0.9)으로 횡이동 회피 후 교전 복귀
-    const lineA = runEvasionScenario('line', false);
-    const lineB = runEvasionScenario('line', false);
-    expect(lineA).toEqual(lineB);
-    expect(lineA.executed).toMatchObject({ hit: false, dodged: true, damage: 0 });
-    expect(lineA.hpLost).toBe(0);
-    expect(Math.abs(lineA.posAtExecute.y - 20.0)).toBeGreaterThan(0.95);
-    expect(lineA.maxForwardPushX).toBeLessThan(23.0);
-    expect(lineA.bossDamagedAfterExecute).toBe(true);
-
-    // C. cone 장판 및 블랙 절전 모드(PowerSave) 백그라운드 틱 회피 정상 동작 검증
     await PowerSaveManager.enterPowerSave(1000);
     try {
-      const coneA = runEvasionScenario('cone', false);
-      const coneB = runEvasionScenario('cone', false);
-      expect(coneA).toEqual(coneB);
-      expect(coneA.executed).toMatchObject({ hit: false, dodged: true, damage: 0 });
-      expect(coneA.hpLost).toBe(0);
-      expect(Math.abs(coneA.posAtExecute.y - 20.0)).toBeGreaterThan(0.9);
-      expect(coneA.bossDamagedAfterExecute).toBe(true);
+      const coneRes = runNoAutoEvasionScenario('cone');
+      expect(coneRes.executed).toMatchObject({ hit: true, dodged: false, damage: 180 });
+      expect(coneRes.posAtExecute).toEqual(coneRes.startPos);
+      expect(coneRes.hpLost).toBeGreaterThan(0);
     } finally {
       await PowerSaveManager.exitPowerSave();
     }
+  });
 
-    // D. 원거리 직업(elf, 사거리 5.8)이 직선 장판을 횡이동 이탈한 직후 예고(windup) 종료 전부터 즉시 교전을 재개하는지 검증
+  it('3) 원거리 직업(elf)이 Auto-Hunt ON으로 사거리 내 보스를 공격할 때도 예고 장판 횡이동 자동회피 없이 제자리 사격을 유지하고 수동 이동 시에만 회피된다', () => {
     const hElf = createEvasionHarness('elf');
     const savedProps = GameData.MAPS.ash_forest.props;
     GameData.MAPS.ash_forest.props = [];
@@ -1677,15 +1654,15 @@ describe('[P5-2] 보스 고유 패턴 JSON 주입 검증 및 결정론적 자동
           maxHp: 20000,
           patterns: [
             {
-              id: 'elf_sidestep_line',
+              id: 'elf_no_sidestep_line',
               name: '원거리 관통창',
               shape: 'line',
               width: 1.6,
               length: 6.0,
               triggerRange: 5.5,
-              windupSec: 1.4,
+              windupSec: 0.8,
               cooldownSec: 10.0,
-              fixedDamage: 280
+              fixedDamage: 220
             }
           ]
         },
@@ -1699,126 +1676,14 @@ describe('[P5-2] 보스 고유 패턴 JSON 주입 검증 및 결정론적 자동
       hElf.state.actorState.autoHunt = true;
       hElf.state.actorState.targetMonster = bossElf;
 
-      let firedDuringWindup = false;
-      for (let tick = 1; tick <= 32; tick += 1) {
+      for (let tick = 1; tick <= 24; tick += 1) {
         hElf.loop.stepTick(0.05, 8000 + tick * 50, 8000 + tick * 50);
-        if (
-          bossElf.patternState.state === BOSS_PATTERN_STATES.TELEGRAPH &&
-          hElf.state.projectiles.some((p) => p.fromPlayer)
-        ) {
-          firedDuringWindup = true;
-        }
       }
-      expect(firedDuringWindup).toBe(true);
+      expect(hElf.player.y).toBe(20.0);
       expect(bossElf.patternState.lastExecution).toMatchObject({
-        hit: false,
-        dodged: true,
-        damage: 0
+        hit: true,
+        dodged: false
       });
-    } finally {
-      GameData.MAPS.ash_forest.props = savedProps;
-      randSpy.mockRestore();
-    }
-  });
-
-  it('3) 1순위 회피 경로가 구조물(prop) 또는 맵 외벽(bound)에 가로막혀 있어도 벽에 비비지 않고 반대쪽 측면/접선으로 우회 회피한 뒤 복귀해야 한다', () => {
-    const randSpy = vi.spyOn(Math, 'random').mockImplementation(createSeededRng(20261221));
-    const savedProps = GameData.MAPS.ash_forest.props;
-    try {
-      // 케이스 A: +X 직선 장판에서 플레이어가 +Y 측면(y=20.22)에 더 가깝지만 +Y 바로 옆을 거대 기둥들이 봉쇄한 상황 -> -Y 측면으로 결정론적 우회 탈출
-      const hProp = createEvasionHarness('knight');
-      GameData.MAPS.ash_forest.props = [
-        { type: 'ruin_pillar', x: 21.0, y: 21.15, radius: 0.75 },
-        { type: 'ruin_pillar', x: 22.0, y: 21.15, radius: 0.75 },
-        { type: 'ruin_pillar', x: 23.0, y: 21.15, radius: 0.75 }
-      ];
-      const bossLine = createMonsterState(
-        {
-          ...GameData.MONSTERS.ember_tomb_lord,
-          hp: 20000,
-          maxHp: 20000,
-          patterns: [
-            {
-              id: 'blocked_side_line',
-              name: '협곡 관통창',
-              shape: 'line',
-              width: 1.8,
-              length: 5.6,
-              triggerRange: 5.0,
-              windupSec: 1.15,
-              cooldownSec: 10.0,
-              fixedDamage: 320
-            }
-          ]
-        },
-        { x: 20.0, y: 20.0, homeX: 20.0, homeY: 20.0 },
-        'boss_prop_block',
-        { attackCd: 999 }
-      );
-      hProp.state.monsters.push(bossLine);
-      hProp.player.x = 21.8;
-      hProp.player.y = 20.22; // +Y 가장자리가 더 가깝지만 기둥 벽에 막혀 있음
-      hProp.state.actorState.autoHunt = true;
-      hProp.state.actorState.targetMonster = bossLine;
-
-      const hpBeforeProp = hProp.player.hp;
-      let propExec = null;
-      let propExecY = hProp.player.y;
-      for (let tick = 1; tick <= 55; tick += 1) {
-        hProp.loop.stepTick(0.05, 2000 + tick * 50, 2000 + tick * 50);
-        if (!propExec && bossLine.patternState.lastExecution) {
-          propExec = { ...bossLine.patternState.lastExecution };
-          propExecY = hProp.player.y;
-        }
-      }
-      expect(propExec).toMatchObject({ hit: false, dodged: true, damage: 0 });
-      expect(propExecY).toBeLessThan(19.05); // 막힌 +Y 대신 열린 -Y 측면으로 우회 완료
-      expect(hProp.player.hp).toBe(hpBeforeProp);
-      expect(bossLine.hp).toBeLessThan(20000); // 회피 후 교전 복귀 확인
-
-      // 케이스 B: 맵 서쪽 외벽(x = 1.5) 바로 앞(x = 1.68)에서 보스(x = 3.0)가 원형 장판 시전 -> 외벽에 비비지 않고 접선/측면으로 탈출
-      const hWall = createEvasionHarness('knight');
-      GameData.MAPS.ash_forest.props = [];
-      const bossWall = createMonsterState(
-        {
-          ...GameData.MONSTERS.ember_tomb_lord,
-          hp: 20000,
-          maxHp: 20000,
-          patterns: [
-            {
-              id: 'wall_pin_circle',
-              name: '외벽 붕괴진',
-              shape: 'circle',
-              anchor: 'self',
-              radius: 2.4,
-              triggerRange: 3.0,
-              windupSec: 1.25,
-              cooldownSec: 10.0,
-              fixedDamage: 320
-            }
-          ]
-        },
-        { x: 3.0, y: 20.0, homeX: 3.0, homeY: 20.0 },
-        'boss_wall_pin',
-        { attackCd: 999 }
-      );
-      hWall.state.monsters.push(bossWall);
-      hWall.player.x = 1.68;
-      hWall.player.y = 20.0; // 외곽 방사 방향(-X)이 맵 경계(1.5)에 가로막힘
-      hWall.state.actorState.autoHunt = true;
-      hWall.state.actorState.targetMonster = bossWall;
-
-      const hpBeforeWall = hWall.player.hp;
-      let wallExec = null;
-      for (let tick = 1; tick <= 60; tick += 1) {
-        hWall.loop.stepTick(0.05, 5000 + tick * 50, 5000 + tick * 50);
-        if (!wallExec && bossWall.patternState.lastExecution) {
-          wallExec = { ...bossWall.patternState.lastExecution };
-        }
-      }
-      expect(wallExec).toMatchObject({ hit: false, dodged: true, damage: 0 });
-      expect(hWall.player.hp).toBe(hpBeforeWall);
-      expect(bossWall.hp).toBeLessThan(20000);
     } finally {
       GameData.MAPS.ash_forest.props = savedProps;
       randSpy.mockRestore();

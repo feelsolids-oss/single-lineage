@@ -137,6 +137,8 @@ import {
   canSalvageDuplicateLegendary,
   salvageDuplicateLegendary,
   RANDOM_LEAP_COOLDOWN_SEC,
+  consolidateLegacyScrollConsumables,
+  getUnifiedScrollStock,
   resolvePreferredScrollId,
   MONSTER_TAG_LABELS,
   DEFAULT_DAY_WORLD_CLOCK,
@@ -1923,24 +1925,18 @@ export function initUI() {
   function resolveMovementQuickslotMeta(consumables, kind) {
     const activeId = resolvePreferredScrollId({ consumables, kind });
     if (kind === 'leap') {
-      const isNew = activeId === 'random_leap_scroll';
       return {
         id: activeId,
-        label: isNew ? '무작위도약' : '순간이동',
-        icon: isNew ? 'scroll_random_leap' : 'scroll_blue',
-        titleText: isNew
-          ? '무작위 도약 서 (단축키 3 · 1.5초 쿨타임 · 유효 타일 도약)'
-          : '순간이동 두루마리 (단축키 3)'
+        label: '무작위도약',
+        icon: 'scroll_random_leap',
+        titleText: '무작위 도약 서 (단축키 3 · 1.5초 쿨타임 · 유효 타일 도약)'
       };
     }
-    const isWhisper = activeId === 'whisper_return_scroll';
     return {
       id: activeId,
-      label: isWhisper ? '속삭임귀환' : '귀환서',
-      icon: isWhisper ? 'scroll_whisper_return' : 'scroll_return',
-      titleText: isWhisper
-        ? '속삭임 귀환 서 (단축키 4 · 속삭임 섬 성소 귀환 · 안전지대 미소모)'
-        : '귀환 두루마리 (단축키 4)'
+      label: '속삭임귀환',
+      icon: 'scroll_whisper_return',
+      titleText: '속삭임 귀환 서 (단축키 4 · 속삭임 섬 성소 귀환 · 안전지대 미소모)'
     };
   }
 
@@ -2818,7 +2814,12 @@ export function initUI() {
     ];
     slotIds.forEach((itemId, idx) => {
       const num = idx + 1;
-      const cnt = p.consumables[itemId] || 0;
+      const cnt =
+        num === 3
+          ? getUnifiedScrollStock(p.consumables, 'leap')
+          : num === 4
+            ? getUnifiedScrollStock(p.consumables, 'return')
+            : p.consumables[itemId] || 0;
       const el = document.getElementById(`qsCount_${num}`);
       if (el) {
         el.textContent = cnt;
@@ -3544,6 +3545,9 @@ export function initUI() {
     sec1Title.textContent = '📜 소모품 및 강화 두루마리 (클릭하여 사용 / 강화 시작)';
     listPane.appendChild(sec1Title);
 
+    if (p.consumables && typeof p.consumables === 'object') {
+      Object.assign(p.consumables, consolidateLegacyScrollConsumables(p.consumables));
+    }
     const consGrid = document.createElement('div');
     consGrid.className = 'item-grid';
     Object.values(GameData.CONSUMABLES).forEach((tpl) => {
@@ -6197,7 +6201,7 @@ export function initUI() {
               <input type="range" id="rngAutoPot" min="20" max="90" step="5" value="${cfg.autoPotionPct}" />
             </div>
             <div class="setting-row">
-              <span>이동·축성 보유: <strong>속삭임 귀환 서 ${p.consumables.whisper_return_scroll || 0}장</strong> · <strong>무작위 도약 서 ${p.consumables.random_leap_scroll || 0}장</strong> · <strong>정화의 성수 ${p.consumables.holy_water || 0}개</strong></span>
+              <span>이동·축성 보유: <strong>속삭임 귀환 서 ${getUnifiedScrollStock(p.consumables, 'return')}장</strong> · <strong>무작위 도약 서 ${getUnifiedScrollStock(p.consumables, 'leap')}장</strong> · <strong>정화의 성수 ${p.consumables.holy_water || 0}개</strong></span>
             </div>
           </div>
 
