@@ -23,7 +23,11 @@ import {
   formatPartySynergySummary
 } from '../core/partySynergy.js';
 import { PowerSaveManager } from '../core/powerSave.js';
-import { resolveAutoAlerts } from '../core/autoPolicy.js';
+import {
+  resolveAutoAlerts,
+  isSkillAutoEnabled,
+  SURVIVAL_SKILL_IDS
+} from '../core/autoPolicy.js';
 import { sanitizeAutoSettings, saveStoredAutoSettings } from '../core/autoSettingsStore.js';
 import {
   resolveEnabledAutoSellRarities,
@@ -1954,7 +1958,7 @@ export function initUI() {
           isEmptySkill: false,
           autoEnabled: sk.autoEnabled !== false,
           costText,
-          titleText: `${sk.name} (${costText} / 단축키 ${slotMeta.keyBadge})`
+          titleText: `${sk.name} (${costText} / 단축키 ${slotMeta.keyBadge} · 우클릭 자동발동 ON/OFF)`
         });
       } else {
         defs.push({
@@ -2027,6 +2031,28 @@ export function initUI() {
         autoRetTag.id = 'qsAuto_4';
         autoRetTag.textContent = 'AUTO';
         div.appendChild(autoRetTag);
+      } else if (slot.isSkill && !slot.isEmptySkill && slot.skillId) {
+        const autoSkillTag = document.createElement('span');
+        autoSkillTag.className = `qs-auto-badge${slot.autoEnabled ? '' : ' hidden'}`;
+        autoSkillTag.id = `qsAuto_${slot.key}`;
+        autoSkillTag.textContent = 'AUTO';
+        div.appendChild(autoSkillTag);
+
+        div.addEventListener('contextmenu', (ev) => {
+          ev.preventDefault();
+          SoundEngine.unlock();
+          const curTree = GameEngine.getSkillTreeState?.();
+          const curSk = curTree?.skills?.find((s) => s.id === slot.skillId);
+          const nextOn = curSk ? !curSk.autoEnabled : false;
+          const res = GameEngine.setSkillAutoEnabled?.(slot.skillId, nextOn);
+          if (res?.ok) {
+            appendLog(
+              `[${slot.label}] 스마트 오토 자동 발동이 ${res.autoEnabled ? 'ON' : 'OFF'} 상태로 전환되었습니다.`,
+              res.autoEnabled ? 'exp' : 'info'
+            );
+            updateHud();
+          }
+        });
       }
 
       div.addEventListener('click', () => {
@@ -2766,9 +2792,21 @@ export function initUI() {
       const sid = resolveQuickslotSkillId(p.classId, slotMeta.index);
       const sk = sid ? cls?.skillsById?.[sid] || null : null;
       const cdEl = document.getElementById(`qsCd_${slotMeta.slotNum}`);
+      const qsSkillAutoEl = document.getElementById(`qsAuto_${slotMeta.slotNum}`);
       if (!sk) {
         if (cdEl) cdEl.style.height = '0%';
+        if (qsSkillAutoEl) qsSkillAutoEl.classList.add('hidden');
         return;
+      }
+      if (qsSkillAutoEl) {
+        const roleGroup =
+          sk.kind === 'mana_cycle'
+            ? 'mana_cycle'
+            : SURVIVAL_SKILL_IDS[sid]
+              ? 'survival'
+              : 'attack';
+        const isAutoOn = isSkillAutoEnabled(sid, roleGroup, p.autoSettings || {});
+        qsSkillAutoEl.classList.toggle('hidden', !isAutoOn);
       }
       const cdRem = getLiveSkillCd(sid);
       const cdRatio = cdRem > 0 ? (cdRem / Math.max(0.1, Number(sk.cooldown) || 1)) * 100 : 0;

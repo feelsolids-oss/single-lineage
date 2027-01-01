@@ -400,12 +400,14 @@
           "unlockLevel": 14,
           "kind": "mana_cycle",
           "icon": "skill_mana_drain",
-          "mpCost": 8,
+          "mpCost": 0,
+          "hpCost": 32,
+          "minSurviveHp": 45,
           "cooldown": 11,
           "damageMult": 1.35,
           "mpDrainBase": 22,
           "mpDrainPerLv": 0.9,
-          "desc": "단일 적에게 135% 마법 피해를 입히고 비전 마력을 끌어당겨 자신의 MP를 즉시 회수합니다."
+          "desc": "생명력 32를 소모해 단일 적에게 135% 마법 피해를 입히고 비전 마력을 끌어당겨 자신의 MP를 즉시 회수합니다. 현재 HP가 최소 생존 임계치(45) 미만일 때는 발동하지 않습니다."
         },
         {
           "id": "mass_heal",

@@ -188,7 +188,9 @@ export const AUTO_POLICY = Object.freeze({
   massHealUrgentHpRatio: 0.5, // 생명 치유와 병행 시 위급 광역 치유 발동 HP 상한
   stanceHpRatio: 0.7, // 반격 태세·그림자 회피·비상 마력 보호막 발동 HP 상한(교전 중일 때만)
   soulConvertSafeHpRatio: 0.6, // 영혼 전환은 HP가 이 비율 이상일 때만
-  manaDrainMpRatio: 0.62, // 마력 흡수 발동 MP 비율 상한(또는 주력기 MP 부족 시)
+  soulConvertMpRatio: 0.72, // 영혼 전환 발동 MP 비율 상한(또는 스킬 MP 부족 시)
+  manaDrainSafeHpRatio: 0.5, // 마력 흡수(HP 소모)는 HP가 이 비율 이상일 때만
+  manaDrainMpRatio: 0.72, // 마력 흡수 발동 MP 비율 상한(또는 스킬 MP 부족 시)
   searchRadiusTiles: 14, // 탐색 반경
   engagedRadiusTiles: 8 // 교전 중인 적 우선 반경
 });
@@ -223,14 +225,16 @@ export function isSkillAutoEnabled(skillId, roleGroup = 'attack', settings = {})
   if (src.autoUseSkill === false) return false;
 
   const legacySkillOn = src.autoUseSkill !== false;
+  const attackGroupOn =
+    typeof src.autoAttackSkill === 'boolean' ? src.autoAttackSkill : legacySkillOn;
+  const survivalGroupOn =
+    typeof src.autoSurvivalSkill === 'boolean' ? src.autoSurvivalSkill : legacySkillOn;
   const groupOn =
-    roleGroup === 'survival'
-      ? typeof src.autoSurvivalSkill === 'boolean'
-        ? src.autoSurvivalSkill
-        : legacySkillOn
-      : typeof src.autoAttackSkill === 'boolean'
-        ? src.autoAttackSkill
-        : legacySkillOn;
+    roleGroup === 'mana_cycle'
+      ? attackGroupOn || survivalGroupOn
+      : roleGroup === 'survival'
+        ? survivalGroupOn
+        : attackGroupOn;
   if (!groupOn) return false;
 
   const perSkillFlag =
@@ -946,7 +950,7 @@ export function decideAutoActions(snap = {}) {
     }
   }
 
-  // 2) 마나 순환 — 영혼 전환(요정) & 마력 흡수(법사)
+  // 2) 마나 순환 — 영혼 전환(요정 · HP 소모) & 마력 흡수(법사 · HP 소모)
   const primaryAttackRef =
     primary ||
     Array.from(skillById.values()).find(
@@ -954,18 +958,35 @@ export function decideAutoActions(snap = {}) {
     ) ||
     null;
   const primaryCostRef = Number(primaryAttackRef?.mpCost) || 0;
+  let maxPoolSkillMpCost = primaryCostRef;
+  for (const candSk of skillById.values()) {
+    if (!candSk || candSk.isBasicReplace || candSk.id === 'soul_convert' || candSk.id === 'mana_drain') {
+      continue;
+    }
+    if (!isUnlockedForSnap(candSk)) continue;
+    const candGroup = SURVIVAL_SKILL_IDS[candSk.id] ? 'survival' : 'attack';
+    if (!isSkillAutoEnabled(candSk.id, candGroup, settings)) continue;
+    const cCost = Number(candSk.mpCost) || 0;
+    if (cCost > maxPoolSkillMpCost) maxPoolSkillMpCost = cCost;
+  }
   const mpShortForPrimary = !canSpendAttackMp({ mp: mpCur, maxMp: mpCap, mpCost: primaryCostRef, reserveRatio }).allowed;
+  const mpShortForPoolSkill = !canSpendAttackMp({
+    mp: mpCur,
+    maxMp: mpCap,
+    mpCost: maxPoolSkillMpCost,
+    reserveRatio
+  }).allowed;
 
   if (!skill) {
-    const soulSk = canCastReady('soul_convert', 'survival');
+    const soulSk = canCastReady('soul_convert', 'mana_cycle');
     if (soulSk) {
       const hpCost = Number(soulSk.hpCost) || 40;
       const minHp = Math.max(hpCost + 1, Number(soulSk.minSurviveHp) || hpCost + 1);
       if (
         hpRatio >= AUTO_POLICY.soulConvertSafeHpRatio &&
         Number(hp) - hpCost >= minHp &&
-        mpShortForPrimary &&
-        mpCur < mpCap
+        mpCur < mpCap &&
+        (mpRatio <= AUTO_POLICY.soulConvertMpRatio || mpShortForPrimary || mpShortForPoolSkill)
       ) {
         skill = makeSkillAction(soulSk, 2, 'mana_cycle');
       }
@@ -973,14 +994,24 @@ export function decideAutoActions(snap = {}) {
   }
 
   if (!skill && hasTarget) {
-    const drainSk = canCastReady('mana_drain', 'attack');
-    if (
-      drainSk &&
-      mpCur >= (Number(drainSk.mpCost) || 0) &&
-      mpCur < mpCap &&
-      (mpRatio <= AUTO_POLICY.manaDrainMpRatio || mpShortForPrimary)
-    ) {
-      skill = makeSkillAction(drainSk, 2, 'mana_cycle');
+    const drainSk = canCastReady('mana_drain', 'mana_cycle');
+    if (drainSk) {
+      const drainHpCost = Math.max(0, Number(drainSk.hpCost) || 0);
+      const drainMinHp =
+        drainHpCost > 0
+          ? Math.max(drainHpCost + 1, Number(drainSk.minSurviveHp) || drainHpCost + 1)
+          : 0;
+      const drainHpSafe =
+        drainHpCost <= 0 ||
+        (hpRatio >= AUTO_POLICY.manaDrainSafeHpRatio && Number(hp) - drainHpCost >= drainMinHp);
+      if (
+        drainHpSafe &&
+        mpCur >= (Number(drainSk.mpCost) || 0) &&
+        mpCur < mpCap &&
+        (mpRatio <= AUTO_POLICY.manaDrainMpRatio || mpShortForPrimary || mpShortForPoolSkill)
+      ) {
+        skill = makeSkillAction(drainSk, 2, 'mana_cycle');
+      }
     }
   }
 

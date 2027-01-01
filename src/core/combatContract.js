@@ -816,7 +816,8 @@ export const SKILL_CAST_PROFILES = Object.freeze({
     gcdSec: 0.28,
     animDurationSec: 0.36,
     cancelLockSec: 0.12,
-    rangeBonusTiles: 0.7
+    rangeBonusTiles: 0.7,
+    minSurviveHp: 45
   }),
   ironwall_roar: Object.freeze({
     skillId: 'ironwall_roar',
@@ -1890,7 +1891,20 @@ export function resolveSingleHealTarget({
   const selfRatio = selfMaxHp > 0 ? selfHp / selfMaxHp : 1;
 
   if (!chosen) {
-    if (selfRatio < 0.995) {
+    const injuredPeers = [];
+    for (const c of Array.isArray(candidates) ? candidates : []) {
+      const info = isValidPeer(c);
+      if (info && info.hpRatio < 0.995) injuredPeers.push(info);
+    }
+    injuredPeers.sort(
+      (a, b) => a.hpRatio - b.hpRatio || a.dist - b.dist || a.id.localeCompare(b.id)
+    );
+    const mostInjuredPeer = injuredPeers[0] || null;
+    const prioritizeSelf =
+      selfRatio < 0.995 &&
+      (selfRatio <= 0.75 || !mostInjuredPeer || selfRatio <= mostInjuredPeer.hpRatio);
+
+    if (prioritizeSelf) {
       chosen = {
         ref: caster,
         id: casterId,
@@ -1901,29 +1915,19 @@ export function resolveSingleHealTarget({
         hpRatio: selfRatio,
         isSelf: true
       };
+    } else if (mostInjuredPeer) {
+      chosen = { ...mostInjuredPeer, isSelf: false };
     } else {
-      const injuredPeers = [];
-      for (const c of Array.isArray(candidates) ? candidates : []) {
-        const info = isValidPeer(c);
-        if (info && info.hpRatio < 0.995) injuredPeers.push(info);
-      }
-      injuredPeers.sort(
-        (a, b) => a.hpRatio - b.hpRatio || a.dist - b.dist || a.id.localeCompare(b.id)
-      );
-      if (injuredPeers.length > 0) {
-        chosen = { ...injuredPeers[0], isSelf: false };
-      } else {
-        chosen = {
-          ref: caster,
-          id: casterId,
-          name: String(caster?.nickname ?? caster?.name ?? '마도사'),
-          dist: 0,
-          hpCur: selfHp,
-          hpMax: selfMaxHp,
-          hpRatio: selfRatio,
-          isSelf: true
-        };
-      }
+      chosen = {
+        ref: caster,
+        id: casterId,
+        name: String(caster?.nickname ?? caster?.name ?? '마도사'),
+        dist: 0,
+        hpCur: selfHp,
+        hpMax: selfMaxHp,
+        hpRatio: selfRatio,
+        isSelf: true
+      };
     }
   }
 
@@ -1967,9 +1971,14 @@ export function resolveManaShieldDamage({
 }
 
 export function resolveManaDrainEffect({
+  currentHp = null,
+  maxHp = null,
+  hpCost = 32,
+  minSurviveHp = 45,
+  hpCostAlreadyPaid = false,
   currentMp = 0,
   maxMp = 100,
-  mpCost = 8,
+  mpCost = 0,
   level = 1,
   mpDrainBase = 22,
   mpDrainPerLv = 0.9,
@@ -1977,8 +1986,58 @@ export function resolveManaDrainEffect({
 } = {}) {
   const mpCur = Math.max(0, Number(currentMp) || 0);
   const mpCap = Math.max(0, Number(maxMp) || mpCur);
-  const cost = Math.max(0, Number(mpCost) || 0);
-  const mpAfterCost = costAlreadyPaid ? mpCur : Math.max(0, mpCur - cost);
+  const mCost = Math.max(0, Number(mpCost) || 0);
+  const hCost = Math.max(0, Math.round(Number(hpCost) || 0));
+  const minHp = hCost > 0 ? Math.max(hCost + 1, Math.round(Number(minSurviveHp) || hCost + 1)) : 0;
+
+  let hpBefore = null;
+  let hpAfter = null;
+  let hpSpent = 0;
+  if (currentHp !== null && currentHp !== undefined) {
+    const hpCur = Math.max(0, Number(currentHp) || 0);
+    const hpCap = Math.max(1, Number(maxHp) || Math.max(1, hpCur));
+    hpBefore = hpCur;
+    if (!(hpCur > 0)) {
+      return {
+        ok: false,
+        code: CAST_REJECT_CODES.CASTER_DEAD,
+        hpBefore: hpCur,
+        hpAfter: hpCur,
+        hpSpent: 0,
+        minSurviveHp: minHp,
+        mpBefore: mpCur,
+        mpAfterCost: mpCur,
+        mpAfter: mpCur,
+        rawMpDrain: 0,
+        mpRecovered: 0,
+        netMpDelta: 0
+      };
+    }
+    if (!hpCostAlreadyPaid && hCost > 0 && (hpCur <= hCost || hpCur < minHp)) {
+      return {
+        ok: false,
+        code: CAST_REJECT_CODES.INSUFFICIENT_HP,
+        hpBefore: hpCur,
+        hpAfter: hpCur,
+        hpSpent: 0,
+        minSurviveHp: minHp,
+        mpBefore: mpCur,
+        mpAfterCost: mpCur,
+        mpAfter: mpCur,
+        rawMpDrain: 0,
+        mpRecovered: 0,
+        netMpDelta: 0
+      };
+    }
+    hpAfter = hpCostAlreadyPaid
+      ? Math.min(hpCap, hpCur)
+      : hCost > 0
+        ? Math.min(hpCap, Math.max(1, hpCur - hCost))
+        : Math.min(hpCap, hpCur);
+    hpSpent = hpCostAlreadyPaid ? hCost : Math.max(0, hpCur - hpAfter);
+  }
+
+  const mpAfterCost = costAlreadyPaid ? mpCur : Math.max(0, mpCur - mCost);
   const lv = Math.max(1, Math.floor(Number(level) || 1));
   const rawMpDrain = Math.max(
     1,
@@ -1987,12 +2046,18 @@ export function resolveManaDrainEffect({
   const mpAfter = Math.min(mpCap, mpAfterCost + rawMpDrain);
   const mpRecovered = Math.max(0, Number((mpAfter - mpAfterCost).toFixed(2)));
   return {
+    ok: true,
+    code: CAST_REJECT_CODES.OK,
+    hpBefore,
+    hpAfter,
+    hpSpent,
+    minSurviveHp: minHp,
     mpBefore: mpCur,
     mpAfterCost,
     mpAfter,
     rawMpDrain,
     mpRecovered,
-    netMpDelta: Number((mpAfter - (costAlreadyPaid ? mpCur + cost : mpCur)).toFixed(2))
+    netMpDelta: Number((mpAfter - (costAlreadyPaid ? mpCur + mCost : mpCur)).toFixed(2))
   };
 }
 

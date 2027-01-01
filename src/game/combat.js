@@ -1456,8 +1456,13 @@ export function createCombatDomain(ctx = {}) {
           ? (player.buffs?.shadowEvasionRemainSec || 0) > 0
           : false;
     const injuredAllyCount = cls.id === 'wizard' ? countInjuredSameMapAllies(7.0) : 0;
-    const targetMob =
+    const rawTargetMob =
       actorState.targetMonster && actorState.targetMonster.hp > 0 ? actorState.targetMonster : null;
+    const baseAtkRange = Number(derivedStats.attackRange || cls.attackRange || 1.55);
+    const targetDist = rawTargetMob
+      ? Math.hypot(rawTargetMob.x - player.x, rawTargetMob.y - player.y)
+      : Infinity;
+    const targetMob = targetDist <= baseAtkRange ? rawTargetMob : null;
 
     const plan = decideAutoActions({
       autoHunt: Boolean(actorState.autoHunt),
@@ -2174,6 +2179,12 @@ export function createCombatDomain(ctx = {}) {
         );
       } else if (c === CAST_REJECT_CODES.INSUFFICIENT_MP) {
         emitCastFeedback(c, `MP가 부족하여 [${sk.name}] 스킬을 사용할 수 없습니다.`, 'warn');
+      } else if (c === CAST_REJECT_CODES.INSUFFICIENT_HP) {
+        emitCastFeedback(
+          c,
+          `HP가 최소 생존 임계치(${castCheck.minSurviveHp}) 미만이라 [${sk.name}] 스킬을 사용할 수 없습니다.`,
+          'warn'
+        );
       } else if (c === CAST_REJECT_CODES.NO_TARGET) {
         emitCastFeedback(c, '주변에 공격할 대상 몬스터가 없습니다.');
       } else if (c === CAST_REJECT_CODES.OUT_OF_RANGE) {
@@ -3001,6 +3012,12 @@ export function createCombatDomain(ctx = {}) {
         emitCastFeedback(c, `[${sk.name}] 재사용 대기시간이 ${cdRem.toFixed(1)}초 남았습니다.`);
       } else if (c === CAST_REJECT_CODES.INSUFFICIENT_MP) {
         emitCastFeedback(c, `MP가 부족하여 [${sk.name}] 스킬을 사용할 수 없습니다.`, 'warn');
+      } else if (c === CAST_REJECT_CODES.INSUFFICIENT_HP) {
+        emitCastFeedback(
+          c,
+          `HP가 최소 생존 임계치(${castCheck.minSurviveHp}) 미만이라 [${sk.name}] 스킬을 사용할 수 없습니다.`,
+          'warn'
+        );
       } else if (c === CAST_REJECT_CODES.NO_TARGET) {
         emitCastFeedback(c, '주변에 공격할 대상 몬스터가 없습니다.');
       } else if (c === CAST_REJECT_CODES.OUT_OF_RANGE) {
@@ -3038,6 +3055,11 @@ export function createCombatDomain(ctx = {}) {
         ? Number((spec.cancelLockSec / tempoSpeedMult).toFixed(4))
         : spec.cancelLockSec;
 
+    const hpBeforeSkillCost = player.hp;
+    if (spec.hpCost > 0) {
+      player.hp = Math.min(derivedStats.maxHp, Math.max(1, player.hp - spec.hpCost));
+    }
+    const hpSpentOnCast = spec.hpCost > 0 ? Math.max(0, hpBeforeSkillCost - player.hp) : 0;
     player.mp = Math.max(0, player.mp - spec.mpCost);
     setSkillCooldownRemaining(cls, sk.id, spec.cooldownSec);
     actorState.lastActionSkillId = sk.id;
@@ -3228,9 +3250,14 @@ export function createCombatDomain(ctx = {}) {
           silentSlash: true
         }) || 0;
       const drainRes = resolveManaDrainEffect({
+        currentHp: player.hp,
+        maxHp: derivedStats.maxHp,
+        hpCost: sk.hpCost ?? 0,
+        minSurviveHp: sk.minSurviveHp ?? 0,
+        hpCostAlreadyPaid: true,
         currentMp: player.mp,
         maxMp: derivedStats.maxMp,
-        mpCost: sk.mpCost,
+        mpCost: sk.mpCost ?? 0,
         level: player.level,
         mpDrainBase: sk.mpDrainBase,
         mpDrainPerLv: sk.mpDrainPerLv,
@@ -3249,9 +3276,14 @@ export function createCombatDomain(ctx = {}) {
         maxLife: 0.52
       });
       actions.spawnBurstParticles?.(player.x, player.y, '#38bdf8', 12);
-      actions.addFloatingText?.(player.x, player.y, `+${drainRes.mpRecovered}MP`, 'heal');
+      const floatLabel =
+        hpSpentOnCast > 0
+          ? `-${hpSpentOnCast}HP / +${drainRes.mpRecovered}MP`
+          : `+${drainRes.mpRecovered}MP`;
+      actions.addFloatingText?.(player.x, player.y, floatLabel, 'heal');
+      const hpNote = hpSpentOnCast > 0 ? `생명력 ${hpSpentOnCast}을(를) 소모해 ` : '';
       actions.log?.(
-        `[${sk.name}] ${validTarget.tpl?.name || '적'}에게 ${dealt} 마법 피해를 입히고 MP를 ${drainRes.mpRecovered} 회수했습니다.`,
+        `[${sk.name}] ${hpNote}${validTarget.tpl?.name || '적'}에게 ${dealt} 마법 피해를 입히고 MP를 ${drainRes.mpRecovered} 회수했습니다.`,
         'exp'
       );
       return {
@@ -3259,6 +3291,7 @@ export function createCombatDomain(ctx = {}) {
         code: CAST_REJECT_CODES.OK,
         spec,
         pose: nextPose,
+        hpSpent: hpSpentOnCast,
         damageDealt: dealt,
         mpRecovered: drainRes.mpRecovered
       };

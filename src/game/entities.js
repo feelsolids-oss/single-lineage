@@ -1601,6 +1601,7 @@ export function createEntitiesDomain(ctx = {}) {
 
     let moved = false;
     let hasMoveIntent = false;
+    let autoCastCheckedThisTick = false;
     let intentDx = 0;
     let intentDy = 0;
     stuckWatchdog.hadCollisionThisTick = false;
@@ -1715,6 +1716,7 @@ export function createEntitiesDomain(ctx = {}) {
           facePoint(mob.x, mob.y);
 
           if (dist <= derivedStats.attackRange) {
+            autoCastCheckedThisTick = true;
             actions.tryAutoCastSkills?.();
             if (actorState.attackCooldown <= 0) {
               actions.performNormalAttack?.(mob);
@@ -1794,6 +1796,7 @@ export function createEntitiesDomain(ctx = {}) {
 
         if (dist <= derivedStats.attackRange) {
           if (actorState.autoHunt) {
+            autoCastCheckedThisTick = true;
             actions.tryAutoCastSkills?.();
           }
           if (actorState.attackCooldown <= 0) {
@@ -1819,6 +1822,17 @@ export function createEntitiesDomain(ctx = {}) {
       }
     } else if (actorState.autoHunt) {
       runAutoHuntBrain(map, dt);
+    }
+
+    if (
+      actorState.autoHunt &&
+      !autoCastCheckedThisTick &&
+      (player.classId === 'elf' || player.classId === 'wizard') &&
+      screenDx === 0 &&
+      screenDy === 0 &&
+      player.hp > 0
+    ) {
+      actions.tryAutoCastSkills?.();
     }
 
     if (hasMoveIntent) {

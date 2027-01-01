@@ -101,6 +101,10 @@ describe('[P12-1] 오토 의사결정 우선순위', () => {
     const mk = (over) => baseSnap({ secondary: soul, primary: elfPrimary, maxHp: 200, hp: 160, maxMp: 100, mp: 22, ...over });
 
     expect(decideAutoActions(mk({})).skill).toMatchObject({ id: 'soul_convert', priority: 2, category: 'mana_cycle' });
+    // 최소 보존 MP를 0%로 낮춰도 MP가 72% 이하(예: 60%)로 감소하면 선제 순환 발동
+    expect(
+      decideAutoActions(mk({ mp: 60, settings: { autoUseSkill: true, mpReservePct: 0 } })).skill
+    ).toMatchObject({ id: 'soul_convert', priority: 2, category: 'mana_cycle' });
     // MP 충분하면 발동하지 않음
     expect(decideAutoActions(mk({ mp: 90 })).skill?.id).toBe('triple_arrow');
     // HP 안전 비율(60%) 미만이면 금지

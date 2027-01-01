@@ -474,14 +474,26 @@ describe('[P-Skill-1] Phase 3-1 비대칭 스킬트리(2/4/2/6=14종)·법사 �
     const shieldedDmg = hWiz.state.derivedStats.maxHp - wiz.hp;
     expect(shieldedDmg).toBe(Math.max(1, Math.round(unshieldedDmg * 0.78)));
 
-    // 마력 흡수: 단일 마법 피해 + MP 순회수(소모 8, 회수 22 + 20*0.9 = 40 -> 순증가 +32) 및 11초 쿨다운
+    // 마력 흡수: HP 32 소모(MP 소모 0 · 최소 생존 HP 45 가드) + 단일 마법 피해 + MP 회수(22 + 20*0.9 = +40) 및 11초 쿨다운
     stepMotionTimers(hWiz.state.actorState, 0.4);
     const drainTarget = Object.assign(hWiz.state.monsters[0], { x: 22, y: 20, hp: 1000 });
     hWiz.state.actorState.targetMonster = drainTarget;
+
+    // 최소 생존 HP(45) 미만 시 자살 원천 차단(INSUFFICIENT_HP)
+    wiz.hp = 44;
+    wiz.mp = 0;
+    const drainLowHpRej = hWiz.combat.useClassSkill('mana_drain');
+    expect(drainLowHpRej).toMatchObject({ ok: false, code: CAST_REJECT_CODES.INSUFFICIENT_HP });
+    expect(wiz.hp).toBe(44);
+    expect(wiz.mp).toBe(0);
+
+    // 정상 HP 및 MP 0(또는 저마나) 상태에서도 HP 32 소모로 즉시 발동해 MP +40 순회복
+    wiz.hp = 200;
     wiz.mp = 30;
     const drainRes = hWiz.combat.useClassSkill('mana_drain');
-    expect(drainRes).toMatchObject({ ok: true, mpRecovered: 40 });
-    expect(wiz.mp).toBe(62); // 30 - 8 + 40
+    expect(drainRes).toMatchObject({ ok: true, hpSpent: 32, mpRecovered: 40 });
+    expect(wiz.hp).toBe(168); // 200 - 32
+    expect(wiz.mp).toBe(70); // 30 - 0 + 40
     expect(drainTarget.hp).toBeLessThan(1000);
     expect(hWiz.state.actorState.skillCooldowns.mana_drain).toBe(11);
 
@@ -546,12 +558,19 @@ describe('[P-Skill-1] Phase 3-1 비대칭 스킬트리(2/4/2/6=14종)·법사 �
       category: 'buff'
     });
 
-    // 4) MP가 낮아(예: 40% = 120/300) 순환이 필요할 때 마력 흡수(mana_drain, priority 2) 우선 발동
+    // 4) MP가 낮아(예: 40% = 120/300 또는 완전 고갈 0/300) 순환이 필요할 때 HP 소모 마력 흡수(mana_drain, priority 2) 우선 발동
     expect(decideAutoActions(mkWizSnap({ mp: 120 })).skill).toMatchObject({
       id: 'mana_drain',
       priority: 2,
       category: 'mana_cycle'
     });
+    expect(decideAutoActions(mkWizSnap({ mp: 0 })).skill).toMatchObject({
+      id: 'mana_drain',
+      priority: 2,
+      category: 'mana_cycle'
+    });
+    // HP가 위험 구간(예: 40% = 160/400, MP 0이라 힐도 불가)이면 HP 소모 마력 흡수 자살 방지 억제
+    expect(decideAutoActions(mkWizSnap({ hp: 160, mp: 0 })).skill).toBeNull();
 
     // 5) 마력 보호막 적용 중 + MP 충분(90%) -> 최상위 공격기 유성 낙하(meteor_strike) 발동, 쿨다운 중이면 마력 탄환 평타 치환 표시
     expect(decideAutoActions(mkWizSnap({ mp: 280 })).skill).toMatchObject({
@@ -635,5 +654,57 @@ describe('[P-Skill-1] Phase 3-1 비대칭 스킬트리(2/4/2/6=14종)·법사 �
       basicReplaceEnabled: true,
       skillAuto: customSettings.skillAuto
     });
+  });
+
+  it('5) 실전 오토 루프 통합 검증: 요정 [영혼 전환] 이동/교전 중 자동 발동 및 법사 [마력 흡수] MP 0·공격스킬 OFF 상태 HP 소모 자동 발동', async () => {
+    // 5-A) 요정: 타겟에게 이동 중(사거리 밖)이거나 최소 보존 MP 0% 설정이어도 MP 72% 이하 & HP 안전 시 영혼 전환이 자동 발동해야 함
+    const { h: hElf, hero: elf } = bootHero('elf', 25);
+    elf.autoSettings = {
+      ...elf.autoSettings,
+      autoUseSkill: true,
+      autoAttackSkill: true,
+      autoSurvivalSkill: false, // 생존 그룹을 꺼도 마나 순환(영혼 전환)은 정상 동작해야 함
+      mpReservePct: 0
+    };
+    const farMob = Object.assign(hElf.state.monsters[0], { x: 32, y: 20, hp: 900 });
+    hElf.state.actorState.autoHunt = true;
+    hElf.state.actorState.targetMonster = farMob; // 거리 12 > 사거리 5.8 (이동 중)
+    const elfStartHp = hElf.state.derivedStats.maxHp;
+    elf.hp = elfStartHp;
+    elf.mp = Math.floor(hElf.state.derivedStats.maxMp * 0.55);
+    const elfMpBefore = elf.mp;
+
+    hElf.state.worldTime = 10;
+    hElf.entities.updatePlayerControlAndAI(0.05);
+    expect(hElf.state.actorState.lastActionSkillId).toBe('soul_convert');
+    expect(elf.hp).toBe(elfStartHp - 40);
+    expect(elf.mp).toBeGreaterThan(elfMpBefore);
+    expect(hElf.state.actorState.secondarySkillCd).toBe(9);
+
+    // 5-B) 마법사: MP가 0으로 완전 고갈되고 공격 스킬 자동 사용을 끈 상태에서도 사거리 내 교전 시 HP 32 소모로 마력 흡수가 자동 발동해야 함
+    const { h: hWiz, hero: wiz } = bootHero('wizard', 25);
+    wiz.autoSettings = {
+      ...wiz.autoSettings,
+      autoUseSkill: true,
+      autoAttackSkill: false, // 유성 낙하 등 공격기 OFF 상태에서도 마나 순환 유지
+      autoSurvivalSkill: true
+    };
+    const nearMob = Object.assign(hWiz.state.monsters[0], { x: 23, y: 20, hp: 1200 });
+    hWiz.state.actorState.autoHunt = true;
+    hWiz.state.actorState.targetMonster = nearMob; // 거리 3.0 <= 사거리 5.3
+    const wizStartHp = hWiz.state.derivedStats.maxHp;
+    wiz.hp = wizStartHp;
+    wiz.mp = 0;
+
+    hWiz.state.worldTime = 20;
+    hWiz.entities.updatePlayerControlAndAI(0.05);
+    expect(hWiz.state.actorState.lastActionSkillId).toBe('mana_drain');
+    expect(wiz.hp).toBe(wizStartHp - 32);
+    expect(wiz.mp).toBeGreaterThan(0);
+    expect(nearMob.hp).toBeLessThan(1200);
+    expect(hWiz.state.actorState.skillCooldowns.mana_drain).toBe(11);
+
+    await hElf.loop.disconnectMultiplayer();
+    await hWiz.loop.disconnectMultiplayer();
   });
 });
