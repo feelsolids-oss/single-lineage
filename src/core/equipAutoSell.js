@@ -133,10 +133,12 @@ export function partitionBagEquipsForBatchSell(
     const enh = Math.max(0, Math.floor(Number(eq.enchant ?? eq.enhance ?? 0) || 0));
     const hasAffix = Boolean(normalizeEquipAffixId(eq.affixId ?? eq.affix_id));
     const bound = Boolean(eq.bound || eq.isBound || tpl?.bound || rawItemDef?.bound);
+    const locked = Boolean(eq.locked === true || eq.is_locked === true);
 
     const eligible =
       rarity !== 'legend' &&
       !bound &&
+      !locked &&
       enh <= maxEnhance &&
       allowedSet.has(rarity) &&
       !(protectAffixed && hasAffix);

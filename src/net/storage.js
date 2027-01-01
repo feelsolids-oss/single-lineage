@@ -269,7 +269,8 @@ export const StorageService = (() => {
           equipped: true,
           durability: 100,
           bound: Boolean(isBoundItem(eq, itemsMap) || isBoundItem(itemId, itemsMap)),
-          affix_id: normalizeEquipAffixId(eq.affixId ?? eq.affix_id)
+          affix_id: normalizeEquipAffixId(eq.affixId ?? eq.affix_id),
+          locked: Boolean(eq.locked === true || eq.is_locked === true)
         });
       }
     });
@@ -288,13 +289,14 @@ export const StorageService = (() => {
           equipped: false,
           durability: 100,
           bound: Boolean(isBoundItem(itemId, itemsMap)),
-          affix_id: null
+          affix_id: null,
+          locked: false
         });
       }
     });
 
     // 3. 인벤토리 미장착 장비 (bag_slot: 50..99, 최대 50칸)
-    // 레거시/비정상 상태에서 50개를 초과했을 경우 고강화·감정옵션·희귀 장비를 우선 보존
+    // 레거시/비정상 상태에서 50개를 초과했을 경우 잠금·고강화·감정옵션·희귀 장비를 우선 보존
     let bagSlot = 50;
     const rawBagEquips = (characterData.bagEquips || []).filter(
       (eq) => eq && (eq.templateId || eq.itemId)
@@ -303,10 +305,11 @@ export const StorageService = (() => {
     if (rawBagEquips.length > 50) {
       const rarityRank = { legend: 4, legendary: 4, hero: 3, rare: 2, uncommon: 1, common: 0 };
       const ranked = rawBagEquips.map((eq, idx) => {
+        const isLocked = eq.locked === true || eq.is_locked === true ? 1 : 0;
         const enh = clampInt(eq.enchant ?? eq.enhance ?? 0, 0, MAX_EQUIP_ENHANCE);
         const hasAffix = normalizeEquipAffixId(eq.affixId ?? eq.affix_id) ? 1 : 0;
         const rRank = rarityRank[String(eq.rarity || eq.grade || 'common').toLowerCase()] || 0;
-        const score = enh * 1000 + hasAffix * 200 + rRank * 50;
+        const score = isLocked * 50000 + enh * 1000 + hasAffix * 200 + rRank * 50;
         return { eq, idx, score };
       });
       ranked.sort((a, b) => (b.score !== a.score ? b.score - a.score : a.idx - b.idx));
@@ -327,7 +330,8 @@ export const StorageService = (() => {
           equipped: false,
           durability: 100,
           bound: Boolean(isBoundItem(eq, itemsMap) || isBoundItem(itemId, itemsMap)),
-          affix_id: normalizeEquipAffixId(eq.affixId ?? eq.affix_id)
+          affix_id: normalizeEquipAffixId(eq.affixId ?? eq.affix_id),
+          locked: Boolean(eq.locked === true || eq.is_locked === true)
         });
       }
     });
@@ -348,7 +352,8 @@ export const StorageService = (() => {
           equipped: false,
           durability: 100,
           bound: Boolean(isBoundItem(eq, itemsMap) || isBoundItem(itemId, itemsMap)),
-          affix_id: normalizeEquipAffixId(eq.affixId ?? eq.affix_id)
+          affix_id: normalizeEquipAffixId(eq.affixId ?? eq.affix_id),
+          locked: Boolean(eq.locked === true || eq.is_locked === true)
         });
       }
     });
@@ -444,6 +449,7 @@ export const StorageService = (() => {
       hitBonus: tpl?.hitBonus ? Number(tpl.hitBonus) : undefined,
       vsTags: tpl?.vsTags ? { ...tpl.vsTags } : undefined,
       affixId: normalizeEquipAffixId(row.affix_id ?? row.affixId),
+      locked: Boolean(row.locked === true || row.is_locked === true),
       enchant: enhanceVal,
       enhance: enhanceVal
     };
@@ -1921,6 +1927,92 @@ export const StorageService = (() => {
     }
   }
 
+  async function reforgeEquipAffix(targetPayload) {
+    if (!targetPayload || typeof targetPayload !== 'object') {
+      return {
+        ok: false,
+        source: 'validation',
+        code: 'INVALID_TARGET',
+        error: '감정 재연마할 대상 장비 정보가 유효하지 않습니다.'
+      };
+    }
+
+    const activeToken = currentSession?.token || readSessionStorage()?.token || null;
+    if (!activeToken) {
+      const msg = showSaveAlertBanner(
+        'NO_SESSION',
+        '서버 세션이 없어 감정 재연마를 진행할 수 없습니다. 다시 로그인해주세요.'
+      );
+      return {
+        ok: false,
+        source: 'offline',
+        code: 'NO_SESSION',
+        error: msg
+      };
+    }
+
+    try {
+      const res = await callRpc('api_reforge_equip_affix', {
+        p_session_token: activeToken,
+        p_target: targetPayload
+      });
+
+      if (res?.ok === false && res?.code === 'INVALID_SESSION') {
+        clearSession();
+        showSaveAlertBanner('INVALID_SESSION', '');
+      }
+
+      if (!res || res.ok !== true) {
+        return {
+          ok: false,
+          source: 'remote',
+          code: res?.code || 'REFORGE_FAILED',
+          error: res?.error || '장비 감정 재연마 처리에 실패했습니다.',
+          required_cur: res?.required_cur,
+          current_cur: res?.current_cur,
+          material_id: res?.material_id,
+          required_qty: res?.required_qty,
+          owned_qty: res?.owned_qty
+        };
+      }
+
+      hideSaveAlertBanner();
+      return {
+        ok: true,
+        source: 'remote',
+        target_row_id: res.target_row_id ?? null,
+        item_id: res.item_id || null,
+        enhance: Number(res.enhance ?? 0),
+        equipped: Boolean(res.equipped),
+        equip_slot: res.equip_slot || null,
+        bag_slot: res.bag_slot ?? null,
+        rarity: res.rarity || 'common',
+        previous_affix_id: normalizeEquipAffixId(res.previous_affix_id),
+        new_affix_id: normalizeEquipAffixId(res.new_affix_id),
+        cronia_cost: Number(res.cronia_cost ?? 0),
+        materials: Array.isArray(res.materials) ? res.materials : [],
+        before_cur: Number(res.before_cur ?? 0),
+        cur: Number(res.cur ?? 0),
+        items: Array.isArray(res.items) ? res.items : null,
+        warehouse: Array.isArray(res.warehouse) ? res.warehouse : null
+      };
+    } catch (err) {
+      const missingRpc = err?.status === 404 || err?.code === 'PGRST202';
+      const msg = showSaveAlertBanner(
+        missingRpc ? 'RPC_NOT_DEPLOYED' : 'NETWORK_ERROR',
+        missingRpc
+          ? '서버 DB에 감정 재연마 기능(api_reforge_equip_affix)이 아직 배포되지 않았습니다. 최신 마이그레이션 적용 상태를 확인해주세요.'
+          : `서버와 통신할 수 없어 감정 재연마를 완료하지 못했습니다. 연결 상태를 확인해주세요.${err?.status ? ` (HTTP ${err.status})` : ''}`
+      );
+      return {
+        ok: false,
+        source: 'remote',
+        code: missingRpc ? 'RPC_NOT_DEPLOYED' : (err?.code || 'NETWORK_ERROR'),
+        error: msg
+      };
+    }
+  }
+
   return {
     MAX_CHARACTER_LEVEL,
     MAX_PLAYERS_PER_ROOM,
@@ -1950,7 +2042,8 @@ export const StorageService = (() => {
     atoneAlignment,
     unlockCompanion,
     submitSanctuaryScore,
-    imprintSanctuary
+    imprintSanctuary,
+    reforgeEquipAffix
   };
 })();
 
@@ -1963,3 +2056,4 @@ export const atoneAlignment = StorageService.atoneAlignment;
 export const unlockCompanion = StorageService.unlockCompanion;
 export const submitSanctuaryScore = StorageService.submitSanctuaryScore;
 export const imprintSanctuary = StorageService.imprintSanctuary;
+export const reforgeEquipAffix = StorageService.reforgeEquipAffix;

@@ -168,7 +168,9 @@ function assembleGameEngine() {
     getTacticalFormState: { value: combat.getTacticalFormState },
     setPreferredTacticalForm: { value: combat.setPreferredTacticalForm },
     applyTacticalForm: { value: combat.applyTacticalForm },
-    batchSellBagEquips: { value: combat.batchSellBagEquips }
+    batchSellBagEquips: { value: combat.batchSellBagEquips },
+    toggleEquipLock: { value: combat.toggleEquipLock },
+    reforgeEquipAffix: { value: combat.reforgeEquipAffix }
   });
 }
 

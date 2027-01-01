@@ -167,7 +167,7 @@ export const AFFIX_BOSS_DROP_BONUS_CHANCE = 0.15;
 export const MAX_TOTAL_CRONIA_AFFIX_BONUS = 0.36;
 
 // 부위별 가중치 테이블 (모든 8종이 등장 가능하되 부위 정체성에 맞는 옵션 가중치 우대)
-const SLOT_AFFIX_WEIGHTS = Object.freeze({
+export const SLOT_AFFIX_WEIGHTS = Object.freeze({
   weapon: Object.freeze({
     fierce: 26,
     keen: 24,

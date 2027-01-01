@@ -29,6 +29,10 @@ import {
   resolveEnabledAutoSellRarities,
   partitionBagEquipsForBatchSell
 } from '../core/equipAutoSell.js';
+import {
+  isEquipLocked,
+  evaluateEquipReforge
+} from '../core/equipLockAndReforge.js';
 import { POLL_POLICY, createJitteredPoller, resolvePollMode } from '../core/pollPolicy.js';
 import { buildAutoPolicyPanelHtml, bindAutoPolicyPanel } from './autoPolicyPanel.js';
 import {
@@ -233,6 +237,8 @@ export function initUI() {
   let forgeModeTab = 'enhance'; // 'enhance' | 'craft'
   let tomeLearnInFlight = false;
   let companionUnlockInFlight = false;
+  let reforgeInFlight = false;
+  let pdEquipmentFeedback = null;
   let lastAvatarSpriteKey = '';
   let legendaryBadgeTimer = null;
   let wasLegendaryOnCooldown = false;
@@ -3300,8 +3306,17 @@ export function initUI() {
       );
 
       const card = document.createElement('div');
-      card.className = `item-slot-card rarity-${item.rarity}`;
-      if (isValidEnchantTarget) card.classList.add('enchant-target-glow');
+      const cardLocked = isEquipLocked(item);
+      card.className = `item-slot-card rarity-${item.rarity}${cardLocked ? ' is-locked-card' : ''}`;
+      if (isValidEnchantTarget && !cardLocked) card.classList.add('enchant-target-glow');
+
+      if (cardLocked) {
+        const lkBadge = document.createElement('span');
+        lkBadge.className = 'locked-badge-chip';
+        lkBadge.title = '잠금 보호 중';
+        lkBadge.textContent = '🔒 잠금';
+        card.appendChild(lkBadge);
+      }
 
       if (isEquipped) {
         const rib = document.createElement('span');
@@ -3465,15 +3480,56 @@ export function initUI() {
             : '';
 
         const detailAffix = getEquipAffix(item.affixId);
+        const itemLocked = isEquipLocked(item);
         const detailFullTitle = formatAffixedEquipName(item.name, item.affixId, item.enchant);
         const detailAffixHtml = detailAffix
           ? `<div class="affix-detail-callout" style="border-color:${detailAffix.color}; color:${detailAffix.color};">✦ 감정 접두 옵션: <strong>${escapeHtml(formatEquipAffixBadgeText(detailAffix.id))}</strong></div>`
           : '';
+        const detailLockPillHtml = itemLocked
+          ? `<span class="lock-status-pill" data-lock-status-pill="true">🔒 잠금 보호 중</span>`
+          : '';
+
+        const reforgeEval = evaluateEquipReforge({
+          item,
+          template: tpl,
+          player: p,
+          itemsById: GameData.ITEMS
+        });
+        const reforgeMatChipsHtml = [
+          `<span class="reforge-mat-chip ${reforgeEval.shortOfCronia ? 'is-short' : ''}">💰 ${reforgeEval.croniaCost.toLocaleString()} 크로니아</span>`,
+          ...reforgeEval.materialChecks.map(
+            (m) =>
+              `<span class="reforge-mat-chip ${m.sufficient ? '' : 'is-short'}">${escapeHtml(m.name)} ${m.ownedQty.toLocaleString()}/${m.requiredQty.toLocaleString()}</span>`
+          )
+        ].join('');
+        const reforgeCurrentText = detailAffix
+          ? `[${detailAffix.prefix}] ${detailAffix.summary}`
+          : '미부여 (첫 재연마 시 100% 감정 부여)';
+        const reforgeBlockHtml =
+          !reforgeEval.canReforge && reforgeEval.reason
+            ? `<div class="reforge-reason-line">⚠ ${escapeHtml(reforgeEval.reason)}</div>`
+            : '';
+        const detailReforgeBoxHtml = `
+          <div class="reforge-callout-box" data-reforge-callout="true">
+            <div class="reforge-callout-head">
+              <span>🔮 감정 재연마 (${escapeHtml(reforgeEval.label)} 등급)</span>
+              <span class="reforge-guarantee-tag">현재 옵션 제외 새 옵션 100% 확정</span>
+            </div>
+            <div style="font-size:11px; color:${detailAffix ? detailAffix.color : '#cbd5e1'};">
+              현재 감정: <strong>${escapeHtml(reforgeCurrentText)}</strong>
+            </div>
+            <div class="reforge-cost-strip">${reforgeMatChipsHtml}</div>
+            ${reforgeBlockHtml}
+          </div>
+        `;
 
         detail.innerHTML = `
           <div class="item-detail-header">
-            <strong style="color:#ffd86b; font-size:14px;">${escapeHtml(detailFullTitle)}</strong>
-            <span style="font-size:11px; color:${normalVm.isVolatile ? '#f87171' : '#a99b84'};">안전 +${normalVm.effectiveSafeEnhance} · 상한 +${normalVm.maxEnhance}</span>
+            <strong style="color:#ffd86b; font-size:14px;">${itemLocked ? '🔒 ' : ''}${escapeHtml(detailFullTitle)}</strong>
+            <span style="display:inline-flex; align-items:center; gap:6px;">
+              ${detailLockPillHtml}
+              <span style="font-size:11px; color:${normalVm.isVolatile ? '#f87171' : '#a99b84'};">안전 +${normalVm.effectiveSafeEnhance} · 상한 +${normalVm.maxEnhance}</span>
+            </span>
           </div>
           ${detailVolatileHtml}
           ${detailAffixHtml}
@@ -3481,6 +3537,7 @@ export function initUI() {
           <div style="font-size:11.5px; color:#86efac;">
             공격력 +${(tpl.atk || 0) + bonus.atk + (detailAffix?.atk || 0)} | 방어력 +${(tpl.def || 0) + bonus.def + (detailAffix?.def || 0)} | 추가 HP +${(tpl.bonusHp || 0) + bonus.hp + (detailAffix?.bonusHp || 0)}
           </div>
+          ${detailReforgeBoxHtml}
           ${detailTierHtml}
           ${detailCatalystHtml}
           ${detailDisableHtml}
@@ -3489,6 +3546,58 @@ export function initUI() {
         detailPane.appendChild(detail);
 
         const actWrap = detail.querySelector('#invDetailActions');
+        const btnLockToggle = document.createElement('button');
+        btnLockToggle.id = 'btnToggleEquipLock';
+        btnLockToggle.className = itemLocked ? 'btn-classic gold' : 'btn-classic';
+        btnLockToggle.textContent = itemLocked ? '🔓 잠금 해제' : '🔒 장비 잠금';
+        btnLockToggle.onclick = () => {
+          const r = GameEngine.toggleEquipLock?.(item.uid);
+          if (r?.msg) {
+            lastEnchantFeedback = { vaporized: false, text: r.msg };
+          }
+          updateHud();
+          renderInventoryModal(GameEngine.getState());
+        };
+        actWrap.appendChild(btnLockToggle);
+
+        const btnReforge = document.createElement('button');
+        btnReforge.id = 'btnReforgeEquipAffix';
+        btnReforge.className = 'btn-classic arcane';
+        btnReforge.disabled = !reforgeEval.canReforge || reforgeInFlight;
+        btnReforge.textContent = reforgeInFlight
+          ? '🔮 감정 재연마 중...'
+          : `🔮 감정 재연마 (${reforgeEval.croniaCost.toLocaleString()} 크로니아)`;
+        btnReforge.onclick = async () => {
+          if (reforgeInFlight || !reforgeEval.canReforge) return;
+          reforgeInFlight = true;
+          renderInventoryModal(GameEngine.getState());
+          try {
+            const res = await GameEngine.reforgeEquipAffix?.(item.uid);
+            if (res?.ok) {
+              selectedInvUid = res.uid || item.uid;
+              const prevAf = getEquipAffix(res.previousAffixId);
+              const nextAf = res.newAffix || getEquipAffix(res.newAffixId);
+              const prevTxt = prevAf ? `[${prevAf.prefix}]` : '[무접두]';
+              const nextTxt = nextAf ? `[${nextAf.prefix}] (${nextAf.summary})` : '[감정]';
+              lastEnchantFeedback = {
+                vaporized: false,
+                text: `🔮 감정 재연마 완료! ${prevTxt} ➔ ${nextTxt} (-${Number(res.croniaCost || 0).toLocaleString()} 크로니아)`
+              };
+            } else {
+              lastEnchantFeedback = {
+                vaporized: false,
+                text: `⚠ ${res?.error || '감정 재연마에 실패했습니다.'}`
+              };
+            }
+          } finally {
+            reforgeInFlight = false;
+            updateHud();
+            if (activeModalType === 'inventory') {
+              renderInventoryModal(GameEngine.getState());
+            }
+          }
+        };
+        actWrap.appendChild(btnReforge);
         if (!isEquipped) {
           const isRingItem = item.slot === 'ring' || tpl.slot === 'ring';
           if (isRingItem) {
@@ -3678,7 +3787,9 @@ export function initUI() {
             ? `⚒ 분해 (별철 +${SALVAGE_STAR_IRON_YIELD})`
             : salvageCheck.code === 'ITEM_EQUIPPED'
               ? '⚒ 분해 불가 (장착 중)'
-              : '⚒ 분해 불가 (단일 보유)';
+              : salvageCheck.code === 'ITEM_LOCKED'
+                ? '🔒 분해 불가 (잠금 보호)'
+                : '⚒ 분해 불가 (단일 보유)';
           btnSalvage.onclick = () => {
             const liveState = GameEngine.getState();
             const livePlayer = liveState.player;
@@ -3692,7 +3803,9 @@ export function initUI() {
                   ? '동일 전설을 2개 이상 보유해야 분해할 수 있습니다.'
                   : sRes.code === 'ITEM_EQUIPPED'
                     ? '장착 중인 전설 장비는 분해할 수 없습니다.'
-                    : '분해할 수 없는 아이템입니다.';
+                    : sRes.code === 'ITEM_LOCKED'
+                      ? '잠금 보호 중인 전설 장비는 잠금을 해제한 뒤 분해할 수 있습니다.'
+                      : '분해할 수 없는 아이템입니다.';
               lastEnchantFeedback = { vaporized: false, text: `⚠ ${reasonText}` };
             } else {
               selectedInvUid = null;
@@ -3786,9 +3899,13 @@ export function initUI() {
         entry.equipped && entry.affix
           ? `<span class="pd-affix-dot" style="background:${entry.affix.color};" title="${escapeHtml(entry.affixBadgeText)}"></span>`
           : '';
+      const lockDot =
+        entry.equipped && entry.locked
+          ? `<span class="pd-lock-dot" title="잠금 보호 중">🔒</span>`
+          : '';
       const titleTip = entry.affixBadgeText
-        ? `${entry.label}: ${entry.displayName} (${entry.affixBadgeText})`
-        : `${entry.label}: ${entry.displayName}`;
+        ? `${entry.label}: ${entry.locked ? '🔒 ' : ''}${entry.displayName} (${entry.affixBadgeText})`
+        : `${entry.label}: ${entry.locked ? '🔒 ' : ''}${entry.displayName}`;
       return `
         <button
           type="button"
@@ -3799,6 +3916,7 @@ export function initUI() {
         >
           ${enhBadge}
           ${affixDot}
+          ${lockDot}
           <span class="pd-slot-icon-box" data-pd-slot-icon="${entry.slot}"></span>
           <span class="pd-slot-label">${escapeHtml(entry.shortLabel)}</span>
         </button>
@@ -3843,13 +3961,34 @@ export function initUI() {
       activeStatParts.push(`보스장판 -${Math.round(activeSlotEntry.bossTelegraphReduction * 100)}%`);
     }
 
+    const pdReforgeEval = activeSlotEntry.equipped
+      ? evaluateEquipReforge({
+          item: activeSlotEntry.item,
+          template: activeSlotEntry.template,
+          player: p,
+          itemsById: GameData.ITEMS
+        })
+      : null;
+    const pdReforgeChipsHtml = pdReforgeEval
+      ? [
+          `<span class="reforge-mat-chip ${pdReforgeEval.shortOfCronia ? 'is-short' : ''}">💰 ${pdReforgeEval.croniaCost.toLocaleString()}</span>`,
+          ...pdReforgeEval.materialChecks.map(
+            (m) =>
+              `<span class="reforge-mat-chip ${m.sufficient ? '' : 'is-short'}">${escapeHtml(m.name)} ${m.ownedQty}/${m.requiredQty}</span>`
+          )
+        ].join('')
+      : '';
+    const pdFeedbackHtml = pdEquipmentFeedback
+      ? `<div style="margin-top:5px; font-size:11px; font-weight:700; color:${pdEquipmentFeedback.tone === 'err' ? '#fca5a5' : '#e9d5ff'};">${escapeHtml(pdEquipmentFeedback.text)}</div>`
+      : '';
+
     const activeDetailHtml = activeSlotEntry.equipped
       ? `
         <div class="pd-inspector-current">
           <span class="pd-inspector-icon rarity-${escapeHtml(activeSlotEntry.rarity)}" data-pd-inspector-icon="true"></span>
           <div class="pd-inspector-meta">
             <div class="pd-inspector-name ${activeSlotEntry.enchant >= 7 ? 'high-enchant' : ''}">
-              ${escapeHtml(activeSlotEntry.displayName)}
+              ${activeSlotEntry.locked ? '🔒 ' : ''}${escapeHtml(activeSlotEntry.displayName)}
             </div>
             <div class="pd-inspector-stats">${escapeHtml(activeStatParts.join(' · ') || '기본 방어구')}</div>
             ${
@@ -3858,8 +3997,31 @@ export function initUI() {
                 : ''
             }
           </div>
-          <button type="button" class="btn-classic" data-unequip="${activeSlotEntry.slot}" style="padding:5px 10px; font-size:11px; flex-shrink:0;">해제</button>
+          <div style="display:flex; align-items:center; gap:5px; flex-shrink:0;">
+            <button type="button" class="btn-classic ${activeSlotEntry.locked ? 'gold' : ''}" id="btnPdToggleLock" data-pd-lock-uid="${escapeHtml(activeSlotEntry.item.uid)}" style="padding:5px 8px; font-size:11px;">
+              ${activeSlotEntry.locked ? '🔓 잠금해제' : '🔒 잠금'}
+            </button>
+            <button type="button" class="btn-classic" data-unequip="${activeSlotEntry.slot}" style="padding:5px 10px; font-size:11px;">해제</button>
+          </div>
         </div>
+        <div class="pd-inspector-reforge-bar">
+          <div style="display:flex; flex-wrap:wrap; align-items:center; gap:4px;">
+            <span style="font-size:11px; font-weight:800; color:#e9d5ff;">🔮 감정 재연마:</span>
+            ${pdReforgeChipsHtml}
+          </div>
+          <button
+            type="button"
+            class="btn-classic arcane"
+            id="btnPdReforgeAffix"
+            data-pd-reforge-uid="${escapeHtml(activeSlotEntry.item.uid)}"
+            ${pdReforgeEval?.canReforge && !reforgeInFlight ? '' : 'disabled'}
+            title="${escapeHtml(pdReforgeEval?.reason || '현재 옵션과 다른 새 감정 옵션 100% 확정 부여')}"
+            style="padding:4px 9px; font-size:11px; flex-shrink:0;"
+          >
+            ${reforgeInFlight ? '🔮 재연마 중...' : '🔮 감정 재연마'}
+          </button>
+        </div>
+        ${pdFeedbackHtml}
       `
       : `
         <div class="pd-inspector-empty">
@@ -3877,7 +4039,7 @@ export function initUI() {
                   <div class="pd-bag-swap-row rarity-${escapeHtml(cand.rarity)}">
                     <span class="pd-swap-icon" data-pd-swap-icon="${escapeHtml(cand.item.uid)}"></span>
                     <div class="pd-swap-info">
-                      <div class="pd-swap-name">${escapeHtml(cand.displayName)}</div>
+                      <div class="pd-swap-name">${cand.locked ? '🔒 ' : ''}${escapeHtml(cand.displayName)}</div>
                       <div class="pd-swap-sub">${
                         cand.canEquipNow
                           ? `공격 +${(cand.template?.atk || 0) + (cand.affix?.atk || 0)} · 방어 +${(cand.template?.def || 0) + (cand.affix?.def || 0)}`
@@ -4070,10 +4232,56 @@ export function initUI() {
         const nextSlot = btn.dataset.pdSlot;
         if (nextSlot && EQUIPMENT_SLOT_ORDER.includes(nextSlot)) {
           selectedEquipSlot = nextSlot;
+          pdEquipmentFeedback = null;
           renderEquipmentModal(GameEngine.getState());
         }
       });
     });
+
+    const btnPdLock = body.querySelector('#btnPdToggleLock');
+    if (btnPdLock) {
+      btnPdLock.onclick = () => {
+        const uid = btnPdLock.dataset.pdLockUid;
+        const r = GameEngine.toggleEquipLock?.(uid);
+        pdEquipmentFeedback = r?.ok ? { tone: 'ok', text: r.msg } : null;
+        updateHud();
+        renderEquipmentModal(GameEngine.getState());
+      };
+    }
+
+    const btnPdReforge = body.querySelector('#btnPdReforgeAffix');
+    if (btnPdReforge) {
+      btnPdReforge.onclick = async () => {
+        const uid = btnPdReforge.dataset.pdReforgeUid;
+        if (!uid || reforgeInFlight) return;
+        reforgeInFlight = true;
+        renderEquipmentModal(GameEngine.getState());
+        try {
+          const res = await GameEngine.reforgeEquipAffix?.(uid);
+          if (res?.ok) {
+            const prevAf = getEquipAffix(res.previousAffixId);
+            const nextAf = res.newAffix || getEquipAffix(res.newAffixId);
+            const prevTxt = prevAf ? `[${prevAf.prefix}]` : '[무접두]';
+            const nextTxt = nextAf ? `[${nextAf.prefix}] (${nextAf.summary})` : '[감정]';
+            pdEquipmentFeedback = {
+              tone: 'ok',
+              text: `🔮 감정 재연마 완료! ${prevTxt} ➔ ${nextTxt}`
+            };
+          } else {
+            pdEquipmentFeedback = {
+              tone: 'err',
+              text: res?.error || '감정 재연마에 실패했습니다.'
+            };
+          }
+        } finally {
+          reforgeInFlight = false;
+          updateHud();
+          if (activeModalType === 'equipment') {
+            renderEquipmentModal(GameEngine.getState());
+          }
+        }
+      };
+    }
 
     // 가방 장비 1클릭 장착/교체
     body.querySelectorAll('[data-pd-equip-uid]').forEach((btn) => {
@@ -4357,7 +4565,7 @@ export function initUI() {
       `<div class="forge-slots"><div class="forge-slot ${scrollCnt > 0 ? 'filled' : ''}"><span class="equip-icon-frame rarity-rare" id="forgeScrollIconSlot"></span><strong style="color:#f2c94c">${scrollTpl.name}</strong><span>보유: ${scrollCnt}장 · ${forgeUseLeapScroll ? '비전 도약 +2 상승' : isBlessed ? '예상 +1~+3 도약' : '예상 +1 상승'}</span></div><span style="font-size:20px;color:#a66d46">+</span><div class="forge-slot ${targetItem ? 'filled' : ''}"><span class="equip-icon-frame rarity-${escapeHtml(targetItem?.rarity || 'common')}" id="forgeTargetIconSlot"></span><strong style="color:${forgeVm.isVolatile ? '#fca5a5' : '#fff7d6'}">${targetItem ? escapeHtml(formatAffixedEquipName(targetItem.name, targetItem.affixId, curEnchant)) : '대상 장비 없음'}</strong><span style="color:${forgeVm.isVolatile ? '#f87171' : '#9aa6b5'}">${targetItem ? `${targetItem.equipCategory === 'weapon' ? '무기' : '방어구'} (안전 +${forgeVm.effectiveSafeEnhance} · 상한 +${maxEnhance})` : '-'}</span></div></div>` +
       `${leapToggleHtml}${rateBadge}${statPreviewHtml}${feeLineHtml}${catalystLineHtml}${disableReason ? `<div class="forge-disable-reason">⚠ ${escapeHtml(disableReason)}</div>` : ''}` +
       `${lastEnchantFeedback ? `<div style="margin:8px 0;font-size:12.5px;font-weight:800;color:${lastEnchantFeedback.shattered ? '#fca5a5' : lastEnchantFeedback.vaporized ? '#93c5fd' : '#ffd86b'}">${escapeHtml(lastEnchantFeedback.text)}</div>` : ''}` +
-      `<div><button class="btn-classic gold" id="btnStrikeAnvil" style="padding:10px 24px;font-size:14px" ${canStrike ? '' : 'disabled'}>${escapeHtml(forgeVm.buttonLabel)}</button></div></div>` +
+      `<div style="display:flex;justify-content:center;flex-wrap:wrap;gap:8px"><button class="btn-classic gold" id="btnStrikeAnvil" style="padding:10px 24px;font-size:14px" ${canStrike ? '' : 'disabled'}>${escapeHtml(forgeVm.buttonLabel)}</button>${targetItem ? `<button type="button" class="btn-classic ${forgeVm.isLocked ? 'gold' : ''}" id="btnForgeToggleLock" style="padding:10px 14px;font-size:12.5px">${forgeVm.isLocked ? '🔓 잠금 해제' : '🔒 장비 잠금'}</button>` : ''}</div></div>` +
       `<div style="font-size:12px;font-weight:800;color:#cfa863;margin-bottom:6px">강화할 장비 선택</div><div class="item-grid" id="forgeEquipGrid"></div>`;
 
     body.querySelectorAll('[data-fscroll]').forEach((btn) => {
@@ -4415,7 +4623,15 @@ export function initUI() {
         ? ` · 촉매 ${escapeHtml(eqVm.catalystRatioText)}`
         : '';
       const card = document.createElement('div');
-      card.className = `item-slot-card rarity-${eq.rarity} ${eq.uid === forgeTargetUid ? 'enchant-target-glow' : ''}`;
+      const eqLocked = isEquipLocked(eq);
+      card.className = `item-slot-card rarity-${eq.rarity}${eqLocked ? ' is-locked-card' : ''} ${eq.uid === forgeTargetUid ? 'enchant-target-glow' : ''}`;
+      if (eqLocked) {
+        const lkBadge = document.createElement('span');
+        lkBadge.className = 'locked-badge-chip';
+        lkBadge.title = '잠금 보호 중';
+        lkBadge.textContent = '🔒 잠금';
+        card.appendChild(lkBadge);
+      }
       const top = document.createElement('div');
       top.className = 'item-card-top';
       const cvs = document.createElement('canvas');
@@ -4446,6 +4662,18 @@ export function initUI() {
 
     if (forgeScrollSnap) {
       restoreModalScrollState(body, forgeScrollSnap);
+    }
+
+    const btnForgeLock = body.querySelector('#btnForgeToggleLock');
+    if (btnForgeLock && targetItem) {
+      btnForgeLock.onclick = () => {
+        const r = GameEngine.toggleEquipLock?.(targetItem.uid);
+        if (r?.msg) {
+          lastEnchantFeedback = { vaporized: false, shattered: false, text: r.msg };
+        }
+        updateHud();
+        renderForgeModal(GameEngine.getState());
+      };
     }
 
     const strikeBtn = body.querySelector('#btnStrikeAnvil');
@@ -5127,21 +5355,25 @@ export function initUI() {
           drawUiIconToCanvas(cvs, eq.iconType || tpl?.iconType || tpl?.sprite || eq.templateId);
           const sellFullName = formatAffixedEquipName(eq.name, eq.affixId, eq.enchant);
           const sellAffixText = eq.affixId ? formatEquipAffixBadgeText(eq.affixId) : '';
+          const eqLocked = isEquipLocked(eq);
           const infoDiv = document.createElement('div');
           infoDiv.innerHTML = `
-            <div class="item-title">${escapeHtml(sellFullName)}</div>
+            <div class="item-title">${eqLocked ? '🔒 ' : ''}${escapeHtml(sellFullName)}</div>
             ${sellAffixText ? `<div class="item-meta-line" style="color:#a78bfa;">✦ ${escapeHtml(sellAffixText)}</div>` : ''}
+            ${eqLocked ? `<div class="item-meta-line" style="color:#fde68a;">🔒 잠금 보호 중 (판매 차단)</div>` : ''}
             <div class="item-meta-line" style="color:#f2c94c;">매입가: ${sellVal.toLocaleString()} 크로니아</div>
           `;
           left.appendChild(cvs);
           left.appendChild(infoDiv);
           const sellBtn = document.createElement('button');
           sellBtn.type = 'button';
-          sellBtn.className = 'btn-classic danger';
-          sellBtn.textContent = '판매';
+          sellBtn.className = eqLocked ? 'btn-classic' : 'btn-classic danger';
+          sellBtn.disabled = eqLocked;
+          sellBtn.textContent = eqLocked ? '🔒 잠금' : '판매';
           row.appendChild(left);
           row.appendChild(sellBtn);
           sellBtn.onclick = () => {
+            if (isEquipLocked(eq)) return;
             p.bagEquips.splice(idx, 1);
             p.cur = Math.floor(p.cur ?? p.gold ?? 0) + sellVal;
             p.gold = p.cur;
@@ -5234,7 +5466,7 @@ export function initUI() {
         mountPixelIconInElement(frame, eq.iconType || tpl?.iconType || tpl?.sprite || 'sword', 20);
         const titleSpan = document.createElement('span');
         titleSpan.className = 'item-title';
-        titleSpan.textContent = formatAffixedEquipName(eq.name, eq.affixId, eq.enchant);
+        titleSpan.textContent = `${isEquipLocked(eq) ? '🔒 ' : ''}${formatAffixedEquipName(eq.name, eq.affixId, eq.enchant)}`;
         if (eq.affixId) {
           titleSpan.title = formatEquipAffixBadgeText(eq.affixId);
         }
@@ -5270,7 +5502,7 @@ export function initUI() {
         mountPixelIconInElement(frame, eq.iconType || tpl?.iconType || tpl?.sprite || 'sword', 20);
         const titleSpan = document.createElement('span');
         titleSpan.className = 'item-title';
-        titleSpan.textContent = formatAffixedEquipName(eq.name, eq.affixId, eq.enchant);
+        titleSpan.textContent = `${isEquipLocked(eq) ? '🔒 ' : ''}${formatAffixedEquipName(eq.name, eq.affixId, eq.enchant)}`;
         if (eq.affixId) {
           titleSpan.title = formatEquipAffixBadgeText(eq.affixId);
         }
@@ -5715,6 +5947,7 @@ export function initUI() {
     SELF_TRADE_NOT_ALLOWED: '자기 자신과는 거래할 수 없습니다.',
     CHARACTER_IN_ACTIVE_TRADE: '이미 진행 중인 거래가 있습니다.',
     ITEM_EQUIPPED: '장착 중 장비는 해제 후 이용할 수 있습니다.',
+    ITEM_LOCKED: '잠금(🔒) 보호 중인 장비는 잠금 해제 후 거래·우편·공용 창고에 등록할 수 있습니다.',
     ITEM_BOUND: '귀속 아이템은 1:1 거래·우편·결의단 공용 창고로 이전할 수 없습니다.',
     ITEM_IN_WAREHOUSE: '창고 물품은 가방으로 꺼낸 뒤 이용할 수 있습니다.',
     INSUFFICIENT_CURRENCY: '보유 크로니아가 부족합니다.',
@@ -5799,6 +6032,7 @@ export function initUI() {
     const tradeable = [];
     const equipped = [];
     const bound = [];
+    const locked = [];
     EQUIPMENT_SLOT_ORDER.forEach((s) => {
       const eq = player?.equipment?.[s];
       if (!eq) return;
@@ -5831,6 +6065,7 @@ export function initUI() {
         eq?.bound || eq?.isBound || GameData.ITEMS?.[itemId]?.bound || GameData.isBoundItem?.(eq)
       );
       if (isBound) bound.push(entry);
+      else if (isEquipLocked(eq)) locked.push(entry);
       else tradeable.push(entry);
     });
     Object.entries(player?.consumables || {}).forEach(([itemId, rawCnt]) => {
@@ -5849,11 +6084,11 @@ export function initUI() {
       if (isBound) bound.push(entry);
       else tradeable.push(entry);
     });
-    return { tradeable, equipped, bound };
+    return { tradeable, equipped, bound, locked };
   }
 
   function buildBagChecklistHtml(player, draft, prefix, noun) {
-    const { tradeable, equipped, bound } = collectTradeableInventoryEntries(player);
+    const { tradeable, equipped, bound, locked } = collectTradeableInventoryEntries(player);
     const bag = tradeable.length
       ? tradeable
           .map((e) => {
@@ -5865,13 +6100,16 @@ export function initUI() {
           })
           .join('')
       : `<div class="social-muted">${noun} 가능한 미장착 아이템이 없습니다.</div>`;
+    const lks = (locked || [])
+      .map((lk) => `<div class="social-row" style="opacity:.62"><label class="social-flex"><input type="checkbox" disabled/><span>[🔒 잠금] ${escapeHtml(lk.label)}</span></label>${pillHtml('warn', `잠금 보호 · ${noun} 불가`)}</div>`)
+      .join('');
     const bnds = (bound || [])
       .map((b) => `<div class="social-row" style="opacity:.55"><label class="social-flex"><input type="checkbox" disabled/><span>[귀속] ${escapeHtml(b.label)}</span></label>${pillHtml('warn', `귀속 · ${noun} 불가`)}</div>`)
       .join('');
     const eqs = equipped
       .map((eq) => `<div class="social-row" style="opacity:.55"><label class="social-flex"><input type="checkbox" disabled/><span>[${escapeHtml(eq.slotLabel)}] ${escapeHtml(eq.label)}</span></label>${pillHtml('warn', `장착 중 · ${noun} 불가`)}</div>`)
       .join('');
-    return `<div class="social-scroll">${bag}${bnds}${eqs}</div>`;
+    return `<div class="social-scroll">${bag}${lks}${bnds}${eqs}</div>`;
   }
 
   function bindBagChecklistEvents(body, draft, prefix) {

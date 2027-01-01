@@ -207,6 +207,7 @@ export function buildEnhanceAttemptViewModel({
   if (!item) {
     return {
       hasTarget: false,
+      isLocked: false,
       curEnchant: 0,
       maxEnhance: cfg.maxEnhance,
       atCap: false,
@@ -346,9 +347,12 @@ export function buildEnhanceAttemptViewModel({
     ? `+${curEnchant} MAX | ${badgeInfo.label}`
     : `+${curEnchant} ${arrowSymbol} ${targetRangeLabel} | ${badgeInfo.label} · 성공 확률 ${chancePctText}`;
 
+  const isLocked = Boolean(item.locked === true || item.is_locked === true);
   let disableReason = '';
   if (atCap) {
     disableReason = `${badgeInfo.label} — 더 이상 강화할 수 없습니다.`;
+  } else if (isLocked) {
+    disableReason = '잠금(🔒) 보호 중인 장비입니다. 잠금 해제 후 강화할 수 있습니다.';
   } else if (cleanScrollCnt <= 0) {
     disableReason = `[${scrollName}] 수량이 부족합니다. (잡화 상점 구매 가능)`;
   } else if (shortOfLeapScroll) {
@@ -360,16 +364,24 @@ export function buildEnhanceAttemptViewModel({
   }
 
   const canAttempt = Boolean(
-    !atCap && cleanScrollCnt > 0 && !shortOfLeapScroll && !shortOfCatalyst && !shortOfFee
+    !atCap &&
+      !isLocked &&
+      cleanScrollCnt > 0 &&
+      !shortOfLeapScroll &&
+      !shortOfCatalyst &&
+      !shortOfFee
   );
   const buttonLabel = atCap
     ? badgeInfo.label
-    : leapActive
-      ? `⚡ 비전 도약 강화 시도 (+${curEnchant} → +${leapClampedTarget} · ${fee.toLocaleString()} 크로니아)`
-      : `🔨 모루 위에서 강화 시도 (${fee.toLocaleString()} 크로니아)`;
+    : isLocked
+      ? '🔒 잠금 보호 중 (강화 차단)'
+      : leapActive
+        ? `⚡ 비전 도약 강화 시도 (+${curEnchant} → +${leapClampedTarget} · ${fee.toLocaleString()} 크로니아)`
+        : `🔨 모루 위에서 강화 시도 (${fee.toLocaleString()} 크로니아)`;
 
   return {
     hasTarget: true,
+    isLocked,
     equipCategory,
     curEnchant,
     maxEnhance,

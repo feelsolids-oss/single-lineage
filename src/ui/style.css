@@ -8586,3 +8586,138 @@ html[data-low-height="true"] .orb-tempo-badge {
   font-size: 11px;
   white-space: nowrap;
 }
+
+/* Phase C19: 장비 잠금(🔒) 보호 배지 & 감정 재연마(🔮 리롤) 콜아웃 */
+.locked-badge-chip {
+  position: absolute;
+  top: 4px;
+  left: 5px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 800;
+  color: #fde68a;
+  background: rgba(20, 15, 10, 0.9);
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+}
+
+.item-slot-card.is-locked-card {
+  border-color: rgba(251, 191, 36, 0.45);
+}
+
+.lock-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+}
+
+.pd-lock-dot {
+  position: absolute;
+  bottom: 18px;
+  left: 3px;
+  z-index: 3;
+  font-size: 10px;
+  line-height: 1;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.9));
+  pointer-events: none;
+}
+
+.reforge-callout-box {
+  margin: 7px 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(192, 132, 252, 0.38);
+  background: linear-gradient(180deg, rgba(28, 19, 38, 0.78), rgba(17, 13, 22, 0.92));
+}
+
+.reforge-callout-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #e9d5ff;
+  margin-bottom: 4px;
+}
+
+.reforge-guarantee-tag {
+  font-size: 10px;
+  font-weight: 700;
+  color: #c4b5fd;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(139, 92, 246, 0.18);
+  border: 1px solid rgba(167, 139, 250, 0.35);
+}
+
+.reforge-cost-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 4px;
+}
+
+.reforge-mat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: rgba(15, 12, 18, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  color: #86efac;
+}
+
+.reforge-mat-chip.is-short {
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.48);
+}
+
+.reforge-reason-line {
+  margin-top: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fca5a5;
+}
+
+.btn-classic.arcane {
+  background: linear-gradient(180deg, #4c1d95, #2e1065);
+  border-color: #a78bfa;
+  color: #f3e8ff;
+}
+
+.btn-classic.arcane:hover:not(:disabled) {
+  background: linear-gradient(180deg, #5b21b6, #3b0764);
+  border-color: #ddd6fe;
+}
+
+.pd-inspector-reforge-bar {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(192, 132, 252, 0.32);
+  background: rgba(24, 16, 33, 0.78);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}

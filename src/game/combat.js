@@ -49,6 +49,10 @@ import {
   resolveEnabledAutoSellRarities,
   partitionBagEquipsForBatchSell
 } from '../core/equipAutoSell.js';
+import {
+  isEquipLocked,
+  evaluateEquipReforge
+} from '../core/equipLockAndReforge.js';
 import { PowerSaveManager } from '../core/powerSave.js';
 import { RemotePlayers } from './remotePlayers.js';
 import { createPartyExpBatcher } from '../core/expBatcher.js';
@@ -5037,6 +5041,12 @@ export function createCombatDomain(ctx = {}) {
       return { ok: false, code: 'NO_TARGET', msg: '강화할 대상 장비를 찾을 수 없습니다.' };
     }
 
+    if (isEquipLocked(targetItem)) {
+      const lockMsg = '🔒 잠금 보호 중인 장비는 강화할 수 없습니다. 잠금을 먼저 해제해주세요.';
+      actions.log?.(`⚠ ${lockMsg}`, 'warn');
+      return { ok: false, code: 'ITEM_LOCKED', msg: lockMsg };
+    }
+
     if (
       !isDirectLeapScroll &&
       scrollTpl.enchantTarget !== 'any' &&
@@ -5788,6 +5798,7 @@ export function createCombatDomain(ctx = {}) {
       hitBonus: tpl?.hitBonus ? Number(tpl.hitBonus) : undefined,
       vsTags: tpl?.vsTags ? { ...tpl.vsTags } : undefined,
       affixId: normalizeEquipAffixId(row.affix_id ?? row.affixId),
+      locked: Boolean(row.locked === true || row.is_locked === true),
       enchant: enhanceVal,
       enhance: enhanceVal
     };
@@ -6017,7 +6028,8 @@ export function createCombatDomain(ctx = {}) {
     warehouse = null,
     unlockedSkills = null,
     unlockedCompanions = null,
-    activeCompanionId = undefined
+    activeCompanionId = undefined,
+    preserveUidHint = null
   } = {}) {
     const player = state.player;
     if (!player) return;
@@ -6083,6 +6095,32 @@ export function createCombatDomain(ctx = {}) {
       player.equipment = nextEquip;
       player.consumables = nextConsumables;
       player.bagEquips = nextBagEquips;
+
+      if (preserveUidHint && preserveUidHint.uid) {
+        let matched = null;
+        if (
+          preserveUidHint.equipped &&
+          preserveUidHint.equipSlot &&
+          player.equipment?.[preserveUidHint.equipSlot]
+        ) {
+          matched = player.equipment[preserveUidHint.equipSlot];
+        } else if (preserveUidHint.targetRowId != null) {
+          matched =
+            player.bagEquips.find(
+              (e) => Number(e.rowId) === Number(preserveUidHint.targetRowId)
+            ) || null;
+        }
+        if (
+          !matched &&
+          !preserveUidHint.equipped &&
+          Number.isInteger(preserveUidHint.bagIndex)
+        ) {
+          matched = player.bagEquips[preserveUidHint.bagIndex] || null;
+        }
+        if (matched) {
+          matched.uid = preserveUidHint.uid;
+        }
+      }
     }
 
     if (Array.isArray(warehouse)) {
@@ -7792,6 +7830,232 @@ export function createCombatDomain(ctx = {}) {
     };
   }
 
+  function findPlayerEquipByUid(player, equipUid) {
+    if (!player || !equipUid) return null;
+    const cleanUid = String(equipUid);
+
+    for (const [slot, eq] of Object.entries(player.equipment || {})) {
+      if (eq && eq.uid === cleanUid) {
+        return {
+          item: eq,
+          location: 'equipped',
+          equipSlot: slot,
+          bagIndex: -1,
+          warehouseIndex: -1
+        };
+      }
+    }
+
+    const bagList = Array.isArray(player.bagEquips) ? player.bagEquips : [];
+    const bagIdx = bagList.findIndex((eq) => eq && eq.uid === cleanUid);
+    if (bagIdx >= 0) {
+      return {
+        item: bagList[bagIdx],
+        location: 'bag',
+        equipSlot: null,
+        bagIndex: bagIdx,
+        warehouseIndex: -1
+      };
+    }
+
+    const whList = Array.isArray(player.warehouse?.equips) ? player.warehouse.equips : [];
+    const whIdx = whList.findIndex((eq) => eq && eq.uid === cleanUid);
+    if (whIdx >= 0) {
+      return {
+        item: whList[whIdx],
+        location: 'warehouse',
+        equipSlot: null,
+        bagIndex: -1,
+        warehouseIndex: whIdx
+      };
+    }
+
+    return null;
+  }
+
+  function toggleEquipLock(equipUid) {
+    const player = state.player;
+    if (!player) {
+      return { ok: false, code: 'NO_PLAYER', msg: '활성 캐릭터가 없습니다.' };
+    }
+    const found = findPlayerEquipByUid(player, equipUid);
+    if (!found) {
+      return { ok: false, code: 'NO_TARGET', msg: '잠금 상태를 변경할 장비를 찾을 수 없습니다.' };
+    }
+
+    const nextLocked = !isEquipLocked(found.item);
+    found.item.locked = nextLocked;
+    state.saveGate?.markDirty?.('EQUIP_LOCK');
+
+    const title = formatAffixedEquipName(
+      found.item.name || found.item.templateId,
+      found.item.affixId,
+      found.item.enchant
+    );
+    const msg = nextLocked
+      ? `🔒 [${title}] 잠금 보호가 설정되었습니다. (판매·분해·강화·재연마·거래 차단)`
+      : `🔓 [${title}] 잠금 보호가 해제되었습니다.`;
+    actions.log?.(msg, 'info');
+
+    actions.saveCurrentCharacter?.(true);
+    state.callbacks?.onInventoryChanged?.();
+    state.callbacks?.onHudUpdate?.();
+    return {
+      ok: true,
+      uid: found.item.uid,
+      locked: nextLocked,
+      location: found.location,
+      item: found.item,
+      msg
+    };
+  }
+
+  async function reforgeEquipAffix(equipUid) {
+    const player = state.player;
+    if (!player) {
+      return { ok: false, code: 'NO_PLAYER', error: '활성 캐릭터가 없습니다.' };
+    }
+
+    const found = findPlayerEquipByUid(player, equipUid);
+    if (!found) {
+      return {
+        ok: false,
+        code: 'NO_TARGET',
+        error: '감정 재연마할 대상 장비를 찾을 수 없습니다.'
+      };
+    }
+    if (found.location === 'warehouse') {
+      return {
+        ok: false,
+        code: 'ITEM_IN_WAREHOUSE',
+        error: '창고에 보관 중인 장비는 가방으로 꺼낸 뒤 감정 재연마할 수 있습니다.'
+      };
+    }
+
+    const itemId = String(found.item.templateId || found.item.itemId || '');
+    const tpl = GameData.EQUIP_TEMPLATES?.[itemId] || null;
+    const preEval = evaluateEquipReforge({
+      item: found.item,
+      template: tpl,
+      player,
+      itemsById: GameData.ITEMS
+    });
+
+    if (!preEval.canReforge) {
+      actions.log?.(`⚠ [감정 재연마 불가] ${preEval.reason}`, 'warn');
+      return {
+        ok: false,
+        code: preEval.code,
+        error: preEval.reason,
+        evaluation: preEval
+      };
+    }
+
+    const prevUid = found.item.uid;
+    const prevAffixId = preEval.currentAffixId;
+    const prevAffix = getEquipAffix(prevAffixId);
+    const baseName = found.item.name || tpl?.name || itemId;
+    const itemEnhance = Math.max(
+      0,
+      Math.floor(Number(found.item.enchant ?? found.item.enhance ?? 0))
+    );
+
+    state.socialMutationLockCount += 1;
+    emitSocialStateEvent();
+    try {
+      const flushRes = await flushDirtyProgressBeforeAuthorityRpc();
+      if (!flushRes.ok) {
+        actions.log?.(`⚠ [감정 재연마 중단] ${flushRes.error}`, 'warn');
+        return flushRes;
+      }
+
+      const liveFound = findPlayerEquipByUid(player, prevUid) || found;
+      const targetPayload = {
+        ...(liveFound.item.rowId ? { character_item_id: liveFound.item.rowId } : {}),
+        item_id: itemId,
+        enhance: itemEnhance,
+        equipped: liveFound.location === 'equipped',
+        equip_slot:
+          liveFound.location === 'equipped'
+            ? liveFound.equipSlot
+            : liveFound.item.slot || tpl?.slot || null,
+        bag_slot:
+          liveFound.location === 'bag'
+            ? 50 + Math.max(0, liveFound.bagIndex)
+            : null
+      };
+
+      const rpcRes = await StorageService.reforgeEquipAffix(targetPayload);
+      if (!rpcRes || rpcRes.ok !== true) {
+        const failMsg = rpcRes?.error || '서버에서 감정 재연마 요청이 거부되었습니다.';
+        actions.log?.(`⚠ [감정 재연마 실패] ${failMsg}`, 'warn');
+        return {
+          ok: false,
+          code: rpcRes?.code || 'REFORGE_FAILED',
+          error: failMsg
+        };
+      }
+
+      if (Array.isArray(rpcRes.items)) {
+        applyAuthoritativeInventorySnapshot({
+          cur: rpcRes.cur,
+          items: rpcRes.items,
+          warehouse: rpcRes.warehouse,
+          preserveUidHint: {
+            uid: prevUid,
+            targetRowId: rpcRes.target_row_id,
+            equipped: liveFound.location === 'equipped',
+            equipSlot: liveFound.equipSlot,
+            bagIndex: liveFound.bagIndex
+          }
+        });
+      } else {
+        await reloadAuthoritativeCharacter({ preserveLocalPosition: true });
+      }
+
+      const newAffixId = normalizeEquipAffixId(rpcRes.new_affix_id);
+      const newAffix = getEquipAffix(newAffixId);
+      const prevLabel = prevAffix ? `[${prevAffix.prefix}]` : '[무접두]';
+      const nextLabel = newAffix ? `[${newAffix.prefix}]` : '[감정]';
+      const nextSummary = newAffix ? newAffix.summary : '';
+
+      SoundEngine.playEnchantSuccess?.();
+      actions.spawnBurstParticles?.(
+        player.x,
+        player.y,
+        newAffix?.color || VALTRA_PALETTE_BY_KEY.gold_legend,
+        20
+      );
+      actions.addFloatingText?.(
+        player.x,
+        player.y - 0.28,
+        `🔮 ${nextLabel} 재연마!`,
+        'crit'
+      );
+      actions.log?.(
+        `🔮 [감정 재연마] [+${itemEnhance} ${baseName}] ${prevLabel} ➔ ${nextLabel} (${nextSummary}) 부여! (-${Number(rpcRes.cronia_cost || preEval.croniaCost).toLocaleString()} 크로니아)`,
+        'enchant-ok'
+      );
+
+      return {
+        ok: true,
+        uid: prevUid,
+        itemId,
+        baseName,
+        enhance: itemEnhance,
+        previousAffixId: prevAffixId,
+        newAffixId,
+        newAffix,
+        croniaCost: Number(rpcRes.cronia_cost || preEval.croniaCost),
+        cur: player.cur
+      };
+    } finally {
+      state.socialMutationLockCount = Math.max(0, state.socialMutationLockCount - 1);
+      emitSocialStateEvent();
+      state.callbacks?.onHudUpdate?.();
+    }
+  }
+
   function resetTalents() {
     const player = state.player;
     if (!player) return { ok: false, code: 'INVALID_PLAYER' };
@@ -7846,6 +8110,8 @@ export function createCombatDomain(ctx = {}) {
     equipItemFromBag,
     unequipSlot,
     batchSellBagEquips,
+    toggleEquipLock,
+    reforgeEquipAffix,
     applyPolymorph,
     getTacticalFormState,
     setPreferredTacticalForm,

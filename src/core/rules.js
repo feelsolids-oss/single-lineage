@@ -828,6 +828,10 @@ export function canSalvageDuplicateLegendary(characterState, invIndex, itemsById
     return { ok: false, code: 'ITEM_EQUIPPED' };
   }
 
+  if (entry.locked === true || entry.is_locked === true) {
+    return { ok: false, code: 'ITEM_LOCKED' };
+  }
+
   const tpl = itemsById?.[itemId] || null;
   if (!isLegendaryGrade(entry, tpl)) {
     return { ok: false, code: 'NOT_LEGENDARY' };
