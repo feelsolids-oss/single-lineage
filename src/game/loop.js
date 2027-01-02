@@ -22,6 +22,10 @@ import { RemotePlayers } from './remotePlayers.js';
 import { PowerSaveManager } from '../core/powerSave.js';
 import { HuntingReportTracker } from '../core/huntingReport.js';
 import { sanitizeEquipCollection } from '../core/equipCollection.js';
+import {
+  sanitizeAncientRelicState,
+  mergeAuthoritativeAncientRelicState
+} from '../core/ancientRelicAwakening.js';
 import { SocialService } from '../net/social.js';
 import {
   autosaveIntervalSec,
@@ -1684,6 +1688,9 @@ export function createLoopDomain(ctx = {}) {
       player.equipCollection ?? player.equip_collection,
       GameData.ITEMS
     );
+    player.ancientRelic = sanitizeAncientRelicState(
+      player.ancientRelic ?? player.ancient_relic
+    );
     HuntingReportTracker.resetSession();
     applyStoredAutoSettings(player); // [P12-2] 로컬 저장 오토 정책(버전 키) 복원, 손상 시 기본값 폴백
     applyStoredSkillBookToPlayer(player, { cls: GameData.CLASSES[player.classId] }); // [P-Skill-2] 캐릭터·클래스별 스킬 퀵슬롯/오토 설정 로컬 복원
@@ -1905,6 +1912,13 @@ export function createLoopDomain(ctx = {}) {
         state.player.equipCollection = sanitizeEquipCollection(
           res.serverState.equip_collection,
           GameData.ITEMS
+        );
+      }
+      if (res.serverState?.ancient_relic && state.player) {
+        state.player.ancientRelic = mergeAuthoritativeAncientRelicState(
+          state.player.ancientRelic,
+          res.serverState.ancient_relic,
+          { preserveHigherLocalEarnedExp: true }
         );
       }
       state.autoSaveTimer = 0;

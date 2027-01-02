@@ -57,7 +57,7 @@
 | 반응형 뷰포트 | `layoutMode.js` 3모드(`portrait` 세로 / `square` 정사각·폴더블 / `landscape` 가로) + 저높이(`<= 500px`) 2단 분할 성문·모달 |
 | 사운드 규격 | `soundEngine.js` 100% Web Audio 절차적 합성 (BGM `title/town/field/boss` 4테마, 성문 석판 걸쇠·석문 개방 뿔피리·4직업 공격/스킬/궁극기 4종/치명타·도약 강화·고룡 포효/화염 브레스 합성음, 동시 8채널·50ms 스로틀·3계층 음소거) |
 | 콘텐츠 볼륨 | **4개 클래스(총 18개 스킬)** · **10개 장비 슬롯(무기·보조·투구·갑옷·망토·장갑·부츠·반지1·반지2·목걸이)** · **8종 감정 접두 각인 × 5단계 티어 단일화(예리한·맹공의·견고한·회복의·정화의·흡혈의·탐욕의·결계의 1~5단계, 중복 부옵션 제거) + 영웅 이상 미감정 드롭(`identify_scroll` 상점 전용 100 뎅 · 감정 완료 전용 결과 팝업 · 8×5 최소~최대 수치표) + 엔드 감정 재연마(영웅 10만 / 전설 50만 뎅)** · **인게임 드랍처 도감 & 사냥터 바로가기(`G`)** · **12개 맵(보스 출현 잡몹 500마리당 1회)** · **28종 몬스터(보스 6종 · 전 보스 18패턴 광역 공격 & 카이팅 방지 충격파)** · **103종 아이템(상점 32종 · 감정 주문서 100 뎅 상점 단독 판매 · 정화의 성수 제거 · 축복의 강화 서 및 신규 장갑/부츠/반지/목걸이 드랍/보상 전용)** · **23개 제작 레시피** · **4종 동행** · **6단계 전술 형상** · **좌상단 통합 버프창 & 전투 화면 집중(전체 UI 숨김/펼치기) 토글** |
-| 검증 현황 | SQL 마이그레이션 **48개**(**활성 코어 테이블 18개(레거시 매핑 포함 물리 19개 상한 고정)** / RPC **62개**), Vitest 단위 테스트 **83개 파일 · 468개 케이스** 전원 PASS |
+| 검증 현황 | SQL 마이그레이션 **49개**(**활성 코어 테이블 18개(레거시 매핑 포함 물리 19개 상한 고정)** / RPC **64개**), Vitest 단위 테스트 **84개 파일 · 474개 케이스** 전원 PASS |
 
 ---
 
@@ -82,6 +82,7 @@ single-lineage/
 │  │  ├─ equipmentSlots.js        # 10-슬롯 장비 SSOT(무기·보조·투구·갑옷·망토·장갑·부츠·반지1/2·목걸이) & 레거시 이관
 │  │  ├─ equipAffixes.js          # 드랍 장비 감정 접두 옵션 8종(예리/맹공/견고/회복/정화/흡혈/탐욕/결계) 롤링·스탯 합산 SSOT
 │  │  ├─ dropCodex.js             # 인게임 드랍처 도감 카탈로그·부위/등급/드랍전용 필터·사냥터 원클릭 이동 검증 SSOT
+│  │  ├─ ancientRelicAwakening.js # Lv.60 만렙 초과 경험치 4대 고대 유물 각인(40단계) & 10-슬롯 장비 각성(50성) 순수 규칙 SSOT
 │  │  ├─ rules.js                 # 전투 데미지·명중·회피·강화·종족/원소 상성·수호 결의단 오라 통합 수식
 │  │  ├─ levelCurve.js            # Lv.1~60 3구간 필요 경험치 및 고레벨 스탯 스케일링
 │  │  ├─ combatContract.js        # 공격 모션 FSM(windup/strike/recovery)·다단 히트·피격 리액션 계약
@@ -324,6 +325,11 @@ single-lineage/
 - **인벤토리 무변경 `items` 델타 생략 & 과다 저장 쓰로틀 (`quotaBudget.js`, `storage.js`, `social.js`, `loop.js`, `entities.js`, `combat.js`)**: 초저전송 쿼터 프로필(`ultra_low`)의 정기 자동저장 주기를 포그라운드 `~75초`(절전·백그라운드 `~120초`, 탭 이탈·모달·이동·강제 저장은 즉시 유지)로 완화하고, 백그라운드 자동저장 시 직전 서버 확인 저장 대비 인벤토리(`items`) 서명이 동일하면 `p_patch.items` 전송을 생략하여 회당 페이로드를 `90%+` 압축하고 DB `character_items` 재적재 부하를 제거했다(상점·제작·감정·재연마·거래·우편·창고·GM RPC 호출 시 캐시 자동 무효화). 또한 일반 무옵션 드롭의 5초 강제 저장과 처치당 성향 회복 중복 RPC를 제거(등급 경계 전환·보스 처치 시에만 즉시 RPC 호출)했다.
 - **`public.audit_log` 폭증 차단 및 자동 순환 (`20270102090000_phase_c33_db_storage_and_save_traffic_diet.sql`)**: `api_save_progress`의 단순 반복 자동저장 `audit_log` 적재를 중단하고 위조 거부(`rejected` 발생)·레벨업·`500,000 뎅` 이상 대규모 재화 변동만 기록하도록 전환했으며, `maint_purge_stale_game_data` 보관 주기를 일상 로그 `12시간` / 감사 로그 `7일`로 단축하고 누적 단순 자동저장 로그를 정리했다.
 
+### 4.26 고대 유물 각인(Lv.60 만렙 초과 경험치) & 10-슬롯 장비 각성(잉여 보스 재료 소각) (`Phase C34`)
+- **Lv.60 레벨 상한 유지 & 만렙 초과 경험치 단조 적립 (`ancientRelicAwakening.js`, `combat.js`, `storage.js`, `saveGate.js`)**: 캐릭터 최대 레벨(`Lv.60`)과 기존 성장·밸런스 밴드를 100% 유지하면서, Lv.60 달성(Lv.59→60 레벨업 잔여 초과분, 솔로 사냥, 만렙 혼합·전원 만렙 파티 사냥 포함) 이후 획득하는 사냥 경험치를 버리지 않고 `earned_exp`(단조 비감소 누적치)로 적립한다(`available_exp = earned_exp - spent_exp` 구조로 자동저장 레이스 컨디션 원천 차단, 기존 만렙 계약 `player.exp = 0` · `expPct = 100%` 100% 보존).
+- **4대 고대 유물 각인 (`api_imprint_ancient_relic`, 단축키 `N`, `ancientRelicPanel.js`)**: 만렙 초과 경험치 + 잉여 보스 재료 + 뎅을 소각하여 **업화의 투신 성물**(`relic_crimson_blade`, 공격·치명), **불멸의 성채 성물**(`relic_iron_bastion`, 방어·HP), **심연의 비전 성배**(`relic_arcane_chalice`, MP·명중·언데드 피해·MP회복), **고룡의 제왕 인장**(`relic_wyrm_sovereign`, 공·방·HP·보스 예고 장판 감쇄) 각 `1~10단계`(총 `40단계`, 총 `6,560만 EXP`)를 영구 각인하며, 합산 `10 / 20 / 30 / 40단계` 달성 시 4단계 유물 공명 마일스톤(처치 뎅 `+4%`·보스 장판 `-3%` 등)이 추가 해금된다.
+- **10-슬롯 장비 부위 각성 (`api_awaken_equipment_slot`, `paperDollView.js`)**: 신규 테이블이나 `character_items.random_stats` 스키마 변경 없이 10개 장비 부위(`weapon`, `sub`, `helm`, `armor`, `cloak`, `gloves`, `boots`, `ring1`, `ring2`, `necklace`)별로 감정 완료된 일정 강화 이상(일반 무기 `+7/+9/+12/+15/+18`, 불안정 무구 `+3/+5/+8/+11/+14`, 방어구·장신구 `+5/+7/+10/+12/+15`)의 영웅·전설 장비 착용 상태에서 잉여 보스 재료 7종과 뎅을 소각해 `★1성~★5성`(총 `50성`)을 영구 개방한다. 슬롯 성급은 장비를 교체해도 영구 유지되며 해당 슬롯에 감정 완료된 영웅·전설 장비가 실제 착용 중일 때 공명 능력치와 페이퍼돌 `★1~★5` 배지 및 전투력 보너스(`유물 단계 × 35 + 활성 각성 성급 × 60`)가 발동한다.
+
 ---
 
 ## 5. 공유 Supabase (`GOWON`) 데이터베이스 & RPC 레퍼런스
@@ -345,6 +351,7 @@ single-lineage/
   - `equip_collection jsonb NOT NULL DEFAULT '[]'::jsonb` (`C20`, 장비 수집 도감 130인장 영구 보너스)
   - `proof_tower jsonb NOT NULL DEFAULT '{}'::jsonb` (`C23`, 증명의 탑 최고 단계·최단 기록·수령 단계·주간 정산 회차)
   - `is_gm boolean NOT NULL DEFAULT false` (`C30`, 서버 권위 테스트 운영자 식별 및 경제·소셜·랭킹 격리 플래그)
+  - `ancient_relic jsonb NOT NULL DEFAULT '{}'::jsonb` (`C34`, Lv.60 만렙 초과 경험치 `earned_exp`/`spent_exp`, 4대 고대 유물 단계 `relics`, 10-슬롯 장비 각성 성급 `slot_awakenings`)
 - **`public.character_items` (및 `guild_warehouse_items`, `mail_items`, `trade_items`) 주요 확장 컬럼**:
   - `affix_id text DEFAULT NULL` (`C14/C18`, 8종 감정 접두 옵션 `keen/fierce/sturdy/vital/arcane/vampiric/avarice/warding` `CHECK` 제약 및 비장비 아이템 부여 차단)
   - `locked boolean NOT NULL DEFAULT false` (`C19`, `character_items` 장비 잠금 보호)
@@ -353,11 +360,12 @@ single-lineage/
 - **`public.guilds` 주요 확장 컬럼**:
   - `sanctuary_cycle_id text DEFAULT NULL`, `sanctuary_score bigint NOT NULL DEFAULT 0`, `sanctuary_holder_until timestamptz DEFAULT NULL`, `sanctuary_reward_cycle text DEFAULT NULL` (`C7`)
 
-### 5.3 핵심 서버 권위 RPC 목록 (총 50개 RPC 중 주요 엔드포인트)
+### 5.3 핵심 서버 권위 RPC 목록 (총 64개 RPC 중 주요 엔드포인트)
 
 | 분류 | RPC 함수명 | 핵심 역할 및 잠금/검증 규칙 |
 | --- | --- | --- |
-| 헬스/인증 | `api_health()`, `api_auth_character(p_room, p_name, p_pin)` | 스키마 버전(`20270102004500_phase_c30_gm_operator_console_and_isolation`), `gm_console_enabled = true`, `gm_strict_economy_isolation = true`, `equip_slot_count = 10`, `equip_affix_count = 8`, `equip_affix_tier_max = 5`, `hero_reforge_cronia_cost = 100000`, `legend_reforge_cronia_cost = 500000`, `unidentified_hero_gear_enabled = true`, `identify_scroll_shop_only = true`, `shop_catalog_count = 32`, `holy_water_removed = true`, `boss_kills_threshold = 500`, 20인 정원 및 PIN 잠금 검증 |
+| 헬스/인증 | `api_health()`, `api_auth_character(p_room, p_name, p_pin)` | 스키마 버전(`20270102100000_phase_c34_ancient_relic_imprint_and_equip_awakening`), `ancient_relic_imprint_enabled = true`, `equip_slot_awakening_enabled = true`, `gm_console_enabled = true`, `gm_strict_economy_isolation = true`, `equip_slot_count = 10`, `equip_affix_count = 8`, `equip_affix_tier_max = 5`, `hero_reforge_cronia_cost = 100000`, `legend_reforge_cronia_cost = 500000`, `unidentified_hero_gear_enabled = true`, `identify_scroll_shop_only = true`, `shop_catalog_count = 32`, `holy_water_removed = true`, `boss_kills_threshold = 500`, 20인 정원 및 PIN 잠금 검증 |
+| 유물 각인/장비 각성 | `api_imprint_ancient_relic(p_session_token, p_relic_id, p_client_earned_exp)`, `api_awaken_equipment_slot(p_session_token, p_slot)` | `characters FOR UPDATE` 잠금 및 `level >= 60` 서버 검증 후 만렙 초과 경험치(`spent_exp`)·보스 재료·뎅을 원자 차감하여 4대 고대 유물(1~10단계) 및 10-슬롯 장비 각성(★1~★5)을 확정 저장하고 `calc_character_combat_stats`·`power_score`를 즉시 재산출 |
 | 운영자 콘솔 | `api_gm_action(p_session_token, p_action, p_payload)` | `characters FOR UPDATE` 잠금 및 `is_gm = true` 서버 재검증, 전 지급 아이템 `bound = true` 강제 및 `audit_log` 기록 |
 | 장비 감정/재연마 | `api_identify_equip(p_session_token, p_target)`, `api_reforge_equip_affix(p_session_token, p_target)` | 상점 전용 `identify_scroll` 1장 원자 차감 후 미감정 영웅·전설 장비에 8종 접두 + 1~5단계(`affix_tier`) CSPRNG 확정 저장(리세마라 차단); 재연마는 영웅 10만 / 전설 50만 뎅을 차감해 새 접두 + 1~5단계를 동시 재추첨 |
 | 로드/저장 | `api_get_character(p_token)`, `api_save_progress(p_token, p_patch)` | 12개 정규 맵 화이트리스트, 10-슬롯 `equip_slot` 검증(장착 시 `ring1`/`ring2` 분리 강제), `affix_id` 8종 화이트리스트 검증 및 서버 `calc_character_combat_stats` 스탯 동기화, `bound_abyss_crystal` 귀속 강제, `unlocked_skills`/`unlocked_companions` 덮어쓰기 차단, `active_tempo_buffs`·고룡/고대/10슬롯 장비 요구 레벨 검증, 수호 결의단 HP `+3%` 반영 |

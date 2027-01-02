@@ -22,6 +22,10 @@ import {
 } from '../core/equipIdentify.js';
 import { sanitizeEquipCollection } from '../core/equipCollection.js';
 import {
+  sanitizeAncientRelicState,
+  serializeAncientRelicState
+} from '../core/ancientRelicAwakening.js';
+import {
   PROOF_TOWER_MAP_ID,
   PROOF_TOWER_MAX_STAGE,
   PROOF_TOWER_MIN_VALID_CLEAR_MS,
@@ -228,6 +232,8 @@ export const StorageService = (() => {
     'api_reforge_equip_affix',
     'api_identify_equip',
     'api_register_equip_collection',
+    'api_imprint_ancient_relic',
+    'api_awaken_equipment_slot',
     'api_market_register',
     'api_market_buy',
     'api_market_cancel',
@@ -479,10 +485,14 @@ export const StorageService = (() => {
     const safeLastMap = inProofTower ? 'whisper_isle' : rawMapId;
     const safeX = inProofTower ? 13 : d.x ?? d.last_x ?? 13;
     const safeY = inProofTower ? 14.8 : d.y ?? d.last_y ?? 15;
+    const cleanAncientRelic = sanitizeAncientRelicState(d.ancientRelic ?? d.ancient_relic);
 
     return {
       level: clampedLevel,
       exp: clampedExp,
+      ...(isMaxLevel(clampedLevel) && cleanAncientRelic.earnedExp > 0
+        ? { relic_earned_exp: cleanAncientRelic.earnedExp }
+        : {}),
       cur,
       warehouse_cur: warehouseCur,
       stat_points: clampInt(d.statPoints ?? d.stat_points ?? 0, 0, 600),
@@ -511,7 +521,8 @@ export const StorageService = (() => {
         },
         stats: d.stats || { kills: 0, bossKills: 0, maxEnchantReached: 0 },
         talents: sanitizePlayerTalents(d, gd?.TALENT_TREES),
-        equipCollection: sanitizeEquipCollection(d.equipCollection ?? d.equip_collection, gd?.ITEMS)
+        equipCollection: sanitizeEquipCollection(d.equipCollection ?? d.equip_collection, gd?.ITEMS),
+        ancientRelic: serializeAncientRelicState(cleanAncientRelic)
       },
       items: serializeCharacterItems(d)
     };
@@ -704,6 +715,7 @@ export const StorageService = (() => {
         gd?.ITEMS
       ),
       proofTower: sanitizeProofTowerProgress(c.proof_tower ?? prefs.proofTower),
+      ancientRelic: sanitizeAncientRelicState(c.ancient_relic ?? prefs.ancientRelic),
       stats: prefs.stats || {
         kills: 0,
         bossKills: 0,
@@ -3018,6 +3030,144 @@ export const StorageService = (() => {
     }
   }
 
+  async function imprintAncientRelic(relicId, pendingEarnedExp = null) {
+    const sess = getSession();
+    const token = String(sess?.token || '').trim();
+    if (!token) {
+      showSaveAlertBanner('INVALID_SESSION', '');
+      return {
+        ok: false,
+        source: 'validation',
+        code: 'INVALID_SESSION',
+        error: '세션이 만료되었거나 로그인되어 있지 않습니다.'
+      };
+    }
+    const cleanRelicId = String(relicId || '').trim().toLowerCase();
+    const cleanPending =
+      pendingEarnedExp !== null && pendingEarnedExp !== undefined && Number.isFinite(Number(pendingEarnedExp))
+        ? Math.max(0, Math.floor(Number(pendingEarnedExp)))
+        : null;
+
+    try {
+      const res = await callRpc('api_imprint_ancient_relic', {
+        p_session_token: token,
+        p_relic_id: cleanRelicId,
+        p_pending_earned_exp: cleanPending
+      });
+
+      if (res?.ok === false && res?.code === 'INVALID_SESSION') {
+        clearSession();
+        showSaveAlertBanner('INVALID_SESSION', '');
+      }
+
+      if (!res || res.ok !== true) {
+        return {
+          ok: false,
+          source: 'remote',
+          code: res?.code || 'RELIC_IMPRINT_FAILED',
+          error: res?.error || '고대 유물 각인 처리에 실패했습니다.'
+        };
+      }
+
+      hideSaveAlertBanner();
+      return {
+        ok: true,
+        source: 'remote',
+        relic_id: res.relic_id || cleanRelicId,
+        before_rank: Number(res.before_rank ?? 0),
+        new_rank: Number(res.new_rank ?? 1),
+        exp_cost: Number(res.exp_cost ?? 0),
+        cronia_cost: Number(res.cronia_cost ?? 0),
+        cur: Number(res.cur ?? 0),
+        hp: Number(res.hp ?? 0),
+        max_hp: Number(res.max_hp ?? 0),
+        power_score: Number(res.power_score ?? 120),
+        ancient_relic: sanitizeAncientRelicState(res.ancient_relic),
+        items: Array.isArray(res.items) ? res.items : null,
+        warehouse: Array.isArray(res.warehouse) ? res.warehouse : null,
+        server_time: res.server_time || null
+      };
+    } catch (err) {
+      const missingRpc = err?.status === 404 || err?.code === 'PGRST202';
+      const errMsg = missingRpc
+        ? '서버 DB에 고대 유물 각인 기능(api_imprint_ancient_relic)이 아직 배포되지 않았습니다.'
+        : `서버와 통신할 수 없어 고대 유물 각인을 완료하지 못했습니다.${err?.status ? ` (HTTP ${err.status})` : ''}`;
+      showSaveAlertBanner(missingRpc ? 'RPC_NOT_DEPLOYED' : 'NETWORK_ERROR', errMsg);
+      return {
+        ok: false,
+        source: 'remote',
+        code: missingRpc ? 'RPC_NOT_DEPLOYED' : (err?.code || 'NETWORK_ERROR'),
+        error: errMsg
+      };
+    }
+  }
+
+  async function awakenEquipmentSlot(slot) {
+    const sess = getSession();
+    const token = String(sess?.token || '').trim();
+    if (!token) {
+      showSaveAlertBanner('INVALID_SESSION', '');
+      return {
+        ok: false,
+        source: 'validation',
+        code: 'INVALID_SESSION',
+        error: '세션이 만료되었거나 로그인되어 있지 않습니다.'
+      };
+    }
+    const cleanSlot = String(slot || '').trim().toLowerCase();
+
+    try {
+      const res = await callRpc('api_awaken_equipment_slot', {
+        p_session_token: token,
+        p_slot: cleanSlot
+      });
+
+      if (res?.ok === false && res?.code === 'INVALID_SESSION') {
+        clearSession();
+        showSaveAlertBanner('INVALID_SESSION', '');
+      }
+
+      if (!res || res.ok !== true) {
+        return {
+          ok: false,
+          source: 'remote',
+          code: res?.code || 'SLOT_AWAKEN_FAILED',
+          error: res?.error || '장비 슬롯 각성 처리에 실패했습니다.'
+        };
+      }
+
+      hideSaveAlertBanner();
+      return {
+        ok: true,
+        source: 'remote',
+        slot: res.slot || cleanSlot,
+        before_star: Number(res.before_star ?? 0),
+        new_star: Number(res.new_star ?? 1),
+        cronia_cost: Number(res.cronia_cost ?? 0),
+        cur: Number(res.cur ?? 0),
+        hp: Number(res.hp ?? 0),
+        max_hp: Number(res.max_hp ?? 0),
+        power_score: Number(res.power_score ?? 120),
+        ancient_relic: sanitizeAncientRelicState(res.ancient_relic),
+        items: Array.isArray(res.items) ? res.items : null,
+        warehouse: Array.isArray(res.warehouse) ? res.warehouse : null,
+        server_time: res.server_time || null
+      };
+    } catch (err) {
+      const missingRpc = err?.status === 404 || err?.code === 'PGRST202';
+      const errMsg = missingRpc
+        ? '서버 DB에 장비 각성 기능(api_awaken_equipment_slot)이 아직 배포되지 않았습니다.'
+        : `서버와 통신할 수 없어 장비 각성을 완료하지 못했습니다.${err?.status ? ` (HTTP ${err.status})` : ''}`;
+      showSaveAlertBanner(missingRpc ? 'RPC_NOT_DEPLOYED' : 'NETWORK_ERROR', errMsg);
+      return {
+        ok: false,
+        source: 'remote',
+        code: missingRpc ? 'RPC_NOT_DEPLOYED' : (err?.code || 'NETWORK_ERROR'),
+        error: errMsg
+      };
+    }
+  }
+
   return {
     MAX_CHARACTER_LEVEL,
     MAX_PLAYERS_PER_ROOM,
@@ -3060,11 +3210,15 @@ export const StorageService = (() => {
     completeProofTowerStage,
     claimProofTowerWeekly,
     getProofTowerRankings,
-    executeGmAction
+    executeGmAction,
+    imprintAncientRelic,
+    awakenEquipmentSlot
   };
 })();
 
 export const executeGmAction = StorageService.executeGmAction;
+export const imprintAncientRelic = StorageService.imprintAncientRelic;
+export const awakenEquipmentSlot = StorageService.awakenEquipmentSlot;
 
 export const getLegendaryCooldown = StorageService.getLegendaryCooldown;
 export const claimLegendaryDrop = StorageService.claimLegendaryDrop;

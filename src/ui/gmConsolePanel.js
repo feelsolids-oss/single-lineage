@@ -282,6 +282,21 @@ export function createGmConsolePanelController({
               도감 초기화
             </button>
           </div>
+          <div class="gmc-sub-label">고대 유물 각인(Lv.60 초과 EXP) & 10-슬롯 장비 각성 테스트</div>
+          <div class="gmc-btn-row">
+            <button type="button" class="gmc-btn accent" data-gm-act="grant_relic_exp" ${busy ? 'disabled' : ''}>
+              🔥 +500만 유물 EXP
+            </button>
+            <button type="button" class="gmc-btn" data-gm-act="max_ancient_relics" ${busy ? 'disabled' : ''}>
+              🏺 유물 40단계 완성
+            </button>
+            <button type="button" class="gmc-btn" data-gm-act="max_slot_awakenings" ${busy ? 'disabled' : ''}>
+              ⚡ 10슬롯 ★5 각성
+            </button>
+            <button type="button" class="gmc-btn danger-soft" data-gm-act="reset_ancient_relics" ${busy ? 'disabled' : ''}>
+              유물·각성 초기화
+            </button>
+          </div>
           <div class="gmc-sub-label">1·2단 가속 + 6단계 전술 형상 즉시 적용 (60분)</div>
           <div class="gmc-inline-form">
             <select id="gmcSelectForm" class="gmc-select">
@@ -634,6 +649,14 @@ export function createGmConsolePanelController({
           runAction('unlock_all_mastery', { include_collection: true });
         } else if (act === 'reset_collection') {
           runAction('reset_collection');
+        } else if (act === 'grant_relic_exp') {
+          runAction('grant_relic_exp', { amount: 5000000 });
+        } else if (act === 'max_ancient_relics') {
+          runAction('max_ancient_relics');
+        } else if (act === 'max_slot_awakenings') {
+          runAction('max_slot_awakenings');
+        } else if (act === 'reset_ancient_relics') {
+          runAction('reset_ancient_relics');
         } else if (act === 'grant_test_kit') {
           runAction('grant_test_kit');
         } else if (act === 'clear_bag') {

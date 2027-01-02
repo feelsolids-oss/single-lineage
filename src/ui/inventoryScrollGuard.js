@@ -183,6 +183,15 @@ export function computeEquipmentDomSignature(player, derivedStats, uiState = {})
     .join(',');
 
   const d = derivedStats || {};
+  const awakenSig = EQUIPMENT_SLOT_ORDER.map((sl) =>
+    Math.floor(
+      Number(
+        player.ancientRelic?.slotAwakenings?.[sl] ??
+          player.ancient_relic?.slot_awakenings?.[sl] ??
+          0
+      )
+    )
+  ).join('.');
   return [
     `cls:${player.classId || ''}`,
     `lv:${Math.floor(Number(player.level || 1))}`,
@@ -191,6 +200,7 @@ export function computeEquipmentDomSignature(player, derivedStats, uiState = {})
     `e:${eqEntries}`,
     `b:${bagEntries}`,
     `col:${Array.isArray(player.equipCollection) ? player.equipCollection.length : 0}`,
+    `aw:${awakenSig}`,
     `st:${Math.floor(Number(d.atk || 0))}:${Math.floor(Number(d.def || 0))}:${Math.floor(Number(d.maxHp || 0))}:${Math.floor(Number(d.maxMp || 0))}:${Math.round(Number(d.crit || 0) * 100)}`,
     `sel:${uiState.selectedEquipSlot || 'weapon'}`
   ].join('|');

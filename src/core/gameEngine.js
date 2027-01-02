@@ -23,16 +23,9 @@ function assembleGameEngine() {
       getMetrics: () => ({ status: 'IDLE', txPerSec: 0, rxPerSec: 0, p50Ms: 0, p95Ms: 0 })
     },
     PresenceManager: {
-      attach: () => {},
-      detach: () => {},
-      beginMapHandoff: () => false,
-      completeMapHandoff: () => false,
-      switchMap: async () => ({ ok: false }),
-      updateState: () => {},
-      onChange: () => () => {},
-      getOnlineList: () => [],
-      getOnlineCount: () => 0,
-      getMapId: () => ''
+      attach: () => {}, detach: () => {}, beginMapHandoff: () => false, completeMapHandoff: () => false,
+      switchMap: async () => ({ ok: false }), updateState: () => {}, onChange: () => () => {},
+      getOnlineList: () => [], getOnlineCount: () => 0, getMapId: () => ''
     },
     ready: null
   };
@@ -180,7 +173,10 @@ function assembleGameEngine() {
     claimProofTowerWeeklyReward: { value: combat.claimProofTowerWeeklyReward },
     fetchProofTowerRankings: { value: combat.fetchProofTowerRankings },
     getGmState: { value: combat.getGmState },
-    executeGmCommand: { value: combat.executeGmCommand }
+    executeGmCommand: { value: combat.executeGmCommand },
+    getAncientRelicState: { value: combat.getAncientRelicState },
+    imprintAncientRelic: { value: combat.imprintAncientRelic },
+    awakenEquipmentSlot: { value: combat.awakenEquipmentSlot }
   });
 }
 

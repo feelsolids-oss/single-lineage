@@ -48,7 +48,8 @@ export function buildSaveSignature(patch) {
     prefs.className,
     poly.activeId ?? null,
     p.active_companion_id ?? null,
-    tempoSig
+    tempoSig,
+    Number(p.relic_earned_exp || 0)
   ]);
 }
 

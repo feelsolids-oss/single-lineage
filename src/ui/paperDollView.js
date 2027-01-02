@@ -24,6 +24,11 @@ import {
   isEquipIdentified,
   sanitizeEquipRandomStats
 } from '../core/equipIdentify.js';
+import {
+  sanitizeAncientRelicState,
+  isHeroOrLegendEquipForAwakening,
+  resolveSlotAwakeningBonus
+} from '../core/ancientRelicAwakening.js';
 
 /**
  * 10개 슬롯과 중앙 캐릭터 모형 부위를 잇는 SVG 연결선 좌표(viewBox 0 0 320 340 기준)
@@ -43,7 +48,14 @@ export const PAPERDOLL_CONNECTOR_LINES = Object.freeze([
   { slot: 'ring2',    x1: 252, y1: 290, x2: 182, y2: 204 }
 ]);
 
-function buildSingleSlotEntry(slot, side, item, equipTemplates, enchantRules) {
+function buildSingleSlotEntry(
+  slot,
+  side,
+  item,
+  equipTemplates,
+  enchantRules,
+  slotAwakenings = null
+) {
   const meta = EQUIPMENT_SLOT_META[slot] || {
     slot,
     label: getEquipmentSlotLabel(slot),
@@ -53,6 +65,7 @@ function buildSingleSlotEntry(slot, side, item, equipTemplates, enchantRules) {
   };
   const emptyIcon = meta.defaultIcon || meta.emptyIcon || 'ui_equipment';
   const bodyRegion = meta.anchorPart || meta.bodyRegion || slot;
+  const awakenStar = Math.max(0, Math.min(5, Math.floor(Number(slotAwakenings?.[slot] || 0))));
 
   if (!item) {
     return {
@@ -73,6 +86,8 @@ function buildSingleSlotEntry(slot, side, item, equipTemplates, enchantRules) {
       randomStats: {},
       affix: null,
       affixBadgeText: '',
+      awakenStar,
+      awakenResonant: false,
       displayName: '미장착',
       totalAtk: 0,
       totalDef: 0,
@@ -98,19 +113,43 @@ function buildSingleSlotEntry(slot, side, item, equipTemplates, enchantRules) {
     typeof enchantRules?.getBonusStats === 'function'
       ? enchantRules.getBonusStats({ ...item, enchant })
       : { atk: 0, def: 0, hp: 0 };
+  const awakenResonant =
+    awakenStar > 0 && isHeroOrLegendEquipForAwakening(item, equipTemplates);
+  const awakenBonus = awakenResonant
+    ? resolveSlotAwakeningBonus(slot, awakenStar)
+    : { atk: 0, def: 0, bonusHp: 0, bonusMp: 0, critBonus: 0, hitBonus: 0 };
 
   const totalAtk = Math.floor(
-    Number(tpl?.atk || 0) + Number(bonus.atk || 0) + Number(affix?.atk || 0)
+    Number(tpl?.atk || 0) +
+      Number(bonus.atk || 0) +
+      Number(affix?.atk || 0) +
+      Number(awakenBonus.atk || 0)
   );
   const totalDef = Math.floor(
-    Number(tpl?.def || 0) + Number(bonus.def || 0) + Number(affix?.def || 0)
+    Number(tpl?.def || 0) +
+      Number(bonus.def || 0) +
+      Number(affix?.def || 0) +
+      Number(awakenBonus.def || 0)
   );
   const totalHp = Math.floor(
-    Number(tpl?.bonusHp || 0) + Number(bonus.hp || 0) + Number(affix?.bonusHp || 0)
+    Number(tpl?.bonusHp || 0) +
+      Number(bonus.hp || 0) +
+      Number(affix?.bonusHp || 0) +
+      Number(awakenBonus.bonusHp || 0)
   );
-  const totalMp = Math.floor(Number(tpl?.bonusMp || 0) + Number(affix?.bonusMp || 0));
-  const critBonus = Number(tpl?.critBonus || 0) + Number(affix?.critBonus || 0);
-  const hitBonus = Number(tpl?.hitBonus || item.hitBonus || 0) + Number(affix?.hitBonus || 0);
+  const totalMp = Math.floor(
+    Number(tpl?.bonusMp || 0) +
+      Number(affix?.bonusMp || 0) +
+      Number(awakenBonus.bonusMp || 0)
+  );
+  const critBonus =
+    Number(tpl?.critBonus || 0) +
+    Number(affix?.critBonus || 0) +
+    Number(awakenBonus.critBonus || 0);
+  const hitBonus =
+    Number(tpl?.hitBonus || item.hitBonus || 0) +
+    Number(affix?.hitBonus || 0) +
+    Number(awakenBonus.hitBonus || 0);
   const mpRegenBonus = Number(affix?.mpRegenBonus || 0);
   const undeadBonus = Number(affix?.undeadBonus || 0);
   const bossTelegraphReduction =
@@ -135,6 +174,8 @@ function buildSingleSlotEntry(slot, side, item, equipTemplates, enchantRules) {
     randomStats,
     affix,
     affixBadgeText: affix ? formatEquipAffixBadgeText(affix.id, item) : '',
+    awakenStar,
+    awakenResonant,
     displayName: formatAffixedEquipName(baseName, affix?.id, enchant, { identified }),
     totalAtk,
     totalDef,
@@ -153,11 +194,26 @@ function buildSingleSlotEntry(slot, side, item, equipTemplates, enchantRules) {
  */
 export function buildPaperDollModel(player, equipTemplates = {}, enchantRules = null) {
   const equipment = player?.equipment || {};
+  const relicState = sanitizeAncientRelicState(player?.ancientRelic ?? player?.ancient_relic);
   const leftSlots = PAPERDOLL_LEFT_SLOTS.map((slot) =>
-    buildSingleSlotEntry(slot, 'left', equipment[slot] || null, equipTemplates, enchantRules)
+    buildSingleSlotEntry(
+      slot,
+      'left',
+      equipment[slot] || null,
+      equipTemplates,
+      enchantRules,
+      relicState.slotAwakenings
+    )
   );
   const rightSlots = PAPERDOLL_RIGHT_SLOTS.map((slot) =>
-    buildSingleSlotEntry(slot, 'right', equipment[slot] || null, equipTemplates, enchantRules)
+    buildSingleSlotEntry(
+      slot,
+      'right',
+      equipment[slot] || null,
+      equipTemplates,
+      enchantRules,
+      relicState.slotAwakenings
+    )
   );
 
   const bySlot = {};

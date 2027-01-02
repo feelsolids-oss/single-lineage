@@ -20,6 +20,7 @@ import {
 } from '../net/openFieldCombat.js';
 import {
   EMPTY_PARTY_SYNERGY,
+  PARTY_EXP_BONUS_PCT_BY_ACTIVE_COUNT,
   resolvePartySynergy,
   formatPartySynergySummary,
   applyPartySynergyToAtk,
@@ -68,6 +69,18 @@ import {
   evaluateCollectionRegistration,
   formatCollectionRewardSummary
 } from '../core/equipCollection.js';
+import {
+  ANCIENT_RELIC_CATALOG,
+  ANCIENT_RELICS_BY_ID,
+  sanitizeAncientRelicState,
+  mergeAuthoritativeAncientRelicState,
+  addAncientRelicOverflowExp,
+  computeAncientRelicAndAwakeningModifiers,
+  evaluateRelicImprint,
+  evaluateSlotAwakening,
+  formatRelicBonusSummary,
+  formatAwakeningBonusSummary
+} from '../core/ancientRelicAwakening.js';
 import { HuntingReportTracker } from '../core/huntingReport.js';
 import {
   planAutoRestockPurchases,
@@ -780,6 +793,21 @@ export function createCombatDomain(ctx = {}) {
       equipTelegraphReduction += collectionModifiers.bossTelegraphReduction;
     }
 
+    const ancientRelicModifiers = computeAncientRelicAndAwakeningModifiers(
+      player.ancientRelic ?? player.ancient_relic,
+      player.equipment,
+      GameData.ITEMS
+    );
+    if (ancientRelicModifiers.active) {
+      atk += ancientRelicModifiers.atk;
+      def += ancientRelicModifiers.def;
+      maxHp += ancientRelicModifiers.bonusHp;
+      maxMp += ancientRelicModifiers.bonusMp;
+      crit += ancientRelicModifiers.critBonus;
+      equipHitBonus += ancientRelicModifiers.hitBonus;
+      equipTelegraphReduction += ancientRelicModifiers.bossTelegraphReduction;
+    }
+
     let atkSpeedMult = 1.0;
     let moveSpeedMult = 1.0;
 
@@ -942,8 +970,13 @@ export function createCombatDomain(ctx = {}) {
       hitRate,
       doubleHitChance,
       evasionBonus: tempoModifiers.evasionBonus,
-      mpRegenBonus: (Number(tempoModifiers.mpRegenBonus) || 0) + (Number(affixModifiers.mpRegenBonus) || 0),
-      undeadAffixBonus: Number(affixModifiers.undeadBonus) || 0,
+      mpRegenBonus:
+        (Number(tempoModifiers.mpRegenBonus) || 0) +
+        (Number(affixModifiers.mpRegenBonus) || 0) +
+        (Number(ancientRelicModifiers.mpRegenBonus) || 0),
+      undeadAffixBonus:
+        (Number(affixModifiers.undeadBonus) || 0) +
+        (Number(ancientRelicModifiers.undeadBonus) || 0),
       bossTelegraphReduction: Math.min(
         0.25,
         (Number(tempoModifiers.bossTelegraphReduction) || 0) + equipTelegraphReduction
@@ -951,10 +984,13 @@ export function createCombatDomain(ctx = {}) {
       lifeOnHit: affixModifiers.lifeOnHit,
       croniaGainBonus: Math.min(
         0.5,
-        affixModifiers.croniaGainBonus + collectionModifiers.croniaGainBonus
+        affixModifiers.croniaGainBonus +
+          collectionModifiers.croniaGainBonus +
+          ancientRelicModifiers.croniaGainBonus
       ),
       affixModifiers,
       collectionModifiers,
+      ancientRelicModifiers,
       unbuffedAttackInterval: speedProfile.unbuffedIntervalSec,
       attackRange: speedProfile.attackRange,
       attackInterval: speedProfile.attackInterval,
@@ -4743,7 +4779,18 @@ export function createCombatDomain(ctx = {}) {
       player.level = MAX_LEVEL;
       player.exp = 0;
       player.expPct = 100;
-      actions.log?.(`${mobName} 처치! (최고 레벨 Lv.${MAX_LEVEL} MAX 달성 상태)`, 'exp');
+      if (gain > 0) {
+        const ov = addAncientRelicOverflowExp(player.ancientRelic, gain, MAX_LEVEL);
+        player.ancientRelic = ov.state;
+        PowerSaveManager.recordExpGain(gain);
+        HuntingReportTracker.recordExpGain(gain);
+        actions.log?.(
+          `${mobName} 처치! 만렙 유물 초과 경험치 +${gain.toLocaleString()} 적립 (가용 ${ov.state.availableExp.toLocaleString()} EXP)`,
+          'exp'
+        );
+      } else {
+        actions.log?.(`${mobName} 처치! (최고 레벨 Lv.${MAX_LEVEL} MAX 달성 상태)`, 'exp');
+      }
       return;
     }
 
@@ -4782,6 +4829,14 @@ export function createCombatDomain(ctx = {}) {
       }
 
       if (isMaxLevel(player.level)) {
+        const leftoverExp = Math.max(0, Math.floor(Number(player.exp) || 0));
+        if (leftoverExp > 0) {
+          player.ancientRelic = addAncientRelicOverflowExp(
+            player.ancientRelic,
+            leftoverExp,
+            MAX_LEVEL
+          ).state;
+        }
         player.exp = 0;
         break;
       }
@@ -6197,7 +6252,10 @@ export function createCombatDomain(ctx = {}) {
     };
   }
 
-  async function reloadAuthoritativeCharacter({ preserveLocalPosition = true } = {}) {
+  async function reloadAuthoritativeCharacter({
+    preserveLocalPosition = true,
+    forceServerAncientRelic = false
+  } = {}) {
     const player = state.player;
     if (!player) return { ok: false, code: 'NO_PLAYER' };
     const token = SessionManager.getToken() || StorageService.getSession()?.token || '';
@@ -6269,6 +6327,13 @@ export function createCombatDomain(ctx = {}) {
     }
     if (c.equip_collection !== undefined) {
       player.equipCollection = sanitizeEquipCollection(c.equip_collection, GameData.ITEMS);
+    }
+    if (c.ancient_relic !== undefined) {
+      player.ancientRelic = mergeAuthoritativeAncientRelicState(
+        player.ancientRelic,
+        c.ancient_relic,
+        { preserveHigherLocalEarnedExp: !forceServerAncientRelic }
+      );
     }
     if (c.active_tempo_buffs && typeof c.active_tempo_buffs === 'object') {
       const normTempo = normalizeActiveTempoBuffs(c.active_tempo_buffs, {
@@ -6430,6 +6495,7 @@ export function createCombatDomain(ctx = {}) {
     unlockedCompanions = null,
     activeCompanionId = undefined,
     equipCollection = null,
+    ancientRelic = null,
     preserveUidHint = null
   } = {}) {
     const player = state.player;
@@ -6441,6 +6507,13 @@ export function createCombatDomain(ctx = {}) {
     }
     if (equipCollection !== null && equipCollection !== undefined) {
       player.equipCollection = sanitizeEquipCollection(equipCollection, GameData.ITEMS);
+    }
+    if (ancientRelic !== null && ancientRelic !== undefined) {
+      player.ancientRelic = mergeAuthoritativeAncientRelicState(
+        player.ancientRelic,
+        ancientRelic,
+        { preserveHigherLocalEarnedExp: true }
+      );
     }
 
     if (unlockedSkills !== null && unlockedSkills !== undefined) {
@@ -7580,7 +7653,21 @@ export function createCombatDomain(ctx = {}) {
       actions.isUltraLowQuotaMode?.() || state.quotaSaverProfile === QUOTA_PROFILE_ULTRA_LOW
     );
     if (ultraLow && areAllActivePartyMembersMaxLevel(ctx.activeMemberIds)) {
-      grantExp(0, mobTpl.name || mobTpl.id || '몬스터');
+      const activeCnt = Math.max(
+        1,
+        Math.min(
+          4,
+          Array.isArray(ctx.activeMemberIds) && ctx.activeMemberIds.length > 0
+            ? ctx.activeMemberIds.length
+            : 1
+        )
+      );
+      const bonusPct = PARTY_EXP_BONUS_PCT_BY_ACTIVE_COUNT[activeCnt] || 100;
+      const localMaxShare = Math.max(
+        0,
+        Math.floor(((Number(mobTpl.exp || 0) * bonusPct) / 100) / activeCnt)
+      );
+      grantExp(localMaxShare, mobTpl.name || mobTpl.id || '몬스터');
       return { ok: true, skipped: 'ALL_MAX_LEVEL' };
     }
     partyExpBatcher.add({
@@ -8654,6 +8741,300 @@ export function createCombatDomain(ctx = {}) {
   function getEquipCollectionState() {
     const player = state.player;
     return computeEquipCollectionModifiers(player?.equipCollection, GameData.ITEMS);
+  }
+
+  function getAncientRelicState() {
+    const player = state.player;
+    const relicState = sanitizeAncientRelicState(player?.ancientRelic ?? player?.ancient_relic);
+    const modifiers = computeAncientRelicAndAwakeningModifiers(
+      relicState,
+      player?.equipment,
+      GameData.ITEMS
+    );
+    const relicEvaluations = ANCIENT_RELIC_CATALOG.map((spec) =>
+      evaluateRelicImprint({
+        relicId: spec.id,
+        player,
+        itemsById: GameData.ITEMS
+      })
+    );
+    const slotEvaluations = EQUIPMENT_SLOT_ORDER.map((slot) =>
+      evaluateSlotAwakening({
+        slot,
+        player,
+        itemsById: GameData.ITEMS
+      })
+    );
+    return {
+      relicState,
+      modifiers,
+      catalog: ANCIENT_RELIC_CATALOG,
+      relicEvaluations,
+      slotEvaluations
+    };
+  }
+
+  async function imprintAncientRelic(relicId) {
+    const player = state.player;
+    if (!player) {
+      return { ok: false, code: 'NO_PLAYER', error: '활성 캐릭터가 없습니다.' };
+    }
+    const cleanRelicId = String(relicId || '').trim().toLowerCase();
+    const preEval = evaluateRelicImprint({
+      relicId: cleanRelicId,
+      player,
+      itemsById: GameData.ITEMS
+    });
+    if (!preEval.canImprint) {
+      actions.log?.(`⚠ [고대 유물 각인 불가] ${preEval.reason}`, 'warn');
+      return {
+        ok: false,
+        code: preEval.code,
+        error: preEval.reason,
+        evaluation: preEval
+      };
+    }
+
+    const spec = ANCIENT_RELICS_BY_ID[cleanRelicId];
+    const prevMilestones = computeAncientRelicAndAwakeningModifiers(
+      player.ancientRelic,
+      player.equipment,
+      GameData.ITEMS
+    ).unlockedMilestones.length;
+
+    state.socialMutationLockCount += 1;
+    emitSocialStateEvent();
+    try {
+      const activeToken = SessionManager.getToken() || StorageService.getSession()?.token || '';
+      if (activeToken) {
+        const flushRes = await flushDirtyProgressBeforeAuthorityRpc();
+        if (!flushRes.ok) {
+          actions.log?.(`⚠ [고대 유물 각인 중단] ${flushRes.error}`, 'warn');
+          return flushRes;
+        }
+        const curRelic = sanitizeAncientRelicState(player.ancientRelic);
+        const rpcRes = await StorageService.imprintAncientRelic(cleanRelicId, curRelic.earnedExp);
+        if (!rpcRes || rpcRes.ok !== true) {
+          const failMsg = rpcRes?.error || '서버에서 고대 유물 각인 요청이 거부되었습니다.';
+          actions.log?.(`⚠ [고대 유물 각인 실패] ${failMsg}`, 'warn');
+          return {
+            ok: false,
+            code: rpcRes?.code || 'RELIC_IMPRINT_FAILED',
+            error: failMsg
+          };
+        }
+
+        if (Array.isArray(rpcRes.items)) {
+          applyAuthoritativeInventorySnapshot({
+            cur: rpcRes.cur,
+            items: rpcRes.items,
+            warehouse: rpcRes.warehouse,
+            ancientRelic: rpcRes.ancient_relic
+          });
+        } else {
+          player.ancientRelic = sanitizeAncientRelicState(rpcRes.ancient_relic);
+          await reloadAuthoritativeCharacter({ preserveLocalPosition: true });
+        }
+        if (Number.isFinite(Number(rpcRes.power_score)) && rpcRes.power_score > 0) {
+          player.powerScore = Math.floor(Number(rpcRes.power_score));
+        }
+        recalcStats();
+        if (Number.isFinite(Number(rpcRes.hp)) && rpcRes.hp > 0) {
+          player.hp = Math.min(state.derivedStats.maxHp, Math.max(player.hp, Math.round(rpcRes.hp)));
+        }
+      } else {
+        // 오프라인/단위테스트 전용 로컬 정산
+        const curRelic = sanitizeAncientRelicState(player.ancientRelic);
+        for (const mat of preEval.materialChecks) {
+          player.consumables[mat.itemId] = Math.max(
+            0,
+            Math.floor(Number(player.consumables[mat.itemId] || 0)) - mat.requiredQty
+          );
+          if (player.consumables[mat.itemId] <= 0) delete player.consumables[mat.itemId];
+        }
+        player.cur = Math.max(0, Math.floor(Number(player.cur ?? player.gold ?? 0)) - preEval.croniaCost);
+        player.gold = player.cur;
+        const nextRelics = { ...curRelic.relics, [cleanRelicId]: preEval.targetRank };
+        const nextSpent = curRelic.spentExp + preEval.expCost;
+        player.ancientRelic = sanitizeAncientRelicState({
+          earnedExp: curRelic.earnedExp,
+          spentExp: nextSpent,
+          relics: nextRelics,
+          slotAwakenings: curRelic.slotAwakenings
+        });
+        const prevMaxHp = state.derivedStats?.maxHp || player.hp;
+        recalcStats();
+        const hpDelta = Math.max(0, (state.derivedStats?.maxHp || prevMaxHp) - prevMaxHp);
+        if (player.hp > 0 && hpDelta > 0) {
+          player.hp = Math.min(state.derivedStats.maxHp, player.hp + hpDelta);
+        }
+        state.saveGate?.markDirty?.('ANCIENT_RELIC_IMPRINT');
+      }
+
+      const nextMod = computeAncientRelicAndAwakeningModifiers(
+        player.ancientRelic,
+        player.equipment,
+        GameData.ITEMS
+      );
+      const bonusSummary = formatRelicBonusSummary(preEval.nextBonus);
+      SoundEngine.playEnchantSuccess?.(Math.min(12, 6 + preEval.targetRank));
+      actions.spawnBurstParticles?.(player.x, player.y, VALTRA_PALETTE_BY_KEY.gold_legend, 26);
+      actions.addFloatingText?.(
+        player.x,
+        player.y - 0.3,
+        `🏺 ${spec?.shortName || '고대 유물'} ${preEval.targetRank}단계!`,
+        'crit'
+      );
+      actions.log?.(
+        `🏺 [고대 유물 각인] [${spec?.name || cleanRelicId}] ${preEval.targetRank}단계 달성! (${bonusSummary} · 총 ${nextMod.totalRelicRank}/${nextMod.maxTotalRelicRank}단계)`,
+        'enchant-ok'
+      );
+      if (nextMod.unlockedMilestones.length > prevMilestones) {
+        const latestMs = nextMod.unlockedMilestones[nextMod.unlockedMilestones.length - 1];
+        if (latestMs) {
+          actions.log?.(
+            `★ [유물 공명 마일스톤 개방] '${latestMs.title}' (${latestMs.requiredTotalRank}단계) 달성! 추가 보너스: ${latestMs.summary}`,
+            'gold'
+          );
+        }
+      }
+      state.callbacks?.onInventoryChanged?.();
+      state.callbacks?.onHudUpdate?.();
+      return {
+        ok: true,
+        relicId: cleanRelicId,
+        newRank: preEval.targetRank,
+        bonusSummary,
+        ancientRelic: player.ancientRelic,
+        modifiers: nextMod
+      };
+    } finally {
+      state.socialMutationLockCount = Math.max(0, state.socialMutationLockCount - 1);
+      emitSocialStateEvent();
+    }
+  }
+
+  async function awakenEquipmentSlot(slot) {
+    const player = state.player;
+    if (!player) {
+      return { ok: false, code: 'NO_PLAYER', error: '활성 캐릭터가 없습니다.' };
+    }
+    const cleanSlot = String(slot || '').trim().toLowerCase();
+    const preEval = evaluateSlotAwakening({
+      slot: cleanSlot,
+      player,
+      itemsById: GameData.ITEMS
+    });
+    if (!preEval.canAwaken) {
+      actions.log?.(`⚠ [장비 각성 불가] ${preEval.reason}`, 'warn');
+      return {
+        ok: false,
+        code: preEval.code,
+        error: preEval.reason,
+        evaluation: preEval
+      };
+    }
+
+    state.socialMutationLockCount += 1;
+    emitSocialStateEvent();
+    try {
+      const activeToken = SessionManager.getToken() || StorageService.getSession()?.token || '';
+      if (activeToken) {
+        const flushRes = await flushDirtyProgressBeforeAuthorityRpc();
+        if (!flushRes.ok) {
+          actions.log?.(`⚠ [장비 각성 중단] ${flushRes.error}`, 'warn');
+          return flushRes;
+        }
+        const rpcRes = await StorageService.awakenEquipmentSlot(cleanSlot);
+        if (!rpcRes || rpcRes.ok !== true) {
+          const failMsg = rpcRes?.error || '서버에서 장비 각성 요청이 거부되었습니다.';
+          actions.log?.(`⚠ [장비 각성 실패] ${failMsg}`, 'warn');
+          return {
+            ok: false,
+            code: rpcRes?.code || 'SLOT_AWAKEN_FAILED',
+            error: failMsg
+          };
+        }
+
+        if (Array.isArray(rpcRes.items)) {
+          applyAuthoritativeInventorySnapshot({
+            cur: rpcRes.cur,
+            items: rpcRes.items,
+            warehouse: rpcRes.warehouse,
+            ancientRelic: rpcRes.ancient_relic
+          });
+        } else {
+          player.ancientRelic = sanitizeAncientRelicState(rpcRes.ancient_relic);
+          await reloadAuthoritativeCharacter({ preserveLocalPosition: true });
+        }
+        if (Number.isFinite(Number(rpcRes.power_score)) && rpcRes.power_score > 0) {
+          player.powerScore = Math.floor(Number(rpcRes.power_score));
+        }
+        recalcStats();
+        if (Number.isFinite(Number(rpcRes.hp)) && rpcRes.hp > 0) {
+          player.hp = Math.min(state.derivedStats.maxHp, Math.max(player.hp, Math.round(rpcRes.hp)));
+        }
+      } else {
+        // 오프라인/단위테스트 전용 로컬 정산
+        const curRelic = sanitizeAncientRelicState(player.ancientRelic);
+        for (const mat of preEval.materialChecks) {
+          player.consumables[mat.itemId] = Math.max(
+            0,
+            Math.floor(Number(player.consumables[mat.itemId] || 0)) - mat.requiredQty
+          );
+          if (player.consumables[mat.itemId] <= 0) delete player.consumables[mat.itemId];
+        }
+        player.cur = Math.max(0, Math.floor(Number(player.cur ?? player.gold ?? 0)) - preEval.croniaCost);
+        player.gold = player.cur;
+        const nextSlots = { ...curRelic.slotAwakenings, [cleanSlot]: preEval.targetStar };
+        player.ancientRelic = sanitizeAncientRelicState({
+          earnedExp: curRelic.earnedExp,
+          spentExp: curRelic.spentExp,
+          relics: curRelic.relics,
+          slotAwakenings: nextSlots
+        });
+        const prevMaxHp = state.derivedStats?.maxHp || player.hp;
+        recalcStats();
+        const hpDelta = Math.max(0, (state.derivedStats?.maxHp || prevMaxHp) - prevMaxHp);
+        if (player.hp > 0 && hpDelta > 0) {
+          player.hp = Math.min(state.derivedStats.maxHp, player.hp + hpDelta);
+        }
+        state.saveGate?.markDirty?.('EQUIP_SLOT_AWAKEN');
+      }
+
+      const nextMod = computeAncientRelicAndAwakeningModifiers(
+        player.ancientRelic,
+        player.equipment,
+        GameData.ITEMS
+      );
+      const bonusSummary = formatAwakeningBonusSummary(preEval.nextBonus);
+      SoundEngine.playEnchantSuccess?.(Math.min(12, 7 + preEval.targetStar));
+      actions.spawnBurstParticles?.(player.x, player.y, VALTRA_PALETTE_BY_KEY.gold_legend, 28);
+      actions.addFloatingText?.(
+        player.x,
+        player.y - 0.3,
+        `★${preEval.targetStar} ${preEval.slotLabel} 각성!`,
+        'crit'
+      );
+      actions.log?.(
+        `⚡ [장비 각성] [${preEval.slotLabel}] 슬롯 ★${preEval.targetStar}성 각성 완료! (공명 능력치: ${bonusSummary} · 활성 ★${nextMod.activeAwakenedStars}/${nextMod.maxAwakenedStars})`,
+        'enchant-ok'
+      );
+      state.callbacks?.onInventoryChanged?.();
+      state.callbacks?.onHudUpdate?.();
+      return {
+        ok: true,
+        slot: cleanSlot,
+        slotLabel: preEval.slotLabel,
+        newStar: preEval.targetStar,
+        bonusSummary,
+        ancientRelic: player.ancientRelic,
+        modifiers: nextMod
+      };
+    } finally {
+      state.socialMutationLockCount = Math.max(0, state.socialMutationLockCount - 1);
+      emitSocialStateEvent();
+    }
   }
 
   async function registerEquipCollection(itemId, tier = 'base', targetUid = null) {
@@ -10535,7 +10916,10 @@ export function createCombatDomain(ctx = {}) {
       actions.enterMap?.(destMap.id, Number(destMap.spawnX ?? payload.x), Number(destMap.spawnY ?? payload.y));
     }
 
-    await reloadAuthoritativeCharacter({ preserveLocalPosition: action !== 'teleport_map' });
+    await reloadAuthoritativeCharacter({
+      preserveLocalPosition: action !== 'teleport_map',
+      forceServerAncientRelic: action === 'reset_ancient_relics' || action === 'set_level'
+    });
 
     if (action === 'set_level' || action === 'set_class') {
       recalcStats();
@@ -10655,6 +11039,9 @@ export function createCombatDomain(ctx = {}) {
     allocateTalent,
     resetTalents,
     getGmState,
-    executeGmCommand
+    executeGmCommand,
+    getAncientRelicState,
+    imprintAncientRelic,
+    awakenEquipmentSlot
   };
 }

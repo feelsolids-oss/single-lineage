@@ -98,6 +98,11 @@ import { createDropCodexPanelController } from './dropCodexPanel.js';
 import { createHuntingReportPanelController } from './huntingReportPanel.js';
 import { createConsignmentMarketPanelController } from './consignmentMarketPanel.js';
 import { createProofTowerPanelController } from './proofTowerPanel.js';
+import { createAncientRelicPanelController } from './ancientRelicPanel.js';
+import {
+  sanitizeAncientRelicState,
+  formatCompactOverflowExp
+} from '../core/ancientRelicAwakening.js';
 import { createGmConsolePanelController } from './gmConsolePanel.js';
 import { isGmCharacter } from '../core/gmConsole.js';
 import { sanitizePinDigits, validatePinChangeInput } from '../core/pinChange.js';
@@ -281,6 +286,7 @@ export function initUI() {
   let lastCraftModalSignature = '';
   let lastCompanionModalSignature = '';
   let lastTacticalFormModalSignature = '';
+  let lastAncientRelicModalSignature = '';
   let lastQuickslotsSignature = '';
 
   function closeIdentifyResultPopup() {
@@ -493,6 +499,15 @@ export function initUI() {
     getGmState: () => GameEngine.getGmState?.(),
     executeGmCommand: (act, payload) => GameEngine.executeGmCommand?.(act, payload),
     onCloseModal: () => closeModal()
+  });
+
+  const ancientRelicPanel = createAncientRelicPanelController({
+    getState: () => GameEngine.getState(),
+    getLayoutState: () => currentLayoutState,
+    getAncientRelicState: () => GameEngine.getAncientRelicState?.(),
+    imprintRelic: (relicId) => GameEngine.imprintAncientRelic?.(relicId),
+    awakenSlot: (slot) => GameEngine.awakenEquipmentSlot?.(slot),
+    onOpenDropCodex: (ctxParam) => openModal('codex', ctxParam)
   });
 
   // Stage 4: 소셜 패널 4종(파티 / 1:1 거래 / 우편 / 결의단·공용창고) 및 PvP UI 상태
@@ -2443,6 +2458,14 @@ export function initUI() {
         tacticalFormPanel.patchLiveValues(els.modalBodyContent);
       }
     }
+    if (activeModalType === 'ancientrelic' && !ancientRelicPanel.isBusy()) {
+      const liveArSig = ancientRelicPanel.getLiveSignature();
+      if (liveArSig && liveArSig !== lastAncientRelicModalSignature) {
+        renderActiveModal();
+      } else {
+        ancientRelicPanel.patchLiveValues(els.modalBodyContent);
+      }
+    }
 
     const p = st.player;
     const d = st.derivedStats;
@@ -2574,8 +2597,12 @@ export function initUI() {
     const atMaxHeroLv = isMaxLevel(safeHeroLv);
     els.hudExpText.classList.toggle('is-max', atMaxHeroLv);
     if (atMaxHeroLv) {
+      const arSnap = sanitizeAncientRelicState(p.ancientRelic ?? p.ancient_relic);
       els.hudExpFill.style.width = '100%';
-      els.hudExpText.textContent = '100.0% (MAX)';
+      els.hudExpText.textContent =
+        arSnap.availableExp > 0
+          ? `100.0% (MAX · 유물 EXP +${formatCompactOverflowExp(arSnap.availableExp)})`
+          : '100.0% (MAX)';
     } else {
       const expNeeded = Math.max(1, GameData.getExpNeeded(safeHeroLv));
       const curExp = Math.max(0, Math.floor(Number(p.exp) || 0));
@@ -3118,6 +3145,17 @@ export function initUI() {
       return;
     }
 
+    if (
+      type === 'ancientrelic' &&
+      activeModalType === 'ancientrelic' &&
+      !els.modalBackdrop.classList.contains('hidden') &&
+      extraParam
+    ) {
+      ancientRelicPanel.openWithContext(extraParam);
+      renderActiveModal();
+      return;
+    }
+
     if (type !== 'enchant_select' && activeModalType === type && !els.modalBackdrop.classList.contains('hidden')) {
       closeModal();
       return;
@@ -3150,6 +3188,9 @@ export function initUI() {
       }
       if (type === 'prooftower') {
         proofTowerPanel.openWithContext(extraParam);
+      }
+      if (type === 'ancientrelic') {
+        ancientRelicPanel.openWithContext(extraParam);
       }
       if (type === 'identifyrange') {
         identifyRangePanel.openWithContext(extraParam);
@@ -3210,6 +3251,7 @@ export function initUI() {
     huntingReportPanel.close();
     consignmentMarketPanel.close();
     proofTowerPanel.close();
+    ancientRelicPanel.close();
     identifyRangePanel.close();
     gmConsolePanel.close();
     lastTalentModalSignature = '';
@@ -3217,6 +3259,7 @@ export function initUI() {
     lastCraftModalSignature = '';
     lastCompanionModalSignature = '';
     lastTacticalFormModalSignature = '';
+    lastAncientRelicModalSignature = '';
     if (socialModalPollTimer) {
       clearInterval(socialModalPollTimer);
       socialModalPollTimer = null;
@@ -3267,7 +3310,8 @@ export function initUI() {
     'atonement',
     'codex',
     'market',
-    'prooftower'
+    'prooftower',
+    'ancientrelic'
   ]);
 
   function renderForgeModeTabs(st) {
@@ -3304,8 +3348,22 @@ export function initUI() {
           <span>⚒ 제작 공방</span>
           ${craftableCount > 0 ? `<span class="forge-craftable-dot">${craftableCount}</span>` : ''}
         </button>
+        <button
+          type="button"
+          class="forge-mode-tab-btn"
+          data-open-ancient-relic="true"
+          title="Lv.60 만렙 초과 경험치 유물 각인 & 보스 재료 장비 각성 성단 열기 (N)"
+        >
+          🏺 유물·각성
+        </button>
       </div>
     `;
+    const btnRelicJump = els.modalTabsSlot.querySelector('[data-open-ancient-relic]');
+    if (btnRelicJump) {
+      btnRelicJump.addEventListener('click', () => {
+        if (!craftingPanel.isBusy()) openModal('ancientrelic');
+      });
+    }
     els.modalTabsSlot.querySelectorAll('[data-forge-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
         if (craftingPanel.isBusy()) return;
@@ -3469,6 +3527,15 @@ export function initUI() {
         const highest = ptSt?.progress?.highestStage || 0;
         els.modalTitleText.textContent = `🗼 증명의 탑 (1~20단계 · 최고 ${highest}/20단계)`;
         proofTowerPanel.render(els.modalBodyContent);
+        break;
+      }
+      case 'ancientrelic': {
+        const arSt = GameEngine.getAncientRelicState?.();
+        const totalRelic = arSt?.modifiers?.totalRelicRank || 0;
+        const activeStars = arSt?.modifiers?.activeAwakenedStars || 0;
+        els.modalTitleText.textContent = `🏺 고대 유물 각인 & 장비 각성 (유물 ${totalRelic}/40 · 각성 ★${activeStars}/50)`;
+        ancientRelicPanel.render(els.modalBodyContent);
+        lastAncientRelicModalSignature = ancientRelicPanel.getLiveSignature();
         break;
       }
       case 'identifyrange':
@@ -4760,6 +4827,10 @@ export function initUI() {
         entry.equipped && entry.locked
           ? `<span class="pd-lock-dot" title="잠금 보호 중">🔒</span>`
           : '';
+      const awakenBadge =
+        entry.awakenStar > 0
+          ? `<span class="pd-awaken-badge ${entry.awakenResonant ? 'is-on' : 'is-off'}" title="${entry.awakenResonant ? `슬롯 각성 ★${entry.awakenStar}성 공명 발동 중` : `슬롯 각성 ★${entry.awakenStar}성 (영웅·전설 착용 시 발동)`}">★${entry.awakenStar}</span>`
+          : '';
       const titleTip = entry.affixBadgeText
         ? `${entry.label}: ${entry.locked ? '🔒 ' : ''}${entry.displayName} (${entry.affixBadgeText})`
         : `${entry.label}: ${entry.locked ? '🔒 ' : ''}${entry.displayName}`;
@@ -4774,6 +4845,7 @@ export function initUI() {
           ${enhBadge}
           ${affixDot}
           ${lockDot}
+          ${awakenBadge}
           <span class="pd-slot-icon-box" data-pd-slot-icon="${entry.slot}"></span>
           <span class="pd-slot-label">${escapeHtml(entry.shortLabel)}</span>
         </button>
@@ -4861,6 +4933,9 @@ export function initUI() {
             }
           </div>
           <div style="display:flex; align-items:center; gap:5px; flex-shrink:0;">
+            <button type="button" class="btn-classic gold" data-pd-open-awaken="${activeSlotEntry.slot}" style="padding:5px 8px; font-size:11px;" title="이 부위의 슬롯 각성 제단 열기">
+              ⚡ 각성${activeSlotEntry.awakenStar > 0 ? `(★${activeSlotEntry.awakenStar})` : ''}
+            </button>
             <button type="button" class="btn-classic ${activeSlotEntry.locked ? 'gold' : ''}" id="btnPdToggleLock" data-pd-lock-uid="${escapeHtml(activeSlotEntry.item.uid)}" style="padding:5px 8px; font-size:11px;">
               ${activeSlotEntry.locked ? '🔓 잠금해제' : '🔒 잠금'}
             </button>
@@ -5093,6 +5168,12 @@ export function initUI() {
     });
 
     // 페이퍼돌 슬롯 클릭 선택
+    body.querySelectorAll('[data-pd-open-awaken]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const sl = btn.getAttribute('data-pd-open-awaken');
+        openModal('ancientrelic', { tab: 'awakening', slot: sl || activeSlotEntry.slot });
+      });
+    });
     body.querySelectorAll('[data-pd-slot]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const nextSlot = btn.dataset.pdSlot;
