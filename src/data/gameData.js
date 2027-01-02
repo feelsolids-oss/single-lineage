@@ -319,7 +319,17 @@ import {
   shouldMonsterIgnoreAggro,
   applyTacticalFormTelegraphReduction,
   normalizeActiveTempoBuffs,
-  buildActiveTempoBuffsPayload
+  buildActiveTempoBuffsPayload,
+  SET_ARMOR_SLOTS,
+  SET_TIER_THRESHOLDS,
+  EQUIP_SETS,
+  EQUIP_SETS_BY_ID,
+  ITEM_ID_TO_SET_ID,
+  CLASS_TO_SIGNATURE_SET_ID,
+  resolveItemSetId,
+  getItemSetDefinition,
+  createZeroSetModifiers,
+  computeEquippedSetModifiers
 } from '../core/rules.js';
 
 export const GameData = (() => {
@@ -496,6 +506,7 @@ export const GameData = (() => {
       uid: `eq_${uidCounter}_${Math.random().toString(36).slice(2, 6)}`,
       templateId: tpl.templateId,
       itemId: tpl.templateId,
+      setId: tpl.setId || undefined,
       name: tpl.name,
       slot: tpl.slot,
       equipCategory: tpl.equipCategory,
@@ -569,8 +580,25 @@ export const GameData = (() => {
       equipTelegraphReduction += collectionModifiers.bossTelegraphReduction;
     }
 
+    const setModifiers = computeEquippedSetModifiers(player?.equipment, EQUIP_TEMPLATES);
+    if (setModifiers.active) {
+      atk += setModifiers.atk;
+      def += setModifiers.def;
+      maxHp += setModifiers.bonusHp;
+      maxMp += setModifiers.bonusMp;
+      crit += setModifiers.critBonus;
+      equipHitBonus += setModifiers.hitBonus;
+      equipTelegraphReduction += setModifiers.bossTelegraphReduction;
+    }
+
     let atkSpeedMult = 1.0;
     let moveSpeedMult = 1.0;
+    if (setModifiers.atkSpeedBonus > 0) {
+      atkSpeedMult *= 1 + setModifiers.atkSpeedBonus;
+    }
+    if (setModifiers.moveSpeedBonus > 0) {
+      moveSpeedMult *= 1 + setModifiers.moveSpeedBonus;
+    }
 
     if (player?.buffs?.hasteRemainSec > 0) {
       atkSpeedMult *= 1.20;
@@ -666,7 +694,10 @@ export const GameData = (() => {
       totalHitBonus > 0
         ? Math.min(0.99, cls.hitRate + totalHitBonus)
         : cls.hitRate;
-    const totalDoubleBonus = (talentModifiers.doubleHitBonus || 0) + abyssDoubleBonus;
+    const totalDoubleBonus =
+      (talentModifiers.doubleHitBonus || 0) +
+      abyssDoubleBonus +
+      (setModifiers.doubleHitBonus || 0);
     const doubleHitChance =
       totalDoubleBonus > 0
         ? Math.min(0.65, (cls.doubleHitChance || 0) + totalDoubleBonus)
@@ -687,7 +718,10 @@ export const GameData = (() => {
       polymorphMult: activePoly?.atkSpeedMult || null,
       talentAtkSpeedBonus: talentModifiers.atkSpeedBonus,
       skillAtkSpeedBonus:
-        (1 + galeAtkSpeedBonus) * (1 + (companionAura.active ? companionAura.atkSpeedBonus : 0)) - 1,
+        (1 + galeAtkSpeedBonus) *
+          (1 + (companionAura.active ? companionAura.atkSpeedBonus : 0)) *
+          (1 + (setModifiers.atkSpeedBonus || 0)) -
+        1,
       tempoSpeedMult: tempoModifiers.speedMultiplier
     });
 
@@ -697,33 +731,39 @@ export const GameData = (() => {
       atk,
       def,
       crit: Math.min(0.78, crit),
-      critDamageBonus: abyssCritDamageBonus,
+      critDamageBonus: abyssCritDamageBonus + (setModifiers.critDamageBonus || 0),
       hitRate,
       doubleHitChance,
-      evasionBonus: tempoModifiers.evasionBonus,
+      evasionBonus: tempoModifiers.evasionBonus + (setModifiers.evasionBonus || 0),
       mpRegenBonus:
         (Number(tempoModifiers.mpRegenBonus) || 0) +
-        (Number(affixModifiers.mpRegenBonus) || 0),
+        (Number(affixModifiers.mpRegenBonus) || 0) +
+        (Number(setModifiers.mpRegenBonus) || 0),
       undeadAffixBonus: Number(affixModifiers.undeadBonus) || 0,
       bossTelegraphReduction: Math.min(
-        0.25,
+        0.35,
         (Number(tempoModifiers.bossTelegraphReduction) || 0) + equipTelegraphReduction
       ),
       bossDamageReduction: Math.min(
         0.5,
-        Math.max(0, Number(affixModifiers.bossDamageReduction) || 0)
+        Math.max(
+          0,
+          (Number(affixModifiers.bossDamageReduction) || 0) +
+            (Number(setModifiers.bossDamageReduction) || 0)
+        )
       ),
       bossDamageBonus: Math.min(
         0.5,
         Math.max(0, Number(affixModifiers.bossDamageBonus) || 0)
       ),
-      lifeOnHit: affixModifiers.lifeOnHit,
+      lifeOnHit: affixModifiers.lifeOnHit + (setModifiers.lifeOnHit || 0),
       croniaGainBonus: Math.min(
         0.5,
         affixModifiers.croniaGainBonus + collectionModifiers.croniaGainBonus
       ),
       affixModifiers,
       collectionModifiers,
+      setModifiers,
       unbuffedAttackInterval: speedProfile.unbuffedIntervalSec,
       attackRange: speedProfile.attackRange,
       attackInterval: speedProfile.attackInterval,
@@ -1125,7 +1165,17 @@ export const GameData = (() => {
     shouldMonsterIgnoreAggro,
     applyTacticalFormTelegraphReduction,
     normalizeActiveTempoBuffs,
-    buildActiveTempoBuffsPayload
+    buildActiveTempoBuffsPayload,
+    SET_ARMOR_SLOTS,
+    SET_TIER_THRESHOLDS,
+    EQUIP_SETS,
+    EQUIP_SETS_BY_ID,
+    ITEM_ID_TO_SET_ID,
+    CLASS_TO_SIGNATURE_SET_ID,
+    resolveItemSetId,
+    getItemSetDefinition,
+    createZeroSetModifiers,
+    computeEquippedSetModifiers
   };
 
   return {
@@ -1145,6 +1195,8 @@ export const GameData = (() => {
     CRAFT_RECIPES,
     CRAFT_RECIPES_BY_ID,
     EQUIP_TEMPLATES,
+    EQUIP_SETS,
+    EQUIP_SETS_BY_ID,
     DROP_TABLES,
     ENCHANT_RULES,
     POLYMORPHS,

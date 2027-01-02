@@ -1416,8 +1416,22 @@ export function createRendererDomain(ctx = {}) {
     const currentMap = player ? GameData.MAPS[player.mapId] : null;
     const snapX = Math.round(sx);
     const snapY = Math.round(sy);
+    const isPowerSaveProp = Boolean(state.powerSaveActive || PowerSaveManager.isPowerSaveActive());
     if (p.type === 'torch') {
-      drawShadowEllipse(snapX, snapY, 10, 5, 0.4);
+      drawShadowEllipse(snapX, snapY, 12, 6, 0.46);
+      if (!isPowerSaveProp && typeof gCtx.createRadialGradient === 'function') {
+        const flick = 0.16 + Math.sin((state.worldTime || 0) * 11 + idx * 1.7) * 0.035;
+        gCtx.save();
+        const tGlow = gCtx.createRadialGradient(snapX, snapY - 18, 2, snapX, snapY - 12, 42);
+        tGlow.addColorStop(0, `rgba(255, 176, 59, ${flick.toFixed(3)})`);
+        tGlow.addColorStop(0.55, `rgba(234, 88, 12, ${(flick * 0.45).toFixed(3)})`);
+        tGlow.addColorStop(1, 'rgba(234, 88, 12, 0)');
+        gCtx.fillStyle = tGlow;
+        gCtx.beginPath();
+        gCtx.arc(snapX, snapY - 12, 42, 0, Math.PI * 2);
+        gCtx.fill();
+        gCtx.restore();
+      }
       if (
         trackBPropsReady &&
         WorldTerrainAtlas.drawSolidProp(gCtx, 'torch', currentMap, snapX, snapY, {
@@ -1446,7 +1460,25 @@ export function createRendererDomain(ctx = {}) {
 
     let drawnHeight = 0;
     if (trackBPropsReady) {
-      drawShadowEllipse(snapX, snapY, shadowRx, shadowRx * 0.46, 0.48);
+      drawShadowEllipse(snapX, snapY + 2, shadowRx * 1.08, shadowRx * 0.5, 0.28);
+      drawShadowEllipse(snapX, snapY, shadowRx * 0.86, shadowRx * 0.4, 0.46);
+      if (
+        p.type === 'building_forge' &&
+        !isPowerSaveProp &&
+        typeof gCtx.createRadialGradient === 'function'
+      ) {
+        const forgeFlick = 0.18 + Math.sin((state.worldTime || 0) * 8.5 + idx) * 0.04;
+        gCtx.save();
+        const fGlow = gCtx.createRadialGradient(snapX - 6, snapY - 22, 4, snapX - 4, snapY - 14, 68);
+        fGlow.addColorStop(0, `rgba(255, 152, 48, ${forgeFlick.toFixed(3)})`);
+        fGlow.addColorStop(0.6, `rgba(220, 68, 18, ${(forgeFlick * 0.45).toFixed(3)})`);
+        fGlow.addColorStop(1, 'rgba(220, 68, 18, 0)');
+        gCtx.fillStyle = fGlow;
+        gCtx.beginPath();
+        gCtx.arc(snapX - 4, snapY - 14, 68, 0, Math.PI * 2);
+        gCtx.fill();
+        gCtx.restore();
+      }
       const trackBRes = WorldTerrainAtlas.drawSolidProp(gCtx, p.type, currentMap, snapX, snapY, {
         idx,
         worldTime: state.worldTime || 0,
@@ -2181,6 +2213,69 @@ export function createRendererDomain(ctx = {}) {
 
     drawShadowEllipse(snapX, snapY, meta.shadowRx, meta.shadowRy, 0.52);
 
+    // [Phase C48/C50] 5세트 착용 완성 시 직업 전용 발밑 시그니처 세트 오라(VFX) 발현 (절전 시 생략)
+    const activeSetMods = state.derivedStats?.setModifiers;
+    const isPsFoot = Boolean(state.powerSaveActive || PowerSaveManager.isPowerSaveActive());
+    if (!isPsFoot && activeSetMods?.activeAuraId) {
+      const auraT = Number(state.worldTime) || 0;
+      const pulse = 1 + Math.sin(auraT * 3.8) * 0.06;
+      const rxOuter = (meta.shadowRx + 9) * pulse;
+      const ryOuter = (meta.shadowRy + 4.5) * pulse;
+      const colPrimary = activeSetMods.activeAuraColor || '#ffd166';
+      const colSecondary = activeSetMods.activeAuraSecondaryColor || '#f59e0b';
+
+      gCtx.save();
+      if (typeof gCtx.createRadialGradient === 'function') {
+        const sGlow = gCtx.createRadialGradient(snapX, snapY, 2, snapX, snapY, rxOuter * 1.25);
+        sGlow.addColorStop(0, `${colPrimary}38`);
+        sGlow.addColorStop(0.65, `${colSecondary}1f`);
+        sGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        gCtx.fillStyle = sGlow;
+        gCtx.beginPath();
+        gCtx.ellipse(snapX, snapY, rxOuter * 1.25, ryOuter * 1.25, 0, 0, Math.PI * 2);
+        gCtx.fill();
+      }
+
+      gCtx.strokeStyle = colPrimary;
+      gCtx.globalAlpha = 0.72;
+      gCtx.lineWidth = 1.8;
+      gCtx.beginPath();
+      gCtx.ellipse(snapX, snapY, rxOuter, ryOuter, 0, 0, Math.PI * 2);
+      gCtx.stroke();
+
+      gCtx.strokeStyle = colSecondary;
+      gCtx.globalAlpha = 0.52;
+      gCtx.lineWidth = 1.2;
+      gCtx.beginPath();
+      gCtx.ellipse(snapX, snapY, rxOuter * 0.74, ryOuter * 0.74, 0, 0, Math.PI * 2);
+      gCtx.stroke();
+
+      // 직업별 고유 회전 문양 포인트 (성채 4방위 방패점 / 엘프 3정령잎 / 마법사 6성좌룬 / 암살자 4환영인)
+      const nodeCount =
+        activeSetMods.activeAuraId === 'aura_set_wizard_nebula'
+          ? 6
+          : activeSetMods.activeAuraId === 'aura_set_elf_windstalker'
+            ? 3
+            : 4;
+      const rotSpeed =
+        activeSetMods.activeAuraId === 'aura_set_dark_phantom'
+          ? -2.6
+          : activeSetMods.activeAuraId === 'aura_set_elf_windstalker'
+            ? 2.4
+            : 1.5;
+      gCtx.fillStyle = colPrimary;
+      gCtx.globalAlpha = 0.86;
+      for (let ni = 0; ni < nodeCount; ni += 1) {
+        const ang = auraT * rotSpeed + (ni * Math.PI * 2) / nodeCount;
+        const nx = snapX + Math.cos(ang) * rxOuter;
+        const ny = snapY + Math.sin(ang) * ryOuter;
+        gCtx.beginPath();
+        gCtx.arc(nx, ny, 2.2, 0, Math.PI * 2);
+        gCtx.fill();
+      }
+      gCtx.restore();
+    }
+
     const hasStage2Haste = Number(player.buffs?.hasteStage2RemainSec) > 0;
     const hasAnyHaste =
       hasStage2Haste ||
@@ -2463,13 +2558,22 @@ export function createRendererDomain(ctx = {}) {
       equipment: player.equipment,
       weaponEnchant: derivedStats.weaponEnchant
     });
+    if (!drawnByTacticalForm && !isPowerSaveNow) {
+      AtlasLoader.ensureLoaded?.(playerAtlasKey);
+    }
     const playerDraw = !drawnByTacticalForm
       ? drawActorAtlasFrame(
           gCtx,
           AtlasLoader,
           playerAtlasKey,
           playerFrameReq,
-          { direction: visual.direction, dx: drawX, dy: drawY },
+          {
+            direction: visual.direction,
+            dx: drawX,
+            dy: drawY + 6,
+            flashAlpha: hitFlashAlpha,
+            tintColor: hitTintColor
+          },
           { powerSave: isPowerSaveNow }
         )
       : { drawn: false };
@@ -2890,9 +2994,21 @@ export function createRendererDomain(ctx = {}) {
       } else if (
         lanternIntensity > 0.05 &&
         map.isSafeZone &&
-        (p.type === 'monument' || p.type === 'sanctuary' || p.type === 'building')
+        (p.type === 'monument' ||
+          p.type === 'sanctuary' ||
+          p.type === 'building' ||
+          String(p.type || '').startsWith('building_'))
       ) {
-        pushSource(p.x, p.y, 26, 150 * zoom, 'holy_ivory', 'gold_legend', 0.88);
+        const isForgeBldg = p.type === 'building_forge';
+        pushSource(
+          p.x,
+          p.y,
+          isForgeBldg ? 22 : 26,
+          (isForgeBldg ? 164 : 150) * zoom,
+          isForgeBldg ? 'flame_amber' : 'holy_ivory',
+          isForgeBldg ? 'flame_ember' : 'gold_legend',
+          isForgeBldg ? 0.94 : 0.88
+        );
       }
     });
 
@@ -3064,9 +3180,13 @@ export function createRendererDomain(ctx = {}) {
       gCtx.restore();
     }
 
-    // 2.5) [Phase C12] 잿빛 고룡의 둥지 화산 용암 바닥 반사광 (절전 모드 시 상단 가드에서 자동 생략)
-    if (map.tileset === 'volcanic_lair' && typeof gCtx.createRadialGradient === 'function') {
-      const pulse = 0.08 + 0.03 * Math.sin((state.worldTime || 0) * 2.4);
+    // 2.5) [Phase C12/C49] 화산·업화 지형 바닥 용암 반사광 및 심연 묘지 냉기 안개 그레이딩
+    if (
+      (map.tileset === 'volcanic_lair' || map.tileset === 'hellfire_waste') &&
+      typeof gCtx.createRadialGradient === 'function'
+    ) {
+      const baseP = map.tileset === 'volcanic_lair' ? 0.085 : 0.048;
+      const pulse = baseP + 0.025 * Math.sin((state.worldTime || 0) * 2.4);
       gCtx.save();
       gCtx.globalCompositeOperation = 'lighter';
       const lavaGlow = gCtx.createRadialGradient(W * 0.5, H * 0.58, 24, W * 0.5, H * 0.58, Math.max(W, H) * 0.58);

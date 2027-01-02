@@ -63,7 +63,7 @@ describe('[P11-3] 아틀라스 정적 검증 및 20인 캐시 회귀', () => {
     const loader = createAtlasLoader({
       loadImage: async (url) => {
         fetched.set(url, (fetched.get(url) || 0) + 1);
-        return { naturalWidth: 432, naturalHeight: 176 };
+        return { naturalWidth: 768, naturalHeight: 512 };
       }
     });
     const tracker = createAtlasMotionTracker();

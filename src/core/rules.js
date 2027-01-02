@@ -2322,3 +2322,16 @@ export {
   normalizeActiveTempoBuffs,
   buildActiveTempoBuffsPayload
 } from './tacticalForms.js';
+
+export {
+  SET_ARMOR_SLOTS,
+  SET_TIER_THRESHOLDS,
+  EQUIP_SETS,
+  EQUIP_SETS_BY_ID,
+  ITEM_ID_TO_SET_ID,
+  CLASS_TO_SIGNATURE_SET_ID,
+  resolveItemSetId,
+  getItemSetDefinition,
+  createZeroSetModifiers,
+  computeEquippedSetModifiers
+} from './equipSets.js';

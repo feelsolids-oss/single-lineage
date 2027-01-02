@@ -361,7 +361,8 @@ import {
   computeTempoModifiers,
   applyTacticalFormTelegraphReduction,
   normalizeActiveTempoBuffs,
-  buildActiveTempoBuffsPayload
+  buildActiveTempoBuffsPayload,
+  computeEquippedSetModifiers
 } from '../core/rules.js';
 
 const NEWBIE_PROTECT_LEVEL = 10;
@@ -891,8 +892,25 @@ export function createCombatDomain(ctx = {}) {
       equipTelegraphReduction += ancientRelicModifiers.bossTelegraphReduction;
     }
 
+    const setModifiers = computeEquippedSetModifiers(player.equipment, GameData.EQUIP_TEMPLATES);
+    if (setModifiers.active) {
+      atk += setModifiers.atk;
+      def += setModifiers.def;
+      maxHp += setModifiers.bonusHp;
+      maxMp += setModifiers.bonusMp;
+      crit += setModifiers.critBonus;
+      equipHitBonus += setModifiers.hitBonus;
+      equipTelegraphReduction += setModifiers.bossTelegraphReduction;
+    }
+
     let atkSpeedMult = 1.0;
     let moveSpeedMult = 1.0;
+    if (setModifiers.atkSpeedBonus > 0) {
+      atkSpeedMult *= 1 + setModifiers.atkSpeedBonus;
+    }
+    if (setModifiers.moveSpeedBonus > 0) {
+      moveSpeedMult *= 1 + setModifiers.moveSpeedBonus;
+    }
 
     if (player.buffs?.hasteRemainSec > 0) {
       atkSpeedMult *= 1.20;
@@ -1006,7 +1024,10 @@ export function createCombatDomain(ctx = {}) {
       totalHitBonus > 0
         ? Math.min(0.99, cls.hitRate + totalHitBonus)
         : cls.hitRate;
-    const totalDoubleBonus = (talentModifiers.doubleHitBonus || 0) + abyssDoubleBonus;
+    const totalDoubleBonus =
+      (talentModifiers.doubleHitBonus || 0) +
+      abyssDoubleBonus +
+      (setModifiers.doubleHitBonus || 0);
     const doubleHitChance =
       totalDoubleBonus > 0
         ? Math.min(0.65, (cls.doubleHitChance || 0) + totalDoubleBonus)
@@ -1032,7 +1053,11 @@ export function createCombatDomain(ctx = {}) {
       polymorphMult: activePoly?.atkSpeedMult || null,
       talentAtkSpeedBonus: talentModifiers.atkSpeedBonus,
       skillAtkSpeedBonus:
-        (1 + galeAtkSpeedBonus) * (1 + partyAtkSpeedBonus) * (1 + compAtkSpeedBonus) - 1,
+        (1 + galeAtkSpeedBonus) *
+          (1 + partyAtkSpeedBonus) *
+          (1 + compAtkSpeedBonus) *
+          (1 + (setModifiers.atkSpeedBonus || 0)) -
+        1,
       tempoSpeedMult: tempoModifiers.speedMultiplier
     });
 
@@ -1061,31 +1086,36 @@ export function createCombatDomain(ctx = {}) {
       atk,
       def,
       crit: Math.min(deepCritBonus > 0 ? 0.85 : 0.78, crit + deepCritBonus),
-      critDamageBonus: abyssCritDamageBonus + deepCritDmgBonus,
+      critDamageBonus: abyssCritDamageBonus + deepCritDmgBonus + (setModifiers.critDamageBonus || 0),
       hitRate,
       doubleHitChance,
-      evasionBonus: tempoModifiers.evasionBonus,
+      evasionBonus: tempoModifiers.evasionBonus + (setModifiers.evasionBonus || 0),
       mpRegenBonus:
         (Number(tempoModifiers.mpRegenBonus) || 0) +
         (Number(affixModifiers.mpRegenBonus) || 0) +
         (Number(ancientRelicModifiers.mpRegenBonus) || 0) +
+        (Number(setModifiers.mpRegenBonus) || 0) +
         deepMpRegenBonus,
       undeadAffixBonus:
         (Number(affixModifiers.undeadBonus) || 0) +
         (Number(ancientRelicModifiers.undeadBonus) || 0),
       bossTelegraphReduction: Math.min(
-        0.25,
+        0.35,
         (Number(tempoModifiers.bossTelegraphReduction) || 0) + equipTelegraphReduction
       ),
       bossDamageReduction: Math.min(
         0.5,
-        Math.max(0, Number(affixModifiers.bossDamageReduction) || 0)
+        Math.max(
+          0,
+          (Number(affixModifiers.bossDamageReduction) || 0) +
+            (Number(setModifiers.bossDamageReduction) || 0)
+        )
       ),
       bossDamageBonus: Math.min(
         0.5,
         Math.max(0, Number(affixModifiers.bossDamageBonus) || 0)
       ),
-      lifeOnHit: affixModifiers.lifeOnHit + deepLifeOnHitBonus,
+      lifeOnHit: affixModifiers.lifeOnHit + (setModifiers.lifeOnHit || 0) + deepLifeOnHitBonus,
       croniaGainBonus: Math.min(
         0.5,
         affixModifiers.croniaGainBonus +
@@ -1095,6 +1125,7 @@ export function createCombatDomain(ctx = {}) {
       affixModifiers,
       collectionModifiers,
       ancientRelicModifiers,
+      setModifiers,
       unbuffedAttackInterval: speedProfile.unbuffedIntervalSec,
       attackRange: speedProfile.attackRange,
       attackInterval: speedProfile.attackInterval,
@@ -1784,7 +1815,9 @@ export function createCombatDomain(ctx = {}) {
       if (rep.replaceWithManaBolt) {
         player.mp = Math.max(0, player.mp - rep.mpCost);
         const manaBoltSk = findClassSkill(cls, 'mana_bolt');
-        const skillBonus = Number(derivedStats.talentModifiers?.skillDamageBonus) || 0;
+        const skillBonus =
+          (Number(derivedStats.talentModifiers?.skillDamageBonus) || 0) +
+          (Number(derivedStats.setModifiers?.skillDamageBonus) || 0);
         const boltMult = rep.damageMult * (1 + skillBonus) * swingPowerMult;
         actions.emitSignatureVfx?.({
           classId: player.classId,
@@ -2449,7 +2482,9 @@ export function createCombatDomain(ctx = {}) {
       });
     }
 
-    const skillBonus = Number(derivedStats.talentModifiers?.skillDamageBonus) || 0;
+    const skillBonus =
+      (Number(derivedStats.talentModifiers?.skillDamageBonus) || 0) +
+      (Number(derivedStats.setModifiers?.skillDamageBonus) || 0);
     const skillMult = skillBonus > 0 ? sk.damageMult * (1 + skillBonus) : sk.damageMult;
     target = validTarget;
 
@@ -2457,7 +2492,10 @@ export function createCombatDomain(ctx = {}) {
       SoundEngine.playStunSlam();
       const cleaveRadius = Math.max(1.5, Number(sk.aoeRadius) || 2.1);
       const cleaveMaxExtra = Math.max(0, (Number(sk.aoeMaxTargets) || 3) - 1);
-      const cleaveMult = skillMult * (Number(sk.aoeSplashMult) || 0.65);
+      const cleaveMult =
+        skillMult *
+        ((Number(sk.aoeSplashMult) || 0.65) +
+          (Number(derivedStats.setModifiers?.shockStunSplashBonus) || 0));
       state.groundEffects?.push({
         type: 'skill_vfx',
         skillId: 'shock_stun',
@@ -3339,7 +3377,9 @@ export function createCombatDomain(ctx = {}) {
       facing: actorState.facing
     });
 
-    const skillBonus = Number(derivedStats.talentModifiers?.skillDamageBonus) || 0;
+    const skillBonus =
+      (Number(derivedStats.talentModifiers?.skillDamageBonus) || 0) +
+      (Number(derivedStats.setModifiers?.skillDamageBonus) || 0);
     const skillMult =
       Number(sk.damageMult) > 0
         ? skillBonus > 0
@@ -3902,7 +3942,11 @@ export function createCombatDomain(ctx = {}) {
       const shieldRes = resolveManaShieldDamage({
         incomingDamage: dmg,
         shieldActive: true,
-        damageReduction: Number(shieldSk?.damageReduction ?? 0.22)
+        damageReduction: Math.min(
+          0.65,
+          Number(shieldSk?.damageReduction ?? 0.22) +
+            (Number(derivedStats.setModifiers?.manaShieldExtraReduction) || 0)
+        )
       });
       dmg = shieldRes.finalIncomingDamage;
     }
@@ -3927,7 +3971,9 @@ export function createCombatDomain(ctx = {}) {
         attackKind: 'melee',
         meleeDamageReduction: Number(knightSec?.meleeDamageReduction ?? 0.25),
         counterChance: Number(knightSec?.counterChance ?? 0.45),
-        counterDamageMult: Number(knightSec?.counterDamageMult ?? 1.15),
+        counterDamageMult:
+          Number(knightSec?.counterDamageMult ?? 1.15) *
+          (1 + (Number(derivedStats.setModifiers?.counterDamageBonus) || 0)),
         defenderAtk: derivedStats.atk,
         attackerDef: attacker ? (attacker.def ?? attacker.tpl?.def ?? 0) : 0,
         attackerAlive: Boolean(attacker && attacker.hp > 0),
@@ -4213,7 +4259,11 @@ export function createCombatDomain(ctx = {}) {
       dmg = resolveManaShieldDamage({
         incomingDamage: dmg,
         shieldActive: true,
-        damageReduction: Number(shieldSk?.damageReduction ?? 0.22)
+        damageReduction: Math.min(
+          0.65,
+          Number(shieldSk?.damageReduction ?? 0.22) +
+            (Number(derivedStats.setModifiers?.manaShieldExtraReduction) || 0)
+        )
       }).finalIncomingDamage;
     }
     if ((player.buffs?.ironwallRoarRemainSec || 0) > 0) {

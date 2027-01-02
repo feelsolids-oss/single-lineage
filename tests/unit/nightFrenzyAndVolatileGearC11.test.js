@@ -517,7 +517,7 @@ describe('[Phase C11] 패킷 0건 야간 언데드 폭주 · 불안정 고대 �
 
   it('5) 철루 제작 20종 & C11 SQL api_craft_item 1:1 정합 · itemSources 역추적 · 신규 아이콘 8종 절차적 폴백 0건 검증', () => {
     const recipes = listCraftRecipes(GameData.CRAFT_RECIPES);
-    expect(recipes).toHaveLength(23);
+    expect(recipes).toHaveLength(43);
 
     const sqlPath = path.join(
       REPO_ROOT,

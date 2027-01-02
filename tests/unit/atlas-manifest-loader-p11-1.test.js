@@ -96,12 +96,12 @@ describe('[P11-1] Stage 11 아틀라스 매니페스트 규격 및 무결성 폴
         expect(resolveAtlasAssetUrl(key, '/game-root/')).toBe(
           `/game-root/sprites/characters/char_${classId}_${tier}.png`
         );
-        expect(entry.cellWidth).toBe(72);
-        expect(entry.cellHeight).toBe(44);
-        expect(entry.sheetWidth).toBe(432);
-        expect(entry.sheetHeight).toBe(176);
-        expect(entry.anchorX).toBe(36);
-        expect(entry.anchorY).toBe(44);
+        expect(entry.cellWidth).toBe(128);
+        expect(entry.cellHeight).toBe(128);
+        expect(entry.sheetWidth).toBe(768);
+        expect(entry.sheetHeight).toBe(512);
+        expect(entry.anchorX).toBe(64);
+        expect(entry.anchorY).toBe(120);
       }
     }
 
@@ -169,7 +169,7 @@ describe('[P11-1] Stage 11 아틀라스 매니페스트 규격 및 무결성 폴
       action: 'idle',
       elapsedMs: 320 * 4 + 10
     });
-    expect(idleFrame3).toMatchObject({ row: 0, col: 3, frameIndex: 3, sx: 216, sy: 0, sw: 72, sh: 44, loop: true });
+    expect(idleFrame3).toMatchObject({ row: 0, col: 3, frameIndex: 3, sx: 384, sy: 0, sw: 128, sh: 128, loop: true });
     expect(idleWrapped.frameIndex).toBe(0);
 
     // move ('walk' 별칭 호환): row 1, 6프레임, 110ms 루프
@@ -184,11 +184,11 @@ describe('[P11-1] Stage 11 아틀라스 매니페스트 규격 및 무결성 폴
       row: 1,
       col: 5,
       frameIndex: 5,
-      sx: 360,
-      sy: 44,
+      sx: 640,
+      sy: 128,
       flipX: true,
       direction: 'left',
-      anchorX: 36
+      anchorX: 64
     });
 
     // attack: row 2, 4프레임, 비루프(원샷 클램프), hitKeyframe = 2
@@ -206,7 +206,7 @@ describe('[P11-1] Stage 11 아틀라스 매니페스트 규격 및 무결성 폴
       row: 2,
       col: 2,
       frameIndex: 2,
-      sy: 88,
+      sy: 256,
       loop: false,
       hitKeyframe: 2,
       isHitKeyframe: true,
@@ -226,7 +226,7 @@ describe('[P11-1] Stage 11 아틀라스 매니페스트 규격 및 무결성 폴
       row: 3,
       col: 2,
       frameIndex: 2,
-      sy: 132,
+      sy: 384,
       loop: false,
       castKeyframe: 2,
       isCastKeyframe: true,
@@ -388,8 +388,8 @@ describe('[P11-1] Stage 11 아틀라스 매니페스트 규격 및 무결성 폴
       expect(ctx.drawImageCalls).toHaveLength(0);
 
       // 이제 char_knight_legend 와 char_elf_base 외부 시트 서피스를 주입하면 코드 변경 없이 즉시 drawImage 렌더링
-      const fakeKnightPng = { id: 'png_knight_legend', naturalWidth: 432, naturalHeight: 176 };
-      const fakeElfPng = { id: 'png_elf_base', naturalWidth: 432, naturalHeight: 176 };
+      const fakeKnightPng = { id: 'png_knight_legend', naturalWidth: 768, naturalHeight: 512 };
+      const fakeElfPng = { id: 'png_elf_base', naturalWidth: 768, naturalHeight: 512 };
       expect(AtlasLoader.registerLoadedSurface('char_knight_legend', fakeKnightPng)).toBe(true);
       expect(AtlasLoader.registerLoadedSurface('char_elf_base', fakeElfPng)).toBe(true);
 
@@ -423,7 +423,7 @@ describe('[P11-1] Stage 11 아틀라스 매니페스트 규격 및 무결성 폴
         if (url.includes('char_dark_hero')) {
           return null; // 404 시뮬레이션
         }
-        return { url, naturalWidth: 432, naturalHeight: 176 };
+        return { url, naturalWidth: 768, naturalHeight: 512 };
       }
     });
 

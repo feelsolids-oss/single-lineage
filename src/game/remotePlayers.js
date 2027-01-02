@@ -811,13 +811,16 @@ export function createRemotePlayersTracker(interpOptions = {}) {
       weaponGrade: sample.weaponGrade ?? peer.weaponGrade ?? null,
       weaponEnchant: sample.weaponEnchant ?? peer.weaponEnchant ?? 0
     });
+    if (!drawnByTacticalForm && peer.inAoi !== false) {
+      AtlasLoader.ensureLoaded?.(peerAtlasKey);
+    }
     const drawnByExternal = !drawnByTacticalForm
       ? drawActorAtlasFrame(
           ctx,
           AtlasLoader,
           peerAtlasKey,
           peerFrameReq,
-          { direction: visual.direction, dx: drawX, dy: drawY },
+          { direction: visual.direction, dx: drawX, dy: drawY + 6 },
           { culled: peer.inAoi === false }
         ).drawn
       : false;

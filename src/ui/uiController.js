@@ -5441,8 +5441,8 @@ let forgeProtectWithCatalyst = false;
           ? `<span class="pd-awaken-badge ${entry.awakenResonant ? 'is-on' : 'is-off'}" title="${entry.awakenResonant ? `슬롯 각성 ★${entry.awakenStar}성 공명 발동 중` : `슬롯 각성 ★${entry.awakenStar}성 (영웅·전설 착용 시 발동)`}">★${entry.awakenStar}</span>`
           : '';
       const titleTip = entry.affixBadgeText
-        ? `${entry.label}: ${entry.locked ? '🔒 ' : ''}${entry.displayName} (${entry.affixBadgeText})`
-        : `${entry.label}: ${entry.locked ? '🔒 ' : ''}${entry.displayName}`;
+        ? `${entry.label}: ${entry.locked ? '🔒 ' : ''}${entry.setShortName ? `[${entry.setShortName} 세트] ` : ''}${entry.displayName} (${entry.affixBadgeText})`
+        : `${entry.label}: ${entry.locked ? '🔒 ' : ''}${entry.setShortName ? `[${entry.setShortName} 세트] ` : ''}${entry.displayName}`;
       return `
         <button
           type="button"
@@ -5544,6 +5544,11 @@ let forgeProtectWithCatalyst = false;
           <div class="pd-inspector-meta">
             <div class="pd-inspector-name ${activeSlotEntry.enchant >= 7 ? 'high-enchant' : ''}">
               ${activeSlotEntry.locked ? '🔒 ' : ''}${escapeHtml(activeSlotEntry.displayName)}
+              ${
+                activeSlotEntry.setDef
+                  ? `<span style="margin-left:5px; padding:1px 6px; border-radius:999px; font-size:10.5px; font-weight:800; border:1px solid ${activeSlotEntry.setDef.auraColor}; color:${activeSlotEntry.setDef.auraColor}; background:rgba(15,23,42,0.75);">⚜ ${escapeHtml(activeSlotEntry.setDef.shortName)} 세트</span>`
+                  : ''
+              }
             </div>
             <div class="pd-inspector-stats">${escapeHtml(activeStatParts.join(' · ') || '기본 방어구')}</div>
             ${
@@ -5601,7 +5606,14 @@ let forgeProtectWithCatalyst = false;
                   <div class="pd-bag-swap-row rarity-${escapeHtml(cand.rarity)}">
                     <span class="pd-swap-icon" data-pd-swap-icon="${escapeHtml(cand.item.uid)}"></span>
                     <div class="pd-swap-info">
-                      <div class="pd-swap-name">${cand.locked ? '🔒 ' : ''}${escapeHtml(cand.displayName)}</div>
+                      <div class="pd-swap-name">
+                        ${cand.locked ? '🔒 ' : ''}${escapeHtml(cand.displayName)}
+                        ${
+                          cand.setDef
+                            ? `<span style="margin-left:4px; padding:0 5px; border-radius:999px; font-size:10px; font-weight:800; border:1px solid ${cand.setDef.auraColor}; color:${cand.setDef.auraColor};">⚜ ${escapeHtml(cand.setDef.shortName)} 세트</span>`
+                            : ''
+                        }
+                      </div>
                       <div class="pd-swap-sub">${
                         cand.canEquipNow
                           ? `공격 +${(cand.template?.atk || 0) + (cand.affix?.atk || 0)} · 방어 +${(cand.template?.def || 0) + (cand.affix?.def || 0)}`
@@ -5726,6 +5738,33 @@ let forgeProtectWithCatalyst = false;
                 : ''
             }
           </div>
+          ${
+            doll.setSummary?.activeSets?.length > 0
+              ? doll.setSummary.activeSets
+                  .map(
+                    (setEntry) => `
+                      <div class="pd-affix-summary-box" data-equip-set-box="${escapeHtml(setEntry.setId)}" style="border-color:${setEntry.auraColor}; margin-bottom:8px;">
+                        <div class="pd-affix-summary-head" style="display:flex; justify-content:space-between; align-items:center; color:${setEntry.auraColor};">
+                          <span>⚜ ${escapeHtml(setEntry.name)}</span>
+                          <span style="font-size:11px; font-weight:800;">${setEntry.pieceCount} / ${setEntry.totalPieces}부위</span>
+                        </div>
+                        <div style="display:flex; flex-direction:column; gap:4px; margin-top:5px;">
+                          ${setEntry.tiers
+                            .map(
+                              (tier) => `
+                                <div style="font-size:11px; line-height:1.35; padding:3px 6px; border-radius:4px; background:${tier.unlocked ? 'rgba(251, 191, 36, 0.12)' : 'rgba(15, 23, 42, 0.45)'}; color:${tier.unlocked ? '#fef08a' : '#64748b'}; border-left:2px solid ${tier.unlocked ? setEntry.auraColor : '#334155'};">
+                                  <strong>[${escapeHtml(tier.label)}]</strong> ${escapeHtml(tier.summary)}
+                                </div>
+                              `
+                            )
+                            .join('')}
+                        </div>
+                      </div>
+                    `
+                  )
+                  .join('')
+              : ''
+          }
           ${
             doll.affixSummary.count > 0
               ? `

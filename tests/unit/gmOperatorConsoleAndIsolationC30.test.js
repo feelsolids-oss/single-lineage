@@ -62,7 +62,7 @@ describe('[Phase C30] 운영자(is_gm) 전용 콘솔 및 9중 물리 경제·소
     expect(legendWeapons.every((it) => it.slot === 'weapon')).toBe(true);
 
     const seals = buildAllCollectionSealsList(GameData.ITEMS);
-    expect(seals).toHaveLength(130);
+    expect(seals).toHaveLength(194);
   });
 
   it('2) 직렬화 및 오픈필드 격리: GM 캐릭터는 모든 저장 아이템이 bound=true로 강제되고 몬스터 호스트 선출에서 제외된다', () => {

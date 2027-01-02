@@ -2414,6 +2414,792 @@
       "critBonus": 0.04,
       "bossTelegraphReduction": 0.04,
       "desc": "[전설 · Lv.54+] 고룡의 송곳니를 황금 사슬에 엮은 최상위 목걸이. 공격·방어·생존력과 함께 보스 예고 장판 피해를 4% 감면합니다."
+    },
+    {
+      "id": "sub_ironwall_buckler",
+      "name": "철벽 파수 방패",
+      "slot": "sub",
+      "equipSlot": "sub",
+      "equipCategory": "armor",
+      "grade": "rare",
+      "requiredLevel": 20,
+      "price": 12000,
+      "sellPrice": 2200,
+      "stackable": false,
+      "maxEnhance": 30,
+      "weight": 42,
+      "sprite": "shield_iron",
+      "classes": [
+        "knight",
+        "dark"
+      ],
+      "atk": 1,
+      "def": 10,
+      "bonusHp": 68,
+      "desc": "[희귀] 비늘 골짜기 파수대가 사용하던 강철 버클러. 전열 근접 직업의 중반 생존력을 든든하게 받쳐줍니다."
+    },
+    {
+      "id": "sub_whisper_ward",
+      "name": "속삭임 비전 수호부",
+      "slot": "sub",
+      "equipSlot": "sub",
+      "equipCategory": "armor",
+      "grade": "rare",
+      "requiredLevel": 20,
+      "price": 12500,
+      "sellPrice": 2300,
+      "stackable": false,
+      "maxEnhance": 30,
+      "weight": 18,
+      "sprite": "shield",
+      "classes": [
+        "elf",
+        "wizard",
+        "dark"
+      ],
+      "atk": 3,
+      "def": 8,
+      "bonusHp": 50,
+      "bonusMp": 45,
+      "desc": "[희귀] 고대 룬 결계가 새겨진 경량 수호부. 방패를 들지 않는 원거리·마도·암살 직업의 보조 슬롯 공백을 메웁니다."
+    },
+    {
+      "id": "sub_eclipse_grimoire",
+      "name": "일식의 심연 성배",
+      "slot": "sub",
+      "equipSlot": "sub",
+      "equipCategory": "armor",
+      "grade": "legendary",
+      "requiredLevel": 56,
+      "price": 82000,
+      "sellPrice": 15000,
+      "stackable": false,
+      "maxEnhance": 30,
+      "weight": 26,
+      "sprite": "shield_gold",
+      "classes": [
+        "knight",
+        "elf",
+        "wizard",
+        "dark"
+      ],
+      "atk": 11,
+      "def": 20,
+      "bonusHp": 155,
+      "bonusMp": 95,
+      "critBonus": 0.03,
+      "bossTelegraphReduction": 0.03,
+      "desc": "[전설] 일식의 마력을 머금은 공격 특화 보조 성물. 높은 공격력·치명타와 보스 장판 감면을 동시에 부여합니다."
+    },
+    {
+      "id": "neck_bone_talisman",
+      "name": "망령지휘관의 뼈목걸이",
+      "slot": "necklace",
+      "equipSlot": "necklace",
+      "equipCategory": "armor",
+      "grade": "unique",
+      "requiredLevel": 40,
+      "price": 36000,
+      "sellPrice": 6800,
+      "stackable": false,
+      "maxEnhance": 30,
+      "weight": 6,
+      "sprite": "necklace",
+      "classes": [
+        "knight",
+        "elf",
+        "wizard",
+        "dark"
+      ],
+      "atk": 5,
+      "def": 8,
+      "bonusHp": 115,
+      "hitBonus": 0.02,
+      "desc": "[영웅] 지하 묘지 망령 지휘관의 핵으로 깎은 부적 목걸이. 중후반 명중과 생존력을 고르게 끌어올립니다."
+    },
+    {
+      "id": "neck_starlight_medallion",
+      "name": "별빛 마력 메달리온",
+      "slot": "necklace",
+      "equipSlot": "necklace",
+      "equipCategory": "armor",
+      "grade": "unique",
+      "requiredLevel": 44,
+      "price": 42000,
+      "sellPrice": 7800,
+      "stackable": false,
+      "maxEnhance": 30,
+      "weight": 6,
+      "sprite": "necklace_gold",
+      "classes": [
+        "knight",
+        "elf",
+        "wizard",
+        "dark"
+      ],
+      "atk": 6,
+      "def": 7,
+      "bonusHp": 95,
+      "bonusMp": 85,
+      "critBonus": 0.03,
+      "desc": "[영웅] 별철 원석에 비전 마력을 응축한 영웅 메달리온. 치명타와 최대 마나를 함께 보강합니다."
+    },
+    {
+      "id": "neck_void_sovereign",
+      "name": "공허 제왕의 성물 목걸이",
+      "slot": "necklace",
+      "equipSlot": "necklace",
+      "equipCategory": "armor",
+      "grade": "legendary",
+      "requiredLevel": 58,
+      "price": 86000,
+      "sellPrice": 16000,
+      "stackable": false,
+      "maxEnhance": 30,
+      "weight": 8,
+      "sprite": "necklace_gold",
+      "classes": [
+        "knight",
+        "elf",
+        "wizard",
+        "dark"
+      ],
+      "atk": 10,
+      "def": 12,
+      "bonusHp": 175,
+      "critBonus": 0.04,
+      "bossTelegraphReduction": 0.03,
+      "desc": "[전설] 심연 최심부 제왕의 권능이 깃든 최상위 목걸이. 압도적인 화력과 보스 장판 저항을 선사합니다."
+    },
+    {
+      "id": "ring_blood_oath",
+      "name": "적혈석 결사 반지",
+      "slot": "ring",
+      "equipSlot": "ring",
+      "equipCategory": "armor",
+      "grade": "unique",
+      "requiredLevel": 42,
+      "price": 38000,
+      "sellPrice": 7000,
+      "stackable": false,
+      "maxEnhance": 30,
+      "weight": 5,
+      "sprite": "ring_ruby",
+      "classes": [
+        "knight",
+        "elf",
+        "wizard",
+        "dark"
+      ],
+      "atk": 8,
+      "def": 5,
+      "bonusHp": 85,
+      "critBonus": 0.02,
+      "desc": "[영웅] 붉은 적혈석에 결사의 맹세를 새긴 공격형 영웅 반지. 심연 인장 반지와 쌍으로 착용하기 좋습니다."
+    },
+    {
+      "id": "ring_archwyrm_ember",
+      "name": "고룡 지배자의 업화 반지",
+      "slot": "ring",
+      "equipSlot": "ring",
+      "equipCategory": "armor",
+      "grade": "legendary",
+      "requiredLevel": 56,
+      "price": 78000,
+      "sellPrice": 14500,
+      "stackable": false,
+      "maxEnhance": 30,
+      "weight": 5,
+      "sprite": "ring_ruby",
+      "classes": [
+        "knight",
+        "elf",
+        "wizard",
+        "dark"
+      ],
+      "atk": 11,
+      "def": 8,
+      "bonusHp": 130,
+      "critBonus": 0.04,
+      "hitBonus": 0.02,
+      "desc": "[전설] 잿빛 고룡의 심장 불씨를 세공한 맹공형 전설 반지. 치명타와 명중을 극한까지 끌어올립니다."
+    },
+    {
+      "id": "ring_void_bastion",
+      "name": "공허 성채의 결계 반지",
+      "slot": "ring",
+      "equipSlot": "ring",
+      "equipCategory": "armor",
+      "grade": "legendary",
+      "requiredLevel": 57,
+      "price": 80000,
+      "sellPrice": 14800,
+      "stackable": false,
+      "maxEnhance": 30,
+      "weight": 5,
+      "sprite": "ring_azure",
+      "classes": [
+        "knight",
+        "elf",
+        "wizard",
+        "dark"
+      ],
+      "atk": 8,
+      "def": 12,
+      "bonusHp": 165,
+      "bossTelegraphReduction": 0.03,
+      "desc": "[전설] 공허의 충격을 흘려보내는 수호형 전설 반지. 고단계 균열과 심층 탑 정복의 필수 장신구입니다."
+    },
+    {
+      "id": "cloak_wyrmwing_shroud",
+      "name": "검은 비늘 비룡 망토",
+      "slot": "cloak",
+      "equipSlot": "cloak",
+      "equipCategory": "armor",
+      "grade": "unique",
+      "requiredLevel": 48,
+      "price": 45000,
+      "sellPrice": 8200,
+      "stackable": false,
+      "maxEnhance": 30,
+      "weight": 26,
+      "sprite": "cloak_red",
+      "classes": [
+        "knight",
+        "elf",
+        "wizard",
+        "dark"
+      ],
+      "atk": 5,
+      "def": 16,
+      "bonusHp": 125,
+      "bossTelegraphReduction": 0.02,
+      "desc": "[영웅] 검은 비늘 협곡 비룡의 익막을 무두질해 만든 고방어 망토. 화염과 충격파를 효과적으로 감쇄합니다."
+    },
+    {
+      "id": "gloves_shadow_gauntlet",
+      "name": "암영 결사 전투장갑",
+      "slot": "gloves",
+      "equipSlot": "gloves",
+      "equipCategory": "armor",
+      "grade": "unique",
+      "requiredLevel": 43,
+      "price": 40000,
+      "sellPrice": 7400,
+      "stackable": false,
+      "maxEnhance": 30,
+      "weight": 22,
+      "sprite": "gloves",
+      "classes": [
+        "knight",
+        "elf",
+        "wizard",
+        "dark"
+      ],
+      "atk": 7,
+      "def": 11,
+      "bonusHp": 85,
+      "critBonus": 0.02,
+      "desc": "[영웅] 예리한 타격 감각을 극대화한 결사단 정예 전투장갑. 공격력과 치명타가 뛰어납니다."
+    },
+    {
+      "id": "boots_wyrmscale_greaves",
+      "name": "검은 비늘 강철 각반",
+      "slot": "boots",
+      "equipSlot": "boots",
+      "equipCategory": "armor",
+      "grade": "unique",
+      "requiredLevel": 48,
+      "price": 44000,
+      "sellPrice": 8000,
+      "stackable": false,
+      "maxEnhance": 30,
+      "weight": 28,
+      "sprite": "boots_dark",
+      "classes": [
+        "knight",
+        "elf",
+        "wizard",
+        "dark"
+      ],
+      "atk": 6,
+      "def": 15,
+      "bonusHp": 120,
+      "desc": "[영웅] 고룡 비늘과 별철 판금을 덧댄 중후반 정예 각반. 거친 협곡과 화산 지형에서도 흔들림 없는 방호력을 제공합니다."
+    },
+    {
+      "id": "set_knight_citadel_helm",
+      "name": "성채수호자의 황금 투구",
+      "setId": "set_knight_citadel",
+      "slot": "helm",
+      "equipSlot": "helm",
+      "equipCategory": "armor",
+      "grade": "legendary",
+      "requiredLevel": 56,
+      "price": 84000,
+      "sellPrice": 15500,
+      "stackable": false,
+      "maxEnhance": 30,
+      "weight": 42,
+      "sprite": "helm_gold",
+      "classes": [
+        "knight"
+      ],
+      "atk": 8,
+      "def": 22,
+      "bonusHp": 195,
+      "desc": "[전설 · 발트라 성채수호자 세트] 철갑기사 전용 성채 수호 판금 투구. 2/4/5세트 장착 시 강력한 반격·방벽 세트 효과와 황금 성채 오라가 깨어납니다."
+    },
+    {
+      "id": "set_knight_citadel_armor",
+      "name": "성채수호자의 중갑 판금",
+      "setId": "set_knight_citadel",
+      "slot": "armor",
+      "equipSlot": "armor",
+      "equipCategory": "armor",
+      "grade": "legendary",
+      "requiredLevel": 56,
+      "price": 96000,
+      "sellPrice": 17500,
+      "stackable": false,
+      "maxEnhance": 30,
+      "weight": 78,
+      "sprite": "armor_gold",
+      "classes": [
+        "knight"
+      ],
+      "atk": 9,
+      "def": 41,
+      "bonusHp": 330,
+      "bossTelegraphReduction": 0.04,
+      "desc": "[전설 · 발트라 성채수호자 세트] 철갑기사 전용 결의의 성채 정예 흉갑. 2/4/5세트 장착 시 보스 장판 감면과 반격·충격파 위력이 대폭 증폭됩니다."
+    },
+    {
+      "id": "set_knight_citadel_cloak",
+      "name": "성채수호자의 결의 망토",
+      "setId": "set_knight_citadel",
+      "slot": "cloak",
+      "equipSlot": "cloak",
+      "equipCategory": "armor",
+      "grade": "legendary",
+      "requiredLevel": 56,
+      "price": 78000,
+      "sellPrice": 14200,
+      "stackable": false,
+      "maxEnhance": 30,
+      "weight": 28,
+      "sprite": "cloak_red",
+      "classes": [
+        "knight"
+      ],
+      "atk": 6,
+      "def": 19,
+      "bonusHp": 160,
+      "desc": "[전설 · 발트라 성채수호자 세트] 성채 문장이 금사로 수놓인 철갑기사 전용 전설 망토."
+    },
+    {
+      "id": "set_knight_citadel_gloves",
+      "name": "성채수호자의 강철 건틀릿",
+      "setId": "set_knight_citadel",
+      "slot": "gloves",
+      "equipSlot": "gloves",
+      "equipCategory": "armor",
+      "grade": "legendary",
+      "requiredLevel": 56,
+      "price": 76000,
+      "sellPrice": 13800,
+      "stackable": false,
+      "maxEnhance": 30,
+      "weight": 30,
+      "sprite": "gloves_gold",
+      "classes": [
+        "knight"
+      ],
+      "atk": 8,
+      "def": 17,
+      "bonusHp": 145,
+      "hitBonus": 0.02,
+      "desc": "[전설 · 발트라 성채수호자 세트] 대검 파지력을 극대화한 철갑기사 전용 전설 건틀릿."
+    },
+    {
+      "id": "set_knight_citadel_boots",
+      "name": "성채수호자의 철벽 그리브",
+      "setId": "set_knight_citadel",
+      "slot": "boots",
+      "equipSlot": "boots",
+      "equipCategory": "armor",
+      "grade": "legendary",
+      "requiredLevel": 56,
+      "price": 76000,
+      "sellPrice": 13800,
+      "stackable": false,
+      "maxEnhance": 30,
+      "weight": 32,
+      "sprite": "boots_gold",
+      "classes": [
+        "knight"
+      ],
+      "atk": 6,
+      "def": 18,
+      "bonusHp": 150,
+      "desc": "[전설 · 발트라 성채수호자 세트] 어떤 충격에도 물러서지 않는 철갑기사 전용 전설 중갑 그리브."
+    },
+    {
+      "id": "set_elf_windstalker_helm",
+      "name": "바람추적자의 정령 관모",
+      "setId": "set_elf_windstalker",
+      "slot": "helm",
+      "equipSlot": "helm",
+      "equipCategory": "armor",
+      "grade": "legendary",
+      "requiredLevel": 56,
+      "price": 84000,
+      "sellPrice": 15500,
+      "stackable": false,
+      "maxEnhance": 30,
+      "weight": 22,
+      "sprite": "helm_crown",
+      "classes": [
+        "elf"
+      ],
+      "atk": 9,
+      "def": 18,
+      "bonusHp": 165,
+      "hitBonus": 0.02,
+      "desc": "[전설 · 신록의 바람추적자 세트] 숲의 엘프 전용 정령 관모. 2/4/5세트 장착 시 공격속도·더블히트·활 스킬 피해와 비취 질풍 오라가 깨어납니다."
+    },
+    {
+      "id": "set_elf_windstalker_armor",
+      "name": "바람추적자의 비취 경갑",
+      "setId": "set_elf_windstalker",
+      "slot": "armor",
+      "equipSlot": "armor",
+      "equipCategory": "armor",
+      "grade": "legendary",
+      "requiredLevel": 56,
+      "price": 96000,
+      "sellPrice": 17500,
+      "stackable": false,
+      "maxEnhance": 30,
+      "weight": 42,
+      "sprite": "armor_legend",
+      "classes": [
+        "elf"
+      ],
+      "atk": 11,
+      "def": 34,
+      "bonusHp": 265,
+      "critBonus": 0.03,
+      "desc": "[전설 · 신록의 바람추적자 세트] 정령목과 고룡 비늘을 엮은 엘프 전용 전설 경갑."
+    },
+    {
+      "id": "set_elf_windstalker_cloak",
+      "name": "바람추적자의 깃털 망토",
+      "setId": "set_elf_windstalker",
+      "slot": "cloak",
+      "equipSlot": "cloak",
+      "equipCategory": "armor",
+      "grade": "legendary",
+      "requiredLevel": 56,
+      "price": 78000,
+      "sellPrice": 14200,
+      "stackable": false,
+      "maxEnhance": 30,
+      "weight": 18,
+      "sprite": "cloak_green",
+      "classes": [
+        "elf"
+      ],
+      "atk": 8,
+      "def": 16,
+      "bonusHp": 135,
+      "desc": "[전설 · 신록의 바람추적자 세트] 바람의 기류를 타고 재빠른 사격 기동을 돕는 엘프 전용 전설 망토."
+    },
+    {
+      "id": "set_elf_windstalker_gloves",
+      "name": "바람추적자의 궁수 장갑",
+      "setId": "set_elf_windstalker",
+      "slot": "gloves",
+      "equipSlot": "gloves",
+      "equipCategory": "armor",
+      "grade": "legendary",
+      "requiredLevel": 56,
+      "price": 76000,
+      "sellPrice": 13800,
+      "stackable": false,
+      "maxEnhance": 30,
+      "weight": 18,
+      "sprite": "gloves_gold",
+      "classes": [
+        "elf"
+      ],
+      "atk": 10,
+      "def": 14,
+      "bonusHp": 120,
+      "hitBonus": 0.03,
+      "desc": "[전설 · 신록의 바람추적자 세트] 활시위의 떨림을 완벽히 제어하는 엘프 전용 전설 사격 장갑."
+    },
+    {
+      "id": "set_elf_windstalker_boots",
+      "name": "바람추적자의 질풍 장화",
+      "setId": "set_elf_windstalker",
+      "slot": "boots",
+      "equipSlot": "boots",
+      "equipCategory": "armor",
+      "grade": "legendary",
+      "requiredLevel": 56,
+      "price": 76000,
+      "sellPrice": 13800,
+      "stackable": false,
+      "maxEnhance": 30,
+      "weight": 20,
+      "sprite": "boots_gold",
+      "classes": [
+        "elf"
+      ],
+      "atk": 8,
+      "def": 15,
+      "bonusHp": 130,
+      "desc": "[전설 · 신록의 바람추적자 세트] 숲과 협곡을 바람처럼 누비는 엘프 전용 전설 장화."
+    },
+    {
+      "id": "set_wizard_nebula_helm",
+      "name": "성운현자의 비전 티아라",
+      "setId": "set_wizard_nebula",
+      "slot": "helm",
+      "equipSlot": "helm",
+      "equipCategory": "armor",
+      "grade": "legendary",
+      "requiredLevel": 56,
+      "price": 84000,
+      "sellPrice": 15500,
+      "stackable": false,
+      "maxEnhance": 30,
+      "weight": 18,
+      "sprite": "helm_crown",
+      "classes": [
+        "wizard"
+      ],
+      "atk": 10,
+      "def": 17,
+      "bonusHp": 145,
+      "bonusMp": 95,
+      "desc": "[전설 · 심연의 성운현자 세트] 흑마법사 전용 비전 티아라. 2/4/5세트 장착 시 마력 보호막 강화·주문 피해 증폭 및 자수정 마법진 오라가 깨어납니다."
+    },
+    {
+      "id": "set_wizard_nebula_armor",
+      "name": "성운현자의 자수정 예복",
+      "setId": "set_wizard_nebula",
+      "slot": "armor",
+      "equipSlot": "armor",
+      "equipCategory": "armor",
+      "grade": "legendary",
+      "requiredLevel": 56,
+      "price": 96000,
+      "sellPrice": 17500,
+      "stackable": false,
+      "maxEnhance": 30,
+      "weight": 32,
+      "sprite": "armor_robe",
+      "classes": [
+        "wizard"
+      ],
+      "atk": 12,
+      "def": 31,
+      "bonusHp": 245,
+      "bonusMp": 150,
+      "desc": "[전설 · 심연의 성운현자 세트] 별빛 룬을 직조해 마나 순환과 방호력을 동시에 끌어올린 흑마법사 전용 전설 로브."
+    },
+    {
+      "id": "set_wizard_nebula_cloak",
+      "name": "성운현자의 별그림자 망토",
+      "setId": "set_wizard_nebula",
+      "slot": "cloak",
+      "equipSlot": "cloak",
+      "equipCategory": "armor",
+      "grade": "legendary",
+      "requiredLevel": 56,
+      "price": 78000,
+      "sellPrice": 14200,
+      "stackable": false,
+      "maxEnhance": 30,
+      "weight": 16,
+      "sprite": "cloak_purple",
+      "classes": [
+        "wizard"
+      ],
+      "atk": 9,
+      "def": 15,
+      "bonusHp": 125,
+      "bonusMp": 75,
+      "desc": "[전설 · 심연의 성운현자 세트] 심연의 성운 마력을 머금은 흑마법사 전용 전설 망토."
+    },
+    {
+      "id": "set_wizard_nebula_gloves",
+      "name": "성운현자의 룬 각인 장갑",
+      "setId": "set_wizard_nebula",
+      "slot": "gloves",
+      "equipSlot": "gloves",
+      "equipCategory": "armor",
+      "grade": "legendary",
+      "requiredLevel": 56,
+      "price": 76000,
+      "sellPrice": 13800,
+      "stackable": false,
+      "maxEnhance": 30,
+      "weight": 14,
+      "sprite": "gloves_gold",
+      "classes": [
+        "wizard"
+      ],
+      "atk": 10,
+      "def": 13,
+      "bonusHp": 110,
+      "bonusMp": 65,
+      "critBonus": 0.03,
+      "desc": "[전설 · 심연의 성운현자 세트] 영창 집속력을 극대화하는 흑마법사 전용 전설 비전 장갑."
+    },
+    {
+      "id": "set_wizard_nebula_boots",
+      "name": "성운현자의 성좌 단화",
+      "setId": "set_wizard_nebula",
+      "slot": "boots",
+      "equipSlot": "boots",
+      "equipCategory": "armor",
+      "grade": "legendary",
+      "requiredLevel": 56,
+      "price": 76000,
+      "sellPrice": 13800,
+      "stackable": false,
+      "maxEnhance": 30,
+      "weight": 16,
+      "sprite": "boots_gold",
+      "classes": [
+        "wizard"
+      ],
+      "atk": 8,
+      "def": 14,
+      "bonusHp": 120,
+      "bonusMp": 60,
+      "desc": "[전설 · 심연의 성운현자 세트] 마력 파동을 지면에 안정시키는 흑마법사 전용 전설 단화."
+    },
+    {
+      "id": "set_dark_phantom_helm",
+      "name": "환영집행자의 칠흑 복면",
+      "setId": "set_dark_phantom",
+      "slot": "helm",
+      "equipSlot": "helm",
+      "equipCategory": "armor",
+      "grade": "legendary",
+      "requiredLevel": 56,
+      "price": 84000,
+      "sellPrice": 15500,
+      "stackable": false,
+      "maxEnhance": 30,
+      "weight": 20,
+      "sprite": "helm_hood",
+      "classes": [
+        "dark"
+      ],
+      "atk": 10,
+      "def": 18,
+      "bonusHp": 160,
+      "critBonus": 0.03,
+      "desc": "[전설 · 칠흑의 환영집행자 세트] 그림자 암살자 전용 칠흑 후드 복면. 2/4/5세트 장착 시 치명·이중타격·흡혈 및 칠흑 잔영 오라가 깨어납니다."
+    },
+    {
+      "id": "set_dark_phantom_armor",
+      "name": "환영집행자의 암살 흉갑",
+      "setId": "set_dark_phantom",
+      "slot": "armor",
+      "equipSlot": "armor",
+      "equipCategory": "armor",
+      "grade": "legendary",
+      "requiredLevel": 56,
+      "price": 96000,
+      "sellPrice": 17500,
+      "stackable": false,
+      "maxEnhance": 30,
+      "weight": 38,
+      "sprite": "armor_leather",
+      "classes": [
+        "dark"
+      ],
+      "atk": 12,
+      "def": 34,
+      "bonusHp": 260,
+      "critBonus": 0.04,
+      "desc": "[전설 · 칠흑의 환영집행자 세트] 소리 없이 급소를 노리는 그림자 암살자 전용 전설 암살 흉갑."
+    },
+    {
+      "id": "set_dark_phantom_cloak",
+      "name": "환영집행자의 잔영 망토",
+      "setId": "set_dark_phantom",
+      "slot": "cloak",
+      "equipSlot": "cloak",
+      "equipCategory": "armor",
+      "grade": "legendary",
+      "requiredLevel": 56,
+      "price": 78000,
+      "sellPrice": 14200,
+      "stackable": false,
+      "maxEnhance": 30,
+      "weight": 18,
+      "sprite": "cloak_purple",
+      "classes": [
+        "dark"
+      ],
+      "atk": 9,
+      "def": 15,
+      "bonusHp": 130,
+      "desc": "[전설 · 칠흑의 환영집행자 세트] 어둠 속에 잔상을 남기는 그림자 암살자 전용 전설 망토."
+    },
+    {
+      "id": "set_dark_phantom_gloves",
+      "name": "환영집행자의 혈인 수갑",
+      "setId": "set_dark_phantom",
+      "slot": "gloves",
+      "equipSlot": "gloves",
+      "equipCategory": "armor",
+      "grade": "legendary",
+      "requiredLevel": 56,
+      "price": 76000,
+      "sellPrice": 13800,
+      "stackable": false,
+      "maxEnhance": 30,
+      "weight": 18,
+      "sprite": "gloves_gold",
+      "classes": [
+        "dark"
+      ],
+      "atk": 11,
+      "def": 14,
+      "bonusHp": 115,
+      "critBonus": 0.03,
+      "desc": "[전설 · 칠흑의 환영집행자 세트] 쌍검 연격 속도를 극한으로 끌어올리는 암살자 전용 전설 수갑."
+    },
+    {
+      "id": "set_dark_phantom_boots",
+      "name": "환영집행자의 무음 암행화",
+      "setId": "set_dark_phantom",
+      "slot": "boots",
+      "equipSlot": "boots",
+      "equipCategory": "armor",
+      "grade": "legendary",
+      "requiredLevel": 56,
+      "price": 76000,
+      "sellPrice": 13800,
+      "stackable": false,
+      "maxEnhance": 30,
+      "weight": 18,
+      "sprite": "boots_dark",
+      "classes": [
+        "dark"
+      ],
+      "atk": 9,
+      "def": 14,
+      "bonusHp": 125,
+      "desc": "[전설 · 칠흑의 환영집행자 세트] 발소리조차 지워버리는 그림자 암살자 전용 전설 암행화."
     }
   ],
   "craftRecipes": [
@@ -3008,6 +3794,566 @@
         }
       ],
       "desc": "고룡의 업화 심장과 검은 비늘을 세공해 공방·치명타 균형이 뛰어난 전 직업 공용 엔드급 수호부(Lv.57+, 안전 +4)를 확정 제작합니다."
+    },
+    {
+      "id": "craft_set_knight_citadel_helm",
+      "name": "성채수호자의 황금 투구 단조",
+      "category": "armor",
+      "resultItemId": "set_knight_citadel_helm",
+      "resultQty": 1,
+      "croniaCost": 28000,
+      "sortOrder": 202,
+      "materials": [
+        {
+          "itemId": "black_wyrm_scale",
+          "qty": 8
+        },
+        {
+          "itemId": "archwyrm_flame_heart",
+          "qty": 1
+        },
+        {
+          "itemId": "bound_abyss_crystal",
+          "qty": 8
+        },
+        {
+          "itemId": "star_iron",
+          "qty": 4
+        }
+      ],
+      "desc": "고룡 심장과 검은 비늘·결속의 심연 결정을 벼려 직업 전용 세트 방어구 [성채수호자의 황금 투구]을(를) 확정 단조합니다."
+    },
+    {
+      "id": "craft_set_knight_citadel_armor",
+      "name": "성채수호자의 중갑 판금 단조",
+      "category": "armor",
+      "resultItemId": "set_knight_citadel_armor",
+      "resultQty": 1,
+      "croniaCost": 36000,
+      "sortOrder": 204,
+      "materials": [
+        {
+          "itemId": "black_wyrm_scale",
+          "qty": 12
+        },
+        {
+          "itemId": "archwyrm_flame_heart",
+          "qty": 2
+        },
+        {
+          "itemId": "bound_abyss_crystal",
+          "qty": 12
+        },
+        {
+          "itemId": "star_iron",
+          "qty": 5
+        }
+      ],
+      "desc": "고룡 심장과 검은 비늘·결속의 심연 결정을 벼려 직업 전용 세트 방어구 [성채수호자의 중갑 판금]을(를) 확정 단조합니다."
+    },
+    {
+      "id": "craft_set_knight_citadel_cloak",
+      "name": "성채수호자의 결의 망토 단조",
+      "category": "armor",
+      "resultItemId": "set_knight_citadel_cloak",
+      "resultQty": 1,
+      "croniaCost": 26000,
+      "sortOrder": 206,
+      "materials": [
+        {
+          "itemId": "black_wyrm_scale",
+          "qty": 7
+        },
+        {
+          "itemId": "archwyrm_flame_heart",
+          "qty": 1
+        },
+        {
+          "itemId": "bound_abyss_crystal",
+          "qty": 7
+        },
+        {
+          "itemId": "star_iron",
+          "qty": 3
+        }
+      ],
+      "desc": "고룡 심장과 검은 비늘·결속의 심연 결정을 벼려 직업 전용 세트 방어구 [성채수호자의 결의 망토]을(를) 확정 단조합니다."
+    },
+    {
+      "id": "craft_set_knight_citadel_gloves",
+      "name": "성채수호자의 강철 건틀릿 단조",
+      "category": "armor",
+      "resultItemId": "set_knight_citadel_gloves",
+      "resultQty": 1,
+      "croniaCost": 25000,
+      "sortOrder": 208,
+      "materials": [
+        {
+          "itemId": "black_wyrm_scale",
+          "qty": 7
+        },
+        {
+          "itemId": "archwyrm_flame_heart",
+          "qty": 1
+        },
+        {
+          "itemId": "bound_abyss_crystal",
+          "qty": 6
+        },
+        {
+          "itemId": "star_iron",
+          "qty": 3
+        }
+      ],
+      "desc": "고룡 심장과 검은 비늘·결속의 심연 결정을 벼려 직업 전용 세트 방어구 [성채수호자의 강철 건틀릿]을(를) 확정 단조합니다."
+    },
+    {
+      "id": "craft_set_knight_citadel_boots",
+      "name": "성채수호자의 철벽 그리브 단조",
+      "category": "armor",
+      "resultItemId": "set_knight_citadel_boots",
+      "resultQty": 1,
+      "croniaCost": 25000,
+      "sortOrder": 210,
+      "materials": [
+        {
+          "itemId": "black_wyrm_scale",
+          "qty": 7
+        },
+        {
+          "itemId": "archwyrm_flame_heart",
+          "qty": 1
+        },
+        {
+          "itemId": "bound_abyss_crystal",
+          "qty": 6
+        },
+        {
+          "itemId": "star_iron",
+          "qty": 3
+        }
+      ],
+      "desc": "고룡 심장과 검은 비늘·결속의 심연 결정을 벼려 직업 전용 세트 방어구 [성채수호자의 철벽 그리브]을(를) 확정 단조합니다."
+    },
+    {
+      "id": "craft_set_elf_windstalker_helm",
+      "name": "바람추적자의 정령 관모 단조",
+      "category": "armor",
+      "resultItemId": "set_elf_windstalker_helm",
+      "resultQty": 1,
+      "croniaCost": 28000,
+      "sortOrder": 212,
+      "materials": [
+        {
+          "itemId": "black_wyrm_scale",
+          "qty": 8
+        },
+        {
+          "itemId": "archwyrm_flame_heart",
+          "qty": 1
+        },
+        {
+          "itemId": "bound_abyss_crystal",
+          "qty": 8
+        },
+        {
+          "itemId": "star_iron",
+          "qty": 4
+        }
+      ],
+      "desc": "고룡 심장과 검은 비늘·결속의 심연 결정을 벼려 직업 전용 세트 방어구 [바람추적자의 정령 관모]을(를) 확정 단조합니다."
+    },
+    {
+      "id": "craft_set_elf_windstalker_armor",
+      "name": "바람추적자의 비취 경갑 단조",
+      "category": "armor",
+      "resultItemId": "set_elf_windstalker_armor",
+      "resultQty": 1,
+      "croniaCost": 36000,
+      "sortOrder": 214,
+      "materials": [
+        {
+          "itemId": "black_wyrm_scale",
+          "qty": 12
+        },
+        {
+          "itemId": "archwyrm_flame_heart",
+          "qty": 2
+        },
+        {
+          "itemId": "bound_abyss_crystal",
+          "qty": 12
+        },
+        {
+          "itemId": "star_iron",
+          "qty": 5
+        }
+      ],
+      "desc": "고룡 심장과 검은 비늘·결속의 심연 결정을 벼려 직업 전용 세트 방어구 [바람추적자의 비취 경갑]을(를) 확정 단조합니다."
+    },
+    {
+      "id": "craft_set_elf_windstalker_cloak",
+      "name": "바람추적자의 깃털 망토 단조",
+      "category": "armor",
+      "resultItemId": "set_elf_windstalker_cloak",
+      "resultQty": 1,
+      "croniaCost": 26000,
+      "sortOrder": 216,
+      "materials": [
+        {
+          "itemId": "black_wyrm_scale",
+          "qty": 7
+        },
+        {
+          "itemId": "archwyrm_flame_heart",
+          "qty": 1
+        },
+        {
+          "itemId": "bound_abyss_crystal",
+          "qty": 7
+        },
+        {
+          "itemId": "star_iron",
+          "qty": 3
+        }
+      ],
+      "desc": "고룡 심장과 검은 비늘·결속의 심연 결정을 벼려 직업 전용 세트 방어구 [바람추적자의 깃털 망토]을(를) 확정 단조합니다."
+    },
+    {
+      "id": "craft_set_elf_windstalker_gloves",
+      "name": "바람추적자의 궁수 장갑 단조",
+      "category": "armor",
+      "resultItemId": "set_elf_windstalker_gloves",
+      "resultQty": 1,
+      "croniaCost": 25000,
+      "sortOrder": 218,
+      "materials": [
+        {
+          "itemId": "black_wyrm_scale",
+          "qty": 7
+        },
+        {
+          "itemId": "archwyrm_flame_heart",
+          "qty": 1
+        },
+        {
+          "itemId": "bound_abyss_crystal",
+          "qty": 6
+        },
+        {
+          "itemId": "star_iron",
+          "qty": 3
+        }
+      ],
+      "desc": "고룡 심장과 검은 비늘·결속의 심연 결정을 벼려 직업 전용 세트 방어구 [바람추적자의 궁수 장갑]을(를) 확정 단조합니다."
+    },
+    {
+      "id": "craft_set_elf_windstalker_boots",
+      "name": "바람추적자의 질풍 장화 단조",
+      "category": "armor",
+      "resultItemId": "set_elf_windstalker_boots",
+      "resultQty": 1,
+      "croniaCost": 25000,
+      "sortOrder": 220,
+      "materials": [
+        {
+          "itemId": "black_wyrm_scale",
+          "qty": 7
+        },
+        {
+          "itemId": "archwyrm_flame_heart",
+          "qty": 1
+        },
+        {
+          "itemId": "bound_abyss_crystal",
+          "qty": 6
+        },
+        {
+          "itemId": "star_iron",
+          "qty": 3
+        }
+      ],
+      "desc": "고룡 심장과 검은 비늘·결속의 심연 결정을 벼려 직업 전용 세트 방어구 [바람추적자의 질풍 장화]을(를) 확정 단조합니다."
+    },
+    {
+      "id": "craft_set_wizard_nebula_helm",
+      "name": "성운현자의 비전 티아라 단조",
+      "category": "armor",
+      "resultItemId": "set_wizard_nebula_helm",
+      "resultQty": 1,
+      "croniaCost": 28000,
+      "sortOrder": 222,
+      "materials": [
+        {
+          "itemId": "black_wyrm_scale",
+          "qty": 8
+        },
+        {
+          "itemId": "archwyrm_flame_heart",
+          "qty": 1
+        },
+        {
+          "itemId": "bound_abyss_crystal",
+          "qty": 8
+        },
+        {
+          "itemId": "star_iron",
+          "qty": 4
+        }
+      ],
+      "desc": "고룡 심장과 검은 비늘·결속의 심연 결정을 벼려 직업 전용 세트 방어구 [성운현자의 비전 티아라]을(를) 확정 단조합니다."
+    },
+    {
+      "id": "craft_set_wizard_nebula_armor",
+      "name": "성운현자의 자수정 예복 단조",
+      "category": "armor",
+      "resultItemId": "set_wizard_nebula_armor",
+      "resultQty": 1,
+      "croniaCost": 36000,
+      "sortOrder": 224,
+      "materials": [
+        {
+          "itemId": "black_wyrm_scale",
+          "qty": 12
+        },
+        {
+          "itemId": "archwyrm_flame_heart",
+          "qty": 2
+        },
+        {
+          "itemId": "bound_abyss_crystal",
+          "qty": 12
+        },
+        {
+          "itemId": "star_iron",
+          "qty": 5
+        }
+      ],
+      "desc": "고룡 심장과 검은 비늘·결속의 심연 결정을 벼려 직업 전용 세트 방어구 [성운현자의 자수정 예복]을(를) 확정 단조합니다."
+    },
+    {
+      "id": "craft_set_wizard_nebula_cloak",
+      "name": "성운현자의 별그림자 망토 단조",
+      "category": "armor",
+      "resultItemId": "set_wizard_nebula_cloak",
+      "resultQty": 1,
+      "croniaCost": 26000,
+      "sortOrder": 226,
+      "materials": [
+        {
+          "itemId": "black_wyrm_scale",
+          "qty": 7
+        },
+        {
+          "itemId": "archwyrm_flame_heart",
+          "qty": 1
+        },
+        {
+          "itemId": "bound_abyss_crystal",
+          "qty": 7
+        },
+        {
+          "itemId": "star_iron",
+          "qty": 3
+        }
+      ],
+      "desc": "고룡 심장과 검은 비늘·결속의 심연 결정을 벼려 직업 전용 세트 방어구 [성운현자의 별그림자 망토]을(를) 확정 단조합니다."
+    },
+    {
+      "id": "craft_set_wizard_nebula_gloves",
+      "name": "성운현자의 룬 각인 장갑 단조",
+      "category": "armor",
+      "resultItemId": "set_wizard_nebula_gloves",
+      "resultQty": 1,
+      "croniaCost": 25000,
+      "sortOrder": 228,
+      "materials": [
+        {
+          "itemId": "black_wyrm_scale",
+          "qty": 7
+        },
+        {
+          "itemId": "archwyrm_flame_heart",
+          "qty": 1
+        },
+        {
+          "itemId": "bound_abyss_crystal",
+          "qty": 6
+        },
+        {
+          "itemId": "star_iron",
+          "qty": 3
+        }
+      ],
+      "desc": "고룡 심장과 검은 비늘·결속의 심연 결정을 벼려 직업 전용 세트 방어구 [성운현자의 룬 각인 장갑]을(를) 확정 단조합니다."
+    },
+    {
+      "id": "craft_set_wizard_nebula_boots",
+      "name": "성운현자의 성좌 단화 단조",
+      "category": "armor",
+      "resultItemId": "set_wizard_nebula_boots",
+      "resultQty": 1,
+      "croniaCost": 25000,
+      "sortOrder": 230,
+      "materials": [
+        {
+          "itemId": "black_wyrm_scale",
+          "qty": 7
+        },
+        {
+          "itemId": "archwyrm_flame_heart",
+          "qty": 1
+        },
+        {
+          "itemId": "bound_abyss_crystal",
+          "qty": 6
+        },
+        {
+          "itemId": "star_iron",
+          "qty": 3
+        }
+      ],
+      "desc": "고룡 심장과 검은 비늘·결속의 심연 결정을 벼려 직업 전용 세트 방어구 [성운현자의 성좌 단화]을(를) 확정 단조합니다."
+    },
+    {
+      "id": "craft_set_dark_phantom_helm",
+      "name": "환영집행자의 칠흑 복면 단조",
+      "category": "armor",
+      "resultItemId": "set_dark_phantom_helm",
+      "resultQty": 1,
+      "croniaCost": 28000,
+      "sortOrder": 232,
+      "materials": [
+        {
+          "itemId": "black_wyrm_scale",
+          "qty": 8
+        },
+        {
+          "itemId": "archwyrm_flame_heart",
+          "qty": 1
+        },
+        {
+          "itemId": "bound_abyss_crystal",
+          "qty": 8
+        },
+        {
+          "itemId": "star_iron",
+          "qty": 4
+        }
+      ],
+      "desc": "고룡 심장과 검은 비늘·결속의 심연 결정을 벼려 직업 전용 세트 방어구 [환영집행자의 칠흑 복면]을(를) 확정 단조합니다."
+    },
+    {
+      "id": "craft_set_dark_phantom_armor",
+      "name": "환영집행자의 암살 흉갑 단조",
+      "category": "armor",
+      "resultItemId": "set_dark_phantom_armor",
+      "resultQty": 1,
+      "croniaCost": 36000,
+      "sortOrder": 234,
+      "materials": [
+        {
+          "itemId": "black_wyrm_scale",
+          "qty": 12
+        },
+        {
+          "itemId": "archwyrm_flame_heart",
+          "qty": 2
+        },
+        {
+          "itemId": "bound_abyss_crystal",
+          "qty": 12
+        },
+        {
+          "itemId": "star_iron",
+          "qty": 5
+        }
+      ],
+      "desc": "고룡 심장과 검은 비늘·결속의 심연 결정을 벼려 직업 전용 세트 방어구 [환영집행자의 암살 흉갑]을(를) 확정 단조합니다."
+    },
+    {
+      "id": "craft_set_dark_phantom_cloak",
+      "name": "환영집행자의 잔영 망토 단조",
+      "category": "armor",
+      "resultItemId": "set_dark_phantom_cloak",
+      "resultQty": 1,
+      "croniaCost": 26000,
+      "sortOrder": 236,
+      "materials": [
+        {
+          "itemId": "black_wyrm_scale",
+          "qty": 7
+        },
+        {
+          "itemId": "archwyrm_flame_heart",
+          "qty": 1
+        },
+        {
+          "itemId": "bound_abyss_crystal",
+          "qty": 7
+        },
+        {
+          "itemId": "star_iron",
+          "qty": 3
+        }
+      ],
+      "desc": "고룡 심장과 검은 비늘·결속의 심연 결정을 벼려 직업 전용 세트 방어구 [환영집행자의 잔영 망토]을(를) 확정 단조합니다."
+    },
+    {
+      "id": "craft_set_dark_phantom_gloves",
+      "name": "환영집행자의 혈인 수갑 단조",
+      "category": "armor",
+      "resultItemId": "set_dark_phantom_gloves",
+      "resultQty": 1,
+      "croniaCost": 25000,
+      "sortOrder": 238,
+      "materials": [
+        {
+          "itemId": "black_wyrm_scale",
+          "qty": 7
+        },
+        {
+          "itemId": "archwyrm_flame_heart",
+          "qty": 1
+        },
+        {
+          "itemId": "bound_abyss_crystal",
+          "qty": 6
+        },
+        {
+          "itemId": "star_iron",
+          "qty": 3
+        }
+      ],
+      "desc": "고룡 심장과 검은 비늘·결속의 심연 결정을 벼려 직업 전용 세트 방어구 [환영집행자의 혈인 수갑]을(를) 확정 단조합니다."
+    },
+    {
+      "id": "craft_set_dark_phantom_boots",
+      "name": "환영집행자의 무음 암행화 단조",
+      "category": "armor",
+      "resultItemId": "set_dark_phantom_boots",
+      "resultQty": 1,
+      "croniaCost": 25000,
+      "sortOrder": 240,
+      "materials": [
+        {
+          "itemId": "black_wyrm_scale",
+          "qty": 7
+        },
+        {
+          "itemId": "archwyrm_flame_heart",
+          "qty": 1
+        },
+        {
+          "itemId": "bound_abyss_crystal",
+          "qty": 6
+        },
+        {
+          "itemId": "star_iron",
+          "qty": 3
+        }
+      ],
+      "desc": "고룡 심장과 검은 비늘·결속의 심연 결정을 벼려 직업 전용 세트 방어구 [환영집행자의 무음 암행화]을(를) 확정 단조합니다."
     }
   ],
   "companions": [

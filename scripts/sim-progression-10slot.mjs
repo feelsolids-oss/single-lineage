@@ -45,8 +45,13 @@ import {
 import {
   computeEquipCollectionModifiers,
   makeCollectionKey,
-  isEquipmentTemplate
+  isEquipmentTemplate,
+  MAX_COLLECTION_SEALS
 } from '../src/core/equipCollection.js';
+import {
+  computeEquippedSetModifiers,
+  resolveItemSetId
+} from '../src/core/equipSets.js';
 import {
   CLASS_TO_STAGE2_HASTE_ITEM,
   HASTE_STAGE1_SPEC,
@@ -140,6 +145,9 @@ function scoreEquip(inst, classId) {
   if (cat === 'weapon' && Array.isArray(tpl.classes) && tpl.classes.length === 1 && tpl.classes[0] === classId) {
     s += 45;
   }
+  if (resolveItemSetId(tpl, ITEMS_BY_ID) && Array.isArray(tpl.classes) && tpl.classes.includes(classId)) {
+    s += 28;
+  }
   if (inst.affixId) s += (inst.randomStats?.affix_tier || 2) * 5.2;
   return s;
 }
@@ -213,9 +221,20 @@ function deriveStats(p, cls) {
     hitBonus += col.hitBonus;
   }
 
-  let tempoAtk = 0;
-  let tempoMove = 0;
-  let mpRegenBonus = af.mpRegenBonus;
+  const setMod = computeEquippedSetModifiers(p.equipment, ITEMS_BY_ID);
+  if (setMod.active) {
+    atk += setMod.atk;
+    def += setMod.def;
+    maxHp += setMod.bonusHp;
+    maxMp += setMod.bonusMp;
+    crit += setMod.critBonus;
+    hitBonus += setMod.hitBonus;
+    doubleHitChance = Math.min(0.65, doubleHitChance + (setMod.doubleHitBonus || 0));
+  }
+
+  let tempoAtk = setMod.atkSpeedBonus || 0;
+  let tempoMove = setMod.moveSpeedBonus || 0;
+  let mpRegenBonus = af.mpRegenBonus + (setMod.mpRegenBonus || 0);
   if (p.level >= 8) {
     tempoAtk += HASTE_STAGE1_SPEC.atkSpeedBonus;
     tempoMove += HASTE_STAGE1_SPEC.moveSpeedBonus;
@@ -261,10 +280,10 @@ function deriveStats(p, cls) {
     hitRate: Math.min(0.99, (Number(cls.hitRate) || 0.9) + hitBonus),
     doubleHitChance,
     mpRegenBonus,
-    lifeOnHit: af.lifeOnHit,
+    lifeOnHit: af.lifeOnHit + (setMod.lifeOnHit || 0),
     undeadBonus: af.undeadBonus,
     croniaGainBonus: Math.min(0.5, af.croniaGainBonus + col.croniaGainBonus),
-    skillDamageMult: 1 + t.skillDamageBonus,
+    skillDamageMult: 1 + t.skillDamageBonus + (setMod.skillDamageBonus || 0),
     potionHealMult: 1 + t.potionHealBonus,
     attackRange: speedProfile.attackRange,
     attackInterval: speedProfile.attackInterval,
@@ -546,7 +565,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF_PATH) {
   console.log(`=== 발트라 연대기 10-슬롯 실전 Lv.1 무일푼 -> Lv.60 시뮬레이션 (${isCheck ? 'CHECK' : 'REPORT'}) ===`);
   for (const r of res.reports) {
     console.log(
-      `  - ${r.className}(${r.classId}): Lv.60=${r.hoursToLv60}h (${r.daysAt24h}일/24h) | 슬롯=${r.filledSlots}/10 (+${r.totalEnhance}) | 도감=${r.collectionSeals}/130 | 물약=${r.potionsUsed.toLocaleString()}개 | 소각률=${r.burnRatePct}% | 순자산=${(r.netDeng / 10000).toFixed(1)}만 뎅`
+      `  - ${r.className}(${r.classId}): Lv.60=${r.hoursToLv60}h (${r.daysAt24h}일/24h) | 슬롯=${r.filledSlots}/10 (+${r.totalEnhance}) | 도감=${r.collectionSeals}/${MAX_COLLECTION_SEALS} | 물약=${r.potionsUsed.toLocaleString()}개 | 소각률=${r.burnRatePct}% | 순자산=${(r.netDeng / 10000).toFixed(1)}만 뎅`
     );
   }
   console.log(`[판정] avgHoursToLv60=${res.metrics.avgHoursToLv60}h | spread=${res.metrics.classSpreadRatio}x | slots=${res.metrics.minSlotsFilled}/10 -> ${res.allPassed ? 'PASS' : 'FAIL'}`);

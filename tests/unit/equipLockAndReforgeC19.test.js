@@ -503,16 +503,23 @@ describe('[Phase C19] 장비 잠금(🔒) 보호 & 감정 재연마(🔮 리롤)
     expect(sql).toContain('create or replace function public.api_reforge_equip_affix');
     expect(sql).toContain("'ITEM_LOCKED'");
 
-    // data/items.json 내 모든 장비 아이템(65종)이 api_reforge_equip_affix CASE 분기에 빠짐없이 등록되어 있는지 검증
+    // data/items.json 내 모든 장비 아이템(97종)이 최신 api_reforge_equip_affix CASE 분기에 빠짐없이 등록되어 있는지 검증
+    const latestReforgeSqlPath = path.join(
+      REPO_ROOT,
+      'supabase/migrations/20270102180000_phase_c47_c51_sets_gear_visual_sync.sql'
+    );
+    const combinedSql = fs.existsSync(latestReforgeSqlPath)
+      ? `${sql}\n${fs.readFileSync(latestReforgeSqlPath, 'utf8')}`
+      : sql;
     const itemsJson = JSON.parse(
       fs.readFileSync(path.join(REPO_ROOT, 'data/items.json'), 'utf8')
     );
     const allEquipDefs = (itemsJson.items || []).filter(
       (it) => it.slot && it.slot !== 'consumable' && it.slot !== 'material'
     );
-    expect(allEquipDefs.length).toBeGreaterThanOrEqual(65);
+    expect(allEquipDefs.length).toBeGreaterThanOrEqual(97);
     for (const eqDef of allEquipDefs) {
-      expect(sql).toContain(`'${eqDef.id}'`);
+      expect(combinedSql).toContain(`'${eqDef.id}'`);
     }
 
     const uiSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/ui/uiController.js'), 'utf8');

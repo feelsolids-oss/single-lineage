@@ -114,7 +114,7 @@ describe('[P11-2] 12조합 아틀라스 드로우 파이프라인', () => {
 
   it('3) 아틀라스 로드(Mock)·미로드(폴백) 양쪽 분기 및 컬링·절전 시 드로우/프레임 연산 생략', async () => {
     const loader = createAtlasLoader({
-      loadImage: async () => ({ naturalWidth: 432, naturalHeight: 176 })
+      loadImage: async () => ({ naturalWidth: 768, naturalHeight: 512 })
     });
     const ctx = mockCtx();
     const req = { action: 'attack', elapsedMs: 0, progress: 0.6, speedMult: 1 };
@@ -125,13 +125,13 @@ describe('[P11-2] 12조합 아틀라스 드로우 파이프라인', () => {
     expect(notReady).toEqual({ drawn: false, skipped: ATLAS_DRAW_SKIP.NOT_READY });
     expect(ctx.drawImage).not.toHaveBeenCalled();
 
-    // 로드 완료 → 매니페스트 행/열 규격으로 슬라이싱 (attack row 2 = sy 88, frame 2 = sx 144)
+    // 로드 완료 → 매니페스트 행/열 규격으로 슬라이싱 (attack row 2 = sy 256, frame 2 = sx 256)
     await loader.loadSheet('char_knight_legend');
     const ok = drawActorAtlasFrame(ctx, loader, 'char_knight_legend', req, place);
     expect(ok).toEqual({ drawn: true, skipped: ATLAS_DRAW_SKIP.NONE });
     expect(ctx.drawImage).toHaveBeenCalledTimes(1);
     const args = ctx.drawImage.mock.calls[0];
-    expect(args.slice(1, 5)).toEqual([144, 88, 72, 44]);
+    expect(args.slice(1, 5)).toEqual([256, 256, 128, 128]);
 
     // 컬링 / 절전 → 로더 호출 자체를 하지 않음
     const spy = vi.spyOn(loader, 'drawReadyEntityFrame');

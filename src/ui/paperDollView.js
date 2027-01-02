@@ -29,6 +29,12 @@ import {
   isHeroOrLegendEquipForAwakening,
   resolveSlotAwakeningBonus
 } from '../core/ancientRelicAwakening.js';
+import {
+  getItemSetDefinition,
+  computeEquippedSetModifiers
+} from '../core/equipSets.js';
+import { resolveCharacterComboAtlasKey } from '../gfx/atlasManifest.js';
+import { AtlasLoader } from '../gfx/atlasLoader.js';
 
 /**
  * 10개 슬롯과 중앙 캐릭터 모형 부위를 잇는 SVG 연결선 좌표(viewBox 0 0 320 340 기준)
@@ -86,6 +92,9 @@ function buildSingleSlotEntry(
       randomStats: {},
       affix: null,
       affixBadgeText: '',
+      setDef: null,
+      setId: null,
+      setShortName: '',
       awakenStar,
       awakenResonant: false,
       displayName: '미장착',
@@ -107,6 +116,7 @@ function buildSingleSlotEntry(
   const enchant = Math.max(0, Math.floor(Number(item.enchant ?? item.enhance ?? 0)));
   const identified = isEquipIdentified(item);
   const affix = identified ? getEquipAffix(item.affixId ?? item.affix_id, item) : null;
+  const setDef = identified ? getItemSetDefinition(item, equipTemplates) : null;
   const rarity = item.rarity || tpl?.rarity || 'common';
   const randomStats = sanitizeEquipRandomStats(item.randomStats ?? item.random_stats, {
     identified
@@ -178,6 +188,9 @@ function buildSingleSlotEntry(
     randomStats,
     affix,
     affixBadgeText: affix ? formatEquipAffixBadgeText(affix.id, item) : '',
+    setDef,
+    setId: setDef?.id || null,
+    setShortName: setDef?.shortName || '',
     awakenStar,
     awakenResonant,
     displayName: formatAffixedEquipName(baseName, affix?.id, enchant, { identified }),
@@ -231,6 +244,7 @@ export function buildPaperDollModel(player, equipTemplates = {}, enchantRules = 
   const equippedCount = allSlots.filter((s) => s.equipped).length;
   const totalEnhance = allSlots.reduce((acc, s) => acc + (s.equipped ? s.enchant : 0), 0);
   const affixSummary = aggregateEquippedAffixModifiers(equipment);
+  const setSummary = computeEquippedSetModifiers(equipment, equipTemplates);
 
   return {
     leftSlots,
@@ -241,6 +255,7 @@ export function buildPaperDollModel(player, equipTemplates = {}, enchantRules = 
     totalSlotCount: EQUIPMENT_SLOT_ORDER.length,
     totalEnhance,
     affixSummary,
+    setSummary,
     classId: player?.classId || 'knight',
     className: player?.className || '모험가',
     heroName: player?.name || '영웅',
@@ -285,6 +300,7 @@ export function getCompatibleBagEquipsForSlot(
 
     const enchant = Math.max(0, Math.floor(Number(item.enchant ?? item.enhance ?? 0)));
     const affix = identified ? getEquipAffix(item.affixId ?? item.affix_id, item) : null;
+    const setDef = identified ? getItemSetDefinition(item, equipTemplates) : null;
     const rarity = item.rarity || tpl?.rarity || 'common';
     const randomStats = sanitizeEquipRandomStats(item.randomStats ?? item.random_stats, {
       identified
@@ -301,6 +317,9 @@ export function getCompatibleBagEquipsForSlot(
       randomStats,
       affix,
       affixBadgeText: affix ? formatEquipAffixBadgeText(affix.id, item) : '',
+      setDef,
+      setId: setDef?.id || null,
+      setShortName: setDef?.shortName || '',
       displayName: formatAffixedEquipName(baseName, affix?.id, enchant, { identified }),
       canEquipNow,
       blockReason
@@ -325,12 +344,14 @@ export function drawPaperDollHeroCanvas(canvasEl, player, SpriteAtlas, SpriteBan
   const cx = Math.round(w * 0.5);
   const pedestalY = h - 22;
 
-  // 1) 고딕 석실 아치 빛기둥 & 은은한 마법진 글로우
+  // 1) 고딕 석실 아치 빛기둥 & 은은한 마법진 글로우 (세트 오라 공명 반영)
   const eqList = Object.values(player.equipment || {}).filter(Boolean);
+  const setMod = computeEquippedSetModifiers(player.equipment || {});
   const totalEnh = eqList.reduce((acc, eq) => acc + Math.max(0, Math.floor(Number(eq.enchant || 0))), 0);
   const weaponEnh = Math.max(0, Math.floor(Number(player.equipment?.weapon?.enchant || 0)));
-  const auraColor =
-    weaponEnh >= 9 || totalEnh >= 30
+  const auraColor = setMod.activeAuraColor
+    ? `${setMod.activeAuraColor}44`
+    : weaponEnh >= 9 || totalEnh >= 30 || setMod.hasFourPieceVisualUpgrade
       ? 'rgba(251, 191, 36, 0.24)'
       : weaponEnh >= 7 || totalEnh >= 15
         ? 'rgba(96, 165, 250, 0.20)'
@@ -369,11 +390,25 @@ export function drawPaperDollHeroCanvas(canvasEl, player, SpriteAtlas, SpriteBan
   ctx.ellipse(cx, pedestalY - 1, 20, 4.5, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // 3) 캐릭터 스프라이트 본체 (2x 정수 배율 픽셀 렌더링)
+  // 3) 캐릭터 스프라이트 본체 (Phase C50 128x128 외부 아틀라스 우선 -> 절차적 시트 폴백)
+  const charComboKey = resolveCharacterComboAtlasKey(player);
+  AtlasLoader?.ensureLoaded?.(charComboKey);
+  if (AtlasLoader?.drawReadyEntityFrame?.(ctx, charComboKey, {
+    action: 'idle',
+    elapsedMs: 0,
+    direction: 'right',
+    dx: cx,
+    dy: pedestalY + 4
+  })) {
+    return true;
+  }
+
   const sheetId = player.classId || 'knight';
   if (SpriteAtlas?.hasSpriteSheet?.(sheetId)) {
+    const entryMeta = SpriteAtlas.getManifestEntry?.(sheetId);
+    const heroScale = (entryMeta?.cellHeight || 44) >= 96 ? 1 : 2;
     const ok = SpriteAtlas.drawSpriteFrame(ctx, sheetId, 'idle', 0, cx, pedestalY - 2, {
-      scale: 2
+      scale: heroScale
     });
     if (ok) return true;
   }

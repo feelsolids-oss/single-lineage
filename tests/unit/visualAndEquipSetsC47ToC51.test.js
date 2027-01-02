@@ -1,0 +1,282 @@
+// @vitest-environment node
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { describe, it, expect } from 'vitest';
+
+import { GameData } from '../../src/data/gameData.js';
+import {
+  SET_ARMOR_SLOTS,
+  EQUIP_SETS,
+  EQUIP_SETS_BY_ID,
+  computeEquippedSetModifiers,
+  getItemSetDefinition
+} from '../../src/core/equipSets.js';
+import { createEmptyEquipmentMap } from '../../src/core/equipmentSlots.js';
+import { buildPaperDollModel } from '../../src/ui/paperDollView.js';
+import {
+  HERO_ATLAS_COMBO_KEYS,
+  getAtlasManifestEntry,
+  resolveVisualTier,
+  resolveCharacterComboAtlasKey
+} from '../../src/gfx/atlasManifest.js';
+import {
+  TERRAIN_TILES_SHEET_WIDTH,
+  TERRAIN_TILES_SHEET_HEIGHT,
+  ENV_PROPS_SHEET_WIDTH,
+  ENV_PROPS_SHEET_HEIGHT
+} from '../../src/gfx/worldTerrainAtlas.js';
+import {
+  resolvePresetSpec,
+  sampleTimelineIndices,
+  bakeSpritesheet
+} from '../../scripts/bake-video-spritesheet.mjs';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const C47_SQL_PATH = path.join(
+  REPO_ROOT,
+  'supabase/migrations/20270102180000_phase_c47_c51_sets_gear_visual_sync.sql'
+);
+
+function readPngDimensions(filePath) {
+  const buf = fs.readFileSync(filePath);
+  // PNG signature + IHDR chunk width/height big-endian uint32 at byte 16..23
+  expect(buf.slice(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
+  return {
+    width: buf.readUInt32BE(16),
+    height: buf.readUInt32BE(20),
+    byteLength: buf.length
+  };
+}
+
+describe('[Phase C47 ~ C51] 10슬롯 등급 공백 해방 · 4직업 5부위 세트 효과 · 상용 2.5D 아틀라스 & Google Flow 베이커 검증', () => {
+  it('1) [Phase C47] 10슬롯 전 부위에 일반·희귀·영웅(unique)·전설(legendary) 등급이 공백 없이 완비되고 반지 2슬롯 영웅·전설 쌍착용이 가능해야 한다', () => {
+    const equipList = Object.values(GameData.EQUIP_TEMPLATES);
+    expect(equipList).toHaveLength(97);
+
+    const slotBuckets = ['weapon', 'sub', 'helm', 'armor', 'cloak', 'gloves', 'boots', 'ring', 'necklace'];
+    for (const sl of slotBuckets) {
+      const inSlot = equipList.filter((e) => e.slot === sl);
+      const grades = new Set(inSlot.map((e) => e.grade));
+      expect(grades.has('common'), `${sl} common missing`).toBe(true);
+      expect(grades.has('rare'), `${sl} rare missing`).toBe(true);
+      expect(grades.has('unique'), `${sl} unique missing`).toBe(true);
+      expect(grades.has('legendary'), `${sl} legendary missing`).toBe(true);
+    }
+
+    // 반지(ring)는 2슬롯 쌍착용을 위해 영웅 2종 이상 · 전설 2종 이상 보장
+    const rings = equipList.filter((e) => e.slot === 'ring');
+    expect(rings.filter((r) => r.grade === 'unique').length).toBeGreaterThanOrEqual(2);
+    expect(rings.filter((r) => r.grade === 'legendary').length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('2) [Phase C48] 4직업 전용 5부위(투구·갑옷·망토·장갑·부츠) 전설 세트(20종)가 무기·보조·장신구를 제외하고 2/4/5세트 효과·미감정 제외·페이퍼돌 뷰 모델과 정확히 연동되어야 한다', () => {
+    expect(SET_ARMOR_SLOTS).toEqual(['helm', 'armor', 'cloak', 'gloves', 'boots']);
+    expect(EQUIP_SETS).toHaveLength(4);
+
+    for (const setDef of EQUIP_SETS) {
+      expect(Object.keys(setDef.pieces).sort()).toEqual([...SET_ARMOR_SLOTS].sort());
+      for (const [slot, itemId] of Object.entries(setDef.pieces)) {
+        const tpl = GameData.EQUIP_TEMPLATES[itemId];
+        expect(tpl, `Missing set piece ${itemId}`).toBeDefined();
+        expect(tpl.slot).toBe(slot);
+        expect(tpl.grade).toBe('legendary');
+        expect(tpl.classes).toEqual([setDef.classId]);
+        expect(getItemSetDefinition(tpl, GameData.EQUIP_TEMPLATES)?.id).toBe(setDef.id);
+
+        // 천장 단조 레시피 존재 확인
+        const rec = GameData.CRAFT_RECIPES_BY_ID[`craft_${itemId}`];
+        expect(rec, `Missing craft recipe craft_${itemId}`).toBeDefined();
+        expect(rec.resultItemId).toBe(itemId);
+      }
+    }
+
+    // 철갑기사 성채수호자 세트 2 / 4 / 5세트 스탯 및 오라 단계별 활성화 검증
+    const knight = GameData.createNewCharacter('성채시험기사', 'knight');
+    knight.level = 60;
+    knight.equipment = createEmptyEquipmentMap();
+    const baseStats = GameData.calcPlayerStats(knight);
+
+    knight.equipment.helm = GameData.instantiateEquip('set_knight_citadel_helm', 0);
+    knight.equipment.armor = GameData.instantiateEquip('set_knight_citadel_armor', 0);
+    const mod2 = computeEquippedSetModifiers(knight.equipment, GameData.EQUIP_TEMPLATES);
+    expect(mod2.primarySetPieceCount).toBe(2);
+    expect(mod2.def).toBe(18);
+    expect(mod2.bonusHp).toBe(240);
+    expect(mod2.activeAuraId).toBeNull();
+
+    // 미감정(identified: false) 부위는 세트 카운트에 포함되지 않아야 함
+    knight.equipment.cloak = GameData.instantiateEquip('set_knight_citadel_cloak', 0, null, {
+      identified: false
+    });
+    expect(
+      computeEquippedSetModifiers(knight.equipment, GameData.EQUIP_TEMPLATES).primarySetPieceCount
+    ).toBe(2);
+
+    // 4부위 감정 착용 -> 핵심 4세트 보너스 + 전설 외형 티어 승격 발현
+    knight.equipment.cloak = GameData.instantiateEquip('set_knight_citadel_cloak', 0);
+    knight.equipment.gloves = GameData.instantiateEquip('set_knight_citadel_gloves', 0);
+    const mod4 = computeEquippedSetModifiers(knight.equipment, GameData.EQUIP_TEMPLATES);
+    expect(mod4.primarySetPieceCount).toBe(4);
+    expect(mod4.hasFourPieceVisualUpgrade).toBe(true);
+    expect(mod4.bossDamageReduction).toBeCloseTo(0.07, 5);
+    expect(mod4.counterDamageBonus).toBeCloseTo(0.25, 5);
+    expect(mod4.shockStunSplashBonus).toBeCloseTo(0.20, 5);
+    expect(
+      resolveVisualTier({
+        equipment: {
+          helm: { templateId: 'set_knight_citadel_helm' },
+          armor: { templateId: 'set_knight_citadel_armor' },
+          cloak: { templateId: 'set_knight_citadel_cloak' },
+          gloves: { templateId: 'set_knight_citadel_gloves' }
+        }
+      })
+    ).toBe('legend');
+
+    // 5부위 완성 -> 전용 발밑 오라 발현 + ATK +10, DEF +26(18+8), HP +240 반영
+    knight.equipment.boots = GameData.instantiateEquip('set_knight_citadel_boots', 0);
+    const fullStats = GameData.calcPlayerStats(knight);
+    expect(fullStats.setModifiers.primarySetPieceCount).toBe(5);
+    expect(fullStats.setModifiers.activeAuraId).toBe('aura_set_knight_citadel');
+    const rawPiecesAtk = SET_ARMOR_SLOTS.reduce(
+      (s, sl) => s + (GameData.EQUIP_TEMPLATES[knight.equipment[sl].templateId].atk || 0),
+      0
+    );
+    expect(fullStats.atk).toBe(baseStats.atk + rawPiecesAtk + 10);
+
+    const doll = buildPaperDollModel(knight, GameData.EQUIP_TEMPLATES, GameData.ENCHANT_RULES);
+    expect(doll.setSummary.primarySetId).toBe('set_knight_citadel');
+    expect(doll.setSummary.primarySetPieceCount).toBe(5);
+    expect(doll.bySlot.armor.setShortName).toBe('성채수호자');
+  });
+
+  it('3) [Phase C47~C48 SQL] 서버 마이그레이션 11개 함수가 신규 32종 장비·20종 세트 단조·194인장 도감·2/5세트 고정 스탯과 1:1 일치해야 한다', () => {
+    expect(fs.existsSync(C47_SQL_PATH)).toBe(true);
+    const sql = fs.readFileSync(C47_SQL_PATH, 'utf8');
+
+    expect(sql).toContain("'schema_version', '20270102180000_phase_c47_c51_sets_gear_visual_sync'");
+    expect(sql).toContain("'equip_collection_max_seals', 194");
+    expect(sql).toContain("'craft_recipe_count', 43");
+    expect(sql).toContain("'equip_sets_enabled', true");
+
+    for (const setDef of Object.values(EQUIP_SETS_BY_ID)) {
+      for (const itemId of Object.values(setDef.pieces)) {
+        expect(sql).toContain(`'${itemId}'`);
+        expect(sql).toContain(`when 'craft_${itemId}' then`);
+      }
+    }
+    expect(sql).toContain('v_set_knight_cnt >= 2');
+    expect(sql).toContain('v_set_elf_cnt >= 2');
+    expect(sql).toContain('v_set_wizard_cnt >= 2');
+    expect(sql).toContain('v_set_dark_cnt >= 2');
+  });
+
+  it('4) [Phase C49 & C50] 리마스터 2.5D 지형/프롭 아틀라스 2종과 12종 HD 캐릭터 시트(768x512) PNG가 모두 실재하고 규격이 정확해야 한다', () => {
+    const tilesPng = path.join(REPO_ROOT, 'public/sprites/terrain/world_terrain_tiles_atlas.png');
+    const propsPng = path.join(REPO_ROOT, 'public/sprites/terrain/world_env_props_atlas.png');
+    expect(readPngDimensions(tilesPng)).toMatchObject({
+      width: TERRAIN_TILES_SHEET_WIDTH,
+      height: TERRAIN_TILES_SHEET_HEIGHT
+    });
+    expect(readPngDimensions(propsPng)).toMatchObject({
+      width: ENV_PROPS_SHEET_WIDTH,
+      height: ENV_PROPS_SHEET_HEIGHT
+    });
+
+    expect(HERO_ATLAS_COMBO_KEYS).toHaveLength(12);
+    for (const key of HERO_ATLAS_COMBO_KEYS) {
+      const entry = getAtlasManifestEntry(key);
+      const pngPath = path.join(REPO_ROOT, 'public', entry.relativePath);
+      expect(fs.existsSync(pngPath), `Missing character sheet PNG: ${pngPath}`).toBe(true);
+      const dims = readPngDimensions(pngPath);
+      expect(dims.width).toBe(768);
+      expect(dims.height).toBe(512);
+      expect(dims.byteLength).toBeGreaterThan(20_000);
+    }
+
+    expect(
+      resolveCharacterComboAtlasKey({
+        classId: 'elf',
+        equipment: {
+          helm: { templateId: 'set_elf_windstalker_helm' },
+          armor: { templateId: 'set_elf_windstalker_armor' },
+          cloak: { templateId: 'set_elf_windstalker_cloak' },
+          gloves: { templateId: 'set_elf_windstalker_gloves' }
+        }
+      })
+    ).toBe('char_elf_legend');
+  });
+
+  it('5) [Phase C51] Google Flow / 프레임 시퀀스 자동 베이커(bake-video-spritesheet.mjs)가 #00FF00 배경은 투명화하고 외곽선 내부 초록 망토 픽셀은 구멍 없이 보존해야 한다', () => {
+    expect(resolvePresetSpec('character')).toMatchObject({
+      sheetWidth: 768,
+      sheetHeight: 512,
+      cellWidth: 128,
+      cellHeight: 128,
+      anchorX: 64,
+      anchorY: 120
+    });
+    expect(sampleTimelineIndices(12, 4)).toEqual([0, 4, 7, 11]);
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'valtra-baker-test-'));
+    try {
+      const framesDir = path.join(tmpDir, 'frames');
+      fs.mkdirSync(framesDir, { recursive: true });
+      // Create 6 synthetic #00FF00 chroma-key frames with a dark-outlined forest-green cloak interior
+      const makeSyntheticPy = `
+import sys
+from pathlib import Path
+from PIL import Image, ImageDraw
+
+out_d = Path(sys.argv[1])
+for i in range(6):
+    im = Image.new("RGB", (160, 160), (0, 255, 0))
+    d = ImageDraw.Draw(im)
+    # Dark outline silhouette + interior forest-green cloak (must NOT get punched out!)
+    d.rectangle([(48 + i, 24), (112 + i, 144)], fill=(22, 24, 28))
+    d.rectangle([(54 + i, 32), (106 + i, 136)], fill=(64, 118, 58))
+    im.save(out_d / f"f_{i:02d}.png", "PNG")
+`;
+      const gen = spawnSync('python', ['-c', makeSyntheticPy, framesDir], {
+        encoding: 'utf8',
+        windowsHide: true
+      });
+      expect(gen.status).toBe(0);
+
+      const outSheet = path.join(tmpDir, 'baked_char.png');
+      const baked = bakeSpritesheet({
+        input: framesDir,
+        outputPath: outSheet,
+        preset: 'character',
+        padding: 4
+      });
+      expect(baked).toMatchObject({
+        ok: true,
+        width: 768,
+        height: 512,
+        placedFrames: 18
+      });
+
+      // Verify corner background is alpha=0 and center green cloak pixel is alpha=255
+      const checkPy = `
+import json, sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert("RGBA")
+print(json.dumps({"cornerA": im.getpixel((0, 0))[3], "centerPx": im.getpixel((64, 70))}))
+`;
+      const chk = spawnSync('python', ['-c', checkPy, outSheet], {
+        encoding: 'utf8',
+        windowsHide: true
+      });
+      expect(chk.status).toBe(0);
+      const pxInfo = JSON.parse(chk.stdout.trim());
+      expect(pxInfo.cornerA).toBe(0);
+      expect(pxInfo.centerPx[3]).toBe(255);
+      expect(pxInfo.centerPx[1]).toBeGreaterThan(pxInfo.centerPx[0]); // Still green cloak!
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});

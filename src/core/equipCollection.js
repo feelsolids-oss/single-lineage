@@ -17,7 +17,7 @@ export const COLLECTION_TIER_LABELS = Object.freeze({
   master: '2단계 숙련 각인'
 });
 
-export const MAX_COLLECTION_SEALS = 130; // 65종 장비 × 2단계
+export const MAX_COLLECTION_SEALS = 194; // 97종 장비 × 2단계
 
 export const COLLECTION_MILESTONES = Object.freeze([
   Object.freeze({
@@ -103,6 +103,34 @@ export const COLLECTION_MILESTONES = Object.freeze([
     croniaGainBonus: 0.04,
     bossTelegraphReduction: 0,
     summary: '공격 +5 · 방어 +5 · 최대 HP +150 · 치명 +2% · 명중 +1% · 뎅 +4%'
+  }),
+  Object.freeze({
+    id: 'ms_160',
+    requiredCount: 160,
+    title: '전설 성물 감식관',
+    atk: 5,
+    def: 5,
+    bonusHp: 140,
+    bonusMp: 60,
+    critBonus: 0.01,
+    hitBonus: 0.01,
+    croniaGainBonus: 0.03,
+    bossTelegraphReduction: 0.02,
+    summary: '공격 +5 · 방어 +5 · 최대 HP +140 · 최대 MP +60 · 치명 +1% · 명중 +1% · 뎅 +3% · 보스장판 -2%'
+  }),
+  Object.freeze({
+    id: 'ms_194',
+    requiredCount: 194,
+    title: '발트라 만물 연대기왕',
+    atk: 7,
+    def: 7,
+    bonusHp: 200,
+    bonusMp: 80,
+    critBonus: 0.02,
+    hitBonus: 0.01,
+    croniaGainBonus: 0.04,
+    bossTelegraphReduction: 0.02,
+    summary: '공격 +7 · 방어 +7 · 최대 HP +200 · 최대 MP +80 · 치명 +2% · 명중 +1% · 뎅 +4% · 보스장판 -2%'
   })
 ]);
 

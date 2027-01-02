@@ -1,4 +1,4 @@
-# 발트라 연대기 (Valtra Chronicle) — 제미나이(Gemini) 학습용 마스터 지식베이스 (Phase C46 완결 · 운영 GOWON 동기화 기준)
+# 발트라 연대기 (Valtra Chronicle) — 제미나이(Gemini) 학습용 마스터 지식베이스 (Phase C51 완결 · 운영 GOWON 동기화 기준)
 
 > **제미나이(Gemini Gems / Projects / NotebookLM / 채팅) 업로드 안내**
 > 이 문서를 제미나이에 업로드(또는 Gem 지침·지식 파일로 등록)한 뒤 **"이 지식베이스의 핵심 불변식 6원칙과 7대 검증 게이트를 준수해서 신규 기획 / 구현 프롬프트 / 밸런스 조정 / 버그 수정안을 작성해 줘"**라고 지시하면 프로젝트 전체 맥락과 운영 DB 제약을 정확히 이해하고 답변합니다.
@@ -45,7 +45,7 @@
 
 ## 1. 프로젝트 개요 및 핵심 스펙
 
-| 항목 | 현재 운영 스펙 (Phase C46 완결 기준) |
+| 항목 | 현재 운영 스펙 (Phase C51 완결 기준) |
 | --- | --- |
 | 정식 명칭 | **발트라 연대기 (Valtra Chronicle)** |
 | 배포 URL | `https://feelsolids-oss.github.io/single-lineage/` (`main` 브랜치 푸시 시 GitHub Actions 자동 배포) |
@@ -411,7 +411,7 @@ single-lineage/
 
 | 분류 | RPC 함수명 | 핵심 역할 및 잠금/검증 규칙 |
 | --- | --- | --- |
-| 헬스/인증 | `api_health()`, `api_auth_character(p_room, p_name, p_pin)` | 스키마 버전(`20270102160000_phase_c42_c45_roadmap_sync`), `abyss_rift_max_tier = 6`, `crafting_max_total_rows = 1150`, `catalyst_gamble_protect_enabled = true`, `transcendence_rank_enabled = true`, `warding_boss_affix_rework_enabled = true`, `sanctuary_siege_enabled = true`, `world_boss_enabled = true`, `proof_tower_max_stage = 40`, `ancient_relic_imprint_enabled = true`, `equip_slot_awakening_enabled = true`, `gm_console_enabled = true`, `equip_slot_count = 10`, `shop_catalog_count = 32`, `boss_kills_threshold = 500`, 20인 정원 및 PIN 잠금 검증 |
+| 헬스/인증 | `api_health()`, `api_auth_character(p_room, p_name, p_pin)` | 스키마 버전(`20270102180000_phase_c47_c51_sets_gear_visual_sync`), `equip_sets_enabled = true`, `equip_set_count = 4`, `equip_template_count = 97`, `equip_collection_max_seals = 194`, `craft_recipe_count = 43`, `character_atlas_hd_enabled = true`, `abyss_rift_max_tier = 6`, `crafting_max_total_rows = 1150`, `catalyst_gamble_protect_enabled = true`, `transcendence_rank_enabled = true`, `warding_boss_affix_rework_enabled = true`, `sanctuary_siege_enabled = true`, `world_boss_enabled = true`, `proof_tower_max_stage = 40`, `ancient_relic_imprint_enabled = true`, `equip_slot_awakening_enabled = true`, `gm_console_enabled = true`, `equip_slot_count = 10`, `shop_catalog_count = 32`, `boss_kills_threshold = 500`, 20인 정원 및 PIN 잠금 검증 |
 | 심연의 균열 | `api_abyss_rift_complete(p_session_token, p_tier, p_clear_ms)`, `api_abyss_rift_rankings(p_session_token, p_limit)` | `characters FOR UPDATE` 잠금, 레벨(`45/52/57/60`)·순차 티어 해금·유효 시간(`>= 3500ms`) 검증 후 `party_members` 권위 파티 인원(`1..4`) 기반 협동 배율(`100/120/135/155%`)로 최초/주간(3회)/반복 보상을 원자 지급하고 4티어 최초 토벌 전광판 공지 및 무잠금 20위 랭킹(GM 제외) 제공 |
 | 월드 보스 | `api_world_boss_status(p_session_token)`, `api_world_boss_strike(p_session_token, p_damage, p_elapsed_ms)`, `api_world_boss_claim(p_session_token)` | 현황은 무잠금 읽기(현재 창 풀 체력·내 기여·상위 10위·직전 창 정산 미리보기, GM 제외), 강습은 `characters FOR UPDATE` 잠금·`Lv.50+`·창당 3회·유효 시간(`3~128초`) 검증 후 전투력 기반 피해 상한 보정·즉시 참여 보상·창 전환 자동 정산·격파 전광판 공지를 원자 처리하고, 정산은 종료 후 2시간 이내 1회 한정(격파 12만 뎅 + 보스 전리품 + 피해 1위 30만 / 2~3위 15만 / 4~10위 6만, 미격파 순위 보너스 50%) |
 | 성소 방어/지하 던전 | `api_sanctuary_siege_status(p_session_token)`, `api_sanctuary_siege_strike(p_session_token, p_mode, p_floor, p_damage, p_elapsed_ms)`, `api_sanctuary_siege_claim(p_session_token)` | 점령 결의단(`guilds.sanctuary_holder_until > now()`, `Lv.48+`, GM 제외) 검증 후 방어전(`defense`, 창당 2회 90초 강습·결의단 공유 방벽 40만/45만/50만·전투력 기반 피해 보정·즉시 보상) 및 지하 비밀 던전(`undercroft`, 일일 1~3층 순차 격파 + 열쇠 소모형 4층 심층 통치자)을 원자 정산하고, 창 종료 후 1시간 내 방어 성공 보너스(`5만 뎅` + 습격대장 전리품 + MVP 보너스 + `지하 묘실 열쇠 +1`) 또는 위로금을 지급 |
@@ -419,7 +419,7 @@ single-lineage/
 | 운영자 콘솔 | `api_gm_action(p_session_token, p_action, p_payload)` | `characters FOR UPDATE` 잠금 및 `is_gm = true` 서버 재검증, 전 지급 아이템 `bound = true` 강제 및 `audit_log` 기록 |
 | 장비 감정/재연마 | `api_identify_equip(p_session_token, p_target)`, `api_reforge_equip_affix(p_session_token, p_target)` | 상점 전용 `identify_scroll` 1장 원자 차감 후 미감정 영웅·전설 장비에 8종 접두 + 1~5단계(`affix_tier`) CSPRNG 확정 저장(리세마라 차단); 재연마는 영웅 10만 / 전설 50만 뎅을 차감해 새 접두 + 1~5단계를 동시 재추첨 |
 | 로드/저장 | `api_get_character(p_token)`, `api_save_progress(p_token, p_patch)` | 12개 정규 맵 화이트리스트, 10-슬롯 `equip_slot` 검증(장착 시 `ring1`/`ring2` 분리 강제), `affix_id` 8종 화이트리스트 검증 및 서버 `calc_character_combat_stats` 스탯 동기화, `bound_abyss_crystal` 귀속 강제, `unlocked_skills`/`unlocked_companions` 덮어쓰기 차단, `active_tempo_buffs`·고룡/고대/10슬롯 장비 요구 레벨 검증, 수호 결의단 HP `+3%` 반영 |
-| 상점/제작 | `api_shop_buy(p_token, p_item_id, p_qty)`, `api_craft_item(p_session_token, p_recipe_id, p_qty)` | 상점 31종 1:1 카탈로그(`정화의 성수` 제거, `축복의 강화 서` 및 신규 장갑/부츠/반지/목걸이 드랍·보상 전용, 중복 주문서 통합), 혼돈 할증(`+20/+35%`) 우선 및 비혼돈 수호 결의단 `-5%` 감면, 23종 제작 원자 차감/지급 |
+| 상점/제작 | `api_shop_buy(p_token, p_item_id, p_qty)`, `api_craft_item(p_session_token, p_recipe_id, p_qty)` | 상점 32종 1:1 카탈로그(`정화의 성수` 제거, `축복의 강화 서` 및 신규 장갑/부츠/반지/목걸이/세트 방어구 드랍·보상·단조 전용, 중복 주문서 통합), 혼돈 할증(`+20/+35%`) 우선 및 비혼돈 수호 결의단 `-5%` 감면, 43종 제작(4직업 5부위 전설 세트 천장 단조 20종 포함) 원자 차감/지급 |
 | 스킬/동행 | `api_learn_skill_tome(p_session_token, p_tome_item_id)`, `api_unlock_companion(p_session_token, p_contract_item_id)` | 비전 각인서 4종 / 동행 계약석 4종 소모 및 영구 해금 |
 | 성향/PvP | `api_alignment_get`, `api_alignment_recover`, `api_atone_alignment`, `api_pvp_attack` | `character_id` 오름차순 교착 방지 잠금, 20% 소각 현상금, 성소 속박, 각인전 `active` 결의단 교전 면책 |
 | 소셜/스냅샷 | `api_social_snapshot(p_session_token, p_mail_limit)` | 45초 단일 폴링으로 성향·파티·거래·우편·결의단·`sanctuary_war`(수호 결의단 & 상위 점수) 일괄 반환 |

@@ -92,9 +92,9 @@ describe('[Phase C20] 장비 수집 도감(컬렉션 영구 보너스) & 방치 
       shopCatalog: GameData.SHOP_CATALOG,
       craftRecipes: GameData.CRAFT_RECIPES
     });
-    expect(catalog).toHaveLength(65);
-    expect(MAX_COLLECTION_SEALS).toBe(130);
-    expect(COLLECTION_MILESTONES).toHaveLength(6);
+    expect(catalog).toHaveLength(97);
+    expect(MAX_COLLECTION_SEALS).toBe(194);
+    expect(COLLECTION_MILESTONES).toHaveLength(8);
 
     // 요구 강화 수치 검증
     expect(resolveCollectionRequiredEnhance(GameData.ITEMS.wp_knight_1, 'base')).toBe(0);

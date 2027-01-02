@@ -309,13 +309,13 @@ describe('[Phase C12] 최상위 야외 오픈필드(검은 비늘 협곡) & 심�
     expect(saveBody).toContain("'archwyrm_flame_heart'");
     expect(saveBody).toContain("v_item_id = 'bound_abyss_crystal'");
 
-    // api_craft_item 23종 레시피 1:1 일치 검증
+    // api_craft_item C12 당시 23종 레시피 보존 및 총 43종(C48 세트 단조 +20) 확장 검증
     const sqlRecipes = parseApiCraftRecipesFromSql(sqlText);
-    expect(GameData.CRAFT_RECIPES).toHaveLength(23);
+    expect(GameData.CRAFT_RECIPES).toHaveLength(43);
     expect(sqlRecipes.size).toBe(23);
-    for (const recipe of GameData.CRAFT_RECIPES) {
-      const sqlEntry = sqlRecipes.get(recipe.id);
-      expect(sqlEntry, `SQL api_craft_item 누락 레시피: ${recipe.id}`).toBeDefined();
+    for (const [recipeId, sqlEntry] of sqlRecipes.entries()) {
+      const recipe = GameData.CRAFT_RECIPES_BY_ID[recipeId];
+      expect(recipe, `Client CRAFT_RECIPES 누락 레시피: ${recipeId}`).toBeDefined();
       expect(sqlEntry.resultItemId).toBe(recipe.resultItemId);
       expect(sqlEntry.resultQty).toBe(recipe.resultQty);
       expect(sqlEntry.croniaCost).toBe(recipe.croniaCost);

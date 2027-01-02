@@ -826,6 +826,10 @@ export function validateItemsDoc(
       fail('equipSlot', `Optional field "equipSlot" must be one of [${VALID_EQUIP_SLOTS.join(', ')}].`);
     }
 
+    if (item.setId !== undefined && (!isNonEmptyString(item.setId) || !ID_PATTERN.test(item.setId))) {
+      fail('setId', 'Optional field "setId" must be a lowercase alphanumeric/underscore id (/^[a-z0-9_]+$/).');
+    }
+
     if (
       item.requiredLevel !== undefined &&
       (!Number.isInteger(item.requiredLevel) ||

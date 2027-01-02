@@ -418,13 +418,22 @@ describe('[Phase C34] 고대 유물 각인(Lv.60 초과 경험치) & 10-슬롯 �
     for (const relicId of ANCIENT_RELIC_IDS) {
       expect(sql).toContain(relicId);
     }
+    const latestAwakenSqlPath = path.join(
+      REPO_ROOT,
+      'supabase',
+      'migrations',
+      '20270102180000_phase_c47_c51_sets_gear_visual_sync.sql'
+    );
+    const combinedSql = fs.existsSync(latestAwakenSqlPath)
+      ? `${sql}\n${fs.readFileSync(latestAwakenSqlPath, 'utf8')}`
+      : sql;
     const heroOrLegendEquips = Object.values(GameData.EQUIP_TEMPLATES).filter((t) => {
       const r = String(t.rarity || '').toLowerCase();
       return r === 'unique' || r === 'hero' || r === 'legend' || r === 'legendary';
     });
     expect(heroOrLegendEquips.length).toBeGreaterThan(0);
     for (const tpl of heroOrLegendEquips) {
-      expect(sql).toContain(`'${tpl.id}'`);
+      expect(combinedSql).toContain(`'${tpl.id}'`);
     }
   });
 });

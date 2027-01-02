@@ -333,6 +333,12 @@
         "min": 1,
         "max": 1,
         "chance": 0.02
+      },
+      {
+        "itemId": "sub_ironwall_buckler",
+        "min": 1,
+        "max": 1,
+        "chance": 0.01
       }
     ],
     "drops_stone_golem": [
@@ -461,6 +467,12 @@
         "min": 1,
         "max": 1,
         "chance": 0.015
+      },
+      {
+        "itemId": "sub_ironwall_buckler",
+        "min": 1,
+        "max": 1,
+        "chance": 0.012
       }
     ],
     "drops_flame_imp": [
@@ -553,6 +565,12 @@
         "min": 1,
         "max": 1,
         "chance": 0.015
+      },
+      {
+        "itemId": "sub_whisper_ward",
+        "min": 1,
+        "max": 1,
+        "chance": 0.012
       }
     ],
     "drops_ash_necromancer": [
@@ -669,6 +687,12 @@
         "min": 1,
         "max": 1,
         "chance": 0.015
+      },
+      {
+        "itemId": "sub_whisper_ward",
+        "min": 1,
+        "max": 1,
+        "chance": 0.014
       }
     ],
     "drops_ember_tomb_lord": [
@@ -1079,6 +1103,12 @@
         "min": 1,
         "max": 1,
         "chance": 0.015
+      },
+      {
+        "itemId": "neck_bone_talisman",
+        "min": 1,
+        "max": 1,
+        "chance": 0.0022
       }
     ],
     "drops_decayed_arbalist": [
@@ -1311,6 +1341,12 @@
         "min": 1,
         "max": 1,
         "chance": 0.014
+      },
+      {
+        "itemId": "gloves_shadow_gauntlet",
+        "min": 1,
+        "max": 1,
+        "chance": 0.0022
       }
     ],
     "drops_bloodstone_executor": [
@@ -1439,6 +1475,12 @@
         "min": 1,
         "max": 1,
         "chance": 0.015
+      },
+      {
+        "itemId": "ring_blood_oath",
+        "min": 1,
+        "max": 1,
+        "chance": 0.0022
       }
     ],
     "drops_ossuary_warden_morga": [
@@ -1609,6 +1651,18 @@
         "min": 1,
         "max": 1,
         "chance": 0.15
+      },
+      {
+        "itemId": "neck_bone_talisman",
+        "min": 1,
+        "max": 1,
+        "chance": 0.14
+      },
+      {
+        "itemId": "ring_blood_oath",
+        "min": 1,
+        "max": 1,
+        "chance": 0.14
       }
     ],
     "drops_void_necromancer": [
@@ -1737,6 +1791,12 @@
         "min": 1,
         "max": 1,
         "chance": 0.008
+      },
+      {
+        "itemId": "neck_starlight_medallion",
+        "min": 1,
+        "max": 1,
+        "chance": 0.0022
       }
     ],
     "drops_abyss_iron_guard": [
@@ -1877,6 +1937,30 @@
         "min": 1,
         "max": 1,
         "chance": 0.007
+      },
+      {
+        "itemId": "set_knight_citadel_gloves",
+        "min": 1,
+        "max": 1,
+        "chance": 0.0005
+      },
+      {
+        "itemId": "set_elf_windstalker_gloves",
+        "min": 1,
+        "max": 1,
+        "chance": 0.0005
+      },
+      {
+        "itemId": "set_wizard_nebula_gloves",
+        "min": 1,
+        "max": 1,
+        "chance": 0.0005
+      },
+      {
+        "itemId": "set_dark_phantom_gloves",
+        "min": 1,
+        "max": 1,
+        "chance": 0.0005
       }
     ],
     "drops_abyss_lord_valkar": [
@@ -2077,6 +2161,72 @@
         "min": 1,
         "max": 1,
         "chance": 0.15
+      },
+      {
+        "itemId": "neck_starlight_medallion",
+        "min": 1,
+        "max": 1,
+        "chance": 0.15
+      },
+      {
+        "itemId": "gloves_shadow_gauntlet",
+        "min": 1,
+        "max": 1,
+        "chance": 0.14
+      },
+      {
+        "itemId": "sub_eclipse_grimoire",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
+      },
+      {
+        "itemId": "set_knight_citadel_helm",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
+      },
+      {
+        "itemId": "set_knight_citadel_gloves",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
+      },
+      {
+        "itemId": "set_elf_windstalker_helm",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
+      },
+      {
+        "itemId": "set_elf_windstalker_gloves",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
+      },
+      {
+        "itemId": "set_wizard_nebula_helm",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
+      },
+      {
+        "itemId": "set_wizard_nebula_gloves",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
+      },
+      {
+        "itemId": "set_dark_phantom_helm",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
+      },
+      {
+        "itemId": "set_dark_phantom_gloves",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
       }
     ],
     "drops_sanctuary_sentinel": [
@@ -2291,6 +2441,30 @@
         "min": 1,
         "max": 1,
         "chance": 0.009
+      },
+      {
+        "itemId": "set_knight_citadel_cloak",
+        "min": 1,
+        "max": 1,
+        "chance": 0.0005
+      },
+      {
+        "itemId": "set_elf_windstalker_cloak",
+        "min": 1,
+        "max": 1,
+        "chance": 0.0005
+      },
+      {
+        "itemId": "set_wizard_nebula_cloak",
+        "min": 1,
+        "max": 1,
+        "chance": 0.0005
+      },
+      {
+        "itemId": "set_dark_phantom_cloak",
+        "min": 1,
+        "max": 1,
+        "chance": 0.0005
       }
     ],
     "drops_sanctuary_relic_warden": [
@@ -2467,6 +2641,60 @@
         "min": 1,
         "max": 1,
         "chance": 0.09
+      },
+      {
+        "itemId": "ring_void_bastion",
+        "min": 1,
+        "max": 1,
+        "chance": 0.1
+      },
+      {
+        "itemId": "set_knight_citadel_cloak",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
+      },
+      {
+        "itemId": "set_knight_citadel_gloves",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
+      },
+      {
+        "itemId": "set_elf_windstalker_cloak",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
+      },
+      {
+        "itemId": "set_elf_windstalker_gloves",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
+      },
+      {
+        "itemId": "set_wizard_nebula_cloak",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
+      },
+      {
+        "itemId": "set_wizard_nebula_gloves",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
+      },
+      {
+        "itemId": "set_dark_phantom_cloak",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
+      },
+      {
+        "itemId": "set_dark_phantom_gloves",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
       }
     ],
     "drops_canyon_ossified_lancer": [
@@ -2553,6 +2781,30 @@
         "min": 1,
         "max": 1,
         "chance": 0.012
+      },
+      {
+        "itemId": "set_knight_citadel_boots",
+        "min": 1,
+        "max": 1,
+        "chance": 0.0005
+      },
+      {
+        "itemId": "set_elf_windstalker_boots",
+        "min": 1,
+        "max": 1,
+        "chance": 0.0005
+      },
+      {
+        "itemId": "set_wizard_nebula_boots",
+        "min": 1,
+        "max": 1,
+        "chance": 0.0005
+      },
+      {
+        "itemId": "set_dark_phantom_boots",
+        "min": 1,
+        "max": 1,
+        "chance": 0.0005
       }
     ],
     "drops_crag_horn_crusher": [
@@ -2633,6 +2885,12 @@
         "min": 1,
         "max": 1,
         "chance": 0.012
+      },
+      {
+        "itemId": "boots_wyrmscale_greaves",
+        "min": 1,
+        "max": 1,
+        "chance": 0.002
       }
     ],
     "drops_canyon_storm_sorcerer": [
@@ -2713,6 +2971,30 @@
         "min": 1,
         "max": 2,
         "chance": 0.085
+      },
+      {
+        "itemId": "set_knight_citadel_helm",
+        "min": 1,
+        "max": 1,
+        "chance": 0.0005
+      },
+      {
+        "itemId": "set_elf_windstalker_helm",
+        "min": 1,
+        "max": 1,
+        "chance": 0.0005
+      },
+      {
+        "itemId": "set_wizard_nebula_helm",
+        "min": 1,
+        "max": 1,
+        "chance": 0.0005
+      },
+      {
+        "itemId": "set_dark_phantom_helm",
+        "min": 1,
+        "max": 1,
+        "chance": 0.0005
       }
     ],
     "drops_canyon_ember_wing": [
@@ -2793,6 +3075,36 @@
         "min": 1,
         "max": 2,
         "chance": 0.09
+      },
+      {
+        "itemId": "cloak_wyrmwing_shroud",
+        "min": 1,
+        "max": 1,
+        "chance": 0.002
+      },
+      {
+        "itemId": "set_knight_citadel_armor",
+        "min": 1,
+        "max": 1,
+        "chance": 0.0005
+      },
+      {
+        "itemId": "set_elf_windstalker_armor",
+        "min": 1,
+        "max": 1,
+        "chance": 0.0005
+      },
+      {
+        "itemId": "set_wizard_nebula_armor",
+        "min": 1,
+        "max": 1,
+        "chance": 0.0005
+      },
+      {
+        "itemId": "set_dark_phantom_armor",
+        "min": 1,
+        "max": 1,
+        "chance": 0.0005
       }
     ],
     "drops_black_scale_overlord": [
@@ -2969,6 +3281,96 @@
         "min": 1,
         "max": 1,
         "chance": 0.12
+      },
+      {
+        "itemId": "cloak_wyrmwing_shroud",
+        "min": 1,
+        "max": 1,
+        "chance": 0.16
+      },
+      {
+        "itemId": "boots_wyrmscale_greaves",
+        "min": 1,
+        "max": 1,
+        "chance": 0.16
+      },
+      {
+        "itemId": "ring_archwyrm_ember",
+        "min": 1,
+        "max": 1,
+        "chance": 0.1
+      },
+      {
+        "itemId": "set_knight_citadel_helm",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
+      },
+      {
+        "itemId": "set_knight_citadel_cloak",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
+      },
+      {
+        "itemId": "set_knight_citadel_boots",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
+      },
+      {
+        "itemId": "set_elf_windstalker_helm",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
+      },
+      {
+        "itemId": "set_elf_windstalker_cloak",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
+      },
+      {
+        "itemId": "set_elf_windstalker_boots",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
+      },
+      {
+        "itemId": "set_wizard_nebula_helm",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
+      },
+      {
+        "itemId": "set_wizard_nebula_cloak",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
+      },
+      {
+        "itemId": "set_wizard_nebula_boots",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
+      },
+      {
+        "itemId": "set_dark_phantom_helm",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
+      },
+      {
+        "itemId": "set_dark_phantom_cloak",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
+      },
+      {
+        "itemId": "set_dark_phantom_boots",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
       }
     ],
     "drops_ashen_archwyrm_velkor": [
@@ -3151,6 +3553,78 @@
         "min": 1,
         "max": 1,
         "chance": 0.24
+      },
+      {
+        "itemId": "sub_eclipse_grimoire",
+        "min": 1,
+        "max": 1,
+        "chance": 0.14
+      },
+      {
+        "itemId": "ring_archwyrm_ember",
+        "min": 1,
+        "max": 1,
+        "chance": 0.15
+      },
+      {
+        "itemId": "ring_void_bastion",
+        "min": 1,
+        "max": 1,
+        "chance": 0.15
+      },
+      {
+        "itemId": "neck_void_sovereign",
+        "min": 1,
+        "max": 1,
+        "chance": 0.14
+      },
+      {
+        "itemId": "set_knight_citadel_armor",
+        "min": 1,
+        "max": 1,
+        "chance": 0.1
+      },
+      {
+        "itemId": "set_knight_citadel_boots",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
+      },
+      {
+        "itemId": "set_elf_windstalker_armor",
+        "min": 1,
+        "max": 1,
+        "chance": 0.1
+      },
+      {
+        "itemId": "set_elf_windstalker_boots",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
+      },
+      {
+        "itemId": "set_wizard_nebula_armor",
+        "min": 1,
+        "max": 1,
+        "chance": 0.1
+      },
+      {
+        "itemId": "set_wizard_nebula_boots",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
+      },
+      {
+        "itemId": "set_dark_phantom_armor",
+        "min": 1,
+        "max": 1,
+        "chance": 0.1
+      },
+      {
+        "itemId": "set_dark_phantom_boots",
+        "min": 1,
+        "max": 1,
+        "chance": 0.08
       }
     ]
   }

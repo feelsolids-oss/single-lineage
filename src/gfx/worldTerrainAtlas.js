@@ -16,7 +16,7 @@
 
 import { resolveAtlasAssetUrl } from './atlasManifest.js';
 
-export const WORLD_TERRAIN_CACHE_VERSION = 'tb9';
+export const WORLD_TERRAIN_CACHE_VERSION = 'tb12';
 
 export const TERRAIN_TILE_W = 84;
 export const TERRAIN_TILE_H = 42;

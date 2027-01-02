@@ -6,6 +6,8 @@
      재생 주기(ms), 타격(hitKeyframe)·시전(castKeyframe) 키프레임 및 무코드 PNG 경로 규칙 고정
    ========================================================================== */
 
+import { computeEquippedSetModifiers } from '../core/equipSets.js';
+
 export const ATLAS_MANIFEST_SCHEMA_VERSION = 1;
 
 // public/ 기준 정적 스프라이트 루트 디렉터리 (추후 PNG 파일 투입 시 코드 수정 0줄로 즉시 매핑)
@@ -88,15 +90,15 @@ export const STANDARD_ACTION_FRAME_SPECS = Object.freeze({
 
 export const ATLAS_CELL_PRESETS = Object.freeze({
   character: Object.freeze({
-    cellWidth: 72,
-    cellHeight: 44,
-    anchorX: 36,
-    anchorY: 44,
-    renderScale: 2,
+    cellWidth: 128,
+    cellHeight: 128,
+    anchorX: 64,
+    anchorY: 120,
+    renderScale: 1,
     columns: STANDARD_SHEET_COLUMNS,
     rows: STANDARD_SHEET_ROWS,
-    sheetWidth: 72 * STANDARD_SHEET_COLUMNS,
-    sheetHeight: 44 * STANDARD_SHEET_ROWS,
+    sheetWidth: 128 * STANDARD_SHEET_COLUMNS,
+    sheetHeight: 128 * STANDARD_SHEET_ROWS,
     mirrorLeft: true
   }),
   polymorph: Object.freeze({
@@ -290,7 +292,32 @@ const LEGENDARY_TEMPLATE_IDS = new Set([
   'ar_armor_leg',
   'wyrmscale_crest_helm',
   'wyrmscale_plate_armor',
-  'archwyrm_heart_aegis'
+  'archwyrm_heart_aegis',
+  'neck_archwyrm_fang',
+  'sub_eclipse_grimoire',
+  'neck_void_sovereign',
+  'ring_archwyrm_ember',
+  'ring_void_bastion',
+  'set_knight_citadel_helm',
+  'set_knight_citadel_armor',
+  'set_knight_citadel_cloak',
+  'set_knight_citadel_gloves',
+  'set_knight_citadel_boots',
+  'set_elf_windstalker_helm',
+  'set_elf_windstalker_armor',
+  'set_elf_windstalker_cloak',
+  'set_elf_windstalker_gloves',
+  'set_elf_windstalker_boots',
+  'set_wizard_nebula_helm',
+  'set_wizard_nebula_armor',
+  'set_wizard_nebula_cloak',
+  'set_wizard_nebula_gloves',
+  'set_wizard_nebula_boots',
+  'set_dark_phantom_helm',
+  'set_dark_phantom_armor',
+  'set_dark_phantom_cloak',
+  'set_dark_phantom_gloves',
+  'set_dark_phantom_boots'
 ]);
 
 const HERO_TEMPLATE_IDS = new Set([
@@ -319,7 +346,17 @@ const HERO_TEMPLATE_IDS = new Set([
   'wp_dark_3',
   'ar_helm_rare',
   'ar_plate_rare',
-  'ar_sub_rare'
+  'ar_sub_rare',
+  'cloak_abyss_veil',
+  'gloves_wyrm_grip',
+  'boots_ash_strider',
+  'ring_abyss_seal',
+  'neck_bone_talisman',
+  'neck_starlight_medallion',
+  'ring_blood_oath',
+  'cloak_wyrmwing_shroud',
+  'gloves_shadow_gauntlet',
+  'boots_wyrmscale_greaves'
 ]);
 
 export function buildAtlasRelativePath(category, atlasKey) {
@@ -752,6 +789,9 @@ export function resolveVisualTier(input = null) {
   if (input.equipment && typeof input.equipment === 'object') {
     for (const eq of Object.values(input.equipment)) {
       rank = Math.max(rank, classifySingleItemTier(eq));
+    }
+    if (computeEquippedSetModifiers(input.equipment).hasFourPieceVisualUpgrade) {
+      rank = Math.max(rank, 2);
     }
   }
 

@@ -35,14 +35,14 @@ describe('[P-G1-1] 강화 3구간(안전/도박/질주 +10~+30) 코어 개편 ·
   it('1) items.json 레지스트리 103개(장비 65종 + 스택형 소모품·재료·각인서·귀속 촉매·동행·가속/전술형상·골편/도약서/감정주문서 38종) 계약을 보존하고 장비 전수 maxEnhance === 30 및 3구간 스키마 검증을 통과해야 한다', () => {
     const content = loadAllContent(DEFAULT_CONTENT_DOCS, { logger: null });
     expect(content.errors).toEqual([]);
-    expect(content.registry.count('items')).toBe(103);
+    expect(content.registry.count('items')).toBe(135);
     expect(MAX_ENHANCE_LEVEL).toBe(30);
     expect(EXPECTED_MAX_ENHANCE).toBe(30);
 
     const allItems = content.registry.getAll('items');
     const equipItems = allItems.filter((it) => it.stackable === false);
     const stackableItems = allItems.filter((it) => it.stackable === true);
-    expect(equipItems).toHaveLength(65);
+    expect(equipItems).toHaveLength(97);
     expect(stackableItems).toHaveLength(38);
 
     for (const eq of equipItems) {
@@ -54,7 +54,7 @@ describe('[P-G1-1] 강화 3구간(안전/도박/질주 +10~+30) 코어 개편 ·
 
     const cliCheck = validateContentDir(path.join(REPO_ROOT, 'data'));
     expect(cliCheck.ok).toBe(true);
-    expect(cliCheck.counts.items).toBe(103);
+    expect(cliCheck.counts.items).toBe(135);
 
     // 잘못된 확률 범위(p <= 0 또는 p > 1), 3구간 단절, 장비 maxEnhance !== 30 검출 확인
     const brokenProbRules = structuredClone(DEFAULT_CONTENT_DOCS.items.enhanceRules);
