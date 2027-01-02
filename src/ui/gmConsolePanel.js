@@ -2,7 +2,7 @@
    gmConsolePanel.js - [Phase C30] 테스트용 운영자(is_gm) 통합 콘솔 UI 컨트롤러
    - 4개 탭 구성:
      1) ⚔ 캐릭터·전투·해금 (무적, 공격 배율, 레벨·직업 전환, 뎅/성향 조절, 궁극기·동행·도감·형상/가속 해금)
-     2) 🎁 아이템·강화·감정 생성기 (103종 검색/분류, +0~+30 강화, 미감정/감정 8종 접두×1~5단계 지정 지급, 올인원 보급 키트, 가방 정리)
+     2) 🎁 아이템·강화·감정 생성기 (전체 아이템 검색/분류, +0~+30 강화, 미감정/감정 8종 접두×1~5단계 지정 지급, 올인원 보급 키트, 가방 정리)
      3) 🌀 월드·보스·증명의 탑 (12맵 즉시 텔레포트, 6대 보스 로컬 격리 소환, 몬스터 일괄 처치, 낮/황혼/밤 전환, 증명의 탑 1~20단계 점프)
      4) 📢 운영 공지·격리 상태 (전광판 공지 즉시 발송 및 9중 물리 격리 보안 점검표)
    ========================================================================== */
@@ -278,7 +278,7 @@ export function createGmConsolePanelController({
               📖 비전 각인서 4종 + 동행 4종 해금
             </button>
             <button type="button" class="gmc-btn" data-gm-act="unlock_all_collection" ${busy ? 'disabled' : ''}>
-              📜 수집 도감 130인장 일괄 완성
+              📜 수집 도감 ${Object.values(GameData.ITEMS || {}).filter(isEquipmentTemplate).length * 2}인장 일괄 완성
             </button>
             <button type="button" class="gmc-btn danger-soft" data-gm-act="reset_collection" ${busy ? 'disabled' : ''}>
               도감 초기화

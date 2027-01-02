@@ -2,7 +2,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { describe, it, expect } from 'vitest';
 
@@ -32,6 +31,8 @@ import {
 import {
   resolvePresetSpec,
   sampleTimelineIndices,
+  encodeRgbaPng,
+  decodePngToRgba,
   bakeSpritesheet
 } from '../../scripts/bake-video-spritesheet.mjs';
 
@@ -285,26 +286,30 @@ describe('[Phase C47 ~ C51] 10슬롯 등급 공백 해방 · 4직업 5부위 세
     try {
       const framesDir = path.join(tmpDir, 'frames');
       fs.mkdirSync(framesDir, { recursive: true });
-      // Create 6 synthetic #00FF00 chroma-key frames with a dark-outlined forest-green cloak interior
-      const makeSyntheticPy = `
-import sys
-from pathlib import Path
-from PIL import Image, ImageDraw
+      // Create 6 synthetic #00FF00 chroma-key PNG frames in pure Node.js (zero Python/Pillow dependency for Linux CI)
+      const fw = 160;
+      const fh = 160;
+      const fillRect = (rgba, x0, y0, x1, y1, r, g, b, a = 255) => {
+        for (let y = y0; y <= y1; y += 1) {
+          for (let x = x0; x <= x1; x += 1) {
+            const p = (y * fw + x) * 4;
+            rgba[p] = r;
+            rgba[p + 1] = g;
+            rgba[p + 2] = b;
+            rgba[p + 3] = a;
+          }
+        }
+      };
 
-out_d = Path(sys.argv[1])
-for i in range(6):
-    im = Image.new("RGB", (160, 160), (0, 255, 0))
-    d = ImageDraw.Draw(im)
-    # Dark outline silhouette + interior forest-green cloak (must NOT get punched out!)
-    d.rectangle([(48 + i, 24), (112 + i, 144)], fill=(22, 24, 28))
-    d.rectangle([(54 + i, 32), (106 + i, 136)], fill=(64, 118, 58))
-    im.save(out_d / f"f_{i:02d}.png", "PNG")
-`;
-      const gen = spawnSync('python', ['-c', makeSyntheticPy, framesDir], {
-        encoding: 'utf8',
-        windowsHide: true
-      });
-      expect(gen.status).toBe(0);
+      for (let i = 0; i < 6; i += 1) {
+        const buf = new Uint8Array(fw * fh * 4);
+        fillRect(buf, 0, 0, fw - 1, fh - 1, 0, 255, 0, 255);
+        // Dark outline silhouette + interior forest-green cloak (must NOT get punched out!)
+        fillRect(buf, 48 + i, 24, 112 + i, 144, 22, 24, 28, 255);
+        fillRect(buf, 54 + i, 32, 106 + i, 136, 64, 118, 58, 255);
+        const pngBytes = encodeRgbaPng({ width: fw, height: fh, data: buf });
+        fs.writeFileSync(path.join(framesDir, `f_0${i}.png`), pngBytes);
+      }
 
       const outSheet = path.join(tmpDir, 'baked_char.png');
       const baked = bakeSpritesheet({
@@ -321,23 +326,47 @@ for i in range(6):
       });
 
       // Verify corner background is alpha=0 and center green cloak pixel is alpha=255
-      const checkPy = `
-import json, sys
-from PIL import Image
-im = Image.open(sys.argv[1]).convert("RGBA")
-print(json.dumps({"cornerA": im.getpixel((0, 0))[3], "centerPx": im.getpixel((64, 70))}))
-`;
-      const chk = spawnSync('python', ['-c', checkPy, outSheet], {
-        encoding: 'utf8',
-        windowsHide: true
-      });
-      expect(chk.status).toBe(0);
-      const pxInfo = JSON.parse(chk.stdout.trim());
-      expect(pxInfo.cornerA).toBe(0);
-      expect(pxInfo.centerPx[3]).toBe(255);
-      expect(pxInfo.centerPx[1]).toBeGreaterThan(pxInfo.centerPx[0]); // Still green cloak!
+      const decoded = decodePngToRgba(outSheet);
+      const cornerAlpha = decoded.data[3];
+      const centerOff = (70 * decoded.width + 64) * 4;
+      const centerR = decoded.data[centerOff];
+      const centerG = decoded.data[centerOff + 1];
+      const centerA = decoded.data[centerOff + 3];
+      expect(cornerAlpha).toBe(0);
+      expect(centerA).toBe(255);
+      expect(centerG).toBeGreaterThan(centerR); // Still green cloak!
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it('6) [Phase C52] api_session_heartbeat 및 api_get_character가 characters -> sessions 정규 잠금 순서를 준수하여 40P01 데드락을 원천 차단해야 한다', () => {
+    const c52Path = path.join(
+      REPO_ROOT,
+      'supabase/migrations/20270102200000_phase_c52_heartbeat_deadlock_fix.sql'
+    );
+    expect(fs.existsSync(c52Path)).toBe(true);
+    const c52Sql = fs.readFileSync(c52Path, 'utf8');
+
+    const hbBlock = c52Sql
+      .split('create or replace function public.api_session_heartbeat')[1]
+      .split('create or replace function public.api_get_character')[0];
+    const hbLockCharIdx = hbBlock.indexOf('from public.characters c');
+    const hbUpdCharIdx = hbBlock.indexOf('update public.characters');
+    const hbUpdSessIdx = hbBlock.indexOf('update public.sessions');
+    expect(hbLockCharIdx).toBeGreaterThan(0);
+    expect(hbUpdCharIdx).toBeGreaterThan(hbLockCharIdx);
+    expect(hbUpdSessIdx).toBeGreaterThan(hbUpdCharIdx);
+
+    const getCharBlock = c52Sql
+      .split('create or replace function public.api_get_character')[1]
+      .split('create or replace function public.api_health')[0];
+    const gcUpdCharIdx = getCharBlock.indexOf('update public.characters');
+    const gcUpdSessIdx = getCharBlock.indexOf('update public.sessions');
+    expect(gcUpdCharIdx).toBeGreaterThan(0);
+    expect(gcUpdSessIdx).toBeGreaterThan(gcUpdCharIdx);
+
+    expect(c52Sql).toContain("'schema_version', '20270102200000_phase_c52_heartbeat_deadlock_fix'");
+    expect(c52Sql).toContain("'heartbeat_deadlock_guard_enabled', true");
   });
 });

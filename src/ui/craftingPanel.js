@@ -39,7 +39,12 @@ const SLOT_KOR_LABELS = Object.freeze({
   weapon: '무기',
   helm: '투구',
   armor: '갑옷',
+  cloak: '망토',
+  gloves: '장갑',
+  boots: '부츠',
   sub: '보조·장신구',
+  necklace: '목걸이',
+  ring: '반지',
   consumable: '비전 소모품',
   material: '정련 재료'
 });

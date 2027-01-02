@@ -1,5 +1,5 @@
 /* ==========================================================================
-   sw.js - 발트라 연대기 네트워크 최신화 패스스루 서비스 워커 (v6 - GM Console Modal Render & HUD Pill Fix)
+   sw.js - 발트라 연대기 네트워크 최신화 패스스루 서비스 워커 (v7 - Phase C47-C52 Equipment, Class Sets & HD Atlas Sync)
    - 모바일 PWA 앱 설치 요건 충족
    - 배포 직후 GitHub Pages 10분 HTML 디스크 캐시로 인한 구버전 JS 해시 404 방지:
      문서(navigate) 요청은 항상 cache: 'no-cache'로 최신 index.html 재검증

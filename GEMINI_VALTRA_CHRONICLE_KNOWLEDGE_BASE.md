@@ -1,4 +1,4 @@
-# 발트라 연대기 (Valtra Chronicle) — 제미나이(Gemini) 학습용 마스터 지식베이스 (Phase C51 완결 · 운영 GOWON 동기화 기준)
+# 발트라 연대기 (Valtra Chronicle) — 제미나이(Gemini) 학습용 마스터 지식베이스 (Phase C52 완결 · 운영 GOWON 동기화 기준)
 
 > **제미나이(Gemini Gems / Projects / NotebookLM / 채팅) 업로드 안내**
 > 이 문서를 제미나이에 업로드(또는 Gem 지침·지식 파일로 등록)한 뒤 **"이 지식베이스의 핵심 불변식 6원칙과 7대 검증 게이트를 준수해서 신규 기획 / 구현 프롬프트 / 밸런스 조정 / 버그 수정안을 작성해 줘"**라고 지시하면 프로젝트 전체 맥락과 운영 DB 제약을 정확히 이해하고 답변합니다.
@@ -392,7 +392,7 @@ single-lineage/
   - `unlocked_companions jsonb NOT NULL DEFAULT '[]'::jsonb` (`C6`, 서버 전용 권위)
   - `active_companion_id text DEFAULT NULL` (`C6`, 해금 목록 포함 여부 검증)
   - `active_tempo_buffs jsonb NOT NULL DEFAULT '{}'::jsonb` (`C10`, 1·2단 가속 및 6단계 전술 형상 만료 시각·선호 형상 검증)
-  - `equip_collection jsonb NOT NULL DEFAULT '[]'::jsonb` (`C20`, 장비 수집 도감 130인장 영구 보너스)
+  - `equip_collection jsonb NOT NULL DEFAULT '[]'::jsonb` (`C20/C48`, 장비 수집 도감 194인장 영구 보너스)
   - `proof_tower jsonb NOT NULL DEFAULT '{}'::jsonb` (`C23/C36`, 증명의 탑 1~40단계 최고 단계·최단 기록·수령 단계·주간 정산 회차 및 주간 변칙 시즌 심층 기록 `season_cycle_id`/`season_highest_stage`/`season_claimed_tiers`)
   - `is_gm boolean NOT NULL DEFAULT false` (`C30`, 서버 권위 테스트 운영자 식별 및 경제·소셜·랭킹 격리 플래그)
   - `ancient_relic jsonb NOT NULL DEFAULT '{}'::jsonb` (`C34`, Lv.60 만렙 초과 경험치 `earned_exp`/`spent_exp`, 4대 고대 유물 단계 `relics`, 10-슬롯 장비 각성 성급 `slot_awakenings`)
@@ -411,7 +411,7 @@ single-lineage/
 
 | 분류 | RPC 함수명 | 핵심 역할 및 잠금/검증 규칙 |
 | --- | --- | --- |
-| 헬스/인증 | `api_health()`, `api_auth_character(p_room, p_name, p_pin)` | 스키마 버전(`20270102190000_phase_c51_carbon_audit_sync`), `equip_sets_enabled = true`, `equip_set_count = 4`, `equip_template_count = 97`, `equip_collection_max_seals = 194`, `craft_recipe_count = 43`, `character_atlas_hd_enabled = true`, `abyss_rift_max_tier = 6`, `crafting_max_total_rows = 1150`, `catalyst_gamble_protect_enabled = true`, `transcendence_rank_enabled = true`, `warding_boss_affix_rework_enabled = true`, `sanctuary_siege_enabled = true`, `world_boss_enabled = true`, `proof_tower_max_stage = 40`, `ancient_relic_imprint_enabled = true`, `equip_slot_awakening_enabled = true`, `gm_console_enabled = true`, `equip_slot_count = 10`, `shop_catalog_count = 32`, `boss_kills_threshold = 500`, 20인 정원 및 PIN 잠금 검증 |
+| 헬스/인증 | `api_health()`, `api_auth_character(p_room, p_name, p_pin)` | 스키마 버전(`20270102200000_phase_c52_heartbeat_deadlock_fix`), `heartbeat_deadlock_guard_enabled = true`, `equip_sets_enabled = true`, `equip_set_count = 4`, `equip_template_count = 97`, `equip_collection_max_seals = 194`, `craft_recipe_count = 43`, `character_atlas_hd_enabled = true`, `abyss_rift_max_tier = 6`, `crafting_max_total_rows = 1150`, `catalyst_gamble_protect_enabled = true`, `transcendence_rank_enabled = true`, `warding_boss_affix_rework_enabled = true`, `sanctuary_siege_enabled = true`, `world_boss_enabled = true`, `proof_tower_max_stage = 40`, `ancient_relic_imprint_enabled = true`, `equip_slot_awakening_enabled = true`, `gm_console_enabled = true`, `equip_slot_count = 10`, `shop_catalog_count = 32`, `boss_kills_threshold = 500`, 20인 정원 및 PIN 잠금 검증 |
 | 심연의 균열 | `api_abyss_rift_complete(p_session_token, p_tier, p_clear_ms)`, `api_abyss_rift_rankings(p_session_token, p_limit)` | `characters FOR UPDATE` 잠금, 레벨(`45/52/57/60`)·순차 티어 해금·유효 시간(`>= 3500ms`) 검증 후 `party_members` 권위 파티 인원(`1..4`) 기반 협동 배율(`100/120/135/155%`)로 최초/주간(3회)/반복 보상을 원자 지급하고 4티어 최초 토벌 전광판 공지 및 무잠금 20위 랭킹(GM 제외) 제공 |
 | 월드 보스 | `api_world_boss_status(p_session_token)`, `api_world_boss_strike(p_session_token, p_damage, p_elapsed_ms)`, `api_world_boss_claim(p_session_token)` | 현황은 무잠금 읽기(현재 창 풀 체력·내 기여·상위 10위·직전 창 정산 미리보기, GM 제외), 강습은 `characters FOR UPDATE` 잠금·`Lv.50+`·창당 3회·유효 시간(`3~128초`) 검증 후 전투력 기반 피해 상한 보정·즉시 참여 보상·창 전환 자동 정산·격파 전광판 공지를 원자 처리하고, 정산은 종료 후 2시간 이내 1회 한정(격파 12만 뎅 + 보스 전리품 + 피해 1위 30만 / 2~3위 15만 / 4~10위 6만, 미격파 순위 보너스 50%) |
 | 성소 방어/지하 던전 | `api_sanctuary_siege_status(p_session_token)`, `api_sanctuary_siege_strike(p_session_token, p_mode, p_floor, p_damage, p_elapsed_ms)`, `api_sanctuary_siege_claim(p_session_token)` | 점령 결의단(`guilds.sanctuary_holder_until > now()`, `Lv.48+`, GM 제외) 검증 후 방어전(`defense`, 창당 2회 90초 강습·결의단 공유 방벽 40만/45만/50만·전투력 기반 피해 보정·즉시 보상) 및 지하 비밀 던전(`undercroft`, 일일 1~3층 순차 격파 + 열쇠 소모형 4층 심층 통치자)을 원자 정산하고, 창 종료 후 1시간 내 방어 성공 보너스(`5만 뎅` + 습격대장 전리품 + MVP 보너스 + `지하 묘실 열쇠 +1`) 또는 위로금을 지급 |
