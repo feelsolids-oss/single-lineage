@@ -140,7 +140,19 @@ export function isActionInFlight(actionKey, opts = {}) {
   return false;
 }
 
+const SOCIAL_ITEM_MUTATING_RPCS = new Set([
+  'api_trade_set_offer',
+  'api_trade_confirm',
+  'api_mail_send',
+  'api_mail_claim',
+  'api_guild_warehouse_deposit',
+  'api_guild_warehouse_withdraw'
+]);
+
 async function callSocialRpc(fnName, params = {}, opts = {}) {
+  if (SOCIAL_ITEM_MUTATING_RPCS.has(fnName)) {
+    StorageService?.invalidateSyncedItemsCache?.();
+  }
   const explicit = typeof opts?.sessionToken === 'string' && opts.sessionToken.trim().length > 0;
   const tok = getTok(opts);
   if (!tok) return { ok: false, code: 'NO_SESSION', offlineEligible: true };

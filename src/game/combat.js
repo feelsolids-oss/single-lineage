@@ -4140,39 +4140,45 @@ export function createCombatDomain(ctx = {}) {
         }
       }
 
-      SocialService.recoverAlignment({
-        monsterId: mobTpl.id || 'monster',
-        monsterLevel: mobTpl.level || 1,
-        isBoss: Boolean(mobTpl.isBoss)
-      })
-        .then((recRes) => {
-          if (recRes?.ok && state.player) {
-            const prevG = getAlignmentGrade5(state.player.alignment);
-            state.player.alignment = clampAlignment(recRes.alignment_score);
-            const nextG = getAlignmentGrade5(state.player.alignment);
-            state.socialState.alignmentScore = state.player.alignment;
-            state.socialState.alignmentTier = getAlignmentTier(state.player.alignment);
-            state.socialState.alignmentGrade = nextG;
-            state.socialState.alignmentLabel = getAlignmentLabel(state.player.alignment);
-            if (
-              prevG !== nextG &&
-              state.activeCharacterId &&
-              (!actions.isLiveRealtimeQuotaGateActive?.() ||
-                actions.hasOtherPeersOnMap?.(state.player.mapId))
-            ) {
-              const prof = actions.buildPresenceProfile?.();
-              if (prof) {
-                state.net?.PresenceManager?.updateState?.({
-                  ...prof,
-                  align: encodeAlignmentPresenceCode(state.player.alignment)
-                });
-              }
-            }
-            state.callbacks?.onHudUpdate?.();
-            emitSocialStateEvent();
-          }
+      if (localRec.nextScore !== prevAlign) {
+        state.saveGate?.markDirty?.('ALIGNMENT_RECOVERY');
+      }
+
+      if (localRec.previousGrade !== localRec.nextGrade || Boolean(mobTpl.isBoss)) {
+        SocialService.recoverAlignment({
+          monsterId: mobTpl.id || 'monster',
+          monsterLevel: mobTpl.level || 1,
+          isBoss: Boolean(mobTpl.isBoss)
         })
-        .catch(() => {});
+          .then((recRes) => {
+            if (recRes?.ok && state.player) {
+              const prevG = getAlignmentGrade5(state.player.alignment);
+              state.player.alignment = clampAlignment(recRes.alignment_score);
+              const nextG = getAlignmentGrade5(state.player.alignment);
+              state.socialState.alignmentScore = state.player.alignment;
+              state.socialState.alignmentTier = getAlignmentTier(state.player.alignment);
+              state.socialState.alignmentGrade = nextG;
+              state.socialState.alignmentLabel = getAlignmentLabel(state.player.alignment);
+              if (
+                prevG !== nextG &&
+                state.activeCharacterId &&
+                (!actions.isLiveRealtimeQuotaGateActive?.() ||
+                  actions.hasOtherPeersOnMap?.(state.player.mapId))
+              ) {
+                const prof = actions.buildPresenceProfile?.();
+                if (prof) {
+                  state.net?.PresenceManager?.updateState?.({
+                    ...prof,
+                    align: encodeAlignmentPresenceCode(state.player.alignment)
+                  });
+                }
+              }
+              state.callbacks?.onHudUpdate?.();
+              emitSocialStateEvent();
+            }
+          })
+          .catch(() => {});
+      }
     }
 
     const curMap = GameData.MAPS[player.mapId];
@@ -4281,12 +4287,13 @@ export function createCombatDomain(ctx = {}) {
           HuntingReportTracker.recordMaterialGain(cTpl.name, addedQty);
           actions.log?.(`📦 [${cTpl.name}] ${addedQty}개를 획득했습니다.`, 'drop');
           if (
-            cTpl.rarity === 'hero' ||
             cTpl.rarity === 'legend' ||
-            cTpl.grade === 'unique' ||
             cTpl.grade === 'legendary' ||
             cTpl.kind === 'skill_tome' ||
-            cTpl.kind === 'companion_contract'
+            cTpl.kind === 'companion_contract' ||
+            cTpl.id === 'archwyrm_flame_heart' ||
+            cTpl.id === 'blessed_scroll' ||
+            cTpl.id === 'arcane_leap_scroll'
           ) {
             directRareItemLooted = true;
           }
@@ -4306,7 +4313,7 @@ export function createCombatDomain(ctx = {}) {
       state.callbacks?.onHudUpdate?.();
       if (directRareItemLooted && !mobTpl.isBoss) {
         const nowLootMs = Date.now();
-        if (!state.lastDirectRareLootSaveAt || nowLootMs - state.lastDirectRareLootSaveAt >= 5000) {
+        if (!state.lastDirectRareLootSaveAt || nowLootMs - state.lastDirectRareLootSaveAt >= 45000) {
           state.lastDirectRareLootSaveAt = nowLootMs;
           actions.saveCurrentCharacter?.(true);
         }

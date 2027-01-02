@@ -43,9 +43,26 @@ export const ULTRA_LOW_QUOTA_POLICY = Object.freeze({
     heartbeat: 1,
     social: 2,
     capacity: 2,
-    notice: 3
-  })
+    notice: 3,
+    autosave: 2.5,
+    autosaveDormant: 4
+  }),
+  valuableLootImmediateSaveCooldownMs: 45_000
 });
+
+export function resolveEffectiveAutosaveIntervalSec({
+  baseIntervalSec = 30,
+  ultraLow = false,
+  pollMode = 'foreground'
+} = {}) {
+  const base = Math.max(5, Number(baseIntervalSec) || 30);
+  if (!ultraLow) return base;
+  const isDormant = pollMode === 'powerSave' || pollMode === 'hidden';
+  const mult = isDormant
+    ? ULTRA_LOW_QUOTA_POLICY.pollMultiplier.autosaveDormant
+    : ULTRA_LOW_QUOTA_POLICY.pollMultiplier.autosave;
+  return Number((base * mult).toFixed(2));
+}
 
 export function isUltraLowPrioritySuppressed(reason) {
   if (typeof reason !== 'string') return false;

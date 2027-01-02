@@ -33,7 +33,8 @@ import {
   ULTRA_LOW_QUOTA_POLICY,
   calcUltraLowMoveIntervalMs,
   isUltraLowPrioritySuppressed,
-  getUltraLowPriorityCooldownMs
+  getUltraLowPriorityCooldownMs,
+  resolveEffectiveAutosaveIntervalSec
 } from '../core/quotaBudget.js';
 import { buildSaveSignature, createSaveGate } from '../core/saveGate.js';
 import {
@@ -731,7 +732,12 @@ export function createLoopDomain(ctx = {}) {
     player.mp = Math.min(state.derivedStats.maxMp, player.mp + mpRegen * dt);
 
     state.autoSaveTimer += dt;
-    if (state.autoSaveTimer >= state.autoSaveIntervalSec) {
+    const effectiveAutoSaveSec = resolveEffectiveAutosaveIntervalSec({
+      baseIntervalSec: state.autoSaveIntervalSec || 30,
+      ultraLow: isUltraLowQuotaMode(),
+      pollMode: getCurrentPollMode()
+    });
+    if (state.autoSaveTimer >= effectiveAutoSaveSec) {
       state.autoSaveTimer = 0;
       saveCurrentCharacter(true);
     }
@@ -1234,17 +1240,17 @@ export function createLoopDomain(ctx = {}) {
   function bindPageExitFlush() {
     if (state.pageExitBound || typeof window === 'undefined' || !window.addEventListener) return;
     state.pageExitBound = true;
-    const flush = (isHiddenOnly = false) => {
+    const flush = () => {
       actions.flushPartyExpBatchNow?.('PAGE_EXIT');
       actions.flushSanctuaryScoreBatchNow?.('PAGE_EXIT');
-      if (isHiddenOnly && state.player && state.session?.nickname) {
+      if (state.player && state.session?.nickname) {
         saveCurrentCharacter(true).catch?.(() => {});
       }
     };
-    window.addEventListener('pagehide', () => flush(false));
+    window.addEventListener('pagehide', () => flush());
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => {
-        if (document.hidden) flush(true);
+        if (document.hidden) flush();
       });
     }
   }
@@ -1867,12 +1873,21 @@ export function createLoopDomain(ctx = {}) {
       });
       if (!verdict.shouldSave) return { ok: true, skipped: 'UNCHANGED' };
     }
-    const res = await StorageService.saveGame(
-      state.session.secretCode,
-      state.session.nickname,
-      state.session.pin,
-      state.player
-    );
+    const res =
+      silent && !force
+        ? await StorageService.saveGame(
+            state.session.secretCode,
+            state.session.nickname,
+            state.session.pin,
+            state.player,
+            { allowOmitUnchangedItems: true }
+          )
+        : await StorageService.saveGame(
+            state.session.secretCode,
+            state.session.nickname,
+            state.session.pin,
+            state.player
+          );
     if (res?.code === 'TRADE_SETTLED_RELOAD_REQUIRED') {
       await actions.reloadAuthoritativeCharacter?.({ preserveLocalPosition: true });
       await actions.refreshSocialState?.({ silent: true });

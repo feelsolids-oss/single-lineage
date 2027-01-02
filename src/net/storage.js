@@ -98,15 +98,27 @@ export const StorageService = (() => {
     return null;
   }
 
+  let lastSyncedItemsToken = '';
+  let lastSyncedItemsSig = null;
+
+  function invalidateSyncedItemsCache() {
+    lastSyncedItemsToken = '';
+    lastSyncedItemsSig = null;
+  }
+
   function setSession(sess) {
     if (!sess || !sess.token) {
       clearSession();
       return;
     }
+    const nextToken = String(sess.token);
+    if (!currentSession || currentSession.token !== nextToken) {
+      invalidateSyncedItemsCache();
+    }
     currentSession = {
       roomCode: normalizeCode(sess.roomCode),
       nickname: String(sess.nickname || '').trim(),
-      token: String(sess.token),
+      token: nextToken,
       characterId: sess.characterId || null
     };
     if (typeof sessionStorage !== 'undefined') {
@@ -122,6 +134,7 @@ export const StorageService = (() => {
 
   function clearSession() {
     currentSession = null;
+    invalidateSyncedItemsCache();
     if (typeof sessionStorage !== 'undefined') {
       try {
         sessionStorage.removeItem(SESSION_STORAGE_KEY);
@@ -205,9 +218,29 @@ export const StorageService = (() => {
     'api_ranking_top'
   ]);
   const TRANSIENT_PG_CODES = new Set(['40P01', '57014']);
+  const ITEM_MUTATING_RPC_NAMES = new Set([
+    'api_get_character',
+    'api_create_character',
+    'api_shop_buy',
+    'api_craft_item',
+    'api_learn_skill_tome',
+    'api_unlock_companion',
+    'api_reforge_equip_affix',
+    'api_identify_equip',
+    'api_register_equip_collection',
+    'api_market_register',
+    'api_market_buy',
+    'api_market_cancel',
+    'api_proof_tower_complete',
+    'api_proof_tower_claim_weekly',
+    'api_gm_action'
+  ]);
 
   // ---- RPC 전용 HTTP 호출기 (일시 데드락/타임아웃 1회 자동 재시도) ----
   async function callRpc(fnName, payload = {}) {
+    if (ITEM_MUTATING_RPC_NAMES.has(fnName)) {
+      invalidateSyncedItemsCache();
+    }
     const maxAttempts = RETRYABLE_RPC_NAMES.has(fnName) ? 2 : 1;
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       const response = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fnName}`, {
@@ -902,7 +935,7 @@ export const StorageService = (() => {
   }
 
   // ---- 공개 API 3: 직렬화된 비동기 진행도 저장 ----
-  async function executeSaveGame(secretCode, nickname, pin, snapshot) {
+  async function executeSaveGame(secretCode, nickname, pin, snapshot, saveOpts = {}) {
     const code = normalizeCode(secretCode);
     const name = String(nickname || '').trim();
     const cleanPin = String(pin || '').trim();
@@ -960,6 +993,17 @@ export const StorageService = (() => {
       }
 
       const patch = buildProgressPatch(snapshot);
+      const currentItemsSig = JSON.stringify(patch.items || []);
+      const canOmitUnchangedItems =
+        Boolean(saveOpts?.allowOmitUnchangedItems) &&
+        Boolean(currentSession?.token) &&
+        lastSyncedItemsToken === currentSession.token &&
+        lastSyncedItemsSig !== null &&
+        lastSyncedItemsSig === currentItemsSig;
+      if (canOmitUnchangedItems) {
+        delete patch.items;
+      }
+
       const saveRes = await callRpc('api_save_progress', {
         p_token: currentSession.token,
         p_patch: patch
@@ -968,6 +1012,7 @@ export const StorageService = (() => {
       if (!saveRes?.ok) {
         const errCode = saveRes?.code || 'SAVE_FAILED';
         if (errCode === 'TRADE_SETTLED_RELOAD_REQUIRED') {
+          invalidateSyncedItemsCache();
           return {
             ok: false,
             remote: true,
@@ -983,12 +1028,21 @@ export const StorageService = (() => {
         return { ok: false, remote: false, code: errCode, error: msg };
       }
 
+      const rejectedFields = Array.isArray(saveRes.rejected) ? saveRes.rejected : [];
+      if (rejectedFields.includes('items')) {
+        invalidateSyncedItemsCache();
+      } else if (!canOmitUnchangedItems && currentSession?.token) {
+        lastSyncedItemsToken = currentSession.token;
+        lastSyncedItemsSig = currentItemsSig;
+      }
+
       hideSaveAlertBanner();
       return {
         ok: true,
         remote: true,
+        itemsOmitted: canOmitUnchangedItems,
         accepted: saveRes.accepted || [],
-        rejected: saveRes.rejected || [],
+        rejected: rejectedFields,
         serverState: saveRes.server_state || null,
         syncedAt: saveRes.server_state?.synced_at || saveRes.server_time || null
       };
@@ -1010,11 +1064,11 @@ export const StorageService = (() => {
     }
   }
 
-  function saveGame(secretCode, nickname, pin, characterData) {
+  function saveGame(secretCode, nickname, pin, characterData, saveOpts = {}) {
     const snapshot = characterData ? JSON.parse(JSON.stringify(characterData)) : null;
     const task = saveQueueChain.then(
-      () => executeSaveGame(secretCode, nickname, pin, snapshot),
-      () => executeSaveGame(secretCode, nickname, pin, snapshot)
+      () => executeSaveGame(secretCode, nickname, pin, snapshot, saveOpts),
+      () => executeSaveGame(secretCode, nickname, pin, snapshot, saveOpts)
     );
     saveQueueChain = task.catch(() => {});
     return task;
@@ -2980,6 +3034,7 @@ export const StorageService = (() => {
     peekCharacterAsync,
     loadGame,
     saveGame,
+    invalidateSyncedItemsCache,
     buildProgressPatch,
     hydrateCharacter,
     pushGlobalNotice,

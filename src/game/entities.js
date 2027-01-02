@@ -2171,15 +2171,20 @@ export function createEntitiesDomain(ctx = {}) {
       } else {
         actions.log?.(`⚔ 장비 [${tpl.name}]을(를) 획득했습니다!`, 'drop');
       }
-      // 감정 옵션(흡혈의 등) 또는 미감정·영웅 이상 장비 획득 시 탭 즉시 종료에도 유실되지 않도록 즉시 비동기 저장
+      // 일반 무옵션 드롭은 saveGate 더티 플래그로 정기 자동저장에 편승하고,
+      // 미감정·감정 접두·영웅 이상 귀중 장비만 최초 즉시 저장 + 연속 획득 시 45초 쓰로틀로 보호한다.
+      state.saveGate?.markDirty?.('EQUIP_PICKUP');
+      const isValuableEquipDrop =
+        !isIdentifiedDrop ||
+        Boolean(affixId) ||
+        tpl.rarity === 'hero' ||
+        tpl.rarity === 'legend' ||
+        tpl.grade === 'unique' ||
+        tpl.grade === 'legendary';
       const nowPickupMs = Date.now();
       if (
-        !isIdentifiedDrop ||
-        affixId ||
-        tpl.rarity === 'hero' ||
-        tpl.grade === 'unique' ||
-        !state.lastEquipPickupSaveAt ||
-        nowPickupMs - state.lastEquipPickupSaveAt >= 5000
+        isValuableEquipDrop &&
+        (!state.lastEquipPickupSaveAt || nowPickupMs - state.lastEquipPickupSaveAt >= 45000)
       ) {
         state.lastEquipPickupSaveAt = nowPickupMs;
         actions.saveCurrentCharacter?.(true);
