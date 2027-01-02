@@ -142,6 +142,29 @@ import {
   evaluateAbyssRiftReadiness,
   formatAbyssRiftDuration
 } from '../core/abyssRiftRaid.js';
+import {
+  WORLD_BOSS_ARENA_MAP_ID,
+  WORLD_BOSS_STRIKE_SEC,
+  WORLD_BOSS_STRIKE_HP,
+  WORLD_BOSS_STRIKES_PER_WINDOW,
+  WORLD_BOSS_MIN_LEVEL,
+  WORLD_BOSS_MIN_VALID_STRIKE_MS,
+  WORLD_BOSS_MAX_VALID_STRIKE_MS,
+  WORLD_BOSSES,
+  resolveWorldBossWindow,
+  sanitizeWorldBossProgress,
+  resolveWorldBossSlot,
+  resolveWorldBossStrikesLeft,
+  clampWorldBossStrikeDamage,
+  computeWorldBossStrikeReward,
+  computeWorldBossSettlement,
+  isWorldBossSettlementClaimable,
+  evaluateWorldBossEntry,
+  buildWorldBossStrikeEntitySpec,
+  measureWorldBossStrikeDamage,
+  applyWorldBossStrikeToProgress,
+  formatWorldBossDamage
+} from '../core/worldBoss.js';
 import { PowerSaveManager } from '../core/powerSave.js';
 import { RemotePlayers } from './remotePlayers.js';
 import { createPartyExpBatcher } from '../core/expBatcher.js';
@@ -4118,6 +4141,10 @@ export function createCombatDomain(ctx = {}) {
     const actorState = state.actorState;
     if (!player || !derivedStats) return;
 
+    if (state.worldBossRun?.active) {
+      Promise.resolve(finishWorldBossStrike('DEFEAT_DEATH')).catch(() => {});
+      return;
+    }
     if (player.mapId === PROOF_TOWER_MAP_ID || state.proofTowerRun?.active) {
       failActiveProofTowerRun('DEFEAT_DEATH');
       return;
@@ -4494,6 +4521,11 @@ export function createCombatDomain(ctx = {}) {
       actorState.targetMonster = null;
     }
 
+    if (state.worldBossRun?.active && mob?.isWorldBossMob) {
+      actions.spawnBurstParticles?.(mob.x, mob.y, '#fbbf24', 44);
+      onWorldBossMonsterKilled(mob);
+      return;
+    }
     if (mob?.isProofTowerMob || player?.mapId === PROOF_TOWER_MAP_ID) {
       actions.spawnBurstParticles?.(mob.x, mob.y, mob.isProofTowerBoss ? '#fbbf24' : '#f87171', mob.isProofTowerBoss ? 32 : 12);
       onProofTowerMonsterKilled(mob);
@@ -5211,6 +5243,11 @@ export function createCombatDomain(ctx = {}) {
       } else {
         player.consumables.return_scroll = Math.max(0, legacyRetStock - 1);
       }
+      if (state.worldBossRun?.active) {
+        Promise.resolve(finishWorldBossStrike('FORFEIT')).catch(() => {});
+        state.callbacks?.onInventoryChanged?.();
+        return true;
+      }
       if (player.mapId === PROOF_TOWER_MAP_ID || state.proofTowerRun?.active) {
         failActiveProofTowerRun('FORFEIT');
         state.callbacks?.onInventoryChanged?.();
@@ -5425,6 +5462,11 @@ export function createCombatDomain(ctx = {}) {
           0,
           (player.consumables[WHISPER_RETURN_SCROLL_ID] || 0) - 1
         );
+      }
+      if (state.worldBossRun?.active) {
+        Promise.resolve(finishWorldBossStrike('FORFEIT')).catch(() => {});
+        state.callbacks?.onInventoryChanged?.();
+        return true;
       }
       if (player.mapId === PROOF_TOWER_MAP_ID || state.proofTowerRun?.active) {
         failActiveProofTowerRun('FORFEIT');
@@ -11464,6 +11506,608 @@ export function createCombatDomain(ctx = {}) {
     };
   }
 
+  // ---------------------------------------------------------------------------
+  // [Phase C37] 월드 보스 '공허 침공' (2시간 강림 · 서버 전체 공유 체력풀 · 120초 강습 정산)
+  // ---------------------------------------------------------------------------
+  if (!state.worldBossBoard) {
+    state.worldBossBoard = {
+      status: null,
+      lastResult: null,
+      lastSettlement: null,
+      lastFetchedAt: 0
+    };
+  }
+
+  function ensurePlayerWorldBossProgress(player = state.player) {
+    if (!player) return sanitizeWorldBossProgress(null);
+    player.worldBoss = sanitizeWorldBossProgress(player.worldBoss ?? player.world_boss);
+    return player.worldBoss;
+  }
+
+  function buildLocalWorldBossStatus(nowMs = Date.now()) {
+    const player = state.player;
+    const prog = ensurePlayerWorldBossProgress(player);
+    const win = resolveWorldBossWindow(nowMs);
+    const mySlot = resolveWorldBossSlot(prog, win.windowIdx);
+    const myDamage = mySlot.found && mySlot.slot === 'cur' ? mySlot.damage : 0;
+    const prevWin = win.windowIdx - 1;
+    const prevSlot = prevWin >= 0 ? resolveWorldBossSlot(prog, prevWin) : null;
+    const isGm = isGmCharacter(player);
+    const rows =
+      player && myDamage > 0 && !isGm
+        ? [
+            {
+              rank: 1,
+              character_id: player.id || 'local_self',
+              nickname: player.nickname || '영웅',
+              class_id: player.classId || 'knight',
+              level: player.level || 1,
+              damage: myDamage
+            }
+          ]
+        : [];
+    const prevBoss = prevWin >= 0 ? WORLD_BOSSES[prevWin % WORLD_BOSSES.length] : null;
+    const prevDamage = prevSlot?.found ? prevSlot.damage : 0;
+    const claim = isWorldBossSettlementClaimable(prog, win.windowIdx);
+    let preview = null;
+    if (claim.claimable && !isGm && prevBoss) {
+      const settle = computeWorldBossSettlement({
+        bossIdx: prevBoss.idx,
+        defeated: prevDamage >= prevBoss.poolHp,
+        rank: 1,
+        damage: prevDamage,
+        poolHp: prevBoss.poolHp
+      });
+      preview = {
+        eligible: settle.eligible,
+        defeated: settle.defeated,
+        rank: settle.rank,
+        rank_tier: settle.rankTierId,
+        reward_cur: settle.cronia,
+        reward_items: settle.items.map((it) => ({ item_id: it.itemId, qty: it.qty, bound: it.bound }))
+      };
+    }
+    return {
+      ok: true,
+      source: 'local',
+      window: {
+        window_idx: win.windowIdx,
+        window_id: win.windowId,
+        boss_idx: win.bossIdx,
+        boss_name: win.boss.name,
+        starts_at_ms: win.startsAtMs,
+        ends_at_ms: win.endsAtMs,
+        remaining_sec: win.remainingSec,
+        pool_hp: win.poolHp,
+        pool_damage: isGm ? 0 : myDamage,
+        defeated: !isGm && myDamage >= win.poolHp,
+        participants: rows.length,
+        my_damage: myDamage,
+        my_strikes: mySlot.found && mySlot.slot === 'cur' ? mySlot.strikes : 0,
+        strikes_left: resolveWorldBossStrikesLeft(prog, win.windowIdx),
+        my_rank: rows.length ? 1 : 0
+      },
+      rankings: rows,
+      previous: prevBoss
+        ? {
+            window_idx: prevWin,
+            boss_idx: prevBoss.idx,
+            boss_name: prevBoss.name,
+            pool_hp: prevBoss.poolHp,
+            pool_damage: isGm ? 0 : prevDamage,
+            defeated: !isGm && prevDamage >= prevBoss.poolHp,
+            participants: prevDamage > 0 && !isGm ? 1 : 0,
+            my_damage: prevDamage,
+            settled: Boolean(prevSlot?.settled),
+            claimable: claim.claimable && !isGm,
+            preview,
+            top: []
+          }
+        : null,
+      world_boss: prog
+    };
+  }
+
+  async function fetchWorldBossStatus() {
+    const sess = StorageService.getSession?.();
+    const board = state.worldBossBoard;
+    if (sess?.token) {
+      const res = await StorageService.fetchWorldBossStatus();
+      if (res?.ok) {
+        board.status = res;
+        board.lastFetchedAt = Date.now();
+        if (state.player && res.world_boss) {
+          state.player.worldBoss = sanitizeWorldBossProgress(res.world_boss);
+        }
+      }
+      return res;
+    }
+    const local = buildLocalWorldBossStatus(Date.now());
+    board.status = local;
+    board.lastFetchedAt = Date.now();
+    return local;
+  }
+
+  function startWorldBossStrike(opts = null) {
+    const player = state.player;
+    const actorState = state.actorState;
+    const nowMs =
+      opts?.nowMs !== undefined && Number.isFinite(Number(opts.nowMs)) ? Number(opts.nowMs) : Date.now();
+    recalcStats();
+    const derivedStats = state.derivedStats;
+    const check = evaluateWorldBossEntry({
+      player,
+      actorState,
+      mapsById: GameData.MAPS,
+      activeRun: state.worldBossRun,
+      activeProofTowerRun: state.proofTowerRun,
+      activeAbyssRiftRun: state.abyssRiftRun,
+      progress: player?.worldBoss,
+      nowMs
+    });
+    if (!check.ok) {
+      actions.log?.(`⚠ [월드 보스] ${check.msg}`, 'warn');
+      return { ok: false, code: check.code, error: check.msg };
+    }
+
+    const win = check.window;
+    const boss = win.boss;
+    player.hp = derivedStats.maxHp;
+    player.mp = derivedStats.maxMp;
+    actorState.potionCd = 0;
+
+    state.worldBossRun = {
+      active: true,
+      settling: false,
+      windowIdx: win.windowIdx,
+      bossIdx: boss.idx,
+      bossName: boss.name,
+      bossTitle: boss.title,
+      bossColor: boss.color,
+      timeLimitSec: WORLD_BOSS_STRIKE_SEC,
+      elapsedSec: 0,
+      remainSec: WORLD_BOSS_STRIKE_SEC,
+      damage: 0,
+      bossHpPct: 100,
+      startedAtMs: nowMs
+    };
+
+    actions.enterMap?.(WORLD_BOSS_ARENA_MAP_ID, 17.0, 25.5, true);
+    const spec = buildWorldBossStrikeEntitySpec(boss);
+    const bossMob = actions.spawnAbyssRiftMonster?.(spec, {
+      x: spec.x,
+      y: spec.y,
+      uid: spec.uid,
+      isBoss: true,
+      isMidBoss: false,
+      slotId: spec.slotId
+    });
+    if (bossMob) {
+      bossMob.isWorldBossMob = true;
+      actorState.targetMonster = bossMob;
+    }
+    actorState.autoHunt = true;
+    PowerSaveManager.setAutoHuntActive(true);
+
+    SoundEngine.playBossSpawn?.();
+    actions.triggerShake?.(10, 0.4);
+    actions.triggerScreenFlash?.('rgba(168, 85, 247, 0.8)', 0.25);
+    actions.spawnBurstParticles?.(17.0, 13.8, boss.color, 34);
+
+    actions.log?.(
+      `🐉 [월드 보스 강습 개시] ${boss.name} — ${WORLD_BOSS_STRIKE_SEC}초 동안 최대 피해를 누적하세요! (이번 창 강습 잔여 ${check.strikesLeft}회 · 사망·중단 시에도 누적 피해는 정산됩니다)`,
+      'legend'
+    );
+    state.callbacks?.onHudUpdate?.();
+    return {
+      ok: true,
+      bossIdx: boss.idx,
+      windowIdx: win.windowIdx,
+      timeLimitSec: WORLD_BOSS_STRIKE_SEC,
+      strikesLeft: check.strikesLeft
+    };
+  }
+
+  function resolveWorldBossPowerScore(player) {
+    const fromPlayer = Math.floor(Number(player?.powerScore ?? player?.power_score ?? 0) || 0);
+    return Math.max(120, fromPlayer);
+  }
+
+  async function finishWorldBossStrike(reasonCode = 'TIMEOUT', opts = {}) {
+    const run = state.worldBossRun;
+    const player = state.player;
+    if (!run || !run.active || run.settling || !player) {
+      if (player && player.mapId === WORLD_BOSS_ARENA_MAP_ID && !state.abyssRiftRun?.active) {
+        restoreSafeTownAfterAbyssRift();
+      }
+      return { ok: false, reason: reasonCode };
+    }
+    run.settling = true;
+
+    const bossMob = (state.monsters || []).find((m) => m && m.isWorldBossMob) || null;
+    const rawDamage =
+      reasonCode === 'BOSS_DOWN'
+        ? WORLD_BOSS_STRIKE_HP
+        : bossMob
+          ? measureWorldBossStrikeDamage(bossMob)
+          : Math.max(0, Math.floor(Number(run.damage) || 0));
+    const elapsedMs = Math.max(
+      WORLD_BOSS_MIN_VALID_STRIKE_MS,
+      Math.min(WORLD_BOSS_MAX_VALID_STRIKE_MS, Math.round(run.elapsedSec * 1000))
+    );
+    const bossName = run.bossName;
+    const windowIdx = run.windowIdx;
+    const bossIdx = run.bossIdx;
+    const board = state.worldBossBoard;
+    const silent = Boolean(opts?.silent);
+
+    state.worldBossRun = null;
+    restoreSafeTownAfterAbyssRift();
+
+    const reasonLabel =
+      reasonCode === 'DEFEAT_DEATH'
+        ? '전투 불능 (경험치·성향 페널티 0%)'
+        : reasonCode === 'FORFEIT'
+          ? '강습 중단 · 안전 귀환'
+          : reasonCode === 'BOSS_DOWN'
+            ? '강습 보스 완파'
+            : `${WORLD_BOSS_STRIKE_SEC}초 강습 종료`;
+
+    if (rawDamage <= 0) {
+      board.lastResult = {
+        outcome: 'no_damage',
+        reasonCode,
+        reasonLabel,
+        bossName,
+        bossIdx,
+        windowIdx,
+        elapsedMs,
+        damage: 0,
+        atMs: Date.now()
+      };
+      if (!silent) {
+        actions.log?.(
+          `🛡 [월드 보스 강습 종료] ${reasonLabel} — 누적 피해가 없어 강습 횟수가 차감되지 않았습니다.`,
+          'warn'
+        );
+        if (reasonCode !== 'FORFEIT') state.callbacks?.onOpenModal?.('worldboss');
+      }
+      return { ok: true, outcome: 'no_damage', reasonCode };
+    }
+
+    const sess = StorageService.getSession?.();
+    if (sess?.token) {
+      await Promise.resolve(actions.saveCurrentCharacter?.(true)).catch(() => {});
+      const rpcRes = await StorageService.strikeWorldBoss(rawDamage, elapsedMs);
+      if (!rpcRes?.ok) {
+        board.lastResult = {
+          outcome: 'error',
+          reasonCode,
+          reasonLabel,
+          bossName,
+          bossIdx,
+          windowIdx,
+          elapsedMs,
+          damage: rawDamage,
+          error: rpcRes?.error || '서버 강습 정산에 실패했습니다.',
+          atMs: Date.now()
+        };
+        actions.log?.(`⚠ [월드 보스] ${rpcRes?.error || '강습 정산에 실패했습니다.'}`, 'warn');
+        if (!silent) state.callbacks?.onOpenModal?.('worldboss');
+        return rpcRes;
+      }
+
+      player.worldBoss = sanitizeWorldBossProgress(rpcRes.world_boss);
+      if (Array.isArray(rpcRes.items)) {
+        applyAuthoritativeInventorySnapshot({
+          cur: rpcRes.cur,
+          items: rpcRes.items,
+          warehouse: rpcRes.warehouse
+        });
+      } else {
+        player.cur = Number(rpcRes.cur ?? player.cur);
+        player.gold = player.cur;
+      }
+      SoundEngine.playGoldDrop?.();
+      board.lastResult = {
+        outcome: 'settled',
+        reasonCode,
+        reasonLabel,
+        bossName: rpcRes.boss_name || bossName,
+        bossIdx: rpcRes.boss_idx,
+        windowIdx: rpcRes.window_idx,
+        elapsedMs: rpcRes.elapsed_ms,
+        rawDamage: rpcRes.raw_damage,
+        damage: rpcRes.damage,
+        maxDamage: rpcRes.max_damage,
+        clamped: rpcRes.clamped,
+        myDamage: rpcRes.my_damage,
+        myStrikes: rpcRes.my_strikes,
+        strikesLeft: rpcRes.strikes_left,
+        bestStrike: rpcRes.best_strike,
+        poolHp: rpcRes.pool_hp,
+        poolDamage: rpcRes.pool_damage,
+        defeated: rpcRes.defeated,
+        defeatedNow: rpcRes.defeated_now,
+        rewardCur: rpcRes.reward_cur,
+        rewardItems: rpcRes.reward_items,
+        itemsSkipped: rpcRes.items_skipped,
+        autoSettlement: rpcRes.auto_settlement,
+        atMs: Date.now()
+      };
+      board.lastFetchedAt = 0;
+      actions.log?.(
+        `🐉 [월드 보스 강습 정산] ${rpcRes.boss_name || bossName} 누적 피해 ${formatWorldBossDamage(rpcRes.damage)} · 창 누적 ${formatWorldBossDamage(rpcRes.my_damage)} · 공유 체력풀 ${formatWorldBossDamage(rpcRes.pool_damage)} / ${formatWorldBossDamage(rpcRes.pool_hp)}${rpcRes.defeated_now ? ' — 월드 보스 격파!' : ''} · 보상 +${Number(rpcRes.reward_cur || 0).toLocaleString()} 뎅${rpcRes.items_skipped ? ' (가방 부족: 재료 보상 생략)' : ''}`,
+        'gold'
+      );
+      state.callbacks?.onInventoryChanged?.();
+      state.callbacks?.onHudUpdate?.();
+      if (!silent) state.callbacks?.onOpenModal?.('worldboss');
+      return { ok: true, outcome: 'settled', reasonCode, damage: rpcRes.damage, rewardCur: rpcRes.reward_cur };
+    }
+
+    // 오프라인/헤드리스 단위 테스트 모드 (원격 세션 토큰 미보유 시에만 순수 SSOT 수식으로 정산)
+    const nowMs = Date.now();
+    const win = resolveWorldBossWindow(nowMs);
+    const clampRes = clampWorldBossStrikeDamage({
+      damage: rawDamage,
+      elapsedMs,
+      powerScore: resolveWorldBossPowerScore(player)
+    });
+    const applied = applyWorldBossStrikeToProgress(player.worldBoss, {
+      damage: clampRes.damage,
+      windowIdx: win.windowIdx
+    });
+    player.worldBoss = applied.progress;
+    const reward = computeWorldBossStrikeReward({
+      damage: clampRes.damage,
+      isFirstStrikeOfWindow: applied.isFirstStrikeOfWindow
+    });
+    player.cur = Math.max(0, Math.floor((player.cur ?? player.gold ?? 0) + reward.cronia));
+    player.gold = player.cur;
+    for (const it of reward.items) {
+      player.consumables[it.itemId] = Math.min(9999, (player.consumables[it.itemId] || 0) + it.qty);
+    }
+    const mySlot = resolveWorldBossSlot(player.worldBoss, win.windowIdx);
+    board.lastResult = {
+      outcome: 'settled',
+      reasonCode,
+      reasonLabel,
+      bossName: win.boss.name,
+      bossIdx: win.bossIdx,
+      windowIdx: win.windowIdx,
+      elapsedMs,
+      rawDamage,
+      damage: clampRes.damage,
+      maxDamage: clampRes.maxDamage,
+      clamped: clampRes.clamped,
+      myDamage: mySlot.damage,
+      myStrikes: mySlot.strikes,
+      strikesLeft: resolveWorldBossStrikesLeft(player.worldBoss, win.windowIdx),
+      bestStrike: player.worldBoss.bestStrike,
+      poolHp: win.poolHp,
+      poolDamage: isGmCharacter(player) ? 0 : mySlot.damage,
+      defeated: !isGmCharacter(player) && mySlot.damage >= win.poolHp,
+      defeatedNow: false,
+      rewardCur: reward.cronia,
+      rewardItems: reward.items.map((it) => ({ item_id: it.itemId, qty: it.qty, bound: it.bound })),
+      itemsSkipped: false,
+      autoSettlement: null,
+      atMs: nowMs
+    };
+    board.lastFetchedAt = 0;
+    actions.log?.(
+      `🐉 [월드 보스 강습 정산] ${win.boss.name} 누적 피해 ${formatWorldBossDamage(clampRes.damage)} · 보상 +${reward.cronia.toLocaleString()} 뎅`,
+      'gold'
+    );
+    state.callbacks?.onInventoryChanged?.();
+    state.callbacks?.onHudUpdate?.();
+    if (!silent) state.callbacks?.onOpenModal?.('worldboss');
+    return { ok: true, outcome: 'settled', reasonCode, damage: clampRes.damage, rewardCur: reward.cronia };
+  }
+
+  function forfeitWorldBossStrike(opts = {}) {
+    if (!state.worldBossRun?.active && state.player?.mapId !== WORLD_BOSS_ARENA_MAP_ID) {
+      return { ok: false, code: 'NOT_IN_STRIKE' };
+    }
+    return finishWorldBossStrike('FORFEIT', opts);
+  }
+
+  function onWorldBossMonsterKilled() {
+    const run = state.worldBossRun;
+    if (!run || !run.active || run.settling) return;
+    Promise.resolve(finishWorldBossStrike('BOSS_DOWN')).catch(() => {});
+  }
+
+  function tickWorldBossStrike(dt = 0) {
+    const run = state.worldBossRun;
+    if (!run || !run.active || run.settling) return;
+    if (state.player?.mapId !== WORLD_BOSS_ARENA_MAP_ID) {
+      state.worldBossRun = null;
+      return;
+    }
+    const step = Math.max(0, Number(dt) || 0);
+    run.elapsedSec += step;
+    run.remainSec = Math.max(0, run.timeLimitSec - run.elapsedSec);
+    const bossMob = (state.monsters || []).find((m) => m && m.isWorldBossMob && m.hp > 0) || null;
+    if (bossMob) {
+      run.damage = measureWorldBossStrikeDamage(bossMob);
+      run.bossHpPct = Math.max(0, Math.round((bossMob.hp / Math.max(1, bossMob.maxHp)) * 100));
+    }
+    if (run.remainSec <= 0) {
+      Promise.resolve(finishWorldBossStrike('TIMEOUT')).catch(() => {});
+    }
+  }
+
+  async function claimWorldBossSettlement() {
+    const player = state.player;
+    if (!player) return { ok: false, code: 'NO_PLAYER', error: '캐릭터 정보를 찾을 수 없습니다.' };
+    const board = state.worldBossBoard;
+    const sess = StorageService.getSession?.();
+    if (sess?.token) {
+      await Promise.resolve(actions.saveCurrentCharacter?.(true)).catch(() => {});
+      const res = await StorageService.claimWorldBossSettlement();
+      if (!res?.ok) {
+        board.lastSettlement = {
+          outcome: 'error',
+          error: res?.error || '월드 보스 정산 수령에 실패했습니다.',
+          code: res?.code || 'WORLD_BOSS_CLAIM_FAILED',
+          atMs: Date.now()
+        };
+        actions.log?.(`⚠ [월드 보스] ${board.lastSettlement.error}`, 'warn');
+        return res;
+      }
+      player.worldBoss = sanitizeWorldBossProgress(res.world_boss);
+      if (Array.isArray(res.items)) {
+        applyAuthoritativeInventorySnapshot({ cur: res.cur, items: res.items, warehouse: res.warehouse });
+      } else {
+        player.cur = Number(res.cur ?? player.cur);
+        player.gold = player.cur;
+      }
+      SoundEngine.playGoldDrop?.();
+      board.lastSettlement = {
+        outcome: 'claimed',
+        bossName: res.boss_name,
+        bossIdx: res.boss_idx,
+        windowIdx: res.window_idx,
+        damage: res.damage,
+        poolHp: res.pool_hp,
+        poolDamage: res.pool_damage,
+        defeated: res.defeated,
+        eligible: res.eligible,
+        rank: res.rank,
+        rankTier: res.rank_tier,
+        rewardCur: res.reward_cur,
+        rewardItems: res.reward_items,
+        atMs: Date.now()
+      };
+      board.lastFetchedAt = 0;
+      actions.log?.(
+        `🎁 [월드 보스 정산] ${res.boss_name} ${res.defeated ? '격파' : '미격파'} · 피해 ${res.rank > 0 ? `${res.rank}위` : '순위권 밖'} · 보상 +${Number(res.reward_cur || 0).toLocaleString()} 뎅`,
+        'gold'
+      );
+      state.callbacks?.onInventoryChanged?.();
+      state.callbacks?.onHudUpdate?.();
+      return res;
+    }
+
+    // 오프라인/헤드리스 단위 테스트 모드
+    const nowMs = Date.now();
+    const win = resolveWorldBossWindow(nowMs);
+    const prog = ensurePlayerWorldBossProgress(player);
+    const claim = isWorldBossSettlementClaimable(prog, win.windowIdx);
+    if (!claim.claimable || isGmCharacter(player)) {
+      return {
+        ok: false,
+        code: 'NOTHING_TO_CLAIM',
+        error: '수령할 월드 보스 정산이 없습니다. (종료 후 2시간 이내 · 1회 한정)'
+      };
+    }
+    const targetBoss = WORLD_BOSSES[claim.windowIdx % WORLD_BOSSES.length];
+    const settle = computeWorldBossSettlement({
+      bossIdx: targetBoss.idx,
+      defeated: claim.damage >= targetBoss.poolHp,
+      rank: 1,
+      damage: claim.damage,
+      poolHp: targetBoss.poolHp
+    });
+    player.cur = Math.max(0, Math.floor((player.cur ?? player.gold ?? 0) + settle.cronia));
+    player.gold = player.cur;
+    for (const it of settle.items) {
+      player.consumables[it.itemId] = Math.min(9999, (player.consumables[it.itemId] || 0) + it.qty);
+    }
+    player.worldBoss = sanitizeWorldBossProgress({
+      window_idx: prog.windowIdx,
+      damage: prog.damage,
+      strikes: prog.strikes,
+      settled: claim.slot === 'cur' ? true : prog.settled,
+      best_strike: prog.bestStrike,
+      prev_window_idx: prog.prevWindowIdx,
+      prev_damage: prog.prevDamage,
+      prev_settled: claim.slot === 'prev' ? true : prog.prevSettled,
+      total_strikes: prog.totalStrikes,
+      lifetime_damage: prog.lifetimeDamage,
+      kills: prog.kills + (settle.eligible && settle.defeated ? 1 : 0),
+      top_ranks: prog.topRanks + (settle.eligible && settle.rank >= 1 && settle.rank <= 3 ? 1 : 0)
+    });
+    board.lastSettlement = {
+      outcome: 'claimed',
+      bossName: targetBoss.name,
+      bossIdx: targetBoss.idx,
+      windowIdx: claim.windowIdx,
+      damage: claim.damage,
+      poolHp: targetBoss.poolHp,
+      poolDamage: claim.damage,
+      defeated: settle.defeated,
+      eligible: settle.eligible,
+      rank: settle.rank,
+      rankTier: settle.rankTierId,
+      rewardCur: settle.cronia,
+      rewardItems: settle.items.map((it) => ({ item_id: it.itemId, qty: it.qty, bound: it.bound })),
+      atMs: nowMs
+    };
+    board.lastFetchedAt = 0;
+    state.callbacks?.onInventoryChanged?.();
+    state.callbacks?.onHudUpdate?.();
+    return {
+      ok: true,
+      window_idx: claim.windowIdx,
+      boss_idx: targetBoss.idx,
+      boss_name: targetBoss.name,
+      damage: claim.damage,
+      defeated: settle.defeated,
+      eligible: settle.eligible,
+      rank: settle.rank,
+      reward_cur: settle.cronia,
+      reward_items: board.lastSettlement.rewardItems
+    };
+  }
+
+  function getWorldBossState(nowMs = Date.now()) {
+    const player = state.player;
+    const derived = state.derivedStats || (player ? recalcStats() : null);
+    const progress = ensurePlayerWorldBossProgress(player);
+    const win = resolveWorldBossWindow(nowMs);
+    const board = state.worldBossBoard || {};
+    const claim = isWorldBossSettlementClaimable(progress, win.windowIdx);
+    const aliveBoss = state.worldBossRun?.active
+      ? (state.monsters || []).find((m) => m && m.isWorldBossMob && m.hp > 0) || null
+      : null;
+    return {
+      minLevel: WORLD_BOSS_MIN_LEVEL,
+      strikeSec: WORLD_BOSS_STRIKE_SEC,
+      strikeHp: WORLD_BOSS_STRIKE_HP,
+      strikesPerWindow: WORLD_BOSS_STRIKES_PER_WINDOW,
+      bosses: WORLD_BOSSES,
+      window: win,
+      progress,
+      strikesLeft: resolveWorldBossStrikesLeft(progress, win.windowIdx),
+      claim,
+      powerScore: resolveWorldBossPowerScore(player),
+      maxHp: derived?.maxHp || 0,
+      status: board.status || null,
+      lastResult: board.lastResult || null,
+      lastSettlement: board.lastSettlement || null,
+      activeRun: state.worldBossRun?.active
+        ? {
+            ...state.worldBossRun,
+            bossAlive: Boolean(aliveBoss)
+          }
+        : null,
+      evaluateEntry: () =>
+        evaluateWorldBossEntry({
+          player,
+          actorState: state.actorState,
+          mapsById: GameData.MAPS,
+          activeRun: state.worldBossRun,
+          activeProofTowerRun: state.proofTowerRun,
+          activeAbyssRiftRun: state.abyssRiftRun,
+          progress,
+          nowMs
+        })
+    };
+  }
+
   function ensureGmRuntimeState() {
     if (!state.gmRuntime || typeof state.gmRuntime !== 'object') {
       state.gmRuntime = createDefaultGmRuntimeState();
@@ -11704,6 +12348,9 @@ export function createCombatDomain(ctx = {}) {
       if (state.abyssRiftRun?.active) {
         forfeitAbyssRiftRaid({ silent: true });
       }
+      if (state.worldBossRun?.active) {
+        Promise.resolve(forfeitWorldBossStrike({ silent: true })).catch(() => {});
+      }
       payload.x = Number.isFinite(Number(payload.x)) ? Number(payload.x) : Math.round(Number(mapDef.spawnX ?? 13));
       payload.y = Number.isFinite(Number(payload.y)) ? Number(payload.y) : Math.round(Number(mapDef.spawnY ?? 15));
     }
@@ -11828,6 +12475,13 @@ export function createCombatDomain(ctx = {}) {
     forfeitAbyssRiftRaid,
     tickAbyssRiftRaid,
     fetchAbyssRiftRankings,
+    getWorldBossState,
+    fetchWorldBossStatus,
+    startWorldBossStrike,
+    forfeitWorldBossStrike,
+    finishWorldBossStrike,
+    tickWorldBossStrike,
+    claimWorldBossSettlement,
     applyPolymorph,
     getTacticalFormState,
     setPreferredTacticalForm,

@@ -99,6 +99,7 @@ import { createHuntingReportPanelController } from './huntingReportPanel.js';
 import { createConsignmentMarketPanelController } from './consignmentMarketPanel.js';
 import { createProofTowerPanelController } from './proofTowerPanel.js';
 import { createAbyssRiftPanelController } from './abyssRiftPanel.js';
+import { createWorldBossPanelController } from './worldBossPanel.js';
 import { createAncientRelicPanelController } from './ancientRelicPanel.js';
 import {
   sanitizeAncientRelicState,
@@ -289,6 +290,7 @@ export function initUI() {
   let lastTacticalFormModalSignature = '';
   let lastAncientRelicModalSignature = '';
   let lastAbyssRiftModalSignature = '';
+  let lastWorldBossModalSignature = '';
   let lastQuickslotsSignature = '';
 
   function closeIdentifyResultPopup() {
@@ -526,6 +528,20 @@ export function initUI() {
     onOpenPartyModal: () => openModal('party')
   });
 
+  const worldBossPanel = createWorldBossPanelController({
+    getState: () => GameEngine.getState(),
+    getLayoutState: () => currentLayoutState,
+    getWorldBossState: () => GameEngine.getWorldBossState?.(),
+    fetchStatus: () => GameEngine.fetchWorldBossStatus?.(),
+    startStrike: () => GameEngine.startWorldBossStrike?.(),
+    claimSettlement: () => GameEngine.claimWorldBossSettlement?.(),
+    onCloseModal: () => closeModal(),
+    onEnterSafeTown: () => {
+      GameEngine.enterMap?.('whisper_isle', 13.0, 14.8);
+      SoundEngine.playTeleport?.();
+    }
+  });
+
   // Stage 4: 소셜 패널 4종(파티 / 1:1 거래 / 우편 / 결의단·공용창고) 및 PvP UI 상태
   const SOCIAL_MODAL_TYPES = new Set(['party', 'trade', 'mail', 'guild']);
   let socialFeedback = null; // { tone: 'ok'|'warn'|'err', text: string }
@@ -593,6 +609,10 @@ export function initUI() {
     abyssRiftHudText: document.getElementById('abyssRiftHudText'),
     abyssRiftTimerText: document.getElementById('abyssRiftTimerText'),
     btnForfeitAbyssRift: document.getElementById('btnForfeitAbyssRift'),
+    worldBossHudBar: document.getElementById('worldBossHudBar'),
+    worldBossHudText: document.getElementById('worldBossHudText'),
+    worldBossTimerText: document.getElementById('worldBossTimerText'),
+    btnForfeitWorldBoss: document.getElementById('btnForfeitWorldBoss'),
 
     profileAvatarCanvas: document.getElementById('profileAvatarCanvas'),
     hudLevelBadge: document.getElementById('hudLevelBadge'),
@@ -1309,6 +1329,16 @@ export function initUI() {
         GameEngine.forfeitAbyssRiftRaid?.();
         updateHud();
         openModal('abyssrift');
+      };
+    }
+    if (els.btnForfeitWorldBoss) {
+      els.btnForfeitWorldBoss.onclick = () => {
+        Promise.resolve(GameEngine.forfeitWorldBossStrike?.({ silent: true }))
+          .catch(() => {})
+          .finally(() => {
+            updateHud();
+            openModal('worldboss');
+          });
       };
     }
     if (els.hudAlignment) {
@@ -2501,6 +2531,14 @@ export function initUI() {
         abyssRiftPanel.patchLiveValues(els.modalBodyContent);
       }
     }
+    if (activeModalType === 'worldboss' && !worldBossPanel.isBusy()) {
+      const liveWbSig = worldBossPanel.getLiveSignature();
+      if (liveWbSig && liveWbSig !== lastWorldBossModalSignature) {
+        renderActiveModal();
+      } else {
+        worldBossPanel.patchLiveValues(els.modalBodyContent);
+      }
+    }
 
     const p = st.player;
     const d = st.derivedStats;
@@ -2811,9 +2849,11 @@ export function initUI() {
             ? st.proofTowerRun.isDeepStage
               ? `증명의 탑 심층 ${st.proofTowerRun.stage}단계`
               : `증명의 탑 ${st.proofTowerRun.stage}단계`
-            : map.isAbyssRift && st.abyssRiftRun?.active
-              ? `심연의 균열 ${st.abyssRiftRun.tier}티어`
-              : map.name,
+            : map.isAbyssRift && st.worldBossRun?.active
+              ? `월드 보스 강습 · ${st.worldBossRun.bossName}`
+              : map.isAbyssRift && st.abyssRiftRun?.active
+                ? `심연의 균열 ${st.abyssRiftRun.tier}티어`
+                : map.name,
         x: p.x,
         y: p.y
       });
@@ -2907,6 +2947,24 @@ export function initUI() {
         }
       } else {
         els.abyssRiftHudBar.classList.add('hidden');
+      }
+    }
+
+    // 월드 보스 강습 실시간 HUD 바 (누적 피해 · 보스 잔여 체력 · 남은 시간)
+    if (els.worldBossHudBar) {
+      const wbRun = st.worldBossRun;
+      if (wbRun && wbRun.active && p.mapId === 'abyss_rift') {
+        const remSec = Math.max(0, Number(wbRun.remainSec || 0));
+        els.worldBossHudBar.classList.remove('hidden');
+        els.worldBossHudBar.classList.toggle('is-urgent', remSec <= 15);
+        if (els.worldBossHudText) {
+          els.worldBossHudText.textContent = `🐉 월드 보스 강습 · ${wbRun.bossName || '월드 보스'} · 누적 피해 ${Math.floor(Number(wbRun.damage || 0)).toLocaleString()} (보스 HP ${Math.max(0, Number(wbRun.bossHpPct ?? 100))}%)`;
+        }
+        if (els.worldBossTimerText) {
+          els.worldBossTimerText.textContent = `⏱ ${remSec.toFixed(1)}초`;
+        }
+      } else {
+        els.worldBossHudBar.classList.add('hidden');
       }
     }
 
@@ -3260,6 +3318,9 @@ export function initUI() {
       if (type === 'abyssrift') {
         abyssRiftPanel.openWithContext(extraParam);
       }
+      if (type === 'worldboss') {
+        worldBossPanel.openWithContext(extraParam);
+      }
       if (type === 'ancientrelic') {
         ancientRelicPanel.openWithContext(extraParam);
       }
@@ -3309,6 +3370,9 @@ export function initUI() {
     if (activeModalType === 'abyssrift') {
       abyssRiftPanel.refreshFromServer(els.modalBodyContent, { silent: true }).catch(() => {});
     }
+    if (activeModalType === 'worldboss') {
+      worldBossPanel.refreshFromServer(els.modalBodyContent, { silent: true }).catch(() => {});
+    }
   }
 
   function closeModal() {
@@ -3326,6 +3390,7 @@ export function initUI() {
     consignmentMarketPanel.close();
     proofTowerPanel.close();
     abyssRiftPanel.close();
+    worldBossPanel.close();
     ancientRelicPanel.close();
     identifyRangePanel.close();
     gmConsolePanel.close();
@@ -3336,6 +3401,7 @@ export function initUI() {
     lastTacticalFormModalSignature = '';
     lastAncientRelicModalSignature = '';
     lastAbyssRiftModalSignature = '';
+    lastWorldBossModalSignature = '';
     if (socialModalPollTimer) {
       clearInterval(socialModalPollTimer);
       socialModalPollTimer = null;
@@ -3388,6 +3454,7 @@ export function initUI() {
     'market',
     'prooftower',
     'abyssrift',
+    'worldboss',
     'ancientrelic'
   ]);
 
@@ -3615,6 +3682,15 @@ export function initUI() {
         els.modalTitleText.textContent = `🌋 심연의 균열 토벌전 (1~4티어 · 최고 ${highestTier}/4티어 · ${partyCnt}인 편성)`;
         abyssRiftPanel.render(els.modalBodyContent);
         lastAbyssRiftModalSignature = abyssRiftPanel.getLiveSignature();
+        break;
+      }
+      case 'worldboss': {
+        const wbSt = GameEngine.getWorldBossState?.();
+        const wbBossName = wbSt?.window?.boss?.name || '월드 보스';
+        const wbLeft = wbSt?.strikesLeft ?? 0;
+        els.modalTitleText.textContent = `🐉 월드 보스 · 공허 침공 (${wbBossName} · 강습 잔여 ${wbLeft}/${wbSt?.strikesPerWindow || 3}회)`;
+        worldBossPanel.render(els.modalBodyContent);
+        lastWorldBossModalSignature = worldBossPanel.getLiveSignature();
         break;
       }
       case 'ancientrelic': {

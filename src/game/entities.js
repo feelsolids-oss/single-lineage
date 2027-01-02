@@ -322,6 +322,7 @@ export function createEntitiesDomain(ctx = {}) {
         partyId &&
         partyCount >= 2 &&
         !player.isGm &&
+        !state.worldBossRun?.active &&
         typeof actions.handoffMultiplayerMap === 'function'
       ) {
         const nextProfile = buildPresenceProfile();

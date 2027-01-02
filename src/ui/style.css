@@ -12956,3 +12956,181 @@ html[data-layout-mode="portrait"] .gm-console-hud-pill {
   flex-wrap: wrap;
   gap: 5px;
 }
+
+
+/* ==========================================================================
+   Phase C37: 월드 보스 '공허 침공' (서버 공유 체력풀 · 2시간 강림 · 120초 강습) 다크 판타지 스타일
+   ========================================================================== */
+.world-boss-hud-bar {
+  background: linear-gradient(180deg, rgba(34, 14, 44, 0.96), rgba(14, 8, 20, 0.98));
+  border-color: rgba(192, 132, 252, 0.82);
+}
+
+.wb-banner {
+  margin-bottom: 8px;
+  padding: 9px 11px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, rgba(28, 16, 38, 0.96), rgba(13, 9, 19, 0.98));
+  border: 1px solid var(--wb-color, #a855f7);
+  box-shadow: 0 0 14px rgba(0, 0, 0, 0.55) inset;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.wb-banner-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.wb-banner-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 7px;
+}
+
+.wb-banner-title strong {
+  color: #fff6dc;
+  font-size: 15px;
+  font-weight: 900;
+}
+
+.wb-banner-title em {
+  color: #cbb899;
+  font-size: 11px;
+  font-style: normal;
+}
+
+.wb-badge {
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: var(--wb-color, #a855f7);
+  color: #14091c;
+  font-size: 10.5px;
+  font-weight: 900;
+}
+
+.wb-pool-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.wb-pool-bar {
+  position: relative;
+  height: 22px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: rgba(10, 7, 14, 0.96);
+  border: 1px solid rgba(168, 126, 72, 0.6);
+}
+
+.wb-pool-bar.is-mini {
+  height: 16px;
+  margin: 4px 0;
+}
+
+.wb-pool-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: linear-gradient(90deg, #7c3aed, #e879f9 60%, #fbbf24);
+  transition: width 0.35s ease;
+}
+
+.wb-pool-bar.is-defeated .wb-pool-fill {
+  background: linear-gradient(90deg, #15803d, #4ade80);
+}
+
+.wb-pool-text {
+  position: relative;
+  z-index: 1;
+  display: block;
+  text-align: center;
+  line-height: 20px;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #fff6dc;
+  text-shadow: 0 1px 2px #000;
+}
+
+.wb-pool-bar.is-mini .wb-pool-text {
+  line-height: 14px;
+  font-size: 10.5px;
+}
+
+.wb-pool-sub {
+  font-size: 10.5px;
+  color: #b7a78e;
+}
+
+.wb-strike-card,
+.wb-prev-card,
+.wb-rotation {
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  border-radius: 5px;
+  background: rgba(16, 12, 9, 0.94);
+  border: 1px solid rgba(128, 92, 54, 0.46);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.wb-prev-card.is-empty {
+  color: #94a3b8;
+  font-size: 11px;
+}
+
+.wb-prev-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  color: #fde68a;
+}
+
+.wb-defeated {
+  color: #86efac;
+  font-weight: 800;
+  font-size: 11px;
+}
+
+.wb-survived {
+  color: #fca5a5;
+  font-weight: 800;
+  font-size: 11px;
+}
+
+.wb-rot-list {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+
+.wb-rot-item {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px 7px;
+  border-radius: 4px;
+  background: rgba(24, 17, 31, 0.92);
+  border-left: 3px solid var(--wb-color, #a855f7);
+  font-size: 10.5px;
+  color: #b7a78e;
+}
+
+.wb-rot-item strong {
+  color: #f5e9cf;
+  font-size: 11px;
+}
+
+@media (max-width: 780px) {
+  .wb-rot-list {
+    grid-template-columns: 1fr;
+  }
+}

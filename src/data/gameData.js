@@ -15,6 +15,7 @@ import {
   createAbyssRiftMapDefinition,
   sanitizeAbyssRiftProgress
 } from '../core/abyssRiftRaid.js';
+import { sanitizeWorldBossProgress } from '../core/worldBoss.js';
 import {
   createEmptyEquipmentMap,
   resolveTargetEquipSlot
@@ -822,6 +823,7 @@ export const GameData = (() => {
       equipCollection: [],
       proofTower: sanitizeProofTowerProgress(null),
       abyssRift: sanitizeAbyssRiftProgress(null),
+      worldBoss: sanitizeWorldBossProgress(null),
       stats: {
         kills: 0,
         bossKills: 0,

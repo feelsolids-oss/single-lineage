@@ -245,6 +245,9 @@ export function createInputDomain(ctx = {}) {
         } else if (k === 'l' && !e.ctrlKey && !e.metaKey && !e.altKey) {
           e.preventDefault();
           state.callbacks?.onOpenModal?.('abyssrift');
+        } else if (k === 'z' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault();
+          state.callbacks?.onOpenModal?.('worldboss');
         }
       });
 

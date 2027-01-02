@@ -37,6 +37,11 @@ import {
   ABYSS_RIFT_MIN_VALID_CLEAR_MS,
   sanitizeAbyssRiftProgress
 } from '../core/abyssRiftRaid.js';
+import {
+  WORLD_BOSS_MIN_VALID_STRIKE_MS,
+  WORLD_BOSS_MAX_VALID_STRIKE_MS,
+  sanitizeWorldBossProgress
+} from '../core/worldBoss.js';
 
 import {
   MAX_LEVEL,
@@ -246,6 +251,8 @@ export const StorageService = (() => {
     'api_proof_tower_complete',
     'api_proof_tower_claim_weekly',
     'api_abyss_rift_complete',
+    'api_world_boss_strike',
+    'api_world_boss_claim',
     'api_gm_action'
   ]);
 
@@ -3336,6 +3343,202 @@ export const StorageService = (() => {
     }
   }
 
+  // ---- 공개 API 19: 월드 보스 공허 침공 (상태 조회 · 강습 정산 · 종료 창 정산 수령) 서버 권위 RPC ----
+  async function fetchWorldBossStatus() {
+    const sess = getSession();
+    const token = String(sess?.token || '').trim();
+    if (!token) {
+      return {
+        ok: false,
+        source: 'validation',
+        code: 'INVALID_SESSION',
+        error: '로그인이 필요합니다.'
+      };
+    }
+    try {
+      const res = await callRpc('api_world_boss_status', { p_session_token: token });
+      if (res?.ok === false && res?.code === 'INVALID_SESSION') {
+        clearSession();
+        showSaveAlertBanner('INVALID_SESSION', '');
+      }
+      if (!res || res.ok !== true) {
+        return {
+          ok: false,
+          source: 'remote',
+          code: res?.code || 'WORLD_BOSS_STATUS_FAILED',
+          error: res?.error || '월드 보스 현황을 불러오지 못했습니다.'
+        };
+      }
+      return {
+        ok: true,
+        source: 'remote',
+        room_code: res.room_code || sess.roomCode || DEFAULT_SECRET_CODE,
+        window: res.window && typeof res.window === 'object' ? res.window : null,
+        rankings: Array.isArray(res.rankings) ? res.rankings : [],
+        previous: res.previous && typeof res.previous === 'object' ? res.previous : null,
+        world_boss: sanitizeWorldBossProgress(res.world_boss),
+        server_time: res.server_time || null
+      };
+    } catch (err) {
+      const missingRpc = err?.status === 404 || err?.code === 'PGRST202';
+      return {
+        ok: false,
+        source: 'remote',
+        code: missingRpc ? 'RPC_NOT_DEPLOYED' : (err?.code || 'NETWORK_ERROR'),
+        error: missingRpc
+          ? '서버 DB에 월드 보스 기능(api_world_boss_status)이 아직 배포되지 않았습니다.'
+          : '서버와 통신할 수 없어 월드 보스 현황을 불러오지 못했습니다.'
+      };
+    }
+  }
+
+  async function strikeWorldBoss(damageArg, elapsedMsArg) {
+    const sess = getSession();
+    const token = String(sess?.token || '').trim();
+    if (!token) {
+      showSaveAlertBanner('INVALID_SESSION', '');
+      return {
+        ok: false,
+        source: 'validation',
+        code: 'INVALID_SESSION',
+        error: '세션이 만료되었거나 로그인되어 있지 않습니다.'
+      };
+    }
+    const cleanElapsed = Math.min(
+      WORLD_BOSS_MAX_VALID_STRIKE_MS,
+      Math.max(WORLD_BOSS_MIN_VALID_STRIKE_MS, Math.round(Number(elapsedMsArg) || 0))
+    );
+    const cleanDamage = Math.max(0, Math.floor(Number(damageArg) || 0));
+    try {
+      const res = await callRpc('api_world_boss_strike', {
+        p_session_token: token,
+        p_damage: cleanDamage,
+        p_elapsed_ms: cleanElapsed
+      });
+      if (res?.ok === false && res?.code === 'INVALID_SESSION') {
+        clearSession();
+        showSaveAlertBanner('INVALID_SESSION', '');
+      }
+      if (!res || res.ok !== true) {
+        return {
+          ok: false,
+          source: 'remote',
+          code: res?.code || 'WORLD_BOSS_STRIKE_FAILED',
+          error: res?.error || '월드 보스 강습 정산에 실패했습니다.'
+        };
+      }
+      invalidateSyncedItemsCache();
+      hideSaveAlertBanner();
+      return {
+        ok: true,
+        source: 'remote',
+        window_idx: Number(res.window_idx ?? 0),
+        boss_idx: Number(res.boss_idx ?? 0),
+        boss_name: String(res.boss_name || ''),
+        raw_damage: Number(res.raw_damage ?? cleanDamage),
+        damage: Number(res.damage ?? 0),
+        max_damage: Number(res.max_damage ?? 0),
+        clamped: Boolean(res.clamped),
+        elapsed_ms: Number(res.elapsed_ms ?? cleanElapsed),
+        first_strike_of_window: Boolean(res.first_strike_of_window),
+        my_damage: Number(res.my_damage ?? 0),
+        my_strikes: Number(res.my_strikes ?? 0),
+        strikes_left: Number(res.strikes_left ?? 0),
+        best_strike: Number(res.best_strike ?? 0),
+        pool_hp: Number(res.pool_hp ?? 0),
+        pool_damage: Number(res.pool_damage ?? 0),
+        defeated: Boolean(res.defeated),
+        defeated_now: Boolean(res.defeated_now),
+        reward_cur: Number(res.reward_cur || 0),
+        reward_items: Array.isArray(res.reward_items) ? res.reward_items : [],
+        items_skipped: Boolean(res.items_skipped),
+        auto_settlement:
+          res.auto_settlement && typeof res.auto_settlement === 'object' ? res.auto_settlement : null,
+        cur: Number(res.cur ?? 0),
+        world_boss: sanitizeWorldBossProgress(res.world_boss),
+        items: Array.isArray(res.items) ? res.items : null,
+        warehouse: Array.isArray(res.warehouse) ? res.warehouse : null,
+        server_time: res.server_time || null
+      };
+    } catch (err) {
+      const missingRpc = err?.status === 404 || err?.code === 'PGRST202';
+      const errMsg = missingRpc
+        ? '서버 DB에 월드 보스 강습 정산 기능(api_world_boss_strike)이 아직 배포되지 않았습니다.'
+        : `서버와 통신할 수 없어 월드 보스 강습 정산을 완료하지 못했습니다.${err?.status ? ` (HTTP ${err.status})` : ''}`;
+      showSaveAlertBanner(missingRpc ? 'RPC_NOT_DEPLOYED' : 'NETWORK_ERROR', errMsg);
+      return {
+        ok: false,
+        source: 'remote',
+        code: missingRpc ? 'RPC_NOT_DEPLOYED' : (err?.code || 'NETWORK_ERROR'),
+        error: errMsg
+      };
+    }
+  }
+
+  async function claimWorldBossSettlement() {
+    const sess = getSession();
+    const token = String(sess?.token || '').trim();
+    if (!token) {
+      showSaveAlertBanner('INVALID_SESSION', '');
+      return {
+        ok: false,
+        source: 'validation',
+        code: 'INVALID_SESSION',
+        error: '세션이 만료되었거나 로그인되어 있지 않습니다.'
+      };
+    }
+    try {
+      const res = await callRpc('api_world_boss_claim', { p_session_token: token });
+      if (res?.ok === false && res?.code === 'INVALID_SESSION') {
+        clearSession();
+        showSaveAlertBanner('INVALID_SESSION', '');
+      }
+      if (!res || res.ok !== true) {
+        return {
+          ok: false,
+          source: 'remote',
+          code: res?.code || 'WORLD_BOSS_CLAIM_FAILED',
+          error: res?.error || '월드 보스 정산 수령에 실패했습니다.'
+        };
+      }
+      invalidateSyncedItemsCache();
+      hideSaveAlertBanner();
+      return {
+        ok: true,
+        source: 'remote',
+        window_idx: Number(res.window_idx ?? 0),
+        boss_idx: Number(res.boss_idx ?? 0),
+        boss_name: String(res.boss_name || ''),
+        damage: Number(res.damage ?? 0),
+        pool_hp: Number(res.pool_hp ?? 0),
+        pool_damage: Number(res.pool_damage ?? 0),
+        defeated: Boolean(res.defeated),
+        eligible: Boolean(res.eligible),
+        rank: Number(res.rank ?? 0),
+        rank_tier: res.rank_tier || null,
+        reward_cur: Number(res.reward_cur || 0),
+        reward_items: Array.isArray(res.reward_items) ? res.reward_items : [],
+        cur: Number(res.cur ?? 0),
+        world_boss: sanitizeWorldBossProgress(res.world_boss),
+        items: Array.isArray(res.items) ? res.items : null,
+        warehouse: Array.isArray(res.warehouse) ? res.warehouse : null,
+        server_time: res.server_time || null
+      };
+    } catch (err) {
+      const missingRpc = err?.status === 404 || err?.code === 'PGRST202';
+      const errMsg = missingRpc
+        ? '서버 DB에 월드 보스 정산 기능(api_world_boss_claim)이 아직 배포되지 않았습니다.'
+        : '서버와 통신할 수 없어 월드 보스 정산을 수령하지 못했습니다.';
+      showSaveAlertBanner(missingRpc ? 'RPC_NOT_DEPLOYED' : 'NETWORK_ERROR', errMsg);
+      return {
+        ok: false,
+        source: 'remote',
+        code: missingRpc ? 'RPC_NOT_DEPLOYED' : (err?.code || 'NETWORK_ERROR'),
+        error: errMsg
+      };
+    }
+  }
+
   return {
     MAX_CHARACTER_LEVEL,
     MAX_PLAYERS_PER_ROOM,
@@ -3380,6 +3583,9 @@ export const StorageService = (() => {
     getProofTowerRankings,
     completeAbyssRiftRaid,
     fetchAbyssRiftRankings,
+    fetchWorldBossStatus,
+    strikeWorldBoss,
+    claimWorldBossSettlement,
     executeGmAction,
     imprintAncientRelic,
     awakenEquipmentSlot
@@ -3391,6 +3597,9 @@ export const imprintAncientRelic = StorageService.imprintAncientRelic;
 export const awakenEquipmentSlot = StorageService.awakenEquipmentSlot;
 export const completeAbyssRiftRaid = StorageService.completeAbyssRiftRaid;
 export const fetchAbyssRiftRankings = StorageService.fetchAbyssRiftRankings;
+export const fetchWorldBossStatus = StorageService.fetchWorldBossStatus;
+export const strikeWorldBoss = StorageService.strikeWorldBoss;
+export const claimWorldBossSettlement = StorageService.claimWorldBossSettlement;
 
 export const getLegendaryCooldown = StorageService.getLegendaryCooldown;
 export const claimLegendaryDrop = StorageService.claimLegendaryDrop;

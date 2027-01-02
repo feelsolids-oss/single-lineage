@@ -935,6 +935,7 @@ export function createLoopDomain(ctx = {}) {
         actions.updateMonsters?.(dt);
         actions.tickProofTowerRun?.(dt);
         actions.tickAbyssRiftRaid?.(dt);
+        actions.tickWorldBossStrike?.(dt);
         actions.flushPendingMobHits?.(wallNow);
         broadcastOpenFieldSnapshotIfDue(wallNow);
         actions.updateProjectiles?.(dt);
@@ -2005,7 +2006,8 @@ export function createLoopDomain(ctx = {}) {
       sanctuaryWar: actions.getSanctuaryWarState ? actions.getSanctuaryWarState() : null,
       tacticalForms: actions.getTacticalFormState ? actions.getTacticalFormState() : null,
       proofTowerRun: state.proofTowerRun || null,
-      abyssRiftRun: state.abyssRiftRun || null
+      abyssRiftRun: state.abyssRiftRun || null,
+      worldBossRun: state.worldBossRun || null
     };
   }
 

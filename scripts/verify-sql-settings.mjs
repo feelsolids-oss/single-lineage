@@ -1428,7 +1428,7 @@ export function runVerifySqlSettingsCli(argv = process.argv.slice(2), env = proc
       passed &&
       summary.migrationCount >= 15 &&
       summary.tableCount === 16 &&
-      summary.rpcCount === 66 &&
+      summary.rpcCount === 69 &&
       summary.protectedTableCount === 8 &&
       result.securityWarningCount === 0;
   }
