@@ -689,6 +689,35 @@
     </div>
   </div>
 
+  <!-- 5) 모바일 뒤로가기(취소) 게임 종료 확인 팝업 -->
+  <div
+    id="exitConfirmBackdrop"
+    class="exit-confirm-backdrop hidden"
+    role="alertdialog"
+    aria-modal="true"
+    aria-labelledby="exitConfirmTitle"
+    aria-describedby="exitConfirmDesc"
+  >
+    <div class="exit-confirm-dialog">
+      <div class="exit-confirm-header">
+        <span class="exit-confirm-crest" aria-hidden="true">⚔</span>
+        <h3 id="exitConfirmTitle" class="exit-confirm-title">발트라 연대기 종료 확인</h3>
+      </div>
+      <p id="exitConfirmDesc" class="exit-confirm-desc">
+        정말 게임을 종료하시겠습니까?<br />
+        <span class="exit-confirm-sub">종료 시 현재 진행 상태를 서버에 안전하게 저장합니다.</span>
+      </p>
+      <div class="exit-confirm-actions">
+        <button type="button" id="btnExitConfirmCancel" class="btn-classic gold exit-confirm-btn">
+          계속 플레이
+        </button>
+        <button type="button" id="btnExitConfirmAccept" class="btn-classic crimson exit-confirm-btn">
+          저장 후 종료
+        </button>
+      </div>
+    </div>
+  </div>
+
   <script>
     (function () {
       var KEY = 'valtra_boot_recover_at';

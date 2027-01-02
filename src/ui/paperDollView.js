@@ -97,7 +97,9 @@ function buildSingleSlotEntry(
       hitBonus: 0,
       mpRegenBonus: 0,
       undeadBonus: 0,
-      bossTelegraphReduction: 0
+      bossTelegraphReduction: 0,
+      bossDamageReduction: 0,
+      bossDamageBonus: 0
     };
   }
 
@@ -154,6 +156,8 @@ function buildSingleSlotEntry(
   const undeadBonus = Number(affix?.undeadBonus || 0);
   const bossTelegraphReduction =
     Number(tpl?.bossTelegraphReduction || 0) + Number(affix?.bossTelegraphReduction || 0);
+  const bossDamageReduction = Number(affix?.bossDamageReduction || 0);
+  const bossDamageBonus = Number(affix?.bossDamageBonus || 0);
   const baseName = item.name || tpl?.name || item.templateId || slot;
 
   return {
@@ -185,7 +189,9 @@ function buildSingleSlotEntry(
     hitBonus,
     mpRegenBonus,
     undeadBonus,
-    bossTelegraphReduction
+    bossTelegraphReduction,
+    bossDamageReduction,
+    bossDamageBonus
   };
 }
 

@@ -1501,8 +1501,18 @@ export function createLoopDomain(ctx = {}) {
             actions.applyIncomingPartyExpSyncPacket?.(pkt);
             return;
           }
-          if (!pkt.targetId || String(pkt.targetId) === characterId || ['party', 'guild', 'trade'].includes(pkt.domain)) {
-            (pkt.reloadChar ? actions.reloadAuthoritativeCharacter({ preserveLocalPosition: true }) : Promise.resolve())
+          const isTargetedToMe = Boolean(pkt.targetId) && String(pkt.targetId) === characterId;
+          if (!pkt.targetId || isTargetedToMe || ['party', 'guild', 'trade'].includes(pkt.domain)) {
+            // 타인의 방 전체 파티·결의단 브로드캐스트(targetId 미지정)로 인해 로컬 창고·가방 미저장 변경분이 덮어써지지 않도록
+            // 내 캐릭터가 직접 지정된 자산 변동(예: 1:1 거래 최종 체결 상대방)일 때만 캐릭터 DB 리로드를 수행한다.
+            const shouldReloadMyChar = Boolean(pkt.reloadChar) && isTargetedToMe;
+            (shouldReloadMyChar
+              ? actions.reloadAuthoritativeCharacter({
+                  preserveLocalPosition: true,
+                  flushDirtyBeforeReload: false
+                })
+              : Promise.resolve()
+            )
               .then(() => actions.refreshSocialState({ silent: true }))
               .catch(() => {});
           }
@@ -1513,7 +1523,10 @@ export function createLoopDomain(ctx = {}) {
           const who = String(pkt.attackerName || '상대 모험가');
           const attackerId = String(pkt.attackerId || pkt.fromId || '').trim();
           const dmg = Math.max(1, Math.floor(Number(pkt.damage || 1)));
-          actions.reloadAuthoritativeCharacter({ preserveLocalPosition: !dead })
+          actions.reloadAuthoritativeCharacter({
+            preserveLocalPosition: !dead,
+            flushDirtyBeforeReload: false
+          })
             .then(() => {
               if (dead) {
                 const shackleSec = Math.max(
@@ -1860,9 +1873,38 @@ export function createLoopDomain(ctx = {}) {
     connectMultiplayer().catch(() => {});
   }
 
+  function normalizeSavedClientItemSlots(player) {
+    if (!player || typeof player !== 'object') return;
+    if (player.equipment && typeof player.equipment === 'object') {
+      for (const eq of Object.values(player.equipment)) {
+        if (eq && typeof eq === 'object') {
+          eq.rowId = null;
+          eq.bagSlot = null;
+        }
+      }
+    }
+    if (Array.isArray(player.bagEquips)) {
+      player.bagEquips.forEach((eq, idx) => {
+        if (eq && typeof eq === 'object') {
+          eq.rowId = null;
+          eq.bagSlot = 50 + idx;
+        }
+      });
+    }
+    if (Array.isArray(player.warehouse?.equips)) {
+      player.warehouse.equips.forEach((eq, idx) => {
+        if (eq && typeof eq === 'object') {
+          eq.rowId = null;
+          eq.bagSlot = 1000 + idx;
+        }
+      });
+    }
+  }
+
   async function saveCurrentCharacter(silent = false, { force = false } = {}) {
     if (!state.player || !state.session?.nickname) return;
     if (!force && state.socialMutationLockCount > 0) {
+      state.saveGate?.markDirty?.('SOCIAL_MUTATION_DEFERRED');
       return { ok: true, skipped: 'SOCIAL_MUTATION_IN_FLIGHT' };
     }
     if (
@@ -1870,6 +1912,7 @@ export function createLoopDomain(ctx = {}) {
       state.socialState?.trade &&
       ['requested', 'active'].includes(state.socialState.trade.status)
     ) {
+      state.saveGate?.markDirty?.('TRADE_DEFERRED');
       return { ok: true, skipped: 'TRADE_IN_PROGRESS' };
     }
     const gateNowSec = Number(state.worldTime) || 0;
@@ -1906,13 +1949,20 @@ export function createLoopDomain(ctx = {}) {
             state.player
           );
     if (res?.code === 'TRADE_SETTLED_RELOAD_REQUIRED') {
-      await actions.reloadAuthoritativeCharacter?.({ preserveLocalPosition: true });
+      await actions.reloadAuthoritativeCharacter?.({
+        preserveLocalPosition: true,
+        flushDirtyBeforeReload: false
+      });
       await actions.refreshSocialState?.({ silent: true });
       actions.log?.('🤝 체결된 1:1 거래 내역을 서버에서 안전하게 동기화했습니다.', 'enchant-ok');
       return { ok: true, reloaded: true, code: res.code };
     }
-    if (!res || !res.ok) {
-      actions.log?.('⚠ 서버 저장에 실패했습니다. 상단 경고 배너와 네트워크 상태를 확인해주세요.', 'warn');
+    const itemsRejected = Array.isArray(res?.rejected) && res.rejected.includes('items');
+    if (!res || !res.ok || itemsRejected) {
+      state.saveGate?.markDirty?.('SAVE_RETRY_REQUIRED');
+      if (!res || !res.ok) {
+        actions.log?.('⚠ 서버 저장에 실패했습니다. 상단 경고 배너와 네트워크 상태를 확인해주세요.', 'warn');
+      }
     } else {
       const nextSyncedAt = res.serverState?.synced_at || res.syncedAt || null;
       if (nextSyncedAt && state.player) {
@@ -1934,15 +1984,28 @@ export function createLoopDomain(ctx = {}) {
       if (res.serverState?.abyss_rift && state.player) {
         state.player.abyssRift = sanitizeAbyssRiftProgress(res.serverState.abyss_rift);
       }
+      let liveSig = gateSig;
+      try {
+        const livePatch = StorageService.buildProgressPatch?.(state.player);
+        if (livePatch) liveSig = buildSaveSignature(livePatch);
+      } catch (_) {}
+      if (res.itemsSynced && state.player && liveSig === gateSig) {
+        normalizeSavedClientItemSlots(state.player);
+      }
       state.autoSaveTimer = 0;
       if (gateSig !== null) {
-        state.saveGate.markSaved({
-          signature: gateSig,
-          x: state.player?.x,
-          y: state.player?.y,
-          mapId: state.player?.mapId,
-          nowSec: gateNowSec
-        });
+        if (liveSig === gateSig) {
+          state.saveGate.markSaved({
+            signature: gateSig,
+            x: state.player?.x,
+            y: state.player?.y,
+            mapId: state.player?.mapId,
+            nowSec: gateNowSec
+          });
+        } else {
+          // 비동기 HTTP 저장 도중 추가 창고/가방 변경이 발생한 경우 dirty 상태를 유지해 다음 플러시에서 누락 없이 저장
+          state.saveGate.markDirty('MUTATED_DURING_INFLIGHT_SAVE');
+        }
       }
       if (!silent) {
         actions.log?.('💾 캐릭터 상태가 안전하게 저장되었습니다.', 'exp');

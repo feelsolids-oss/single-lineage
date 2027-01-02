@@ -1275,6 +1275,9 @@ export function evaluateAbyssRiftReadiness(
   let totalScaledHp = 0;
   let weightedClearSec = 10.0; // 3웨이브 전환·장판 회피 기동 오버헤드
 
+  const bossDamageBonus = Math.max(0, Math.min(0.5, Number(derivedStats?.bossDamageBonus || 0)));
+  const bossDamageReduction = Math.max(0, Math.min(0.5, Number(derivedStats?.bossDamageReduction || 0)));
+
   for (const w of [1, 2, 3]) {
     const waveMobs = buildAbyssRiftWaveEntitiesSpec({
       tier: spec,
@@ -1284,7 +1287,8 @@ export function evaluateAbyssRiftReadiness(
     for (const m of waveMobs) {
       totalScaledHp += m.hp;
       const mit = calcArmorMitigation(m.def, DEFENSE_CONSTANT);
-      const teamDps = Math.max(1, teamOffensePerSec * mit);
+      const vsMobMult = m.isBoss ? 1 + bossDamageBonus : 1;
+      const teamDps = Math.max(1, teamOffensePerSec * vsMobMult * mit);
       weightedClearSec += m.hp / teamDps;
     }
   }
@@ -1293,9 +1297,15 @@ export function evaluateAbyssRiftReadiness(
   const boss = spec.wave3.boss;
   const playerMit = calcArmorMitigation(def, DEFENSE_CONSTANT) * (scaling.synergy.damageTakenMult || 1);
   const bossSingleTelegraphDmg = Math.round(
-    boss.atk * playerMit * 2.0 * (1 - Math.min(0.35, Number(derivedStats?.bossTelegraphReduction || 0)))
+    boss.atk *
+      playerMit *
+      2.0 *
+      (1 - Math.min(0.35, Number(derivedStats?.bossTelegraphReduction || 0))) *
+      (1 - bossDamageReduction)
   );
-  const bossIncomingDps = Math.round((boss.atk / Math.max(0.5, boss.attackInterval || 1.0)) * playerMit * 0.9);
+  const bossIncomingDps = Math.round(
+    (boss.atk / Math.max(0.5, boss.attackInterval || 1.0)) * playerMit * 0.9 * (1 - bossDamageReduction)
+  );
   const maxPotionHps = Math.round((180 * (1 + potionHealBonus)) / 0.55 + lifeOnHit * attacksPerSec);
 
   const timeRatio = estimatedClearSec / spec.timeLimitSec;

@@ -134,18 +134,21 @@ const RAW_AFFIX_DEFS = {
   warding: {
     id: 'warding',
     prefix: '결계의',
-    statLabel: '보스 장판 감쇄 · 방어',
+    statLabel: '보스 피해 감소 · 보스 타격 증가',
     color: '#67e8f9',
-    desc: '수호 결계가 펼쳐져 보스 예고 장판 피해 감소와 방어력이 추가됩니다.',
+    desc: '수호 결계가 펼쳐져 보스에게 받는 피해가 감소하고 보스에게 가하는 피해가 증가합니다.',
     tiers: {
-      1: { bossTelegraphReduction: 0.02, def: 1, summary: '보스장판 -2% · 방어 +1' },
-      2: { bossTelegraphReduction: 0.03, def: 1, summary: '보스장판 -3% · 방어 +1' },
-      3: { bossTelegraphReduction: 0.04, def: 2, summary: '보스장판 -4% · 방어 +2' },
-      4: { bossTelegraphReduction: 0.05, def: 2, summary: '보스장판 -5% · 방어 +2' },
-      5: { bossTelegraphReduction: 0.06, def: 3, summary: '보스장판 -6% · 방어 +3' }
+      1: { bossDamageReduction: 0.01, bossDamageBonus: 0.01, summary: '보스 피해 -1% · 보스 타격 +1%' },
+      2: { bossDamageReduction: 0.02, bossDamageBonus: 0.02, summary: '보스 피해 -2% · 보스 타격 +2%' },
+      3: { bossDamageReduction: 0.03, bossDamageBonus: 0.03, summary: '보스 피해 -3% · 보스 타격 +3%' },
+      4: { bossDamageReduction: 0.04, bossDamageBonus: 0.04, summary: '보스 피해 -4% · 보스 타격 +4%' },
+      5: { bossDamageReduction: 0.05, bossDamageBonus: 0.05, summary: '보스 피해 -5% · 보스 타격 +5%' }
     }
   }
 };
+
+export const MAX_TOTAL_BOSS_DAMAGE_REDUCTION = 0.5;
+export const MAX_TOTAL_BOSS_DAMAGE_BONUS = 0.5;
 
 function buildFrozenAffixTierEntry(def, tierNum) {
   const rawTier = def.tiers[tierNum];
@@ -174,6 +177,8 @@ function buildFrozenAffixTierEntry(def, tierNum) {
     undeadBonus: Number(rawTier.undeadBonus || 0),
     croniaGainBonus: Number(rawTier.croniaGainBonus || 0),
     bossTelegraphReduction: Number(rawTier.bossTelegraphReduction || 0),
+    bossDamageReduction: Number(rawTier.bossDamageReduction || 0),
+    bossDamageBonus: Number(rawTier.bossDamageBonus || 0),
     summary: rawTier.summary,
     minSummary,
     maxSummary,
@@ -439,6 +444,8 @@ export function aggregateEquippedAffixModifiers(equipment = null) {
     undeadBonus: 0,
     croniaGainBonus: 0,
     bossTelegraphReduction: 0,
+    bossDamageReduction: 0,
+    bossDamageBonus: 0,
     entries: []
   };
   if (!equipment || typeof equipment !== 'object') return totals;
@@ -463,6 +470,12 @@ export function aggregateEquippedAffixModifiers(equipment = null) {
     totals.bossTelegraphReduction = Number(
       (totals.bossTelegraphReduction + affix.bossTelegraphReduction).toFixed(4)
     );
+    totals.bossDamageReduction = Number(
+      (totals.bossDamageReduction + Number(affix.bossDamageReduction || 0)).toFixed(4)
+    );
+    totals.bossDamageBonus = Number(
+      (totals.bossDamageBonus + Number(affix.bossDamageBonus || 0)).toFixed(4)
+    );
     totals.entries.push({
       slot,
       affixId: affix.id,
@@ -480,5 +493,7 @@ export function aggregateEquippedAffixModifiers(equipment = null) {
   }
 
   totals.croniaGainBonus = Math.min(MAX_TOTAL_CRONIA_AFFIX_BONUS, totals.croniaGainBonus);
+  totals.bossDamageReduction = Math.min(MAX_TOTAL_BOSS_DAMAGE_REDUCTION, totals.bossDamageReduction);
+  totals.bossDamageBonus = Math.min(MAX_TOTAL_BOSS_DAMAGE_BONUS, totals.bossDamageBonus);
   return totals;
 }

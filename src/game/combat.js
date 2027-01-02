@@ -1074,6 +1074,14 @@ export function createCombatDomain(ctx = {}) {
         0.25,
         (Number(tempoModifiers.bossTelegraphReduction) || 0) + equipTelegraphReduction
       ),
+      bossDamageReduction: Math.min(
+        0.5,
+        Math.max(0, Number(affixModifiers.bossDamageReduction) || 0)
+      ),
+      bossDamageBonus: Math.min(
+        0.5,
+        Math.max(0, Number(affixModifiers.bossDamageBonus) || 0)
+      ),
       lifeOnHit: affixModifiers.lifeOnHit + deepLifeOnHitBonus,
       croniaGainBonus: Math.min(
         0.5,
@@ -1860,6 +1868,19 @@ export function createCombatDomain(ctx = {}) {
     return false;
   }
 
+  function isBossMonsterEntity(mob) {
+    return Boolean(
+      mob &&
+        (mob.tpl?.isBoss ||
+          mob.isBoss ||
+          mob.isProofTowerBoss ||
+          mob.isAbyssRiftBoss ||
+          mob.isWorldBossMob ||
+          mob.isSiegeBossMob ||
+          mob.isSiegeMob)
+    );
+  }
+
   function resolvePlayerHitOnMonster(mob, damageMult = 1.0, opts = {}) {
     const derivedStats = state.derivedStats;
     if (!mob || mob.hp <= 0 || !derivedStats) return;
@@ -1912,7 +1933,14 @@ export function createCombatDomain(ctx = {}) {
       worldPhase: state.worldClock?.phaseId || 'day',
       inSafeZone: Boolean(curMapForAffinity?.isSafeZone)
     });
-    const ownerHitDmg = dmgRes.damage;
+    const isBossTarget = isBossMonsterEntity(mob);
+    const bossDamageBonus = isBossTarget
+      ? Math.max(0, Math.min(0.5, Number(derivedStats.bossDamageBonus) || 0))
+      : 0;
+    const ownerHitDmg =
+      bossDamageBonus > 0
+        ? Math.max(1, Math.round(dmgRes.damage * (1 + bossDamageBonus)))
+        : dmgRes.damage;
     const isWeaknessHit = dmgRes.isWeaknessHit;
 
     // [Phase C14] 흡혈의(vampiric) 장비 감정 옵션: 주 공격 적중 시 HP 즉시 흡수 회복
@@ -1943,7 +1971,11 @@ export function createCombatDomain(ctx = {}) {
           assistCooldownSec: Number(state.actorState?.companionAssistCd || 0)
         })
       : { triggered: false, damage: 0 };
-    const assistDmg = assistRes.triggered ? assistRes.damage : 0;
+    const assistDmg = assistRes.triggered
+      ? bossDamageBonus > 0
+        ? Math.max(1, Math.round(assistRes.damage * (1 + bossDamageBonus)))
+        : assistRes.damage
+      : 0;
     if (assistRes.triggered && state.actorState) {
       state.actorState.companionAssistCd = assistRes.nextCooldownSec;
       state.actorState.companionAttackAnimTimer = 0.28;
@@ -3794,7 +3826,8 @@ export function createCombatDomain(ctx = {}) {
         inSafeZone: false
       });
     }
-    if (isBossHit) {
+    const isBossAttacker = Boolean(isBossHit || isBossMonsterEntity(attacker));
+    if (isBossAttacker) {
       dmg = applyTalentDamageReduction(dmg, derivedStats.talentModifiers, {
         isBoss: true,
         isTelegraph: false
@@ -3804,6 +3837,10 @@ export function createCombatDomain(ctx = {}) {
         Boolean(derivedStats.sanctuaryAura?.active),
         { isBoss: true, isTelegraph: false }
       );
+      if (Number(derivedStats.bossDamageReduction) > 0) {
+        const wardingRed = Math.max(0, Math.min(0.5, Number(derivedStats.bossDamageReduction) || 0));
+        dmg = Math.max(1, Math.round(dmg * (1 - wardingRed)));
+      }
     }
     // [G3-1] 기사 파티 시너지: 받는 피해 -8%
     dmg = applyPartySynergyDamageTaken(dmg, derivedStats.partySynergy);
@@ -3857,6 +3894,18 @@ export function createCombatDomain(ctx = {}) {
             inSafeZone: false
           })
       });
+      if (
+        isBossAttacker &&
+        counterRes?.countered &&
+        Number(counterRes.counterDamage) > 0 &&
+        Number(derivedStats.bossDamageBonus) > 0
+      ) {
+        const bossBonus = Math.max(0, Math.min(0.5, Number(derivedStats.bossDamageBonus) || 0));
+        counterRes = {
+          ...counterRes,
+          counterDamage: Math.max(1, Math.round(counterRes.counterDamage * (1 + bossBonus)))
+        };
+      }
       dmg = counterRes.finalIncomingDamage;
     }
 
@@ -4097,6 +4146,10 @@ export function createCombatDomain(ctx = {}) {
     }
     dmg = applyCompanionTelegraphReduction(dmg, derivedStats.companionAura);
     dmg = applyTacticalFormTelegraphReduction(dmg, derivedStats.bossTelegraphReduction);
+    if (Number(derivedStats.bossDamageReduction) > 0) {
+      const wardingRed = Math.max(0, Math.min(0.5, Number(derivedStats.bossDamageReduction) || 0));
+      dmg = Math.max(1, Math.round(dmg * (1 - wardingRed)));
+    }
     dmg = applySanctuaryHolderBossDamageReduction(
       dmg,
       Boolean(derivedStats.sanctuaryAura?.active),
@@ -6451,9 +6504,142 @@ export function createCombatDomain(ctx = {}) {
     };
   }
 
+  const MAX_PERSONAL_WAREHOUSE_EQUIPS = 100;
+  const MAX_BAG_EQUIPS_CAPACITY = 150;
+
+  function reindexLocalBagAndWarehouseSlots(player) {
+    if (!player) return;
+    if (Array.isArray(player.bagEquips)) {
+      player.bagEquips.forEach((eq, i) => {
+        if (eq && typeof eq === 'object') {
+          eq.bagSlot = 50 + i;
+        }
+      });
+    }
+    if (Array.isArray(player.warehouse?.equips)) {
+      player.warehouse.equips.forEach((eq, i) => {
+        if (eq && typeof eq === 'object') {
+          eq.bagSlot = 1000 + i;
+        }
+      });
+    }
+  }
+
+  async function transferPersonalWarehouse({
+    action = '',
+    uid = '',
+    index = -1,
+    amount = 1000
+  } = {}) {
+    const player = state.player;
+    if (!player) {
+      return { ok: false, code: 'NO_PLAYER', error: '활성 캐릭터가 없습니다.' };
+    }
+    if (!Array.isArray(player.bagEquips)) player.bagEquips = [];
+    if (!player.warehouse || typeof player.warehouse !== 'object') {
+      player.warehouse = { cur: 0, gold: 0, equips: [] };
+    }
+    if (!Array.isArray(player.warehouse.equips)) {
+      player.warehouse.equips = [];
+    }
+    const wh = player.warehouse;
+    const stepCur = Math.max(1, Math.floor(Number(amount) || 1000));
+
+    if (action === 'deposit_equip') {
+      if (wh.equips.length >= MAX_PERSONAL_WAREHOUSE_EQUIPS) {
+        actions.log?.(
+          `⚠ 개인 창고(${wh.equips.length}/${MAX_PERSONAL_WAREHOUSE_EQUIPS}칸)가 가득 차 더 이상 장비를 맡길 수 없습니다.`,
+          'warn'
+        );
+        return {
+          ok: false,
+          code: 'WAREHOUSE_FULL',
+          error: `개인 창고 최대 보관 한도(${MAX_PERSONAL_WAREHOUSE_EQUIPS}칸)를 초과할 수 없습니다.`
+        };
+      }
+      const cleanUid = String(uid || '').trim();
+      let bagIdx = cleanUid
+        ? player.bagEquips.findIndex((e) => e && String(e.uid || '') === cleanUid)
+        : -1;
+      if (bagIdx < 0 && !cleanUid && Number.isInteger(index) && index >= 0 && index < player.bagEquips.length) {
+        bagIdx = index;
+      }
+      if (bagIdx < 0) {
+        return { ok: false, code: 'ITEM_NOT_IN_BAG', error: '가방에서 보관할 장비를 찾을 수 없습니다.' };
+      }
+      const [moved] = player.bagEquips.splice(bagIdx, 1);
+      moved.rowId = null;
+      wh.equips.push(moved);
+      reindexLocalBagAndWarehouseSlots(player);
+    } else if (action === 'withdraw_equip') {
+      if (player.bagEquips.length >= MAX_BAG_EQUIPS_CAPACITY) {
+        actions.log?.(
+          `⚠ 장비 가방(${player.bagEquips.length}/${MAX_BAG_EQUIPS_CAPACITY}칸)이 가득 차 창고에서 장비를 찾을 수 없습니다.`,
+          'warn'
+        );
+        return {
+          ok: false,
+          code: 'BAG_FULL',
+          error: `장비 가방(${MAX_BAG_EQUIPS_CAPACITY}칸)이 가득 찼습니다.`
+        };
+      }
+      const cleanUid = String(uid || '').trim();
+      let whIdx = cleanUid
+        ? wh.equips.findIndex((e) => e && String(e.uid || '') === cleanUid)
+        : -1;
+      if (whIdx < 0 && !cleanUid && Number.isInteger(index) && index >= 0 && index < wh.equips.length) {
+        whIdx = index;
+      }
+      if (whIdx < 0) {
+        return { ok: false, code: 'ITEM_NOT_IN_WAREHOUSE', error: '창고에서 찾을 장비를 찾을 수 없습니다.' };
+      }
+      const [moved] = wh.equips.splice(whIdx, 1);
+      moved.rowId = null;
+      player.bagEquips.push(moved);
+      reindexLocalBagAndWarehouseSlots(player);
+    } else if (action === 'deposit_cur') {
+      const nowBag = Math.max(0, Math.floor(Number(player.cur ?? player.gold ?? 0)));
+      const nowWh = Math.max(0, Math.floor(Number(wh.cur ?? wh.gold ?? 0)));
+      if (nowBag < stepCur) {
+        return { ok: false, code: 'INSUFFICIENT_BAG_CUR', error: '보유 뎅이 부족합니다.' };
+      }
+      player.cur = nowBag - stepCur;
+      player.gold = player.cur;
+      wh.cur = nowWh + stepCur;
+      wh.gold = wh.cur;
+      SoundEngine.playGoldDrop?.();
+    } else if (action === 'withdraw_cur') {
+      const nowBag = Math.max(0, Math.floor(Number(player.cur ?? player.gold ?? 0)));
+      const nowWh = Math.max(0, Math.floor(Number(wh.cur ?? wh.gold ?? 0)));
+      if (nowWh < stepCur) {
+        return { ok: false, code: 'INSUFFICIENT_WAREHOUSE_CUR', error: '창고 보관 뎅이 부족합니다.' };
+      }
+      wh.cur = nowWh - stepCur;
+      wh.gold = wh.cur;
+      player.cur = nowBag + stepCur;
+      player.gold = player.cur;
+      SoundEngine.playGoldDrop?.();
+    } else {
+      return { ok: false, code: 'INVALID_WAREHOUSE_ACTION', error: '알 수 없는 창고 작업입니다.' };
+    }
+
+    StorageService.invalidateSyncedItemsCache?.();
+    state.saveGate?.markDirty?.('PERSONAL_WAREHOUSE_TRANSFER');
+    state.callbacks?.onInventoryChanged?.();
+    state.callbacks?.onHudUpdate?.();
+
+    const saveRes = await actions.saveCurrentCharacter?.(true, { force: true });
+    return {
+      ok: true,
+      saveOk: !saveRes || saveRes.ok !== false,
+      saveRes: saveRes || null
+    };
+  }
+
   async function reloadAuthoritativeCharacter({
     preserveLocalPosition = true,
-    forceServerAncientRelic = false
+    forceServerAncientRelic = false,
+    flushDirtyBeforeReload = true
   } = {}) {
     const player = state.player;
     if (!player) return { ok: false, code: 'NO_PLAYER' };
@@ -6463,6 +6649,13 @@ export function createCombatDomain(ctx = {}) {
       state.callbacks?.onHudUpdate?.();
       emitSocialStateEvent();
       return { ok: true, offline: true };
+    }
+
+    // 직전에 큐잉된 창고 보관·찾기 등 비동기 api_save_progress 가 서버에 먼저 커밋되도록 대기하여 구버전 DB 스냅샷 역전 현상을 원천 차단
+    await StorageService.waitForPendingSaves?.();
+    if (flushDirtyBeforeReload && state.saveGate?.isDirty?.() && typeof actions.saveCurrentCharacter === 'function') {
+      await actions.saveCurrentCharacter(true, { force: true });
+      await StorageService.waitForPendingSaves?.();
     }
 
     const prevLevel = player.level;
@@ -6595,6 +6788,21 @@ export function createCombatDomain(ctx = {}) {
     player.consumables = nextConsumables;
     player.bagEquips = nextBagEquips;
     player.warehouse.equips = nextWhEquips;
+    StorageService.invalidateSyncedItemsCache?.();
+    if (state.saveGate && typeof StorageService.buildProgressPatch === 'function') {
+      try {
+        const patch = StorageService.buildProgressPatch(player);
+        if (patch) {
+          state.saveGate.markSaved({
+            signature: buildSaveSignature(patch),
+            x: player.x,
+            y: player.y,
+            mapId: player.mapId,
+            nowSec: Number(state.worldTime) || 0
+          });
+        }
+      } catch (_) {}
+    }
     if (c.client_prefs && typeof c.client_prefs === 'object' && c.client_prefs.talents !== undefined) {
       player.talents = sanitizePlayerTalents(
         { classId: player.classId, level: player.level, talents: c.client_prefs.talents },
@@ -6698,10 +6906,15 @@ export function createCombatDomain(ctx = {}) {
     activeCompanionId = undefined,
     equipCollection = null,
     ancientRelic = null,
-    preserveUidHint = null
+    preserveUidHint = null,
+    serverTime = null
   } = {}) {
     const player = state.player;
     if (!player) return;
+
+    if (typeof serverTime === 'string' && serverTime.trim().length > 0) {
+      player.serverSyncedAt = serverTime.trim();
+    }
 
     if (cur !== null && cur !== undefined && Number.isFinite(Number(cur))) {
       player.cur = Math.max(0, Math.floor(Number(cur)));
@@ -6810,6 +7023,7 @@ export function createCombatDomain(ctx = {}) {
     }
 
     recalcStats();
+    StorageService.invalidateSyncedItemsCache?.();
 
     if (state.saveGate && typeof StorageService.buildProgressPatch === 'function') {
       try {
@@ -6875,6 +7089,7 @@ export function createCombatDomain(ctx = {}) {
         };
       }
     }
+    await StorageService.waitForPendingSaves?.();
 
     return { ok: true, flushed: shouldFlush };
   }
@@ -7595,7 +7810,10 @@ export function createCombatDomain(ctx = {}) {
           state.lastTrackedActiveTradeId = null;
           const settledCheck = await SocialService.getTradeState(prevActiveTradeId).catch(() => null);
           if (settledCheck?.ok && settledCheck?.trade?.status === 'completed') {
-            await reloadAuthoritativeCharacter({ preserveLocalPosition: true });
+            await reloadAuthoritativeCharacter({
+              preserveLocalPosition: true,
+              flushDirtyBeforeReload: false
+            });
             actions.log?.('🤝 1:1 거래가 최종 체결되어 뎅과 인벤토리가 최신화되었습니다!', 'enchant-ok');
           }
         }
@@ -10596,8 +10814,9 @@ export function createCombatDomain(ctx = {}) {
     const hasRemoteToken = Boolean(sess && sess.token);
 
     if (hasRemoteToken) {
-      // 소모한 회복약·버프 수량을 먼저 서버에 저장한 뒤 클리어 보상 RPC로 원자 적립한다.
-      await Promise.resolve(actions.saveCurrentCharacter?.(true)).catch(() => {});
+      // 소모한 회복약·버프·창고 변경 내역을 먼저 서버에 강제 저장 완료한 뒤 클리어 보상 RPC로 원자 적립한다.
+      await Promise.resolve(actions.saveCurrentCharacter?.(true, { force: true })).catch(() => {});
+      await StorageService.waitForPendingSaves?.();
       const rpcRes = await StorageService.completeProofTowerStage({
         stage: stageNum,
         elapsedMs
@@ -11256,7 +11475,8 @@ export function createCombatDomain(ctx = {}) {
     const hasRemoteToken = Boolean(sess && sess.token);
 
     if (hasRemoteToken) {
-      await Promise.resolve(actions.saveCurrentCharacter?.(true)).catch(() => {});
+      await Promise.resolve(actions.saveCurrentCharacter?.(true, { force: true })).catch(() => {});
+      await StorageService.waitForPendingSaves?.();
       const rpcRes = await StorageService.completeAbyssRiftRaid(tierNum, clearMs);
 
       if (!rpcRes?.ok) {
@@ -11828,7 +12048,8 @@ export function createCombatDomain(ctx = {}) {
 
     const sess = StorageService.getSession?.();
     if (sess?.token) {
-      await Promise.resolve(actions.saveCurrentCharacter?.(true)).catch(() => {});
+      await Promise.resolve(actions.saveCurrentCharacter?.(true, { force: true })).catch(() => {});
+      await StorageService.waitForPendingSaves?.();
       const rpcRes = await StorageService.strikeWorldBoss(rawDamage, elapsedMs);
       if (!rpcRes?.ok) {
         board.lastResult = {
@@ -11996,7 +12217,8 @@ export function createCombatDomain(ctx = {}) {
     const board = state.worldBossBoard;
     const sess = StorageService.getSession?.();
     if (sess?.token) {
-      await Promise.resolve(actions.saveCurrentCharacter?.(true)).catch(() => {});
+      await Promise.resolve(actions.saveCurrentCharacter?.(true, { force: true })).catch(() => {});
+      await StorageService.waitForPendingSaves?.();
       const res = await StorageService.claimWorldBossSettlement();
       if (!res?.ok) {
         board.lastSettlement = {
@@ -12652,7 +12874,8 @@ export function createCombatDomain(ctx = {}) {
       return { ok: true, outcome: 'settled', reasonCode, damage: floorSpec.hp, rewardCur: floorSpec.rewardCronia };
     }
 
-    await Promise.resolve(actions.saveCurrentCharacter?.(true)).catch(() => {});
+    await Promise.resolve(actions.saveCurrentCharacter?.(true, { force: true })).catch(() => {});
+    await StorageService.waitForPendingSaves?.();
     const rpcRes = await StorageService.strikeSanctuarySiege(run.mode, run.floor, rawDamage, elapsedMs);
     if (!rpcRes?.ok) {
       board.lastResult = {
@@ -12817,7 +13040,8 @@ export function createCombatDomain(ctx = {}) {
         keys: nextKeys
       };
     }
-    await Promise.resolve(actions.saveCurrentCharacter?.(true)).catch(() => {});
+    await Promise.resolve(actions.saveCurrentCharacter?.(true, { force: true })).catch(() => {});
+    await StorageService.waitForPendingSaves?.();
     const res = await StorageService.claimSanctuarySiegeSettlement();
     if (!res?.ok) {
       board.lastSettlement = {
@@ -13189,7 +13413,8 @@ export function createCombatDomain(ctx = {}) {
 
     await reloadAuthoritativeCharacter({
       preserveLocalPosition: action !== 'teleport_map',
-      forceServerAncientRelic: action === 'reset_ancient_relics' || action === 'set_level'
+      forceServerAncientRelic: action === 'reset_ancient_relics' || action === 'set_level',
+      flushDirtyBeforeReload: false
     });
 
     if (action === 'set_level' || action === 'set_class') {
@@ -13300,6 +13525,7 @@ export function createCombatDomain(ctx = {}) {
     applyTacticalForm,
     getSocialState,
     emitSocialStateEvent,
+    transferPersonalWarehouse,
     reloadAuthoritativeCharacter,
     craftItem,
     learnSkillTome,

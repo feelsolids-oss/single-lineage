@@ -140,23 +140,45 @@ export function createInputDomain(ctx = {}) {
     const canvas = targetCanvas || state.canvas;
 
     if (canvas) {
+      // Apple iOS/iPadOS WebKit 멀티터치 핀치 제스처로 인한 뷰포트 배율 틀어짐 방지
+      const blockWebkitGesture = (ge) => {
+        if (ge && typeof ge.preventDefault === 'function') {
+          ge.preventDefault();
+        }
+      };
+      addTrackedListener(canvas, 'gesturestart', blockWebkitGesture);
+      addTrackedListener(canvas, 'gesturechange', blockWebkitGesture);
+      addTrackedListener(canvas, 'gestureend', blockWebkitGesture);
+
       addTrackedListener(canvas, 'pointerdown', (e) => {
         if (!state.player) return;
+        // 멀티터치 보조 손가락·손바닥 오터치(isPrimary === false) 및 우클릭/보조 버튼 무시
+        if (e && e.isPrimary === false) return;
+        if (e && typeof e.button === 'number' && e.button > 0) return;
         if (state.powerSaveActive || PowerSaveManager.isPowerSaveActive()) return;
+        if (e && e.pointerType === 'touch' && typeof e.preventDefault === 'function') {
+          e.preventDefault();
+        }
         SoundEngine.unlock();
         const backdrop = typeof document !== 'undefined' ? document.getElementById?.('modalBackdrop') : null;
-        const modalOpen = backdrop ? !backdrop.classList.contains('hidden') : false;
+        const exitBackdrop =
+          typeof document !== 'undefined' ? document.getElementById?.('exitConfirmBackdrop') : null;
+        const modalOpen =
+          (backdrop ? !backdrop.classList.contains('hidden') : false) ||
+          (exitBackdrop ? !exitBackdrop.classList.contains('hidden') : false);
         if (modalOpen) return;
 
         // 화면 회전·모바일 주소창 개폐 직후에도 최신 레이아웃과 즉시 동기화 후 역투영 수행
         actions.syncViewportNow?.('pointerdown');
         const rect = canvas.getBoundingClientRect();
+        const liveVv = typeof window !== 'undefined' ? window.visualViewport : null;
         const { sx, sy } = mapClientPointerToCanvas(
           e.clientX,
           e.clientY,
           rect,
           canvas.width,
-          canvas.height
+          canvas.height,
+          liveVv
         );
         handleCanvasClick(sx, sy);
       });

@@ -4157,7 +4157,9 @@ export function evaluateProofTowerReadiness(
 
   const bossMit = calcArmorMitigation(boss.def, DEFENSE_CONSTANT);
   const vsBossMult = mods ? Number(mods.vsBossDamageMult || 1) : 1;
-  const dpsVsBoss = Math.max(1, rawOffensePerSec * vsBossMult * bossMit);
+  const bossDamageBonus = Math.max(0, Math.min(0.5, Number(derivedStats?.bossDamageBonus || 0)));
+  const bossDamageReduction = Math.max(0, Math.min(0.5, Number(derivedStats?.bossDamageReduction || 0)));
+  const dpsVsBoss = Math.max(1, rawOffensePerSec * vsBossMult * (1 + bossDamageBonus) * bossMit);
   const bossTime = boss.hp / dpsVsBoss;
   const movementAndDodgeOverheadSec = 7.5;
   const estimatedClearSec = Math.round((wave1WeightedTime + escortTime + bossTime + movementAndDodgeOverheadSec) * 10) / 10;
@@ -4167,7 +4169,7 @@ export function evaluateProofTowerReadiness(
   const normalHitTakenMult = mods ? Number(mods.normalHitTakenMult || 1) : 1;
   const telegraphTakenMult = mods ? Number(mods.telegraphDamageTakenMult || 1) : 1;
   const bossWaveIncomingDps = Math.round(
-    ((boss.atk / Math.max(0.5, boss.attackInterval || 1.0)) + escortRawDps) *
+    ((boss.atk / Math.max(0.5, boss.attackInterval || 1.0)) * (1 - bossDamageReduction) + escortRawDps) *
       playerMit *
       avgEvadeFactor *
       normalHitTakenMult
@@ -4177,7 +4179,8 @@ export function evaluateProofTowerReadiness(
       playerMit *
       2.15 *
       telegraphTakenMult *
-      (1 - Math.min(0.35, Number(derivedStats?.bossTelegraphReduction || 0)))
+      (1 - Math.min(0.35, Number(derivedStats?.bossTelegraphReduction || 0))) *
+      (1 - bossDamageReduction)
   );
   const potionHealMult = mods ? Number(mods.potionHealMult || 1) : 1;
   const maxPotionHps = Math.round(

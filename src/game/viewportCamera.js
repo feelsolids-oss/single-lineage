@@ -372,12 +372,38 @@ export function resolveDenseHudClusterOffsets(entries = [], zoom = 1) {
 
 /**
  * 포인터 이벤트(clientX, clientY)를 최신 뷰포트/캔버스 상태 기준 논리 캔버스 좌표(sx, sy)로 변환
+ * - Apple iOS/iPadOS 화면 회전 애니메이션 직후 layout rect 가 아직 이전 축(세로↔가로)에 머물러 있을 때
+ *   visualViewport 실측 크기로 즉시 보정해 아이소메트릭 X/Y 방향 왜곡을 차단한다.
  */
-export function mapClientPointerToCanvas(clientX, clientY, canvasRect, canvasWidth, canvasHeight) {
-  const rectLeft = Number(canvasRect?.left) || 0;
-  const rectTop = Number(canvasRect?.top) || 0;
-  const rectW = Number(canvasRect?.width) || Number(canvasWidth) || 1;
-  const rectH = Number(canvasRect?.height) || Number(canvasHeight) || 1;
+export function mapClientPointerToCanvas(
+  clientX,
+  clientY,
+  canvasRect,
+  canvasWidth,
+  canvasHeight,
+  visualViewport = null
+) {
+  const vvW = Number(visualViewport?.width) || 0;
+  const vvH = Number(visualViewport?.height) || 0;
+  const rawRectW = Number(canvasRect?.width) || 0;
+  const rawRectH = Number(canvasRect?.height) || 0;
+  const isOrientationMismatch =
+    vvW > 0 &&
+    vvH > 0 &&
+    rawRectW > 0 &&
+    rawRectH > 0 &&
+    Math.abs(vvW - vvH) > 24 &&
+    Math.abs(rawRectW - rawRectH) > 24 &&
+    vvW > vvH !== rawRectW > rawRectH;
+
+  const rectLeft = isOrientationMismatch ? Number(visualViewport?.offsetLeft) || 0 : Number(canvasRect?.left) || 0;
+  const rectTop = isOrientationMismatch ? Number(visualViewport?.offsetTop) || 0 : Number(canvasRect?.top) || 0;
+  const rectW = isOrientationMismatch
+    ? vvW
+    : rawRectW || vvW || Number(canvasWidth) || 1;
+  const rectH = isOrientationMismatch
+    ? vvH
+    : rawRectH || vvH || Number(canvasHeight) || 1;
   const cw = Math.max(1, Number(canvasWidth) || rectW);
   const ch = Math.max(1, Number(canvasHeight) || rectH);
 
@@ -390,7 +416,7 @@ export function mapClientPointerToCanvas(clientX, clientY, canvasRect, canvasWid
 }
 
 /**
- * 브라우저/모바일 뷰포트의 실측 CSS 크기를 읽는다. (visualViewport 우선 -> clientWidth/innerWidth 폴백)
+ * 브라우저/모바일 뷰포트의 실측 CSS 크기를 읽는다. (visualViewport 우선 -> canvas rect -> clientWidth/innerWidth 폴백)
  */
 export function readLiveViewportMetrics(win = typeof window !== 'undefined' ? window : null, canvasEl = null) {
   const vv = win?.visualViewport;
@@ -398,19 +424,21 @@ export function readLiveViewportMetrics(win = typeof window !== 'undefined' ? wi
     canvasEl && typeof canvasEl.getBoundingClientRect === 'function'
       ? canvasEl.getBoundingClientRect()
       : null;
+  const vvScale = Number(vv?.scale) || 1;
+  const useVv = Boolean(vv && Number(vv.width) > 0 && Number(vv.height) > 0);
 
-  // window/visualViewport가 제공되는 브라우저 런타임이 아닌 순수 목업 캔버스 환경에서는
-  // canvas.getBoundingClientRect()만 있을 때 해당 크기를 사용하고, 둘 다 없으면 null을 반환해 기존 canvas.width/height를 보존한다.
+  // 브라우저/iOS Safari 에서는 실제 가시 영역인 visualViewport 크기를 최우선 사용하고,
+  // window/visualViewport가 없는 순수 목업 캔버스 단위 테스트 환경에서는 canvas.getBoundingClientRect()로 폴백한다.
   const cssWidth =
+    (useVv ? Number(vv.width) : 0) ||
     (rect && rect.width > 0 ? rect.width : 0) ||
-    (vv && vv.width > 0 ? vv.width : 0) ||
     Number(win?.document?.documentElement?.clientWidth) ||
     Number(win?.innerWidth) ||
     0;
 
   const cssHeight =
+    (useVv ? Number(vv.height) : 0) ||
     (rect && rect.height > 0 ? rect.height : 0) ||
-    (vv && vv.height > 0 ? vv.height : 0) ||
     Number(win?.document?.documentElement?.clientHeight) ||
     Number(win?.innerHeight) ||
     0;
@@ -420,6 +448,8 @@ export function readLiveViewportMetrics(win = typeof window !== 'undefined' ? wi
     cssWidth,
     cssHeight,
     dpr: clampDevicePixelRatio(rawDpr, MAX_DEVICE_PIXEL_RATIO),
+    scale: vvScale,
+    hasVisualViewport: useVv,
     offsetLeft: Number(vv?.offsetLeft) || 0,
     offsetTop: Number(vv?.offsetTop) || 0
   };
@@ -456,19 +486,51 @@ export function bindUnifiedViewportResize({
   }
 
   if (win && typeof win.addEventListener === 'function') {
+    const pendingTimers = new Set();
+    const setTimerFn = typeof win.setTimeout === 'function' ? win.setTimeout.bind(win) : setTimeout;
+    const clearTimerFn =
+      typeof win.clearTimeout === 'function' ? win.clearTimeout.bind(win) : clearTimeout;
+    const scheduleDelayedSync = (delayMs, reason) => {
+      const tid = setTimerFn(() => {
+        pendingTimers.delete(tid);
+        syncNow(reason);
+      }, delayMs);
+      pendingTimers.add(tid);
+    };
+    cleanups.push(() => {
+      for (const tid of pendingTimers) {
+        clearTimerFn(tid);
+      }
+      pendingTimers.clear();
+    });
+
     const onWinResize = () => syncNow('window_resize');
     const onOrientation = () => {
       syncNow('orientationchange');
-      // 모바일 회전 직후 주소창/뷰포트 재정착 프레임까지 즉시 재동기화
+      // 모바일/iOS 회전 애니메이션(~300ms) 및 주소창 재정착 완료 시점까지 다단계 재동기화
       if (typeof win.requestAnimationFrame === 'function') {
         win.requestAnimationFrame(() => syncNow('orientation_raf'));
+      }
+      scheduleDelayedSync(120, 'orientation_settle_120ms');
+      scheduleDelayedSync(360, 'orientation_settle_360ms');
+    };
+    const onFocusOut = (e) => {
+      const tag = String(e?.target?.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+        try {
+          win.scrollTo?.(0, 0);
+        } catch (_) {}
+        scheduleDelayedSync(80, 'input_blur_80ms');
+        scheduleDelayedSync(300, 'input_blur_300ms');
       }
     };
     win.addEventListener('resize', onWinResize, { passive: true });
     win.addEventListener('orientationchange', onOrientation, { passive: true });
+    win.addEventListener('focusout', onFocusOut, { passive: true });
     cleanups.push(() => {
       win.removeEventListener?.('resize', onWinResize);
       win.removeEventListener?.('orientationchange', onOrientation);
+      win.removeEventListener?.('focusout', onFocusOut);
     });
 
     const vv = win.visualViewport;

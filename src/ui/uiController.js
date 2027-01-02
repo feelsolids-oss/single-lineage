@@ -131,6 +131,11 @@ import {
   buildIdentifyResultPopupHtml,
   createEquipIdentifyRangePanelController
 } from './equipIdentifyRangePanel.js';
+import {
+  MOBILE_BACK_ACTIONS,
+  resolveMobileBackAction,
+  armHistoryBackGuard
+} from './backExitGuard.js';
 import { buildEnhanceAttemptViewModel } from './enhanceView.js';
 import { evaluateCraftRecipe } from '../core/crafting.js';
 import {
@@ -761,7 +766,12 @@ export function initUI() {
 
     enchantCursorBanner: document.getElementById('enchantCursorBanner'),
     enchantCursorText: document.getElementById('enchantCursorText'),
-    btnCancelEnchantMode: document.getElementById('btnCancelEnchantMode')
+    btnCancelEnchantMode: document.getElementById('btnCancelEnchantMode'),
+
+    exitConfirmBackdrop: document.getElementById('exitConfirmBackdrop'),
+    exitConfirmDesc: document.getElementById('exitConfirmDesc'),
+    btnExitConfirmCancel: document.getElementById('btnExitConfirmCancel'),
+    btnExitConfirmAccept: document.getElementById('btnExitConfirmAccept')
   };
 
   // ==========================================================================
@@ -1822,9 +1832,30 @@ export function initUI() {
     talentPanel.close();
     titleGateAnimator?.stop();
     SoundEngine.playGateOpenHorn?.();
+    // iOS/iPadOS Safari: 로그인/PIN 입력 포커스로 인해 밀려난 스크롤·뷰포트 오프셋을 즉시 해제 후 재정렬
+    try {
+      const activeEl = document.activeElement;
+      if (activeEl && typeof activeEl.blur === 'function' && activeEl !== document.body) {
+        activeEl.blur();
+      }
+      window.scrollTo?.(0, 0);
+    } catch (_) {}
+    armHistoryBackGuard(window);
     els.loginOverlay.classList.add('hidden');
     els.hudLayer.classList.remove('hidden');
     scheduleHudLayoutSync();
+    GameEngine.syncViewportNow?.('boot_world');
+    setTimeout(() => {
+      try {
+        window.scrollTo?.(0, 0);
+      } catch (_) {}
+      GameEngine.syncViewportNow?.('boot_world_settle_120ms');
+      scheduleHudLayoutSync();
+    }, 120);
+    setTimeout(() => {
+      GameEngine.syncViewportNow?.('boot_world_settle_360ms');
+      scheduleHudLayoutSync();
+    }, 360);
 
     buildQuickslotsUI(charData.classId);
     setupSecondarySkillButton(charData.classId);
@@ -5141,6 +5172,12 @@ export function initUI() {
     if (activeSlotEntry.bossTelegraphReduction > 0) {
       activeStatParts.push(`보스장판 -${Math.round(activeSlotEntry.bossTelegraphReduction * 100)}%`);
     }
+    if (activeSlotEntry.bossDamageReduction > 0) {
+      activeStatParts.push(`보스 피해 -${Math.round(activeSlotEntry.bossDamageReduction * 100)}%`);
+    }
+    if (activeSlotEntry.bossDamageBonus > 0) {
+      activeStatParts.push(`보스 타격 +${Math.round(activeSlotEntry.bossDamageBonus * 100)}%`);
+    }
 
     const pdReforgeEval = activeSlotEntry.equipped
       ? evaluateEquipReforge({
@@ -6205,8 +6242,9 @@ export function initUI() {
       const activeToken = SessionManager.getToken() || StorageService.getSession()?.token || null;
 
       if (activeToken && typeof StorageService.buyShopItem === 'function') {
-        // 사냥 직후 미저장 골드/인벤토리를 서버와 먼저 맞춘 뒤 서버 권위 구매 RPC 실행
+        // 사냥·창고 이동 직후 미저장 골드/인벤토리와 진행 중 세이브 큐를 서버와 먼저 맞춘 뒤 서버 권위 구매 RPC 실행
         await GameEngine.saveCurrentCharacter?.(true, { force: true });
+        await StorageService.waitForPendingSaves?.();
         const buyRes = await StorageService.buyShopItem(itemId, summary.qty);
 
         if (!buyRes?.ok) {
@@ -6557,13 +6595,18 @@ export function initUI() {
           <div class="shop-list" id="whBagList"></div>
         </div>
         <div>
-          <div style="font-size:12px; font-weight:800; color:#cfa863; margin-bottom:6px;">창고 보관 장비 (${wh.equips.length}개, 클릭하여 찾기)</div>
+          <div style="font-size:12px; font-weight:800; color:#cfa863; margin-bottom:6px;">창고 보관 장비 (${wh.equips.length} / 100개, 클릭하여 찾기)</div>
           <div class="shop-list" id="whVaultList"></div>
         </div>
       </div>
     `;
 
     body.querySelector('#btnDepGold').onclick = () => {
+      if (typeof GameEngine.transferPersonalWarehouse === 'function') {
+        void GameEngine.transferPersonalWarehouse({ action: 'deposit_cur', amount: 1000 });
+        renderWarehouseModal(GameEngine.getState());
+        return;
+      }
       const nowBag = Math.floor(p.cur ?? p.gold ?? 0);
       const nowWh = Math.floor(wh.cur ?? wh.gold ?? 0);
       if (nowBag >= 1000) {
@@ -6572,12 +6615,17 @@ export function initUI() {
         wh.cur = nowWh + 1000;
         wh.gold = wh.cur;
         SoundEngine.playGoldDrop();
-        GameEngine.saveCurrentCharacter(true);
+        GameEngine.saveCurrentCharacter(true, { force: true });
         updateHud();
         renderWarehouseModal(GameEngine.getState());
       }
     };
     body.querySelector('#btnWitGold').onclick = () => {
+      if (typeof GameEngine.transferPersonalWarehouse === 'function') {
+        void GameEngine.transferPersonalWarehouse({ action: 'withdraw_cur', amount: 1000 });
+        renderWarehouseModal(GameEngine.getState());
+        return;
+      }
       const nowBag = Math.floor(p.cur ?? p.gold ?? 0);
       const nowWh = Math.floor(wh.cur ?? wh.gold ?? 0);
       if (nowWh >= 1000) {
@@ -6586,18 +6634,20 @@ export function initUI() {
         p.cur = nowBag + 1000;
         p.gold = p.cur;
         SoundEngine.playGoldDrop();
-        GameEngine.saveCurrentCharacter(true);
+        GameEngine.saveCurrentCharacter(true, { force: true });
         updateHud();
         renderWarehouseModal(GameEngine.getState());
       }
     };
 
+    const isWarehouseFull = wh.equips.length >= 100;
     const bagEl = body.querySelector('#whBagList');
     if (p.bagEquips.length === 0) {
       bagEl.innerHTML = `<div style="font-size:11.5px; color:#9ca3af; padding:10px;">보관할 미장착 장비가 없습니다.</div>`;
     } else {
       p.bagEquips.forEach((eq, idx) => {
         const tpl = GameData.EQUIP_TEMPLATES[eq.templateId] || null;
+        const identified = isEquipIdentified(eq);
         const div = document.createElement('div');
         div.className = 'shop-row';
         const left = document.createElement('div');
@@ -6607,21 +6657,32 @@ export function initUI() {
         mountPixelIconInElement(frame, eq.iconType || tpl?.iconType || tpl?.sprite || 'sword', 20);
         const titleSpan = document.createElement('span');
         titleSpan.className = 'item-title';
-        titleSpan.textContent = `${isEquipLocked(eq) ? '🔒 ' : ''}${formatAffixedEquipName(eq.name, eq.affixId, eq.enchant)}`;
-        if (eq.affixId) {
-          titleSpan.title = formatEquipAffixBadgeText(eq.affixId);
+        titleSpan.textContent = `${isEquipLocked(eq) ? '🔒 ' : ''}${formatAffixedEquipName(eq.name, eq.affixId, eq.enchant, { identified })}`;
+        if (identified && eq.affixId) {
+          titleSpan.title = formatEquipAffixBadgeText(eq.affixId, eq);
         }
         left.appendChild(frame);
         left.appendChild(titleSpan);
         const depBtn = document.createElement('button');
         depBtn.className = 'btn-classic';
-        depBtn.textContent = '보관';
+        depBtn.textContent = isWarehouseFull ? '만석' : '보관';
+        depBtn.disabled = isWarehouseFull;
         div.appendChild(left);
         div.appendChild(depBtn);
         div.querySelector('button').onclick = () => {
+          if (typeof GameEngine.transferPersonalWarehouse === 'function') {
+            void GameEngine.transferPersonalWarehouse({
+              action: 'deposit_equip',
+              uid: eq.uid || '',
+              index: idx
+            });
+            renderWarehouseModal(GameEngine.getState());
+            return;
+          }
+          if (wh.equips.length >= 100) return;
           p.bagEquips.splice(idx, 1);
           wh.equips.push(eq);
-          GameEngine.saveCurrentCharacter(true);
+          GameEngine.saveCurrentCharacter(true, { force: true });
           renderWarehouseModal(GameEngine.getState());
         };
         bagEl.appendChild(div);
@@ -6634,6 +6695,7 @@ export function initUI() {
     } else {
       wh.equips.forEach((eq, idx) => {
         const tpl = GameData.EQUIP_TEMPLATES[eq.templateId] || null;
+        const identified = isEquipIdentified(eq);
         const div = document.createElement('div');
         div.className = 'shop-row';
         const left = document.createElement('div');
@@ -6643,9 +6705,9 @@ export function initUI() {
         mountPixelIconInElement(frame, eq.iconType || tpl?.iconType || tpl?.sprite || 'sword', 20);
         const titleSpan = document.createElement('span');
         titleSpan.className = 'item-title';
-        titleSpan.textContent = `${isEquipLocked(eq) ? '🔒 ' : ''}${formatAffixedEquipName(eq.name, eq.affixId, eq.enchant)}`;
-        if (eq.affixId) {
-          titleSpan.title = formatEquipAffixBadgeText(eq.affixId);
+        titleSpan.textContent = `${isEquipLocked(eq) ? '🔒 ' : ''}${formatAffixedEquipName(eq.name, eq.affixId, eq.enchant, { identified })}`;
+        if (identified && eq.affixId) {
+          titleSpan.title = formatEquipAffixBadgeText(eq.affixId, eq);
         }
         left.appendChild(frame);
         left.appendChild(titleSpan);
@@ -6655,6 +6717,15 @@ export function initUI() {
         div.appendChild(left);
         div.appendChild(wdBtn);
         div.querySelector('button').onclick = () => {
+          if (typeof GameEngine.transferPersonalWarehouse === 'function') {
+            void GameEngine.transferPersonalWarehouse({
+              action: 'withdraw_equip',
+              uid: eq.uid || '',
+              index: idx
+            });
+            renderWarehouseModal(GameEngine.getState());
+            return;
+          }
           if ((p.bagEquips?.length || 0) >= 150) {
             GameEngine.log(
               `⚠ 장비 가방(${p.bagEquips.length}/150칸)이 가득 차 창고에서 [${eq.name}]을(를) 찾을 수 없습니다.`,
@@ -6664,7 +6735,7 @@ export function initUI() {
           }
           wh.equips.splice(idx, 1);
           p.bagEquips.push(eq);
-          GameEngine.saveCurrentCharacter(true);
+          GameEngine.saveCurrentCharacter(true, { force: true });
           renderWarehouseModal(GameEngine.getState());
         };
         vaultEl.appendChild(div);
@@ -8259,7 +8330,9 @@ export function initUI() {
         }
       }
       if (e.key === 'Escape') {
-        if (els.hudSettingsPopover && !els.hudSettingsPopover.classList.contains('hidden')) {
+        if (els.exitConfirmBackdrop && !els.exitConfirmBackdrop.classList.contains('hidden')) {
+          closeExitConfirmDialog();
+        } else if (els.hudSettingsPopover && !els.hudSettingsPopover.classList.contains('hidden')) {
           setSettingsPopoverOpen(false);
         } else if (enchantPendingScrollId) {
           setEnchantPendingMode(null);
@@ -8620,10 +8693,170 @@ export function initUI() {
     }
   });
 
+  let allowImmediateExit = false;
+  let exitConfirmInFlight = false;
+  let backGuardGestureArmed = false;
+
+  function isExitConfirmDialogOpen() {
+    return Boolean(els.exitConfirmBackdrop && !els.exitConfirmBackdrop.classList.contains('hidden'));
+  }
+
+  function openExitConfirmDialog() {
+    if (!els.exitConfirmBackdrop) return;
+    const hasActivePlayer = Boolean(GameEngine.getState()?.player);
+    if (els.exitConfirmDesc) {
+      els.exitConfirmDesc.innerHTML = hasActivePlayer
+        ? '정말 게임을 종료하시겠습니까?<br /><span class="exit-confirm-sub">종료 시 현재 진행 상태를 서버에 안전하게 저장합니다.</span>'
+        : '정말 게임을 종료하시겠습니까?<br /><span class="exit-confirm-sub">종료 버튼을 누르면 발트라 연대기 화면을 닫습니다.</span>';
+    }
+    if (els.btnExitConfirmAccept) {
+      els.btnExitConfirmAccept.disabled = false;
+      els.btnExitConfirmAccept.textContent = hasActivePlayer ? '저장 후 종료' : '종료하기';
+    }
+    if (els.btnExitConfirmCancel) {
+      els.btnExitConfirmCancel.disabled = false;
+    }
+    els.exitConfirmBackdrop.classList.remove('hidden');
+  }
+
+  function closeExitConfirmDialog() {
+    if (!els.exitConfirmBackdrop || exitConfirmInFlight) return;
+    els.exitConfirmBackdrop.classList.add('hidden');
+    armHistoryBackGuard(window);
+  }
+
+  async function confirmSaveAndExitApp() {
+    if (exitConfirmInFlight) return;
+    exitConfirmInFlight = true;
+    const hasActivePlayer = Boolean(GameEngine.getState()?.player);
+
+    if (els.btnExitConfirmAccept) {
+      els.btnExitConfirmAccept.disabled = true;
+      els.btnExitConfirmAccept.textContent = hasActivePlayer ? '저장 중...' : '종료 중...';
+    }
+    if (els.btnExitConfirmCancel) {
+      els.btnExitConfirmCancel.disabled = true;
+    }
+
+    try {
+      if (hasActivePlayer) {
+        await Promise.race([
+          Promise.resolve(GameEngine.saveCurrentCharacter?.(true, { force: true })).catch(() => null),
+          new Promise((resolve) => setTimeout(resolve, 2500))
+        ]);
+      }
+      await Promise.race([
+        Promise.resolve(GameEngine.disconnectMultiplayer?.()).catch(() => null),
+        new Promise((resolve) => setTimeout(resolve, 800))
+      ]);
+    } catch (_) {}
+
+    exitConfirmInFlight = false;
+    allowImmediateExit = true;
+    if (els.exitConfirmBackdrop) {
+      els.exitConfirmBackdrop.classList.add('hidden');
+    }
+
+    try {
+      window.close();
+    } catch (_) {}
+    try {
+      if (window.history.length > 1) {
+        window.history.go(-2);
+      } else {
+        window.history.back();
+      }
+    } catch (_) {}
+
+    // 일반 모바일 브라우저 탭에서 window.close() / 이전 히스토리 이탈이 제한된 경우 안전하게 성문 타이틀로 복귀
+    setTimeout(() => {
+      if (typeof document === 'undefined' || document.hidden) return;
+      allowImmediateExit = false;
+      armHistoryBackGuard(window);
+      if (PowerSaveManager.isPowerSaveActive()) {
+        closePowerSaveOverlay();
+      }
+      if (activeModalType) closeModal();
+      els.hudLayer?.classList.add('hidden');
+      els.loginOverlay?.classList.remove('hidden');
+      if (els.loginErrorMsg) {
+        els.loginErrorMsg.style.color = '#86efac';
+        els.loginErrorMsg.textContent = '진행 상태가 안전하게 저장되었습니다.';
+      }
+    }, 360);
+  }
+
+  function bindMobileBackExitGuard() {
+    if (typeof window === 'undefined') return;
+    armHistoryBackGuard(window);
+
+    // Chrome/Android History Manipulation Intervention 대응: 최초 사용자 제스처 시점에 유효 히스토리 가드 확정
+    const armOnUserGesture = () => {
+      const res = armHistoryBackGuard(window, { forcePush: !backGuardGestureArmed });
+      if (res.armed) {
+        backGuardGestureArmed = true;
+      }
+    };
+    window.addEventListener('pointerdown', armOnUserGesture, { once: true, passive: true });
+    window.addEventListener('touchstart', armOnUserGesture, { once: true, passive: true });
+    window.addEventListener('keydown', armOnUserGesture, { once: true, passive: true });
+
+    els.btnExitConfirmCancel?.addEventListener('click', () => {
+      closeExitConfirmDialog();
+    });
+    els.btnExitConfirmAccept?.addEventListener('click', () => {
+      void confirmSaveAndExitApp();
+    });
+    els.exitConfirmBackdrop?.addEventListener('click', (e) => {
+      if (e.target === els.exitConfirmBackdrop) {
+        closeExitConfirmDialog();
+      }
+    });
+
+    window.addEventListener('popstate', () => {
+      const action = resolveMobileBackAction({
+        allowImmediateExit,
+        exitConfirmOpen: isExitConfirmDialogOpen(),
+        identifyPopupOpen: Boolean(document.getElementById('identifyResultPopupBackdrop')),
+        settingsPopoverOpen: Boolean(
+          els.hudSettingsPopover && !els.hudSettingsPopover.classList.contains('hidden')
+        ),
+        enchantPendingActive: Boolean(enchantPendingScrollId),
+        activeModalOpen: Boolean(
+          activeModalType || (els.modalBackdrop && !els.modalBackdrop.classList.contains('hidden'))
+        )
+      });
+
+      if (action === MOBILE_BACK_ACTIONS.BYPASS_EXIT) {
+        return;
+      }
+
+      // 히스토리 센티넬이 pop 되었으므로 즉시 재장전하여 브라우저/PWA 강제 이탈을 차단
+      armHistoryBackGuard(window, { forcePush: true });
+      backGuardGestureArmed = true;
+
+      if (action === MOBILE_BACK_ACTIONS.CLOSE_EXIT_CONFIRM) {
+        closeExitConfirmDialog();
+      } else if (action === MOBILE_BACK_ACTIONS.CLOSE_IDENTIFY_POPUP) {
+        closeIdentifyResultPopup();
+      } else if (action === MOBILE_BACK_ACTIONS.CLOSE_SETTINGS_POPOVER) {
+        setSettingsPopoverOpen(false);
+      } else if (action === MOBILE_BACK_ACTIONS.CANCEL_ENCHANT_PENDING) {
+        setEnchantPendingMode(null);
+        if (activeModalType === 'inventory') renderInventoryModal(GameEngine.getState());
+      } else if (action === MOBILE_BACK_ACTIONS.CLOSE_ACTIVE_MODAL) {
+        closeModal();
+      } else {
+        openExitConfirmDialog();
+      }
+    });
+  }
+
   mountHudEnhancements();
   initCompactHudStateAndObserver();
   bindHudButtons();
   bindPowerSaveOverlayControls();
+  bindMobileBackExitGuard();
   if (typeof document !== 'undefined') {
     SoundEngine.setBackgroundMute?.(Boolean(document.hidden));
     document.addEventListener('visibilitychange', () => {

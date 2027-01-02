@@ -433,6 +433,28 @@ export function createRendererDomain(ctx = {}) {
     if (state.canvas.height !== layout.canvasHeight) {
       state.canvas.height = layout.canvasHeight;
     }
+    // Apple iOS/iPadOS Safari & PWA: 실제 DOM 캔버스 CSS 박스를 visualViewport 가시 영역과 1:1 일치시켜
+    // 100dvw/100dvh 회전 지연이나 상하 주소창/키보드 이동으로 인한 터치 역투영 축 왜곡을 방지한다.
+    if (state.canvas.style && typeof state.canvas.style === 'object' && live.cssWidth > 0 && live.cssHeight > 0) {
+      const targetCssW = `${Math.round(live.cssWidth)}px`;
+      const targetCssH = `${Math.round(live.cssHeight)}px`;
+      if (state.canvas.style.width !== targetCssW) {
+        state.canvas.style.width = targetCssW;
+      }
+      if (state.canvas.style.height !== targetCssH) {
+        state.canvas.style.height = targetCssH;
+      }
+      const vvScale = Number(live.scale) || 1;
+      const offX = vvScale <= 1.02 ? Number(live.offsetLeft) || 0 : 0;
+      const offY = vvScale <= 1.02 ? Number(live.offsetTop) || 0 : 0;
+      const nextTransform =
+        Math.abs(offX) > 0.5 || Math.abs(offY) > 0.5
+          ? `translate3d(${Math.round(offX)}px, ${Math.round(offY)}px, 0)`
+          : '';
+      if ((state.canvas.style.transform || '') !== nextTransform) {
+        state.canvas.style.transform = nextTransform;
+      }
+    }
     state.camera.zoom = layout.zoom;
     state.camera.dpr = layout.dpr;
     state.camera.centerOffsetY = layout.centerOffsetY;

@@ -709,6 +709,14 @@ export const GameData = (() => {
         0.25,
         (Number(tempoModifiers.bossTelegraphReduction) || 0) + equipTelegraphReduction
       ),
+      bossDamageReduction: Math.min(
+        0.5,
+        Math.max(0, Number(affixModifiers.bossDamageReduction) || 0)
+      ),
+      bossDamageBonus: Math.min(
+        0.5,
+        Math.max(0, Number(affixModifiers.bossDamageBonus) || 0)
+      ),
       lifeOnHit: affixModifiers.lifeOnHit,
       croniaGainBonus: Math.min(
         0.5,

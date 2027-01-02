@@ -97,6 +97,7 @@ export const StorageService = (() => {
   const roomActiveCountCache = {};
   const peekCache = {};
   let saveQueueChain = Promise.resolve();
+  let pendingSaveCount = 0;
 
   function normalizeCode(code) {
     const cleaned = String(code || DEFAULT_SECRET_CODE).trim();
@@ -1078,6 +1079,7 @@ export const StorageService = (() => {
         ok: true,
         remote: true,
         itemsOmitted: canOmitUnchangedItems,
+        itemsSynced: !canOmitUnchangedItems && !rejectedFields.includes('items'),
         accepted: saveRes.accepted || [],
         rejected: rejectedFields,
         serverState: saveRes.server_state || null,
@@ -1103,12 +1105,25 @@ export const StorageService = (() => {
 
   function saveGame(secretCode, nickname, pin, characterData, saveOpts = {}) {
     const snapshot = characterData ? JSON.parse(JSON.stringify(characterData)) : null;
-    const task = saveQueueChain.then(
-      () => executeSaveGame(secretCode, nickname, pin, snapshot, saveOpts),
-      () => executeSaveGame(secretCode, nickname, pin, snapshot, saveOpts)
-    );
+    pendingSaveCount += 1;
+    const runTask = async () => {
+      try {
+        return await executeSaveGame(secretCode, nickname, pin, snapshot, saveOpts);
+      } finally {
+        pendingSaveCount = Math.max(0, pendingSaveCount - 1);
+      }
+    };
+    const task = saveQueueChain.then(runTask, runTask);
     saveQueueChain = task.catch(() => {});
     return task;
+  }
+
+  function waitForPendingSaves() {
+    return saveQueueChain.catch(() => {});
+  }
+
+  function hasPendingSaves() {
+    return pendingSaveCount > 0;
   }
 
   // ---- 공개 API 4: 전광판 공지 및 랭킹 ----
@@ -3760,6 +3775,8 @@ export const StorageService = (() => {
     peekCharacterAsync,
     loadGame,
     saveGame,
+    waitForPendingSaves,
+    hasPendingSaves,
     invalidateSyncedItemsCache,
     buildProgressPatch,
     hydrateCharacter,

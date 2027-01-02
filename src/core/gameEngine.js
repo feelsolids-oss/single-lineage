@@ -169,7 +169,8 @@ function assembleGameEngine() {
     executeGmCommand: { value: combat.executeGmCommand },
     getAncientRelicState: { value: combat.getAncientRelicState },
     imprintAncientRelic: { value: combat.imprintAncientRelic },
-    awakenEquipmentSlot: { value: combat.awakenEquipmentSlot }
+    awakenEquipmentSlot: { value: combat.awakenEquipmentSlot },
+    transferPersonalWarehouse: { value: combat.transferPersonalWarehouse }
   });
 }
 
