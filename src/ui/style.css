@@ -13134,3 +13134,37 @@ html[data-layout-mode="portrait"] .gm-console-hud-pill {
     grid-template-columns: 1fr;
   }
 }
+
+/* 월드 보스 모달: 분할 레이아웃(본문 overflow hidden)에서도 마우스 휠·스크롤바로 전체 스크롤 */
+.world-boss-root {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+}
+
+.world-boss-root .wb-banner,
+.world-boss-root .arr-summary-grid {
+  flex: 0 0 auto;
+}
+
+.world-boss-root .pt-split-grid {
+  flex: 0 0 auto;
+  min-height: 0;
+  height: auto;
+  overflow: visible;
+}
+
+.world-boss-root .modal-split-left,
+.world-boss-root .modal-split-right,
+.world-boss-root .pt-left-pane,
+.world-boss-root .pt-right-pane {
+  overflow: visible;
+  max-height: none;
+}
