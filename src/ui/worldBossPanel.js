@@ -582,6 +582,9 @@ export function createWorldBossPanelController({
       ? `${MODAL_SPLIT_CLASSES.pane} ${MODAL_SPLIT_CLASSES.rightPane} pt-right-pane`
       : 'pt-right-pane';
 
+    // 재렌더 시 스크롤 위치 보존 (1초 라이브 갱신·새로고침 후에도 읽던 위치 유지)
+    const prevRoot = container.querySelector?.('.world-boss-root');
+    const prevScrollTop = prevRoot ? Number(prevRoot.scrollTop) || 0 : 0;
     container.innerHTML = `
       <div class="proof-tower-root abyss-rift-root world-boss-root" data-world-boss-modal="true">
         ${buildBannerHtml(wb)}
@@ -602,6 +605,10 @@ export function createWorldBossPanelController({
     `;
     mountAllIcons(container);
     bindEvents(container);
+    if (prevScrollTop > 0) {
+      const nextRoot = container.querySelector?.('.world-boss-root');
+      if (nextRoot) nextRoot.scrollTop = prevScrollTop;
+    }
   }
 
   return {

@@ -13168,3 +13168,69 @@ html[data-layout-mode="portrait"] .gm-console-hud-pill {
   overflow: visible;
   max-height: none;
 }
+/* ==========================================================================
+   PC 스크롤 최적화: 분할 레이아웃 모달 공통 안전망 + 얇은 다크 스크롤바
+   ========================================================================== */
+html[data-modal-layout="split"] .classic-modal.has-split-layout .modal-body-content {
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+
+html[data-modal-layout="split"] .classic-modal.has-split-layout .modal-body-content > .modal-split-layout {
+  height: 100%;
+}
+
+.modal-body-content,
+.modal-split-left,
+.modal-split-right,
+.world-boss-root,
+.pt-left-pane,
+.pt-right-pane,
+.ranking-table-wrap,
+.pt-stage-list {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(176, 138, 78, 0.72) rgba(16, 12, 9, 0.6);
+  scroll-behavior: auto;
+}
+
+.modal-body-content::-webkit-scrollbar,
+.modal-split-left::-webkit-scrollbar,
+.modal-split-right::-webkit-scrollbar,
+.world-boss-root::-webkit-scrollbar,
+.pt-left-pane::-webkit-scrollbar,
+.pt-right-pane::-webkit-scrollbar,
+.ranking-table-wrap::-webkit-scrollbar,
+.pt-stage-list::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+.modal-body-content::-webkit-scrollbar-track,
+.modal-split-left::-webkit-scrollbar-track,
+.modal-split-right::-webkit-scrollbar-track,
+.world-boss-root::-webkit-scrollbar-track,
+.pt-left-pane::-webkit-scrollbar-track,
+.pt-right-pane::-webkit-scrollbar-track,
+.ranking-table-wrap::-webkit-scrollbar-track,
+.pt-stage-list::-webkit-scrollbar-track {
+  background: rgba(16, 12, 9, 0.6);
+}
+
+.modal-body-content::-webkit-scrollbar-thumb,
+.modal-split-left::-webkit-scrollbar-thumb,
+.modal-split-right::-webkit-scrollbar-thumb,
+.world-boss-root::-webkit-scrollbar-thumb,
+.pt-left-pane::-webkit-scrollbar-thumb,
+.pt-right-pane::-webkit-scrollbar-thumb,
+.ranking-table-wrap::-webkit-scrollbar-thumb,
+.pt-stage-list::-webkit-scrollbar-thumb {
+  background: rgba(176, 138, 78, 0.72);
+  border-radius: 5px;
+  border: 1px solid rgba(16, 12, 9, 0.7);
+}
+
+.modal-body-content::-webkit-scrollbar-thumb:hover,
+.world-boss-root::-webkit-scrollbar-thumb:hover {
+  background: rgba(226, 184, 104, 0.92);
+}
