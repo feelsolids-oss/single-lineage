@@ -1651,6 +1651,14 @@ export function createCombatDomain(ctx = {}) {
       injuredAllyCount,
       targetBindRemainSec: targetMob?.bindTimer || 0,
       targetTags: targetMob?.tpl?.tags || targetMob?.tags || null,
+      isBossTarget: Boolean(
+        rawTargetMob?.tpl?.isBoss ||
+          rawTargetMob?.isBoss ||
+          rawTargetMob?.isAbyssRiftBoss ||
+          rawTargetMob?.isWorldBoss ||
+          rawTargetMob?.isSanctuaryRaider ||
+          rawTargetMob?.isProofTowerBoss
+      ),
       hasTarget: Boolean(targetMob),
       enforceUnlockLevel: true,
       unlockedSkills: player.unlockedSkills || [],
@@ -13420,7 +13428,7 @@ export function createCombatDomain(ctx = {}) {
     }
 
     if (action === 'jump_abyss_rift_tier') {
-      const targetTier = Math.max(1, Math.min(4, Math.floor(Number(payload.tier) || 1)));
+      const targetTier = Math.max(1, Math.min(ABYSS_RIFT_MAX_TIER, Math.floor(Number(payload.tier) || 1)));
       const reqLv = getAbyssRiftTierSpec(targetTier)?.minLevel || 45;
       if (state.proofTowerRun?.active) forfeitProofTowerRun({ silent: true });
       if (state.abyssRiftRun?.active) forfeitAbyssRiftRaid({ silent: true });

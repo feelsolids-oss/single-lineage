@@ -88,7 +88,7 @@ function freezeMobSpec(spec) {
 }
 
 /**
- * 1~4티어 결정론적 카탈로그 (보상 수치는 SQL api_abyss_rift_complete 와 1:1 정수 일치)
+ * 1~6티어 결정론적 카탈로그 (보상 수치는 SQL api_abyss_rift_complete 와 1:1 정수 일치)
  */
 export const ABYSS_RIFT_TIERS = Object.freeze([
   // ---------------- 1티어 (Lv.45+, 권장 전투력 5,800, 제한 150초) ----------------

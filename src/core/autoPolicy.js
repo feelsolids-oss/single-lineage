@@ -927,6 +927,21 @@ export function decideAutoActions(snap = {}) {
     }
   }
 
+  // [Phase C44] 보스 교전 중 흑마법사 마력 보호막 최우선 선제 가동 (보존 MP 제한 면제 · 폭사 방지)
+  const isBossTarget = Boolean(
+    snap.isBossTarget || snap.target?.tpl?.isBoss || snap.target?.isBoss
+  );
+  if (!skill && isBossTarget && engagedCount >= 1) {
+    const bossShieldSk = canCastReady('mana_shield', 'survival');
+    if (
+      bossShieldSk &&
+      !isStanceBuffActive('mana_shield') &&
+      mpCur >= (Number(bossShieldSk.mpCost) || 0)
+    ) {
+      skill = makeSkillAction(bossShieldSk, 1, 'survival');
+    }
+  }
+
   // 2) 마나 순환 — 영혼 전환(요정 · HP 소모) & 마력 흡수(법사 · HP 소모)
   const primaryAttackRef =
     primary ||

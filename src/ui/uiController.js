@@ -101,6 +101,7 @@ import { createHuntingReportPanelController } from './huntingReportPanel.js';
 import { createConsignmentMarketPanelController } from './consignmentMarketPanel.js';
 import { createProofTowerPanelController } from './proofTowerPanel.js';
 import { createAbyssRiftPanelController } from './abyssRiftPanel.js';
+import { ABYSS_RIFT_MAX_TIER } from '../core/abyssRiftRaid.js';
 import { createWorldBossPanelController } from './worldBossPanel.js';
 import { createSanctuarySiegePanelController } from './sanctuarySiegePanel.js';
 import { createAncientRelicPanelController } from './ancientRelicPanel.js';
@@ -254,17 +255,24 @@ export function buildRankingRowsModel(
 ) {
   const limit = clampRankingLimit(maxRows, RANKING_MAX_LIMIT);
   const safeList = Array.isArray(rankings) ? rankings.slice(0, limit) : [];
-  return safeList.map((r, i) => ({
-    rank: i + 1,
-    medal: i === 0 ? '👑 1위' : i === 1 ? '🥈 2위' : i === 2 ? '🥉 3위' : `${i + 1}위`,
-    isMe: Boolean(myNickname && r?.nickname === myNickname),
-    nickname: String(r?.nickname || r?.name || ''),
-    className: String(r?.className || ''),
-    level: Math.max(1, Math.min(MAX_LEVEL, Math.floor(Number(r?.level) || 1))),
-    weaponText: String(r?.weaponText || '맨손'),
-    bossKills: Number(r?.bossKills || 0),
-    powerScore: Number(r?.powerScore || 0)
-  }));
+  return safeList.map((r, i) => {
+    const cleanLv = Math.max(1, Math.min(MAX_LEVEL, Math.floor(Number(r?.level) || 1)));
+    const trans = resolveTranscendenceRank(cleanLv, r?.ancientRelic ?? r?.ancient_relic);
+    return {
+      rank: i + 1,
+      medal: i === 0 ? '👑 1위' : i === 1 ? '🥈 2위' : i === 2 ? '🥉 3위' : `${i + 1}위`,
+      isMe: Boolean(myNickname && r?.nickname === myNickname),
+      nickname: String(r?.nickname || r?.name || ''),
+      className: String(r?.className || ''),
+      level: cleanLv,
+      levelLabel: trans.fullLabel,
+      transcendenceRank: trans.rank,
+      transcendenceBadge: trans.badgeText,
+      weaponText: String(r?.weaponText || '맨손'),
+      bossKills: Number(r?.bossKills || 0),
+      powerScore: Number(r?.powerScore || 0)
+    };
+  });
 }
 
 let uiInitialized = false;
@@ -4100,8 +4108,9 @@ let forgeProtectWithCatalyst = false;
       case 'abyssrift': {
         const arRaidSt = GameEngine.getAbyssRiftState?.();
         const highestTier = arRaidSt?.progress?.highestTier || 0;
+        const maxTier = arRaidSt?.maxTier || ABYSS_RIFT_MAX_TIER;
         const partyCnt = arRaidSt?.partyScaling?.partyCount || 1;
-        els.modalTitleText.textContent = `🌋 심연의 균열 토벌전 (1~4티어 · 최고 ${highestTier}/4티어 · ${partyCnt}인 편성)`;
+        els.modalTitleText.textContent = `🌋 심연의 균열 토벌전 (1~${maxTier}티어 · 최고 ${highestTier}/${maxTier}티어 · ${partyCnt}인 편성)`;
         abyssRiftPanel.render(els.modalBodyContent);
         lastAbyssRiftModalSignature = abyssRiftPanel.getLiveSignature();
         break;
@@ -6143,12 +6152,15 @@ let forgeProtectWithCatalyst = false;
         `</span>` +
         `</label>`
       : '';
+    const totalNeedWithProtect = forgeVm.protectWithCatalyst
+      ? forgeVm.requiredCatalystQty
+      : forgeVm.requiredCatalystQty + 2;
     const protectToggleHtml = forgeVm.protectAvailable
-      ? `<label class="forge-leap-toggle ${forgeProtectWithCatalyst ? 'is-checked' : ''} ${catParams.catalystCount < 2 ? 'is-empty' : ''}" for="chkForgeProtectWithCatalyst">` +
+      ? `<label class="forge-leap-toggle ${forgeProtectWithCatalyst ? 'is-checked' : ''} ${catParams.catalystCount < totalNeedWithProtect ? 'is-empty' : ''}" for="chkForgeProtectWithCatalyst">` +
         `<input type="checkbox" id="chkForgeProtectWithCatalyst" ${forgeProtectWithCatalyst ? 'checked' : ''} ${atCap ? 'disabled' : ''} />` +
         `<span class="forge-leap-toggle-copy">` +
         `<strong>🛡 결속 파괴 보호 사용 (결속의 심연 결정 +2개 추가 소모)</strong>` +
-        `<span>실패 시 장비·강화 단계 유지 (현재 필요 총 촉매: <strong>${forgeVm.protectWithCatalyst ? forgeVm.requiredCatalystQty : forgeVm.requiredCatalystQty + 2}개</strong> · 보유 ${catParams.catalystCount.toLocaleString()}개)</span>` +
+        `<span>실패 시 장비·강화 단계 유지 (현재 필요 총 촉매: <strong>${totalNeedWithProtect}개</strong> · 보유 ${catParams.catalystCount.toLocaleString()}개)</span>` +
         `</span>` +
         `</label>`
       : '';
@@ -7177,7 +7189,7 @@ let forgeProtectWithCatalyst = false;
           <td><strong>${row.medal}</strong></td>
           <td style="color:#fff6dc; font-weight:700;">${escapeHtml(row.nickname)}</td>
           <td>${escapeHtml(row.className)}</td>
-          <td>Lv.${row.level}</td>
+          <td>${escapeHtml(row.levelLabel || `Lv.${row.level}`)}</td>
           <td style="color:#ffd86b;">${escapeHtml(row.weaponText)}</td>
           <td>${row.bossKills}회</td>
           <td>${row.powerScore.toLocaleString()}</td>

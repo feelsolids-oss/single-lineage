@@ -11,7 +11,8 @@ import {
   PROTECT_GAMBLE_EXTRA_CATALYST_QTY,
   evaluateEnchantCatalyst,
   rollEnchantStep,
-  calcExpNeeded
+  calcExpNeeded,
+  getClassSkillDefs
 } from '../../src/core/rules.js';
 import {
   ABYSS_RIFT_MAX_TIER,
@@ -19,7 +20,9 @@ import {
   getAbyssRiftTierSpec
 } from '../../src/core/abyssRiftRaid.js';
 import { resolveTranscendenceRank } from '../../src/core/ancientRelicAwakening.js';
+import { decideAutoActions } from '../../src/core/autoPolicy.js';
 import { buildEnhanceAttemptViewModel } from '../../src/ui/enhanceView.js';
+import { buildRankingRowsModel } from '../../src/ui/uiController.js';
 import { GameData } from '../../src/data/gameData.js';
 import { GameEngine } from '../../src/core/gameEngine.js';
 import { run10SlotProgressionSimulation } from '../../scripts/sim-progression-10slot.mjs';
@@ -158,5 +161,89 @@ describe('[Phase C42~C46] 로드맵 통합 회귀 검증 (제작 1150행 · 촉�
     expect(sim10.allPassed).toBe(true);
     expect(sim10.metrics.minSlotsFilled).toBe(10);
     expect(sim10.metrics.classSpreadRatio).toBeLessThanOrEqual(1.38);
+  });
+
+  it('6) [C46 Carbon Audit] 방어구 +4->+5 파괴 보호 촉매 부족 안내 · 랭킹 ★T 초월 등급 · 법사 보스전 마력 보호막 우선 · GM/랭킹 6티어 동기화 검증', () => {
+    // 1) 방어구 +4 -> +5 파괴 보호 시 촉매 부족 메시지가 +7 하드코딩 없이 정확히 안내되어야 함
+    const arShortVm = buildEnhanceAttemptViewModel({
+      item: { templateId: 'ar_chain_1', equipCategory: 'armor', enchant: 4, rarity: 'common' },
+      template: GameData.EQUIP_TEMPLATES.ar_chain_1,
+      scrollCount: 5,
+      curBalance: 500000,
+      catalystCount: 1,
+      protectWithCatalyst: true
+    });
+    expect(arShortVm.canAttempt).toBe(false);
+    expect(arShortVm.shortOfCatalyst).toBe(true);
+    expect(arShortVm.disableReason).toContain('결속 파괴 보호 강화에는 귀속 촉매');
+    expect(arShortVm.disableReason).not.toContain('+7 이상');
+
+    // 2) 결의단 랭킹 행 모델에 만렙 유물 초월 등급(Lv.60 ★T24) 라벨 포함 및 하위 호환(level=60) 유지
+    const rankRows = buildRankingRowsModel(
+      [
+        {
+          nickname: '초월군주',
+          className: '철갑기사',
+          level: 60,
+          weaponText: '+18 심판의 대검',
+          bossKills: 12,
+          powerScore: 19500,
+          ancientRelic: {
+            relics: {
+              relic_crimson_blade: 7,
+              relic_iron_bastion: 6,
+              relic_arcane_chalice: 6,
+              relic_wyrm_sovereign: 5
+            }
+          }
+        }
+      ],
+      '초월군주'
+    );
+    expect(rankRows[0].level).toBe(60);
+    expect(rankRows[0].transcendenceRank).toBe(24);
+    expect(rankRows[0].levelLabel).toBe('Lv.60 ★T24');
+
+    // 3) 흑마법사 보스 교전 시 보존 MP 근처(MP 24% -> mana_drain보다 앞서)에서도 마력 보호막 최우선(priority 1) 선제 가동
+    const wizSkills = getClassSkillDefs(GameData.CLASSES.wizard);
+    const bossDecision = decideAutoActions({
+      autoHunt: true,
+      classId: 'wizard',
+      level: 45,
+      hp: 900,
+      maxHp: 900,
+      mp: 72,
+      maxMp: 300,
+      inSafeZone: false,
+      hasTarget: true,
+      isBossTarget: true,
+      engagedCount: 1,
+      skills: wizSkills,
+      primary: GameData.CLASSES.wizard.primarySkill,
+      secondary: GameData.CLASSES.wizard.secondarySkill,
+      buffs: { manaShieldRemainSec: 0 },
+      cooldowns: {},
+      stock: { conc_potion: 50 },
+      settings: { autoUseSkill: true }
+    });
+    expect(bossDecision.skill).toMatchObject({
+      id: 'mana_shield',
+      priority: 1,
+      category: 'survival'
+    });
+
+    // 4) UI / GM 콘솔 / index.html / 후속 SQL 마이그레이션의 1~6티어 정합성 확인
+    const uiSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/ui/uiController.js'), 'utf8');
+    const gmSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/ui/gmConsolePanel.js'), 'utf8');
+    const htmlSrc = fs.readFileSync(path.join(REPO_ROOT, 'index.html'), 'utf8');
+    const auditSql = fs.readFileSync(
+      path.join(REPO_ROOT, 'supabase/migrations/20270102170000_phase_c46_carbon_audit_sync.sql'),
+      'utf8'
+    );
+    expect(uiSrc).not.toContain('1~4티어');
+    expect(gmSrc).not.toContain('1~4티어');
+    expect(htmlSrc).not.toContain('1~4티어');
+    expect(auditSql).toContain("'gm_abyss_rift_max_tier', 6");
+    expect(auditSql).toContain("'ranking_transcendence_enabled', true");
   });
 });

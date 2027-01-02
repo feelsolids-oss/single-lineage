@@ -1242,6 +1242,7 @@ export const StorageService = (() => {
             bossKills: 0,
             monstersKilled: 0,
             powerScore: Number(r.power_score || 0),
+            ancientRelic: r.ancient_relic || r.ancientRelic || null,
             updatedAt: r.updated_at ? new Date(r.updated_at).getTime() : 0
           };
         });

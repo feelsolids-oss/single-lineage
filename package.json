@@ -9,6 +9,7 @@
     "preview": "vite preview --port 4173",
     "test": "vitest run --passWithNoTests",
     "check:names": "node scripts/check-names.mjs",
+    "sim:10slot": "node scripts/sim-progression-10slot.mjs",
     "verify:backend": "node scripts/verify-backend.mjs",
     "db:backup": "node scripts/backup-db.mjs",
     "db:verify-restore": "node scripts/verify-restore.mjs"

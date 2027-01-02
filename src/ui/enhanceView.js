@@ -366,7 +366,10 @@ export function buildEnhanceAttemptViewModel({
   } else if (shortOfLeapScroll) {
     disableReason = `[${cleanLeapName}] 수량이 부족합니다. (보유: 0개 · 심층 언데드 드롭 또는 대장장이 철루 비전 합성)`;
   } else if (shortOfCatalyst) {
-    disableReason = `+${catEval.requireCatalystFrom} 이상 강화에는 귀속 촉매 [${cleanCatalystName}]이(가) 부족합니다. (보유 ${catEval.availableQty.toLocaleString()} / 필요 ${requiredCatalystQty.toLocaleString()}개 · 지하 미궁 수급)`;
+    disableReason =
+      protectActive && curEnchant + 1 < catEval.requireCatalystFrom
+        ? `결속 파괴 보호 강화에는 귀속 촉매 [${cleanCatalystName}]이(가) 부족합니다. (보유 ${catEval.availableQty.toLocaleString()} / 필요 ${requiredCatalystQty.toLocaleString()}개 · 지하 미궁·균열 수급)`
+        : `+${catEval.requireCatalystFrom} 이상 강화에는 귀속 촉매 [${cleanCatalystName}]이(가) 부족합니다. (보유 ${catEval.availableQty.toLocaleString()} / 필요 ${requiredCatalystQty.toLocaleString()}개 · 지하 미궁 수급)`;
   } else if (shortOfFee) {
     disableReason = `강화 수수료 뎅이 부족합니다. (필요: ${fee.toLocaleString()} / 부족: ${(fee - cleanCur).toLocaleString()} 뎅)`;
   }
