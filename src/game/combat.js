@@ -32,6 +32,7 @@ import {
 import { SoundEngine } from '../audio/soundEngine.js';
 import { GameData } from '../data/gameData.js';
 import {
+  EQUIPMENT_SLOT_ORDER,
   createEmptyEquipmentMap,
   getCanonicalItemSlot,
   normalizeEquipmentMap,

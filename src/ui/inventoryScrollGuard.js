@@ -6,7 +6,7 @@
      scrollTop을 캡처·복원하여 사용자가 보던 위치를 그대로 유지
    ========================================================================== */
 
-import { EQUIPMENT_SLOT_ORDER } from '../core/equipmentSlots.js';
+import { EQUIPMENT_SLOT_ORDER, canItemFitEquipSlot } from '../core/equipmentSlots.js';
 
 /**
  * 모달 내부에서 독립적으로 스크롤되는 패널 셀렉터.
@@ -154,10 +154,13 @@ export function tryPatchInventoryCurrencyOnly(bodyEl, curVal) {
 
 /**
  * 장비창(페이퍼돌) 모달의 핵심 구조 시그니처.
- * 전투 중 크로니아·경험치 틱만으로 불필요한 페이퍼돌 캔버스 재렌더를 방지하기 위해 사용한다.
+ * 전투 중 크로니아·경험치·성향·일시 버프 스탯 틱만으로 불필요한 DOM 재구축(모바일 탭 유실)을 방지한다.
  */
-export function computeEquipmentDomSignature(player, derivedStats, uiState = {}) {
+export function computeEquipmentDomSignature(player, _derivedStats, uiState = {}) {
   if (!player || typeof player !== 'object') return '';
+  const selectedSlot = uiState.selectedEquipSlot || 'weapon';
+  const equipModeTab = uiState.equipModeTab || 'paperdoll';
+
   const eqEntries = EQUIPMENT_SLOT_ORDER.map((slot) => {
     const eq = player.equipment?.[slot];
     if (!eq) return `${slot}:-`;
@@ -170,7 +173,13 @@ export function computeEquipmentDomSignature(player, derivedStats, uiState = {})
     return `${slot}:${eq.uid || ''}:${eq.templateId || eq.itemId || ''}:${Math.floor(Number(eq.enchant ?? eq.enhance ?? 0))}:${eq.affixId || eq.affix_id || ''}:${eq.identified === false ? 0 : 1}:${rsKey}:${eq.locked ? 1 : 0}`;
   }).join(',');
 
-  const bagEntries = (Array.isArray(player.bagEquips) ? player.bagEquips : [])
+  const rawBag = Array.isArray(player.bagEquips) ? player.bagEquips : [];
+  const filteredBag =
+    equipModeTab === 'paperdoll'
+      ? rawBag.filter((eq) => eq && canItemFitEquipSlot(eq, selectedSlot))
+      : rawBag;
+
+  const bagEntries = filteredBag
     .map((eq) => {
       const rsKey =
         eq?.randomStats && typeof eq.randomStats === 'object'
@@ -182,7 +191,6 @@ export function computeEquipmentDomSignature(player, derivedStats, uiState = {})
     })
     .join(',');
 
-  const d = derivedStats || {};
   const awakenSig = EQUIPMENT_SLOT_ORDER.map((sl) =>
     Math.floor(
       Number(
@@ -192,16 +200,122 @@ export function computeEquipmentDomSignature(player, derivedStats, uiState = {})
       )
     )
   ).join('.');
+  const relicSig = Object.entries(
+    player.ancientRelic?.relics ?? player.ancient_relic?.relics ?? {}
+  )
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+    .map(([k, v]) => `${k}:${Math.floor(Number(v || 0))}`)
+    .join('.');
+
   return [
+    `tab:${equipModeTab}`,
     `cls:${player.classId || ''}`,
     `lv:${Math.floor(Number(player.level || 1))}`,
-    `al:${Math.floor(Number(player.alignment ?? 500))}`,
     `map:${player.mapId || ''}`,
     `e:${eqEntries}`,
     `b:${bagEntries}`,
     `col:${Array.isArray(player.equipCollection) ? player.equipCollection.length : 0}`,
     `aw:${awakenSig}`,
-    `st:${Math.floor(Number(d.atk || 0))}:${Math.floor(Number(d.def || 0))}:${Math.floor(Number(d.maxHp || 0))}:${Math.floor(Number(d.maxMp || 0))}:${Math.round(Number(d.crit || 0) * 100)}`,
-    `sel:${uiState.selectedEquipSlot || 'weapon'}`
+    `rl:${relicSig}`,
+    `sel:${selectedSlot}`
   ].join('|');
+}
+
+/**
+ * 장비창(페이퍼돌 탭) DOM을 재구축하지 않고 전투 중 변동하는 우측 영웅 전투 능력치 텍스트만 인플레이스 패치한다.
+ */
+export function tryPatchEquipmentLiveStatsOnly(bodyEl, player, derivedStats) {
+  if (!bodyEl || typeof bodyEl.querySelector !== 'function' || !player || !derivedStats) {
+    return false;
+  }
+  const atkEl = bodyEl.querySelector('[data-eq-live-stat="atk"]');
+  if (!atkEl) return false;
+
+  const setTxt = (key, val) => {
+    const el = bodyEl.querySelector(`[data-eq-live-stat="${key}"]`);
+    if (el) el.textContent = val;
+  };
+
+  setTxt('hpMp', `${Number(derivedStats.maxHp || 0).toLocaleString()} / ${Number(derivedStats.maxMp || 0).toLocaleString()}`);
+  setTxt('atk', Number(derivedStats.atk || 0).toLocaleString());
+  setTxt('def', Number(derivedStats.def || 0).toLocaleString());
+  setTxt('crit', `${Math.round(Number(derivedStats.crit || 0) * 100)}%`);
+  setTxt('atkSpeed', `${Number(derivedStats.atkSpeedMult || 1).toFixed(2)}배`);
+  setTxt('moveSpeed', `${Number(derivedStats.moveSpeedMult || 1).toFixed(2)}배`);
+  setTxt('kills', `${Number(player.stats?.kills || 0).toLocaleString()}마리`);
+  setTxt('bossKills', `${Number(player.stats?.bossKills || 0).toLocaleString()}회`);
+  return true;
+}
+
+/**
+ * 모바일/데스크톱 모달 터치·클릭 진행 중 자동사냥 배경 이벤트(드롭·버프·골드 틱)가
+ * innerHTML을 갈아엎어 pointerdown -> click 이벤트를 유실시키는 현상을 방지하는 포인터 인터랙션 가드.
+ */
+export function createModalPointerGuard({
+  holdAfterUpMs = 260,
+  maxHoldMs = 1400,
+  nowFn = () => Date.now()
+} = {}) {
+  let pointerDownUntilMs = 0;
+  let settleUntilMs = 0;
+  let deferredRender = false;
+  let flushTimer = null;
+
+  function clearTimer() {
+    if (flushTimer !== null) {
+      clearTimeout(flushTimer);
+      flushTimer = null;
+    }
+  }
+
+  function isInteracting(nowMs = nowFn()) {
+    return nowMs < pointerDownUntilMs || nowMs < settleUntilMs;
+  }
+
+  function onPointerDown(nowMs = nowFn()) {
+    clearTimer();
+    pointerDownUntilMs = nowMs + maxHoldMs;
+    settleUntilMs = 0;
+  }
+
+  function onPointerUp(onFlush = null, nowMs = nowFn()) {
+    pointerDownUntilMs = 0;
+    settleUntilMs = nowMs + holdAfterUpMs;
+    clearTimer();
+    if (typeof onFlush === 'function') {
+      flushTimer = setTimeout(() => {
+        flushTimer = null;
+        if (!isInteracting() && deferredRender) {
+          deferredRender = false;
+          onFlush();
+        }
+      }, holdAfterUpMs + 20);
+    }
+  }
+
+  function deferRender() {
+    deferredRender = true;
+  }
+
+  function clearDeferred() {
+    deferredRender = false;
+    clearTimer();
+  }
+
+  function reset() {
+    pointerDownUntilMs = 0;
+    settleUntilMs = 0;
+    deferredRender = false;
+    clearTimer();
+  }
+
+  return {
+    isInteracting,
+    onPointerDown,
+    onPointerUp,
+    deferRender,
+    clearDeferred,
+    hasDeferredRender: () => deferredRender,
+    reset
+  };
 }

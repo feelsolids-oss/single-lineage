@@ -81,7 +81,9 @@ import {
   resetModalScrollToTop,
   computeInventoryDomSignature,
   tryPatchInventoryCurrencyOnly,
-  computeEquipmentDomSignature
+  computeEquipmentDomSignature,
+  tryPatchEquipmentLiveStatsOnly,
+  createModalPointerGuard
 } from './inventoryScrollGuard.js';
 import {
   PAPERDOLL_CONNECTOR_LINES,
@@ -274,6 +276,7 @@ export function initUI() {
   let enchantPendingScrollId = null; // 두루마리 클릭 후 강화 대상 장비 선택 대기 상태
   let selectedInvUid = null;
   let selectedEquipSlot = 'weapon';
+  let equipModeTab = 'paperdoll'; // 'paperdoll' | 'enhance' | 'awakening'
   let lastRenderedModalType = null;
   let lastInventoryDomSig = '';
   let lastEquipmentDomSig = '';
@@ -286,7 +289,8 @@ export function initUI() {
   let forgeScrollId = 'weapon_scroll';
   let forgeTargetUid = null;
   let forgeUseLeapScroll = false;
-  let forgeModeTab = 'enhance'; // 'enhance' | 'craft'
+  let forgeModeTab = 'enhance'; // 'enhance' | 'awakening' | 'craft'
+  const modalPointerGuard = createModalPointerGuard();
   let tomeLearnInFlight = false;
   let companionUnlockInFlight = false;
   let reforgeInFlight = false;
@@ -561,6 +565,14 @@ export function initUI() {
     imprintRelic: (relicId) => GameEngine.imprintAncientRelic?.(relicId),
     awakenSlot: (slot) => GameEngine.awakenEquipmentSlot?.(slot),
     onOpenDropCodex: (ctxParam) => openModal('codex', ctxParam),
+    onSignatureChange: (sig) => {
+      lastAncientRelicModalSignature = sig || '';
+    },
+    onSelectSlot: (slot) => {
+      if (slot && EQUIPMENT_SLOT_ORDER.includes(slot)) {
+        selectedEquipSlot = slot;
+      }
+    },
     onProgressionResult: ({ kind, result }) => {
       showProgressionResultPopup(buildAwakeningResultPopupModel(result, { kind }));
       updateHud();
@@ -2599,42 +2611,54 @@ export function initUI() {
       return;
     }
 
+    const triggerLiveModalRefresh = () => {
+      if (modalPointerGuard.isInteracting()) {
+        modalPointerGuard.deferRender();
+        return;
+      }
+      renderActiveModal();
+    };
+
     if (activeModalType === 'talent' && !talentPanel.isMutating()) {
       const liveSig = talentPanel.getLiveSignature();
       if (liveSig && liveSig !== lastTalentModalSignature) {
-        renderActiveModal();
+        triggerLiveModalRefresh();
       }
     }
     if (activeModalType === 'skills') {
       const liveSkillSig = skillBookPanel.getLiveSignature();
       if (liveSkillSig && liveSkillSig !== lastSkillBookModalSignature) {
-        renderActiveModal();
+        triggerLiveModalRefresh();
       }
     }
     if (activeModalType === 'forge' && forgeModeTab === 'craft' && !craftingPanel.isBusy()) {
       const liveCraftSig = craftingPanel.getLiveSignature();
       if (liveCraftSig && liveCraftSig !== lastCraftModalSignature) {
-        renderActiveModal();
+        triggerLiveModalRefresh();
       }
     }
     if (activeModalType === 'companion' && !companionPanel.isBusy()) {
       const liveCompSig = companionPanel.getLiveSignature();
       if (liveCompSig && liveCompSig !== lastCompanionModalSignature) {
-        renderActiveModal();
+        triggerLiveModalRefresh();
       }
     }
     if (activeModalType === 'tacticalform') {
       const liveTfSig = tacticalFormPanel.getLiveSignature();
       if (liveTfSig && liveTfSig !== lastTacticalFormModalSignature) {
-        renderActiveModal();
+        triggerLiveModalRefresh();
       } else {
         tacticalFormPanel.patchLiveValues(els.modalBodyContent);
       }
     }
-    if (activeModalType === 'ancientrelic' && !ancientRelicPanel.isBusy()) {
+    const isAncientRelicActiveView =
+      activeModalType === 'ancientrelic' ||
+      (activeModalType === 'equipment' && equipModeTab === 'awakening') ||
+      (activeModalType === 'forge' && forgeModeTab === 'awakening');
+    if (isAncientRelicActiveView && !ancientRelicPanel.isBusy()) {
       const liveArSig = ancientRelicPanel.getLiveSignature();
       if (liveArSig && liveArSig !== lastAncientRelicModalSignature) {
-        renderActiveModal();
+        triggerLiveModalRefresh();
       } else {
         ancientRelicPanel.patchLiveValues(els.modalBodyContent);
       }
@@ -2642,7 +2666,7 @@ export function initUI() {
     if (activeModalType === 'abyssrift' && !abyssRiftPanel.isBusy()) {
       const liveArrSig = abyssRiftPanel.getLiveSignature();
       if (liveArrSig && liveArrSig !== lastAbyssRiftModalSignature) {
-        renderActiveModal();
+        triggerLiveModalRefresh();
       } else {
         abyssRiftPanel.patchLiveValues(els.modalBodyContent);
       }
@@ -2650,7 +2674,7 @@ export function initUI() {
     if (activeModalType === 'worldboss' && !worldBossPanel.isBusy()) {
       const liveWbSig = worldBossPanel.getLiveSignature();
       if (liveWbSig && liveWbSig !== lastWorldBossModalSignature) {
-        renderActiveModal();
+        triggerLiveModalRefresh();
       } else {
         worldBossPanel.patchLiveValues(els.modalBodyContent);
       }
@@ -2658,7 +2682,7 @@ export function initUI() {
     if (activeModalType === 'sanctuarysiege' && !sanctuarySiegePanel.isBusy()) {
       const liveSsSig = sanctuarySiegePanel.getLiveSignature();
       if (liveSsSig && liveSsSig !== lastSanctuarySiegeModalSignature) {
-        renderActiveModal();
+        triggerLiveModalRefresh();
       } else {
         sanctuarySiegePanel.patchLiveValues(els.modalBodyContent);
       }
@@ -3404,6 +3428,53 @@ export function initUI() {
     }
   }
 
+  function syncForgeSelectionWithEquippedSlot(player, slotKey = selectedEquipSlot) {
+    if (!player || !slotKey) return;
+    const eq = player.equipment?.[slotKey];
+    if (!eq) return;
+    forgeTargetUid = eq.uid;
+    const curScroll = GameData.CONSUMABLES?.[forgeScrollId];
+    if (!curScroll?.blessed) {
+      forgeScrollId = eq.equipCategory === 'weapon' ? 'weapon_scroll' : 'armor_scroll';
+    }
+  }
+
+  function applyEquipmentModalContext(player, extraParam) {
+    if (!extraParam) {
+      equipModeTab = 'paperdoll';
+      return;
+    }
+    if (extraParam === 'paperdoll' || extraParam === 'enhance' || extraParam === 'awakening') {
+      equipModeTab = extraParam;
+      if (extraParam === 'enhance') {
+        syncForgeSelectionWithEquippedSlot(player, selectedEquipSlot);
+      } else if (extraParam === 'awakening') {
+        ancientRelicPanel.openWithContext({ tab: 'awakening', slot: selectedEquipSlot });
+      }
+      return;
+    }
+    if (typeof extraParam === 'object') {
+      if (typeof extraParam.slot === 'string' && EQUIPMENT_SLOT_ORDER.includes(extraParam.slot)) {
+        selectedEquipSlot = extraParam.slot;
+      }
+      if (
+        extraParam.tab === 'paperdoll' ||
+        extraParam.tab === 'enhance' ||
+        extraParam.tab === 'awakening'
+      ) {
+        equipModeTab = extraParam.tab;
+      }
+      if (equipModeTab === 'enhance') {
+        syncForgeSelectionWithEquippedSlot(player, selectedEquipSlot);
+      } else if (equipModeTab === 'awakening') {
+        ancientRelicPanel.openWithContext({
+          tab: extraParam.relicTab === 'relic' ? 'relic' : 'awakening',
+          slot: selectedEquipSlot
+        });
+      }
+    }
+  }
+
   function openModal(type, extraParam = null) {
     if (type === 'polymorph') {
       type = 'tacticalform';
@@ -3415,13 +3486,29 @@ export function initUI() {
     }
 
     if (
+      type === 'equipment' &&
+      activeModalType === 'equipment' &&
+      !els.modalBackdrop.classList.contains('hidden') &&
+      extraParam
+    ) {
+      applyEquipmentModalContext(st.player, extraParam);
+      lastEnchantFeedback = null;
+      resetModalScrollToTop(els.modalBodyContent);
+      renderActiveModal();
+      return;
+    }
+
+    if (
       type === 'forge' &&
       activeModalType === 'forge' &&
       !els.modalBackdrop.classList.contains('hidden') &&
-      (extraParam === 'enhance' || extraParam === 'craft') &&
+      (extraParam === 'enhance' || extraParam === 'craft' || extraParam === 'awakening') &&
       forgeModeTab !== extraParam
     ) {
       forgeModeTab = extraParam;
+      if (forgeModeTab === 'awakening') {
+        ancientRelicPanel.openWithContext({ tab: 'awakening', slot: selectedEquipSlot });
+      }
       renderActiveModal();
       return;
     }
@@ -3489,9 +3576,15 @@ export function initUI() {
       if (activeModalType === 'market' && type !== 'market') {
         consignmentMarketPanel.close();
       }
+      if (type === 'equipment') {
+        applyEquipmentModalContext(st.player, extraParam);
+      }
       if (type === 'forge') {
-        if (extraParam === 'craft' || extraParam === 'enhance') {
+        if (extraParam === 'craft' || extraParam === 'enhance' || extraParam === 'awakening') {
           forgeModeTab = extraParam;
+        }
+        if (forgeModeTab === 'awakening') {
+          ancientRelicPanel.openWithContext({ tab: 'awakening', slot: selectedEquipSlot });
         }
       }
       if (type === 'codex' && extraParam) {
@@ -3570,6 +3663,7 @@ export function initUI() {
   }
 
   function closeModal() {
+    modalPointerGuard.reset();
     activeModalType = null;
     lastRenderedModalType = null;
     lastInventoryDomSig = '';
@@ -3655,6 +3749,93 @@ export function initUI() {
     'ancientrelic'
   ]);
 
+  function countReadyRelicAndAwakeningActions() {
+    const arSt = GameEngine.getAncientRelicState?.();
+    if (!arSt) return { readySlots: 0, readyRelics: 0, totalReady: 0, activeStars: 0 };
+    const readySlots = (arSt.slotEvaluations || []).filter((e) => e?.canAwaken).length;
+    const readyRelics = (arSt.relicEvaluations || []).filter((e) => e?.canImprint).length;
+    return {
+      readySlots,
+      readyRelics,
+      totalReady: readySlots + readyRelics,
+      activeStars: arSt.modifiers?.activeAwakenedStars || 0
+    };
+  }
+
+  function renderEquipmentModeTabs(st) {
+    if (!els.modalTabsSlot) return;
+    const p = st?.player;
+    const { totalReady, activeStars } = countReadyRelicAndAwakeningActions();
+    const curSlotEq = p?.equipment?.[selectedEquipSlot] || null;
+    const slotLabel = getEquipmentSlotLabel(selectedEquipSlot);
+    const enhSlotSub = curSlotEq
+      ? `+${Math.max(0, Math.floor(Number(curSlotEq.enchant ?? curSlotEq.enhance ?? 0)))} ${slotLabel}`
+      : slotLabel;
+
+    els.modalTabsSlot.classList.remove('hidden');
+    els.modalTabsSlot.innerHTML = `
+      <div class="forge-mode-tabs equip-mode-tabs" role="tablist" aria-label="장착 장비·강화·각성 전환">
+        <button
+          type="button"
+          class="forge-mode-tab-btn ${equipModeTab === 'paperdoll' ? 'active' : ''}"
+          data-equip-mode="paperdoll"
+          role="tab"
+          aria-selected="${equipModeTab === 'paperdoll' ? 'true' : 'false'}"
+        >
+          🛡 장착 · 능력치
+        </button>
+        <button
+          type="button"
+          class="forge-mode-tab-btn ${equipModeTab === 'enhance' ? 'active' : ''}"
+          data-equip-mode="enhance"
+          role="tab"
+          aria-selected="${equipModeTab === 'enhance' ? 'true' : 'false'}"
+        >
+          <span>🔨 장비 강화</span>
+          <span class="equip-tab-sub-chip">${escapeHtml(enhSlotSub)}</span>
+        </button>
+        <button
+          type="button"
+          class="forge-mode-tab-btn ${equipModeTab === 'awakening' ? 'active' : ''}"
+          data-equip-mode="awakening"
+          role="tab"
+          aria-selected="${equipModeTab === 'awakening' ? 'true' : 'false'}"
+        >
+          <span>⚡ 장비 각성 · 유물</span>
+          ${
+            totalReady > 0
+              ? `<span class="forge-craftable-dot" title="즉시 각성/각인 가능 ${totalReady}건">${totalReady}</span>`
+              : activeStars > 0
+                ? `<span class="equip-tab-sub-chip">★${activeStars}</span>`
+                : ''
+          }
+        </button>
+      </div>
+    `;
+    els.modalTabsSlot.querySelectorAll('[data-equip-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (ancientRelicPanel.isBusy()) return;
+        const nextMode = btn.getAttribute('data-equip-mode');
+        if (
+          (nextMode === 'paperdoll' || nextMode === 'enhance' || nextMode === 'awakening') &&
+          nextMode !== equipModeTab
+        ) {
+          equipModeTab = nextMode;
+          lastEnchantFeedback = null;
+          pdEquipmentFeedback = null;
+          const liveP = GameEngine.getState()?.player;
+          if (nextMode === 'enhance') {
+            syncForgeSelectionWithEquippedSlot(liveP, selectedEquipSlot);
+          } else if (nextMode === 'awakening') {
+            ancientRelicPanel.openWithContext({ tab: 'awakening', slot: selectedEquipSlot });
+          }
+          resetModalScrollToTop(els.modalBodyContent);
+          renderActiveModal();
+        }
+      });
+    });
+  }
+
   function renderForgeModeTabs(st) {
     if (!els.modalTabsSlot) return;
     const p = st?.player;
@@ -3667,6 +3848,7 @@ export function initUI() {
         }
       }
     }
+    const { totalReady } = countReadyRelicAndAwakeningActions();
     els.modalTabsSlot.classList.remove('hidden');
     els.modalTabsSlot.innerHTML = `
       <div class="forge-mode-tabs" role="tablist" aria-label="대장장이 철루 기능 전환">
@@ -3677,7 +3859,18 @@ export function initUI() {
           role="tab"
           aria-selected="${forgeModeTab === 'enhance' ? 'true' : 'false'}"
         >
-          🔨 강화
+          🔨 장비 강화
+        </button>
+        <button
+          type="button"
+          class="forge-mode-tab-btn ${forgeModeTab === 'awakening' ? 'active' : ''}"
+          data-forge-mode="awakening"
+          role="tab"
+          aria-selected="${forgeModeTab === 'awakening' ? 'true' : 'false'}"
+          title="착용 장비 슬롯 ★1~★5 각성 & Lv.60 만렙 초과 경험치 유물 각인"
+        >
+          <span>⚡ 장비 각성 · 유물</span>
+          ${totalReady > 0 ? `<span class="forge-craftable-dot">${totalReady}</span>` : ''}
         </button>
         <button
           type="button"
@@ -3689,29 +3882,21 @@ export function initUI() {
           <span>⚒ 제작 공방</span>
           ${craftableCount > 0 ? `<span class="forge-craftable-dot">${craftableCount}</span>` : ''}
         </button>
-        <button
-          type="button"
-          class="forge-mode-tab-btn"
-          data-open-ancient-relic="true"
-          title="Lv.60 만렙 초과 경험치 유물 각인 & 보스 재료 장비 각성 성단 열기 (N)"
-        >
-          🏺 유물·각성
-        </button>
       </div>
     `;
-    const btnRelicJump = els.modalTabsSlot.querySelector('[data-open-ancient-relic]');
-    if (btnRelicJump) {
-      btnRelicJump.addEventListener('click', () => {
-        if (!craftingPanel.isBusy()) openModal('ancientrelic');
-      });
-    }
     els.modalTabsSlot.querySelectorAll('[data-forge-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        if (craftingPanel.isBusy()) return;
-        const nextMode = btn.dataset.forgeMode === 'craft' ? 'craft' : 'enhance';
+        if (craftingPanel.isBusy() || ancientRelicPanel.isBusy()) return;
+        const rawMode = btn.dataset.forgeMode;
+        const nextMode =
+          rawMode === 'craft' ? 'craft' : rawMode === 'awakening' ? 'awakening' : 'enhance';
         if (nextMode !== forgeModeTab) {
           forgeModeTab = nextMode;
           lastEnchantFeedback = null;
+          if (nextMode === 'awakening') {
+            ancientRelicPanel.openWithContext({ tab: 'awakening', slot: selectedEquipSlot });
+          }
+          resetModalScrollToTop(els.modalBodyContent);
           renderActiveModal();
         }
       });
@@ -3720,6 +3905,7 @@ export function initUI() {
 
   function renderActiveModal() {
     if (!activeModalType) return;
+    modalPointerGuard.clearDeferred();
     const st = GameEngine.getState();
     if (!st.player) return;
     if (activeModalType === 'gmconsole' && !isGmCharacter(st.player)) {
@@ -3732,7 +3918,9 @@ export function initUI() {
       els.classicModalBox.classList.toggle(
         MODAL_SPLIT_CLASSES.modalHost,
         SPLIT_CAPABLE_MODALS.has(activeModalType) ||
-          (activeModalType === 'forge' && forgeModeTab === 'craft')
+          (activeModalType === 'equipment' && equipModeTab === 'awakening') ||
+          (activeModalType === 'forge' &&
+            (forgeModeTab === 'craft' || forgeModeTab === 'awakening'))
       );
       els.classicModalBox.classList.toggle('is-gm-console-modal', activeModalType === 'gmconsole');
     }
@@ -3740,7 +3928,8 @@ export function initUI() {
     if (
       els.modalTabsSlot &&
       !SOCIAL_MODAL_TYPES.has(activeModalType) &&
-      activeModalType !== 'forge'
+      activeModalType !== 'forge' &&
+      activeModalType !== 'equipment'
     ) {
       els.modalTabsSlot.innerHTML = '';
       els.modalTabsSlot.classList.add('hidden');
@@ -3758,10 +3947,34 @@ export function initUI() {
         els.modalTitleText.textContent = '🎒 인벤토리 & 강화 두루마리';
         renderInventoryModal(st);
         break;
-      case 'equipment':
-        els.modalTitleText.textContent = '🛡 장착 장비 & 영웅 능력치';
-        renderEquipmentModal(st);
+      case 'equipment': {
+        renderEquipmentModeTabs(st);
+        if (equipModeTab === 'enhance') {
+          els.modalTitleText.textContent = '🔨 장착 장비 강화 모루';
+          renderForgeModal(st);
+          lastRenderedModalType = 'equipment';
+          lastEquipmentDomSig = computeEquipmentDomSignature(st.player, st.derivedStats, {
+            selectedEquipSlot,
+            equipModeTab
+          });
+        } else if (equipModeTab === 'awakening') {
+          const arSt = GameEngine.getAncientRelicState?.();
+          const totalRelic = arSt?.modifiers?.totalRelicRank || 0;
+          const activeStars = arSt?.modifiers?.activeAwakenedStars || 0;
+          els.modalTitleText.textContent = `⚡ 장비 슬롯 각성 & 유물 각인 (각성 ★${activeStars}/50 · 유물 ${totalRelic}/40)`;
+          ancientRelicPanel.render(els.modalBodyContent);
+          lastAncientRelicModalSignature = ancientRelicPanel.getLiveSignature();
+          lastRenderedModalType = 'equipment';
+          lastEquipmentDomSig = computeEquipmentDomSignature(st.player, st.derivedStats, {
+            selectedEquipSlot,
+            equipModeTab
+          });
+        } else {
+          els.modalTitleText.textContent = '🛡 장착 장비 & 영웅 능력치';
+          renderEquipmentModal(st);
+        }
         break;
+      }
       case 'talent':
         els.modalTitleText.textContent = '✦ 직업 특성 트리';
         talentPanel.render(els.modalBodyContent);
@@ -3781,6 +3994,13 @@ export function initUI() {
           els.modalTitleText.textContent = '⚒ 대장장이 철루 · 제작 공방';
           craftingPanel.render(els.modalBodyContent);
           lastCraftModalSignature = craftingPanel.getLiveSignature();
+        } else if (forgeModeTab === 'awakening') {
+          const arSt = GameEngine.getAncientRelicState?.();
+          const totalRelic = arSt?.modifiers?.totalRelicRank || 0;
+          const activeStars = arSt?.modifiers?.activeAwakenedStars || 0;
+          els.modalTitleText.textContent = `⚡ 대장장이 철루 · 장비 각성 & 유물 (각성 ★${activeStars}/50 · 유물 ${totalRelic}/40)`;
+          ancientRelicPanel.render(els.modalBodyContent);
+          lastAncientRelicModalSignature = ancientRelicPanel.getLiveSignature();
         } else {
           els.modalTitleText.textContent = '🔨 강화의 대장장이 철루';
           renderForgeModal(st);
@@ -5298,6 +5518,11 @@ export function initUI() {
       ? `<div style="margin-top:5px; font-size:11px; font-weight:700; color:${pdEquipmentFeedback.tone === 'err' ? '#fca5a5' : '#e9d5ff'};">${escapeHtml(pdEquipmentFeedback.text)}</div>`
       : '';
 
+    const arStateForPd = GameEngine.getAncientRelicState?.();
+    const activeSlotAwakenEval =
+      arStateForPd?.slotEvaluations?.find((e) => e.slot === activeSlotEntry.slot) || null;
+    const canAwakenActiveSlot = Boolean(activeSlotAwakenEval?.canAwaken);
+
     const activeDetailHtml = activeSlotEntry.equipped
       ? `
         <div class="pd-inspector-current">
@@ -5313,14 +5538,17 @@ export function initUI() {
                 : ''
             }
           </div>
-          <div style="display:flex; align-items:center; gap:5px; flex-shrink:0;">
-            <button type="button" class="btn-classic gold" data-pd-open-awaken="${activeSlotEntry.slot}" style="padding:5px 8px; font-size:11px;" title="이 부위의 슬롯 각성 제단 열기">
-              ⚡ 각성${activeSlotEntry.awakenStar > 0 ? `(★${activeSlotEntry.awakenStar})` : ''}
+          <div class="pd-inspector-actions">
+            <button type="button" class="btn-classic gold pd-insp-btn" data-pd-open-enhance="${activeSlotEntry.slot}" title="이 착용 장비를 강화 탭 모루에 올려 즉시 강화">
+              🔨 강화
             </button>
-            <button type="button" class="btn-classic ${activeSlotEntry.locked ? 'gold' : ''}" id="btnPdToggleLock" data-pd-lock-uid="${escapeHtml(activeSlotEntry.item.uid)}" style="padding:5px 8px; font-size:11px;">
+            <button type="button" class="btn-classic gold pd-insp-btn ${canAwakenActiveSlot ? 'is-awaken-ready' : ''}" data-pd-open-awaken="${activeSlotEntry.slot}" title="${escapeHtml(canAwakenActiveSlot ? `즉시 ★${activeSlotAwakenEval.targetStar}성 각성 가능!` : activeSlotAwakenEval?.reason || '이 부위의 슬롯 각성 제단 열기')}">
+              ⚡ 각성${activeSlotEntry.awakenStar > 0 ? `(★${activeSlotEntry.awakenStar})` : canAwakenActiveSlot ? ' 가능!' : ''}
+            </button>
+            <button type="button" class="btn-classic pd-insp-btn ${activeSlotEntry.locked ? 'gold' : ''}" id="btnPdToggleLock" data-pd-lock-uid="${escapeHtml(activeSlotEntry.item.uid)}">
               ${activeSlotEntry.locked ? '🔓 잠금해제' : '🔒 잠금'}
             </button>
-            <button type="button" class="btn-classic" data-unequip="${activeSlotEntry.slot}" style="padding:5px 10px; font-size:11px;">해제</button>
+            <button type="button" class="btn-classic pd-insp-btn" data-unequip="${activeSlotEntry.slot}">해제</button>
           </div>
         </div>
         <div class="pd-inspector-reforge-bar">
@@ -5343,8 +5571,9 @@ export function initUI() {
         ${pdFeedbackHtml}
       `
       : `
-        <div class="pd-inspector-empty">
-          현재 <strong>${escapeHtml(activeSlotEntry.label)}</strong> 부위가 비어 있습니다. 아래 가방 목록에서 착용하거나 <strong>[드랍 사냥터 찾기]</strong>로 획득 사냥터로 즉시 이동하세요.
+        <div class="pd-inspector-empty" style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+          <span>현재 <strong>${escapeHtml(activeSlotEntry.label)}</strong> 부위가 비어 있습니다. 아래 가방 목록에서 착용하거나 <strong>[드랍 사냥터 찾기]</strong>로 획득 사냥터로 즉시 이동하세요.</span>
+          <button type="button" class="btn-classic gold pd-insp-btn" data-pd-open-awaken="${activeSlotEntry.slot}">⚡ 슬롯 각성 확인${activeSlotEntry.awakenStar > 0 ? `(★${activeSlotEntry.awakenStar})` : ''}</button>
         </div>
       `;
 
@@ -5451,10 +5680,11 @@ export function initUI() {
           </div>
 
           <div style="margin-top:10px; display:flex; flex-wrap:wrap; gap:7px;">
-            <button class="btn-classic gold" id="btnGoInvFromEq" style="flex:1;">인벤토리 / 두루마리 강화</button>
-            <button class="btn-classic" id="btnGoForgeFromEq" style="flex:1;">대장간 모루 강화</button>
+            <button class="btn-classic gold" id="btnGoEnhanceTabFromEq" style="flex:1;">🔨 장비 강화 탭</button>
+            <button class="btn-classic gold" id="btnGoAwakenTabFromEq" style="flex:1;">⚡ 장비 각성 · 유물 탭</button>
+            <button class="btn-classic" id="btnGoInvFromEq" style="flex:1;">🎒 인벤토리</button>
             <button class="btn-classic" id="btnGoCraftFromEq" style="flex:1;">⚒ 철루 제작 공방</button>
-            <button class="btn-classic" id="btnGoTalentFromEq" style="flex:1;">✦ 직업 특성 트리 (${st.talents?.allocatedPoints ?? 0}/${st.talents?.earnedPoints ?? 0}pt)</button>
+            <button class="btn-classic" id="btnGoTalentFromEq" style="flex:1;">✦ 직업 특성 (${st.talents?.allocatedPoints ?? 0}/${st.talents?.earnedPoints ?? 0}pt)</button>
           </div>
         </div>
 
@@ -5463,14 +5693,14 @@ export function initUI() {
           <div class="stats-summary-box">
             <div class="stat-line"><span>직업 / 레벨</span><strong>${p.className} (Lv.${safeModalLv}${atMaxModalLv ? ' MAX' : ''})</strong></div>
             <div class="stat-line"><span>경험치 (EXP)</span><strong>${expSummaryText}</strong></div>
-            <div class="stat-line"><span>최대 HP / MP</span><strong>${d.maxHp.toLocaleString()} / ${d.maxMp.toLocaleString()}</strong></div>
-            <div class="stat-line"><span>공격력 (ATK)</span><strong>${d.atk.toLocaleString()}</strong></div>
-            <div class="stat-line"><span>방어력 (AC)</span><strong>${d.def.toLocaleString()}</strong></div>
-            <div class="stat-line"><span>치명타 확률</span><strong>${Math.round(d.crit * 100)}%</strong></div>
-            <div class="stat-line"><span>공격 속도</span><strong>${d.atkSpeedMult.toFixed(2)}배</strong></div>
-            <div class="stat-line"><span>이동 속도</span><strong>${d.moveSpeedMult.toFixed(2)}배</strong></div>
-            <div class="stat-line"><span>몬스터 처치</span><strong>${(p.stats.kills || 0).toLocaleString()}마리</strong></div>
-            <div class="stat-line"><span>보스 토벌</span><strong>${(p.stats.bossKills || 0).toLocaleString()}회</strong></div>
+            <div class="stat-line"><span>최대 HP / MP</span><strong data-eq-live-stat="hpMp">${d.maxHp.toLocaleString()} / ${d.maxMp.toLocaleString()}</strong></div>
+            <div class="stat-line"><span>공격력 (ATK)</span><strong data-eq-live-stat="atk">${d.atk.toLocaleString()}</strong></div>
+            <div class="stat-line"><span>방어력 (AC)</span><strong data-eq-live-stat="def">${d.def.toLocaleString()}</strong></div>
+            <div class="stat-line"><span>치명타 확률</span><strong data-eq-live-stat="crit">${Math.round(d.crit * 100)}%</strong></div>
+            <div class="stat-line"><span>공격 속도</span><strong data-eq-live-stat="atkSpeed">${d.atkSpeedMult.toFixed(2)}배</strong></div>
+            <div class="stat-line"><span>이동 속도</span><strong data-eq-live-stat="moveSpeed">${d.moveSpeedMult.toFixed(2)}배</strong></div>
+            <div class="stat-line"><span>몬스터 처치</span><strong data-eq-live-stat="kills">${(p.stats.kills || 0).toLocaleString()}마리</strong></div>
+            <div class="stat-line"><span>보스 토벌</span><strong data-eq-live-stat="bossKills">${(p.stats.bossKills || 0).toLocaleString()}회</strong></div>
             ${
               Number(d.lifeOnHit || 0) > 0
                 ? `<div class="stat-line"><span>적중 시 생명력 흡수</span><strong style="color:#f87171;">+${d.lifeOnHit} HP</strong></div>`
@@ -5548,11 +5778,19 @@ export function initUI() {
       if (box) mountPixelIconInElement(box, cand.iconKey, 24);
     });
 
-    // 페이퍼돌 슬롯 클릭 선택
+    // 페이퍼돌 슬롯 클릭 선택 (강화·각성 버튼은 modalBodyContent 이벤트 위임과 이중 연결)
+    body.querySelectorAll('[data-pd-open-enhance]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const sl = btn.getAttribute('data-pd-open-enhance') || activeSlotEntry.slot;
+        openModal('equipment', { tab: 'enhance', slot: sl });
+      });
+    });
     body.querySelectorAll('[data-pd-open-awaken]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const sl = btn.getAttribute('data-pd-open-awaken');
-        openModal('ancientrelic', { tab: 'awakening', slot: sl || activeSlotEntry.slot });
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const sl = btn.getAttribute('data-pd-open-awaken') || activeSlotEntry.slot;
+        openModal('equipment', { tab: 'awakening', slot: sl });
       });
     });
     body.querySelectorAll('[data-pd-slot]').forEach((btn) => {
@@ -5655,7 +5893,14 @@ export function initUI() {
     });
 
     body.querySelector('#btnGoInvFromEq').onclick = () => openModal('inventory');
-    body.querySelector('#btnGoForgeFromEq').onclick = () => openModal('forge', 'enhance');
+    const btnGoEnhTab = body.querySelector('#btnGoEnhanceTabFromEq');
+    if (btnGoEnhTab) {
+      btnGoEnhTab.onclick = () => openModal('equipment', { tab: 'enhance', slot: activeSlotEntry.slot });
+    }
+    const btnGoAwkTab = body.querySelector('#btnGoAwakenTabFromEq');
+    if (btnGoAwkTab) {
+      btnGoAwkTab.onclick = () => openModal('equipment', { tab: 'awakening', slot: activeSlotEntry.slot });
+    }
     const btnGoCraft = body.querySelector('#btnGoCraftFromEq');
     if (btnGoCraft) btnGoCraft.onclick = () => openModal('forge', 'craft');
     const btnGoTalent = body.querySelector('#btnGoTalentFromEq');
@@ -5672,7 +5917,10 @@ export function initUI() {
     }
 
     lastRenderedModalType = 'equipment';
-    lastEquipmentDomSig = computeEquipmentDomSignature(p, d, { selectedEquipSlot });
+    lastEquipmentDomSig = computeEquipmentDomSignature(p, d, {
+      selectedEquipSlot,
+      equipModeTab
+    });
     if (scrollSnap) {
       restoreModalScrollState(body, scrollSnap);
     } else {
@@ -5828,12 +6076,17 @@ export function initUI() {
     const body = els.modalBodyContent;
     // 강화·대상 선택·주문서 전환 재렌더 시 보던 스크롤 위치 유지
     const forgeScrollSnap =
-      lastRenderedModalType === 'forge' && body.childElementCount > 0
+      (lastRenderedModalType === 'forge' ||
+        (lastRenderedModalType === 'equipment' && equipModeTab === 'enhance')) &&
+      body.childElementCount > 0
         ? captureModalScrollState(body)
         : null;
 
     const allEquips = [];
-    Object.values(p.equipment).forEach((eq) => { if (eq) allEquips.push(eq); });
+    EQUIPMENT_SLOT_ORDER.forEach((slotKey) => {
+      const eq = p.equipment?.[slotKey];
+      if (eq) allEquips.push(eq);
+    });
     p.bagEquips.forEach((eq) => allEquips.push(eq));
 
     const scrollTpl = GameData.CONSUMABLES[forgeScrollId] || GameData.CONSUMABLES.weapon_scroll;
@@ -5906,7 +6159,25 @@ export function initUI() {
     const disableReason = forgeVm.disableReason;
     const canStrike = forgeVm.canAttempt;
 
+    const equippedQuickStripHtml = `<div class="forge-equipped-quick-strip" id="forgeEquippedQuickStrip" role="group" aria-label="착용 중인 10부위 빠른 선택">` +
+      EQUIPMENT_SLOT_ORDER.map((slotKey) => {
+        const eq = p.equipment?.[slotKey] || null;
+        const lbl = getEquipmentSlotLabel(slotKey);
+        if (!eq) {
+          return `<button type="button" class="forge-eq-quick-pill is-empty" disabled title="${escapeHtml(lbl)}: 미장착"><span>${escapeHtml(lbl)}</span><small>빈칸</small></button>`;
+        }
+        const enh = Math.max(0, Math.floor(Number(eq.enchant ?? eq.enhance ?? 0)));
+        const isTarget = eq.uid === forgeTargetUid;
+        const lk = isEquipLocked(eq);
+        return `<button type="button" class="forge-eq-quick-pill rarity-${escapeHtml(eq.rarity || 'common')}${isTarget ? ' is-active' : ''}" data-forge-quick-slot="${slotKey}" title="${escapeHtml(`${lbl}: ${lk ? '🔒 ' : ''}+${enh} ${eq.name} (클릭 시 모루에 즉시 올림)`)}">` +
+          `<span>${lk ? '🔒' : ''}${escapeHtml(lbl)}</span>` +
+          `<strong>+${enh}</strong>` +
+          `</button>`;
+      }).join('') +
+      `</div>`;
+
     body.innerHTML = `<div class="inv-gold-bar" style="flex-wrap:wrap;gap:6px"><span>보유 뎅: <strong>${curVal.toLocaleString()} 뎅</strong> · ${escapeHtml(catParams.catalystName)}: <strong>${catParams.catalystCount.toLocaleString()}개</strong> · 비전 도약 강화 서: <strong>${leapScrollCnt.toLocaleString()}개</strong></span><span style="font-size:11px;color:#cbb894">+7 이상 귀속 촉매 1개 소모 · 비전 도약 서 사용 시 +2 즉시 도약!</span></div>` +
+      equippedQuickStripHtml +
       `<div class="sub-tabs">` +
       `<button class="sub-tab-btn ${forgeScrollId === 'weapon_scroll' ? 'active' : ''}" data-fscroll="weapon_scroll">무기 강화 두루마리 (${p.consumables.weapon_scroll || 0})</button>` +
       `<button class="sub-tab-btn ${forgeScrollId === 'armor_scroll' ? 'active' : ''}" data-fscroll="armor_scroll">방어구 강화 두루마리 (${p.consumables.armor_scroll || 0})</button>` +
@@ -5916,13 +6187,33 @@ export function initUI() {
       `${leapToggleHtml}${rateBadge}${statPreviewHtml}${feeLineHtml}${catalystLineHtml}${disableReason ? `<div class="forge-disable-reason">⚠ ${escapeHtml(disableReason)}</div>` : ''}` +
       `${lastEnchantFeedback ? `<div style="margin:8px 0;font-size:12.5px;font-weight:800;color:${lastEnchantFeedback.shattered ? '#fca5a5' : lastEnchantFeedback.vaporized ? '#93c5fd' : '#ffd86b'}">${escapeHtml(lastEnchantFeedback.text)}</div>` : ''}` +
       `<div style="display:flex;justify-content:center;flex-wrap:wrap;gap:8px"><button class="btn-classic gold" id="btnStrikeAnvil" style="padding:10px 24px;font-size:14px" ${canStrike ? '' : 'disabled'}>${escapeHtml(forgeVm.buttonLabel)}</button>${targetItem ? `<button type="button" class="btn-classic ${forgeVm.isLocked ? 'gold' : ''}" id="btnForgeToggleLock" style="padding:10px 14px;font-size:12.5px">${forgeVm.isLocked ? '🔓 잠금 해제' : '🔒 장비 잠금'}</button>` : ''}</div></div>` +
-      `<div style="font-size:12px;font-weight:800;color:#cfa863;margin-bottom:6px">강화할 장비 선택</div><div class="item-grid" id="forgeEquipGrid"></div>`;
+      `<div style="font-size:12px;font-weight:800;color:#cfa863;margin-bottom:6px">강화할 장비 선택 (착용 중 & 가방 장비)</div><div class="item-grid" id="forgeEquipGrid"></div>`;
+
+    const rerenderForgeHost = () => {
+      if (activeModalType === 'equipment' && equipModeTab === 'enhance') {
+        renderActiveModal();
+      } else {
+        renderForgeModal(GameEngine.getState());
+      }
+    };
+
+    body.querySelectorAll('[data-forge-quick-slot]').forEach((btn) => {
+      btn.onclick = () => {
+        const sl = btn.getAttribute('data-forge-quick-slot');
+        const liveP = GameEngine.getState()?.player;
+        if (!sl || !liveP?.equipment?.[sl]) return;
+        selectedEquipSlot = sl;
+        syncForgeSelectionWithEquippedSlot(liveP, sl);
+        lastEnchantFeedback = null;
+        rerenderForgeHost();
+      };
+    });
 
     body.querySelectorAll('[data-fscroll]').forEach((btn) => {
       btn.onclick = () => {
         forgeScrollId = btn.dataset.fscroll;
         lastEnchantFeedback = null;
-        renderForgeModal(GameEngine.getState());
+        rerenderForgeHost();
       };
     });
 
@@ -5931,7 +6222,7 @@ export function initUI() {
       chkLeap.onchange = (ev) => {
         forgeUseLeapScroll = Boolean(ev.target.checked);
         lastEnchantFeedback = null;
-        renderForgeModal(GameEngine.getState());
+        rerenderForgeHost();
       };
     }
 
@@ -6004,8 +6295,10 @@ export function initUI() {
       card.appendChild(top);
       card.onclick = () => {
         forgeTargetUid = eq.uid;
+        const eqSlotMatch = EQUIPMENT_SLOT_ORDER.find((sl) => p.equipment?.[sl]?.uid === eq.uid);
+        if (eqSlotMatch) selectedEquipSlot = eqSlotMatch;
         lastEnchantFeedback = null;
-        renderForgeModal(GameEngine.getState());
+        rerenderForgeHost();
       };
       grid.appendChild(card);
     });
@@ -6022,7 +6315,7 @@ export function initUI() {
           lastEnchantFeedback = { vaporized: false, shattered: false, text: r.msg };
         }
         updateHud();
-        renderForgeModal(GameEngine.getState());
+        rerenderForgeHost();
       };
     }
 
@@ -6063,7 +6356,7 @@ export function initUI() {
           forgeTargetUid = null;
         }
         updateHud();
-        renderForgeModal(GameEngine.getState());
+        rerenderForgeHost();
         maybeShowEnhanceResultPopup(res, targetTpl);
       };
     }
@@ -8327,6 +8620,47 @@ export function initUI() {
     }
 
     els.btnCloseModal.addEventListener('click', closeModal);
+    if (els.classicModalBox) {
+      const handleModalPointerDown = () => modalPointerGuard.onPointerDown();
+      const handleModalPointerUp = () =>
+        modalPointerGuard.onPointerUp(() => {
+          if (activeModalType && !els.modalBackdrop?.classList.contains('hidden')) {
+            renderActiveModal();
+          }
+        });
+      els.classicModalBox.addEventListener('pointerdown', handleModalPointerDown, true);
+      els.classicModalBox.addEventListener('pointerup', handleModalPointerUp, true);
+      els.classicModalBox.addEventListener('pointercancel', handleModalPointerUp, true);
+      els.classicModalBox.addEventListener('touchstart', handleModalPointerDown, {
+        capture: true,
+        passive: true
+      });
+      els.classicModalBox.addEventListener('touchend', handleModalPointerUp, {
+        capture: true,
+        passive: true
+      });
+      els.classicModalBox.addEventListener('touchcancel', handleModalPointerUp, {
+        capture: true,
+        passive: true
+      });
+    }
+    if (els.modalBodyContent) {
+      els.modalBodyContent.addEventListener('click', (e) => {
+        const awakenBtn = e.target?.closest?.('[data-pd-open-awaken]');
+        if (awakenBtn) {
+          e.stopPropagation();
+          const sl = awakenBtn.getAttribute('data-pd-open-awaken') || selectedEquipSlot;
+          openModal('equipment', { tab: 'awakening', slot: sl });
+          return;
+        }
+        const enhanceBtn = e.target?.closest?.('[data-pd-open-enhance]');
+        if (enhanceBtn) {
+          e.stopPropagation();
+          const sl = enhanceBtn.getAttribute('data-pd-open-enhance') || selectedEquipSlot;
+          openModal('equipment', { tab: 'enhance', slot: sl });
+        }
+      });
+    }
     let backdropTouchStarted = false;
     els.modalBackdrop.addEventListener('touchstart', (e) => {
       backdropTouchStarted = e.target === els.modalBackdrop;
@@ -8778,6 +9112,10 @@ export function initUI() {
           tryPatchInventoryCurrencyOnly(els.modalBodyContent, liveP.cur ?? liveP.gold ?? 0);
           return;
         }
+        if (modalPointerGuard.isInteracting()) {
+          modalPointerGuard.deferRender();
+          return;
+        }
         renderActiveModal();
         return;
       }
@@ -8785,10 +9123,39 @@ export function initUI() {
         const liveSt = GameEngine.getState();
         const liveP = liveSt?.player;
         if (!liveP) return;
+        if (equipModeTab === 'awakening') {
+          if (!ancientRelicPanel.isBusy()) {
+            const liveArSig = ancientRelicPanel.getLiveSignature();
+            if (liveArSig && liveArSig !== lastAncientRelicModalSignature) {
+              if (modalPointerGuard.isInteracting()) {
+                modalPointerGuard.deferRender();
+              } else {
+                renderActiveModal();
+              }
+            } else {
+              ancientRelicPanel.patchLiveValues(els.modalBodyContent);
+            }
+          }
+          return;
+        }
+        if (equipModeTab === 'enhance') {
+          if (modalPointerGuard.isInteracting()) {
+            modalPointerGuard.deferRender();
+            return;
+          }
+          renderActiveModal();
+          return;
+        }
         const nextEqSig = computeEquipmentDomSignature(liveP, liveSt.derivedStats, {
-          selectedEquipSlot
+          selectedEquipSlot,
+          equipModeTab
         });
         if (lastRenderedModalType === 'equipment' && nextEqSig === lastEquipmentDomSig) {
+          tryPatchEquipmentLiveStatsOnly(els.modalBodyContent, liveP, liveSt.derivedStats);
+          return;
+        }
+        if (modalPointerGuard.isInteracting()) {
+          modalPointerGuard.deferRender();
           return;
         }
         renderActiveModal();
@@ -8797,7 +9164,11 @@ export function initUI() {
       if (activeModalType === 'tacticalform') {
         const liveTfSig = tacticalFormPanel.getLiveSignature();
         if (liveTfSig && liveTfSig !== lastTacticalFormModalSignature) {
-          renderActiveModal();
+          if (modalPointerGuard.isInteracting()) {
+            modalPointerGuard.deferRender();
+          } else {
+            renderActiveModal();
+          }
         } else {
           tacticalFormPanel.patchLiveValues(els.modalBodyContent);
         }
@@ -8805,8 +9176,13 @@ export function initUI() {
       }
       if (
         (activeModalType === 'companion' && !companionPanel.isBusy()) ||
-        (activeModalType === 'forge' && forgeModeTab === 'craft' && !craftingPanel.isBusy())
+        (activeModalType === 'forge' && forgeModeTab === 'craft' && !craftingPanel.isBusy()) ||
+        (activeModalType === 'forge' && forgeModeTab === 'awakening' && !ancientRelicPanel.isBusy())
       ) {
+        if (modalPointerGuard.isInteracting()) {
+          modalPointerGuard.deferRender();
+          return;
+        }
         renderActiveModal();
       }
     }

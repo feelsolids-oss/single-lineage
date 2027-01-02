@@ -44,7 +44,9 @@ export function createAncientRelicPanelController({
   imprintRelic,
   awakenSlot,
   onOpenDropCodex,
-  onProgressionResult
+  onProgressionResult,
+  onSignatureChange,
+  onSelectSlot
 } = {}) {
   let activeTab = 'relic'; // 'relic' | 'awakening'
   let selectedRelicId = ANCIENT_RELIC_IDS[0];
@@ -104,18 +106,28 @@ export function createAncientRelicPanelController({
       if (!eq) return '-';
       return `${eq.templateId || eq.itemId}:${eq.enchant ?? eq.enhance ?? 0}:${eq.identified === false ? 0 : 1}`;
     }).join(',');
-    const matIds = [
-      'hellfire_ember',
-      'star_iron',
-      'ancient_dragon_relic',
-      'abyssal_bone_shard',
-      'arcane_parchment_scrap',
-      'bound_abyss_crystal',
-      'black_wyrm_scale',
-      'archwyrm_flame_heart'
-    ];
-    const matSig = matIds.map((id) => Math.floor(Number(p.consumables?.[id] || 0))).join('.');
-    return `${activeTab}|${selectedRelicId}|${selectedSlot}|${p.level}|${relicRanks}|${slotStars}|${eqSig}|${matSig}|${isSplitActive() ? 1 : 0}`;
+    const arSt = getAncientRelicState?.();
+    const relicReadySig = Array.isArray(arSt?.relicEvaluations)
+      ? arSt.relicEvaluations
+          .map(
+            (ev) =>
+              `${ev.canImprint ? 1 : 0}:${ev.shortOfCronia ? 1 : 0}:${(ev.materialChecks || [])
+                .map((m) => (m.sufficient ? 1 : 0))
+                .join('')}`
+          )
+          .join(',')
+      : '';
+    const slotReadySig = Array.isArray(arSt?.slotEvaluations)
+      ? arSt.slotEvaluations
+          .map(
+            (ev) =>
+              `${ev.canAwaken ? 1 : 0}:${ev.shortOfCronia ? 1 : 0}:${(ev.materialChecks || [])
+                .map((m) => (m.sufficient ? 1 : 0))
+                .join('')}`
+          )
+          .join(',')
+      : '';
+    return `${activeTab}|${selectedRelicId}|${selectedSlot}|${p.level}|${relicRanks}|${slotStars}|${eqSig}|${relicReadySig}|${slotReadySig}|${isSplitActive() ? 1 : 0}`;
   }
 
   function patchLiveValues(root = activeContainer) {
@@ -137,6 +149,13 @@ export function createAncientRelicPanelController({
     if (curEl) {
       curEl.textContent = `${Math.floor(Number(p.cur ?? p.gold ?? 0)).toLocaleString()} 뎅`;
     }
+    root.querySelectorAll('[data-ar-mat-qty]').forEach((qtyEl) => {
+      const itemId = qtyEl.getAttribute('data-ar-mat-qty');
+      const reqQty = Math.max(0, Math.floor(Number(qtyEl.getAttribute('data-ar-mat-req') || 0)));
+      if (!itemId) return;
+      const ownedQty = Math.max(0, Math.floor(Number(p.consumables?.[itemId] || 0)));
+      qtyEl.textContent = `${ownedQty.toLocaleString()} / ${reqQty.toLocaleString()}`;
+    });
 
     if (activeTab === 'relic') {
       const selEval =
@@ -218,7 +237,7 @@ export function createAncientRelicPanelController({
         >
           <span class="ar-mat-ico" data-ar-item-icon="${escapeHtml(m.itemId)}"></span>
           <span>${escapeHtml(m.name)}</span>
-          <strong>${m.ownedQty.toLocaleString()} / ${m.requiredQty.toLocaleString()}</strong>
+          <strong data-ar-mat-qty="${escapeHtml(m.itemId)}" data-ar-mat-req="${m.requiredQty}">${m.ownedQty.toLocaleString()} / ${m.requiredQty.toLocaleString()}</strong>
         </button>
       `
       )
@@ -605,6 +624,7 @@ export function createAncientRelicPanelController({
         if (sl && sl !== selectedSlot) {
           selectedSlot = sl;
           feedback = null;
+          onSelectSlot?.(sl);
           render(container);
         }
       });
@@ -684,12 +704,15 @@ export function createAncientRelicPanelController({
         }
       });
     }
+    onSignatureChange?.(getLiveSignature());
   }
 
   return {
     openWithContext,
     close,
     isBusy,
+    getActiveTab: () => activeTab,
+    getSelectedSlot: () => selectedSlot,
     getLiveSignature,
     patchLiveValues,
     render

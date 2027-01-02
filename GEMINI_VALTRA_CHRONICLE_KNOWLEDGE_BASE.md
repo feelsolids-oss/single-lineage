@@ -363,6 +363,10 @@ single-lineage/
 - **메인 HUD 좌상단 `뎅` 하단 가용 포인트 실시간 표시 (`hudModel.js`, `index.html`, `uiController.js`, `style.css`)**: 좌상단 프로필의 `💰 뎅` 행 바로 아래에 `#hudAvailablePointsRow`(`resolveHudAvailablePointsModel`)를 배치해 Lv.60 달성 또는 만렙 초과 경험치 보유 시 실시간 **가용 포인트(초과 EXP)** 를 천 단위 구분 기호로 상시 표시(클릭 시 `고대 유물 · 장비 각성` 모달 즉시 오픈, 미배분 특성 포인트가 있으면 우측 `✦ 특성 +N` 보조 배지 병기)하고, `10-슬롯 장비 각성` 탭 상단에도 초과 EXP 사용처(`[🏺 고대 유물 각인]` 탭 전환 버튼) 안내 배너를 추가했다.
 - **좌상단 통합 버프창 지속시간형 액티브 스킬 표시 및 토글형 평타 대체 숨김 유지 (`hudModel.js`, `index.html`, `uiController.js`, `style.css`)**: `마력 탄환`(`hudBasicReplaceBadge`)처럼 온/오프 토글되는 지속형 평타 대체 스킬은 기존대로 버프창에서 제외하고, 남은 지속시간이 존재하는 액티브 버프 스킬 6종(`마력 보호막` `hudShieldBadge`, `반격 태세` `hudCounterBadge`, `철벽의 포효` `hudIronwallBadge`, `질풍의 활` `hudGaleBadge`, `그림자 회피` `hudEvasionBadge`, `심연의 송곳니` `hudAbyssFangBadge`)은 `#topLeftBuffWindow`에 실시간 잔여 초(`s`)와 함께 통합 표시한다.
 
+### 4.33 장비창·철루 전용 `[🔨 장비 강화]` · `[⚡ 장비 각성 · 유물]` 상단 탭 및 `getAncientRelicState` 크래시 · 오토 터치 유실 수정 (`Phase C41`)
+- **`getAncientRelicState()` `EQUIPMENT_SLOT_ORDER` 미임포트 런타임 예외 수정 및 모바일 오토 터치 보호 (`combat.js`, `inventoryScrollGuard.js`, `ancientRelicPanel.js`, `uiController.js`)**: `combat.js`의 `getAncientRelicState()`가 `EQUIPMENT_SLOT_ORDER` 임포트 누락으로 `ReferenceError`를 발생시켜 장비창 `[⚡ 각성]` 및 `유물·각성` 진입이 차단되던 버그를 해결했다. 아울러 `classicModalBox` 캡처 단계의 `createModalPointerGuard`(`pointerdown`/`touchstart` ~ `pointerup` 후 `260ms` 클릭 정착 보호), `computeEquipmentDomSignature` 전투 노이즈 분리(`tryPatchEquipmentLiveStatsOnly`), `ancientRelicPanel` 충분도 시그니처 및 `onSignatureChange` 즉시 동기화로 자동사냥 중에도 모든 각성·강화 버튼이 100% 즉시 반응한다.
+- **장비창(`🛡 장비`) 및 철루 공방(`제작·강화`) 전용 상단 탭 & 10-슬롯 빠른 선택 (`uiController.js`, `style.css`)**: 장비창 상단(`#modalTabsSlot`)에 **`[🛡 장착 · 능력치]` · `[🔨 장비 강화]` · `[⚡ 장비 각성 · 유물]`** 3분할 고정 탭을, 철루 공방 상단에 **`[🔨 장비 강화]` · `[⚡ 장비 각성 · 유물]` · `[⚒ 제작 공방]`** 3분할 고정 탭을 배치했다. 페이퍼돌 선택 부위 인스펙터의 `[🔨 강화]`·`[⚡ 각성]` 버튼은 해당 부위를 자동 선택한 채 즉시 강화/각성 탭으로 전환하며, 강화 탭 상단의 **착용 10부위 빠른 선택 바(`#forgeEquippedQuickStrip`)** 로 스크롤 없이 모든 착용 장비를 1탭으로 모루에 올리고 잠금 해제·강화할 수 있다.
+
 ---
 
 ## 5. 공유 Supabase (`GOWON`) 데이터베이스 & RPC 레퍼런스
