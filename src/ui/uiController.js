@@ -2808,7 +2808,9 @@ export function initUI() {
       const locInfo = formatMinimapLocationLabel({
         mapName:
           map.isProofTower && st.proofTowerRun?.active
-            ? `증명의 탑 ${st.proofTowerRun.stage}단계`
+            ? st.proofTowerRun.isDeepStage
+              ? `증명의 탑 심층 ${st.proofTowerRun.stage}단계`
+              : `증명의 탑 ${st.proofTowerRun.stage}단계`
             : map.isAbyssRift && st.abyssRiftRun?.active
               ? `심연의 균열 ${st.abyssRiftRun.tier}티어`
               : map.name,
@@ -2869,7 +2871,11 @@ export function initUI() {
         els.proofTowerHudBar.classList.remove('hidden');
         els.proofTowerHudBar.classList.toggle('is-urgent', remSec <= 15);
         if (els.proofTowerHudText) {
-          els.proofTowerHudText.textContent = `🗼 증명의 탑 ${ptRun.stage}단계 (${waveText})`;
+          const seasonBadge =
+            ptRun.isDeepStage && ptRun.activeSeason
+              ? ` · 🌪${ptRun.activeSeason.shortName || ptRun.activeSeason.name}`
+              : '';
+          els.proofTowerHudText.textContent = `🗼 증명의 탑 ${ptRun.isDeepStage ? '심층 ' : ''}${ptRun.stage}단계${seasonBadge} (${waveText})`;
         }
         if (els.proofTowerTimerText) {
           els.proofTowerTimerText.textContent = `⏱ ${remSec.toFixed(1)}초`;
@@ -3596,7 +3602,9 @@ export function initUI() {
       case 'prooftower': {
         const ptSt = GameEngine.getProofTowerState?.();
         const highest = ptSt?.progress?.highestStage || 0;
-        els.modalTitleText.textContent = `🗼 증명의 탑 (1~20단계 · 최고 ${highest}/20단계)`;
+        const maxStage = ptSt?.maxStage || 40;
+        const seasonTag = ptSt?.activeSeason?.shortName ? ` · 심층 변칙: ${ptSt.activeSeason.shortName}` : '';
+        els.modalTitleText.textContent = `🗼 증명의 탑 (1~${maxStage}단계 · 최고 ${highest}/${maxStage}단계${seasonTag})`;
         proofTowerPanel.render(els.modalBodyContent);
         break;
       }

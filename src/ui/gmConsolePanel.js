@@ -568,11 +568,11 @@ export function createGmConsolePanelController({
             ).join('')}
           </div>
 
-          <div class="gmc-sub-label">🗼 증명의 탑 (1~20단계) 즉시 점프 & 기록 초기화</div>
+          <div class="gmc-sub-label">🗼 증명의 탑 (1~40단계 · 표층 & 심층 변칙) 즉시 점프 & 기록 초기화</div>
           <div class="gmc-inline-form">
             <select id="gmcSelectTowerStage" class="gmc-select">
-              ${Array.from({ length: 20 }, (_, i) => i + 1)
-                .map((stg) => `<option value="${stg}" ${selectedTowerStage === stg ? 'selected' : ''}>증명의 탑 ${stg}단계</option>`)
+              ${Array.from({ length: 40 }, (_, i) => i + 1)
+                .map((stg) => `<option value="${stg}" ${selectedTowerStage === stg ? 'selected' : ''}>증명의 탑 ${stg}단계${stg >= 21 ? ' (심층)' : ''}</option>`)
                 .join('')}
             </select>
             <button type="button" class="gmc-btn accent" id="gmcBtnJumpTower" ${busy ? 'disabled' : ''}>즉시 입장</button>
@@ -888,11 +888,11 @@ export function createGmConsolePanelController({
       });
     });
     root.querySelector('#gmcSelectTowerStage')?.addEventListener('change', (e) => {
-      selectedTowerStage = Math.max(1, Math.min(20, Number(e.target.value) || 1));
+      selectedTowerStage = Math.max(1, Math.min(40, Number(e.target.value) || 1));
     });
     root.querySelector('#gmcBtnJumpTower')?.addEventListener('click', () => {
       const sel = root.querySelector('#gmcSelectTowerStage');
-      const stg = Math.max(1, Math.min(20, Number(sel?.value || selectedTowerStage) || 1));
+      const stg = Math.max(1, Math.min(40, Number(sel?.value || selectedTowerStage) || 1));
       selectedTowerStage = stg;
       runAction('jump_proof_tower_stage', { stage: stg }, { closeAfter: true });
     });

@@ -2811,7 +2811,7 @@ export const StorageService = (() => {
         ok: false,
         source: 'validation',
         code: 'INVALID_STAGE',
-        error: '유효하지 않은 증명의 탑 단계(1~20단계)입니다.'
+        error: `유효하지 않은 증명의 탑 단계(1~${PROOF_TOWER_MAX_STAGE}단계)입니다.`
       };
     }
     const cleanElapsed = Math.max(PROOF_TOWER_MIN_VALID_CLEAR_MS, Math.round(Number(elapsedMs) || 0));
@@ -2845,7 +2845,12 @@ export const StorageService = (() => {
         elapsed_ms: Number(res.elapsed_ms || cleanElapsed),
         best_ms: Number(res.best_ms || cleanElapsed),
         first_clear: Boolean(res.first_clear),
+        season_gate_claimed: Boolean(res.season_gate_claimed),
+        season_bonus_cur: Number(res.season_bonus_cur || 0),
+        season_cycle_id: res.season_cycle_id || null,
+        season_affix_id: res.season_affix_id || null,
         is_new_record: Boolean(res.is_new_record),
+        is_new_season_record: Boolean(res.is_new_season_record),
         reward_cur: Number(res.reward_cur || 0),
         reward_items: Array.isArray(res.reward_items) ? res.reward_items : [],
         cur: Number(res.cur ?? 0),
@@ -2971,9 +2976,11 @@ export const StorageService = (() => {
         source: 'remote',
         room_code: res.room_code || sess.roomCode || DEFAULT_SECRET_CODE,
         week_cycle_id: res.week_cycle_id || null,
+        season_affix_id: res.season_affix_id || null,
         week_remaining_sec: Number(res.week_remaining_sec ?? 0),
         my_proof_tower: sanitizeProofTowerProgress(res.my_proof_tower),
         rankings: Array.isArray(res.rankings) ? res.rankings : [],
+        season_rankings: Array.isArray(res.season_rankings) ? res.season_rankings : [],
         server_time: res.server_time || null
       };
     } catch (err) {

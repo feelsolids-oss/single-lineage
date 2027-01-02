@@ -1,9 +1,9 @@
 /* ==========================================================================
-   proofTowerPanel.js - [Phase C23] 증명의 탑 (1~20단계 도전 던전 · 주간 정산 · 랭킹) UI 컨트롤러
-   - 탭 1 (⚔ 단계 도전 & 수문장 정보): 1~20단계 전 구간 열람, 웨이브·수문장 패턴 제원,
-     현재 캐릭터 스펙 기반 실시간 돌파 예상 진단(DPS 타임어택 & 초당 생존 압박),
-     최초 돌파 보상·주간 도달 정산 수령 및 결투 성단 즉시 입장
-   - 탭 2 (🏆 증명의 탑 랭킹): 월드 내 최고 도달 단계 및 최단 클리어 타임 순위(최대 20위)
+   proofTowerPanel.js - [Phase C23 / C36] 증명의 탑 (1~40단계 · 심층 21~40층 & 주간 변칙 어픽스 시즌제 · 주간 정산 · 랭킹) UI 컨트롤러
+   - 탭 1 (⚔ 단계 도전 & 수문장 정보): 1~40단계 전 구간 열람, 심층 변칙 어픽스 실시간 제원,
+     현재 캐릭터 스펙 기반 돌파 예상 진단, 영구 최초 돌파 보상·주간 심층 관문 보너스 및 즉시 입장
+   - 탭 2 (🌪 주간 변칙 시즌제): 7일 주기 6종 변칙 어픽스 로테이션 일정·공략 팁·주간 관문(25/30/35/40층) 보상
+   - 탭 3 (🏆 등반 · 시즌 랭킹): 역대 최고 등반(1~40층) 및 이번 주 심층 시즌(21~40층) 순위(최대 20위)
    ========================================================================== */
 
 import { GameData } from '../data/gameData.js';
@@ -12,10 +12,19 @@ import { MODAL_SPLIT_CLASSES } from './layoutMode.js';
 import { MONSTER_TAG_LABELS } from '../core/rules.js';
 import {
   PROOF_TOWER_MAX_STAGE,
+  PROOF_TOWER_BASE_MAX_STAGE,
+  PROOF_TOWER_DEEP_MIN_STAGE,
   PROOF_TOWER_MIN_LEVEL,
-  PROOF_TOWER_TIER_BANDS,
+  PROOF_TOWER_DEEP_MIN_LEVEL,
+  PROOF_TOWER_DEEP_REPEAT_BONUS_MULT,
+  PROOF_TOWER_SEASON_GATE_STAGES,
   getProofTowerStageSpec,
   getProofTowerTierBand,
+  isProofTowerDeepStage,
+  resolveProofTowerWeeklyAffixSeason,
+  getProofTowerSeasonRotationPreview,
+  resolveProofTowerEffectiveStageSpec,
+  getProofTowerSeasonGateReward,
   isProofTowerStageUnlocked,
   isProofTowerSafeEntryMap,
   formatProofTowerDuration
@@ -66,8 +75,9 @@ export function createProofTowerPanelController({
   onCloseModal,
   onEnterSafeTown
 } = {}) {
-  let modeTab = 'stages'; // 'stages' | 'ranking'
-  let tierFilter = 'all'; // 'all' | 'bronze' | 'crimson' | 'wyrm' | 'apex'
+  let modeTab = 'stages'; // 'stages' | 'season' | 'ranking'
+  let rankingMode = 'alltime'; // 'alltime' | 'season'
+  let tierFilter = 'all'; // 'all' | 'surface' | 'deep_all' | 'deep_iron' | 'deep_blood' | 'deep_void' | 'deep_eternal'
   let selectedStage = 0;
   let actionBusy = false;
   let loadingRankings = false;
@@ -76,8 +86,11 @@ export function createProofTowerPanelController({
 
   function openWithContext(ctxParam = null) {
     feedback = null;
-    if (ctxParam === 'ranking' || ctxParam === 'stages') {
+    if (ctxParam === 'ranking' || ctxParam === 'stages' || ctxParam === 'season') {
       modeTab = ctxParam;
+    } else if (ctxParam === 'season_ranking') {
+      modeTab = 'ranking';
+      rankingMode = 'season';
     } else if (Number.isInteger(Number(ctxParam)) && Number(ctxParam) >= 1 && Number(ctxParam) <= PROOF_TOWER_MAX_STAGE) {
       modeTab = 'stages';
       selectedStage = Math.floor(Number(ctxParam));
@@ -148,6 +161,7 @@ export function createProofTowerPanelController({
     const prog = ptState.progress;
     const weekly = ptState.weeklyReward;
     const weekCycle = ptState.weekCycle;
+    const season = ptState.activeSeason || resolveProofTowerWeeklyAffixSeason();
     const lastRes = ptState.lastResult;
 
     const weeklyItemsText = weekly.eligible
@@ -161,16 +175,21 @@ export function createProofTowerPanelController({
       for (const it of lastRes.rewardItems || []) {
         rewParts.push(`${resolveItemName(it.item_id || it.itemId)} +${it.qty}`);
       }
+      const seasonNote = lastRes.seasonGateClaimed
+        ? ' <em>[주간 심층 관문 보너스 달성!]</em>'
+        : lastRes.seasonBonusCur > 0
+          ? ` <em>(변칙 수당 +${Number(lastRes.seasonBonusCur).toLocaleString()} 뎅 포함)</em>`
+          : '';
       lastResultHtml = `
         <div class="pt-last-result-banner is-victory">
           <div class="pt-lrb-main">
-            <strong>🏆 ${lastRes.stage}단계 돌파 성공!</strong>
-            <span>기록 <strong>${escapeHtml(formatProofTowerDuration(lastRes.elapsedMs))}</strong>${lastRes.isNewRecord ? ' <em>[최단 신기록]</em>' : ''} · 획득: ${escapeHtml(rewParts.join(' / '))}</span>
+            <strong>🏆 ${lastRes.stage}단계${lastRes.isDeepStage ? ' (심층)' : ''} 돌파 성공!</strong>
+            <span>기록 <strong>${escapeHtml(formatProofTowerDuration(lastRes.elapsedMs))}</strong>${lastRes.isNewRecord ? ' <em>[최단 신기록]</em>' : ''}${seasonNote} · 획득: ${escapeHtml(rewParts.join(' / '))}</span>
           </div>
           ${
             nextSt
               ? `<button type="button" class="btn-classic gold pt-btn-compact" data-pt-quick-start="${nextSt}">⚔ ${nextSt}단계 연속 도전</button>`
-              : `<span class="pt-apex-crown-tag">👑 전 단계 정복 완료</span>`
+              : `<span class="pt-apex-crown-tag">👑 40층 심층 종점 정복 완료</span>`
           }
         </div>
       `;
@@ -186,6 +205,12 @@ export function createProofTowerPanelController({
       `;
     }
 
+    const seasonClaimed = Array.isArray(prog.seasonClaimedTiers) ? prog.seasonClaimedTiers : [];
+    const gateChipsHtml = PROOF_TOWER_SEASON_GATE_STAGES.map((gs) => {
+      const done = seasonClaimed.includes(gs);
+      return `<span class="pt-season-gate-pill ${done ? 'is-done' : ''}" data-pt-jump-stage="${gs}">${done ? '✓' : '◇'} ${gs}층 관문</span>`;
+    }).join('');
+
     const feedbackHtml = feedback
       ? `<div class="pt-feedback-bar tone-${escapeHtml(feedback.tone)}">${escapeHtml(feedback.text)}</div>`
       : '';
@@ -193,15 +218,21 @@ export function createProofTowerPanelController({
     return `
       <div class="pt-summary-strip">
         <div class="pt-summary-metric">
-          <span class="pt-sm-lbl">내 최고 도달</span>
-          <strong class="pt-sm-val">${prog.highestStage > 0 ? `${prog.highestStage} / ${PROOF_TOWER_MAX_STAGE}단계` : '미도전 (0/20)'}</strong>
-          <span class="pt-sm-sub">${prog.bestHighestMs ? `최고 단계 기록 ${formatProofTowerDuration(prog.bestHighestMs)}` : `Lv.${PROOF_TOWER_MIN_LEVEL}+ 속삭임 섬 입장`}</span>
+          <span class="pt-sm-lbl">내 최고 도달 (표층·심층)</span>
+          <strong class="pt-sm-val">${prog.highestStage > 0 ? `${prog.highestStage} / ${PROOF_TOWER_MAX_STAGE}단계` : `미도전 (0/${PROOF_TOWER_MAX_STAGE})`}</strong>
+          <span class="pt-sm-sub">${
+            prog.seasonHighestStage >= PROOF_TOWER_DEEP_MIN_STAGE
+              ? `이번 주 심층 최고 ${prog.seasonHighestStage}단계 (${formatProofTowerDuration(prog.seasonBestMs)})`
+              : prog.bestHighestMs
+                ? `최고 단계 기록 ${formatProofTowerDuration(prog.bestHighestMs)}`
+                : `1~20층 Lv.${PROOF_TOWER_MIN_LEVEL}+ · 21~40층 심층 Lv.${PROOF_TOWER_DEEP_MIN_LEVEL}`
+          }</span>
         </div>
         <div class="pt-weekly-card">
           <div class="pt-wk-info">
             <div class="pt-wk-title">
               <span>🎁 주간 도달 정산</span>
-              <span class="pt-wk-timer">초기화까지 ${escapeHtml(formatRemainingWeekTime(weekCycle.remainingSec))}</span>
+              <span class="pt-wk-timer">시즌 전환까지 ${escapeHtml(formatRemainingWeekTime(weekCycle.remainingSec))}</span>
             </div>
             <div class="pt-wk-desc">
               ${
@@ -227,48 +258,87 @@ export function createProofTowerPanelController({
           </button>
         </div>
       </div>
+      <div class="pt-season-strip" style="border-color:${escapeHtml(season.accentColor || '#f59e0b')};">
+        <div class="pt-ss-head">
+          <div class="pt-ss-title">
+            <span class="pt-ss-badge" style="color:${escapeHtml(season.accentColor || '#f59e0b')};">🌪 심층(21~40층) 주간 변칙 시즌</span>
+            <strong>${escapeHtml(season.name)}</strong>
+          </div>
+          <div class="pt-ss-gates">${gateChipsHtml}</div>
+        </div>
+        <div class="pt-ss-effects">
+          <span class="pt-ss-hazard">⚠ 적 변칙: ${escapeHtml(season.hazardSummary)}</span>
+          <span class="pt-ss-boon">✦ 시즌 축복: ${escapeHtml(season.boonSummary)}</span>
+        </div>
+      </div>
       ${lastResultHtml}
       ${feedbackHtml}
       <div class="pt-mode-tabs" role="tablist" aria-label="증명의 탑 메뉴">
         <button type="button" class="pt-mode-tab ${modeTab === 'stages' ? 'active' : ''}" data-pt-tab="stages">
-          ⚔ 단계 도전 &amp; 수문장 정보 (1~20단계)
+          ⚔ 단계 도전 &amp; 수문장 (1~${PROOF_TOWER_MAX_STAGE}단계)
+        </button>
+        <button type="button" class="pt-mode-tab ${modeTab === 'season' ? 'active' : ''}" data-pt-tab="season">
+          🌪 주간 변칙 시즌제 (심층 21~40)
         </button>
         <button type="button" class="pt-mode-tab ${modeTab === 'ranking' ? 'active' : ''}" data-pt-tab="ranking">
-          🏆 증명의 탑 랭킹 (최대 20위)
+          🏆 등반 · 시즌 랭킹
         </button>
       </div>
     `;
+  }
+
+  function matchesStageTierFilter(stageObj, filterId) {
+    if (!filterId || filterId === 'all') return true;
+    if (filterId === 'surface') return stageObj.stage <= PROOF_TOWER_BASE_MAX_STAGE;
+    if (filterId === 'deep_all') return stageObj.stage >= PROOF_TOWER_DEEP_MIN_STAGE;
+    return stageObj.tierId === filterId;
   }
 
   function buildStagesTabHtml(st, ptState) {
     const player = st?.player;
     const prog = ptState.progress;
     const stages = ptState.stages || [];
+    const activeSeason = ptState.activeSeason || resolveProofTowerWeeklyAffixSeason();
     if (!selectedStage || selectedStage < 1 || selectedStage > PROOF_TOWER_MAX_STAGE) {
       selectedStage = Math.min(PROOF_TOWER_MAX_STAGE, Math.max(1, prog.highestStage + 1));
     }
 
-    const filteredStages = stages.filter((s) => tierFilter === 'all' || s.tierId === tierFilter);
+    const filteredStages = stages.filter((s) => matchesStageTierFilter(s, tierFilter));
     if (filteredStages.length > 0 && !filteredStages.some((s) => s.stage === selectedStage)) {
       selectedStage = filteredStages[0].stage;
     }
 
-    const curSpec = getProofTowerStageSpec(selectedStage) || stages[0];
+    const baseSpec = getProofTowerStageSpec(selectedStage) || stages[0];
+    const curSpec =
+      ptState.resolveEffectiveStage?.(baseSpec.stage) ||
+      resolveProofTowerEffectiveStageSpec(baseSpec, activeSeason);
+    const isDeep = isProofTowerDeepStage(curSpec.stage);
     const curTier = getProofTowerTierBand(curSpec.stage);
     const unlocked = isProofTowerStageUnlocked(curSpec.stage, prog.highestStage);
     const cleared = prog.claimedStages.includes(curSpec.stage) || prog.highestStage >= curSpec.stage;
     const bestMs = prog.bestTimes[String(curSpec.stage)] || null;
     const readiness = ptState.evaluateStageReadiness?.(curSpec) || null;
     const inSafeTown = isProofTowerSafeEntryMap(player?.mapId, GameData.MAPS);
-    const lvOk = Math.floor(Number(player?.level || 1)) >= PROOF_TOWER_MIN_LEVEL;
+    const playerLv = Math.floor(Number(player?.level || 1));
+    const lvOk = playerLv >= PROOF_TOWER_MIN_LEVEL;
+    const deepLvOk = !isDeep || playerLv >= PROOF_TOWER_DEEP_MIN_LEVEL;
     const shackled = Number(st?.actorState?.sanctuaryShackleTimer || 0) > 0;
+    const gateReward = isDeep ? getProofTowerSeasonGateReward(curSpec.stage) : null;
+    const gateClaimedThisWeek = Boolean(
+      gateReward && Array.isArray(prog.seasonClaimedTiers) && prog.seasonClaimedTiers.includes(curSpec.stage)
+    );
+    const effectiveRepeatCronia = isDeep
+      ? Math.floor(baseSpec.reward.repeatCronia * PROOF_TOWER_DEEP_REPEAT_BONUS_MULT)
+      : baseSpec.reward.repeatCronia;
 
     const tierFilterHtml = [
-      { id: 'all', label: '전체 (1~20)' },
-      { id: 'bronze', label: '1~5 강철' },
-      { id: 'crimson', label: '6~10 심연' },
-      { id: 'wyrm', label: '11~15 고룡' },
-      { id: 'apex', label: '16~20 초월' }
+      { id: 'all', label: '전체 (1~40)' },
+      { id: 'surface', label: '1~20 표층·초월' },
+      { id: 'deep_all', label: '21~40 심층 전체' },
+      { id: 'deep_iron', label: '21~25 칠흑' },
+      { id: 'deep_blood', label: '26~30 혈염' },
+      { id: 'deep_void', label: '31~35 공허' },
+      { id: 'deep_eternal', label: '36~40 신화' }
     ]
       .map(
         (tf) => `
@@ -286,23 +356,34 @@ export function createProofTowerPanelController({
         const isClr = prog.claimedStages.includes(s.stage) || prog.highestStage >= s.stage;
         const sBest = prog.bestTimes[String(s.stage)] || null;
         const band = getProofTowerTierBand(s.stage);
+        const sDeep = isProofTowerDeepStage(s.stage);
+        const sEff = sDeep
+          ? ptState.resolveEffectiveStage?.(s.stage) || resolveProofTowerEffectiveStageSpec(s, activeSeason)
+          : s;
+        const sGate = sDeep ? getProofTowerSeasonGateReward(s.stage) : null;
+        const sGateDone = Boolean(sGate && prog.seasonClaimedTiers?.includes(s.stage));
         const statusBadge = isClr
           ? `<span class="pt-st-badge cleared">✓ ${sBest ? formatProofTowerDuration(sBest) : '돌파'}</span>`
           : isUnl
             ? `<span class="pt-st-badge open">⚔ 도전 가능</span>`
             : `<span class="pt-st-badge locked">🔒 미해금</span>`;
+        const deepTag = sGate
+          ? `<span class="pt-sr-deep-tag ${sGateDone ? 'done' : 'gate'}">${sGateDone ? '🌪 시즌관문✓' : '🌪 시즌관문'}</span>`
+          : sDeep
+            ? `<span class="pt-sr-deep-tag">심층</span>`
+            : '';
         return `
           <button
             type="button"
-            class="pt-stage-row ${isSel ? 'selected' : ''} ${isClr ? 'is-cleared' : isUnl ? 'is-open' : 'is-locked'}"
+            class="pt-stage-row ${isSel ? 'selected' : ''} ${isClr ? 'is-cleared' : isUnl ? 'is-open' : 'is-locked'} ${sDeep ? 'is-deep' : ''}"
             data-pt-stage="${s.stage}"
           >
             <div class="pt-sr-top">
-              <span class="pt-sr-num" style="color:${band.color};">${s.stage}단계</span>
+              <span class="pt-sr-num" style="color:${band.color};">${s.stage}단계 ${deepTag}</span>
               ${statusBadge}
             </div>
             <div class="pt-sr-title">${escapeHtml(s.title)}</div>
-            <div class="pt-sr-meta">권장 Lv.${s.recommendedLevel}+ · 전투력 ${s.recommendedPowerScore.toLocaleString()} · 제한 ${s.timeLimitSec}초</div>
+            <div class="pt-sr-meta">권장 Lv.${s.recommendedLevel}${sDeep ? ' 만렙' : '+'} · 전투력 ${s.recommendedPowerScore.toLocaleString()} · 제한 ${sEff.timeLimitSec}초</div>
           </button>
         `;
       })
@@ -329,22 +410,54 @@ export function createProofTowerPanelController({
         (pat) => `
           <div class="pt-pattern-row">
             <strong>⚠ ${escapeHtml(pat.name)}</strong>
-            <span>${escapeHtml(formatPatternShapeLabel(pat.shape))}${pat.multiCount > 1 ? ` (${pat.multiCount}중 동시 폭발)` : ''} · 예고 ${pat.windupSec}초 · 배율 ${Math.round((pat.damageMultiplier || 1.6) * 100)}%</span>
+            <span>${escapeHtml(formatPatternShapeLabel(pat.shape))}${pat.multiCount > 1 ? ` (${pat.multiCount}중 동시 폭발)` : ''} · 예고 ${pat.windupSec}초 · 주기 ${pat.cooldownSec}초 · 배율 ${Math.round((pat.damageMultiplier || 1.6) * 100)}%</span>
           </div>
         `
       )
       .join('');
 
+    const deepAffixCardHtml = isDeep
+      ? `
+        <div class="pt-deep-affix-callout" style="border-color:${escapeHtml(activeSeason.accentColor || '#f59e0b')};">
+          <div class="pt-dac-head">
+            <strong>🌪 이번 주 심층 변칙 적용 중 — [${escapeHtml(activeSeason.name)}]</strong>
+            <span>실전 제원 반영됨</span>
+          </div>
+          <div class="pt-dac-row"><span>⚠ 위협: ${escapeHtml(activeSeason.hazardSummary)}</span><span>✦ 축복: ${escapeHtml(activeSeason.boonSummary)}</span></div>
+          <div class="pt-dac-tip">💡 전술 조언: ${escapeHtml(activeSeason.tacticalTip)}</div>
+        </div>
+      `
+      : '';
+
     const rewardChipsHtml = [
-      `<span class="pt-reward-chip is-cronia">💰 <strong>+${curSpec.reward.cronia.toLocaleString()} 뎅</strong></span>`,
-      ...(curSpec.reward.items || []).map((it) => renderRewardChipHtml(it.itemId, it.qty, it.bound))
+      `<span class="pt-reward-chip is-cronia">💰 <strong>+${baseSpec.reward.cronia.toLocaleString()} 뎅</strong></span>`,
+      ...(baseSpec.reward.items || []).map((it) => renderRewardChipHtml(it.itemId, it.qty, it.bound))
     ].join('');
+
+    const seasonGateBoxHtml = gateReward
+      ? `
+        <div class="pt-reward-box is-season-gate">
+          <div class="pt-rb-head">
+            <span>🌪 주간 심층 시즌 관문 보너스 ${
+              gateClaimedThisWeek
+                ? '<em class="pt-claimed-tag">(✓ 이번 주 수령 완료 · 다음 시즌 초기화)</em>'
+                : '<em class="pt-unclaimed-tag">(이번 주 첫 돌파 시 즉시 추가 지급!)</em>'
+            }</span>
+            <span class="pt-repeat-hint">매주 새 변칙 시즌마다 1회</span>
+          </div>
+          <div class="pt-reward-chips">
+            <span class="pt-reward-chip is-cronia">💰 <strong>+${gateReward.cronia.toLocaleString()} 뎅</strong></span>
+            ${gateReward.items.map((it) => renderRewardChipHtml(it.itemId, it.qty, it.bound)).join('')}
+          </div>
+        </div>
+      `
+      : '';
 
     const readinessHtml = readiness
       ? `
         <div class="pt-readiness-box grade-${escapeHtml(readiness.grade)}">
           <div class="pt-rd-head">
-            <span>📊 현재 내 캐릭터 스펙 돌파 진단</span>
+            <span>📊 현재 내 캐릭터 스펙 돌파 진단${isDeep ? ` (${escapeHtml(activeSeason.shortName)} 반영)` : ''}</span>
             <strong>${escapeHtml(readiness.label)}</strong>
           </div>
           <div class="pt-rd-summary">${escapeHtml(readiness.summary)}</div>
@@ -360,6 +473,8 @@ export function createProofTowerPanelController({
     let ctaHtml = '';
     if (!lvOk) {
       ctaHtml = `<button type="button" class="btn-classic pt-enter-btn" disabled>🔒 Lv.${PROOF_TOWER_MIN_LEVEL} 이상 입장 가능</button>`;
+    } else if (!deepLvOk) {
+      ctaHtml = `<button type="button" class="btn-classic pt-enter-btn" disabled>🔒 심층(21~40단계)은 Lv.${PROOF_TOWER_DEEP_MIN_LEVEL} 만렙 달성 후 입장할 수 있습니다</button>`;
     } else if (!unlocked) {
       ctaHtml = `<button type="button" class="btn-classic pt-enter-btn" disabled>🔒 이전 ${curSpec.stage - 1}단계를 먼저 돌파해야 도전할 수 있습니다</button>`;
     } else if (shackled) {
@@ -373,7 +488,7 @@ export function createProofTowerPanelController({
     } else {
       ctaHtml = `
         <button type="button" class="btn-classic gold pt-enter-btn" id="btnStartProofTowerStage" data-stage="${curSpec.stage}" ${actionBusy ? 'disabled' : ''}>
-          ⚔ ${curSpec.stage}단계 결투 성단 입장 (HP·MP 100% 회복 상태로 시작)
+          ⚔ ${curSpec.stage}단계${isDeep ? ` 심층 [${escapeHtml(activeSeason.shortName)}]` : ''} 결투 성단 입장 (HP·MP 100% 회복 시작)
         </button>
       `;
     }
@@ -384,6 +499,11 @@ export function createProofTowerPanelController({
       : 'pt-stacked-grid';
     const leftClass = split ? `${MODAL_SPLIT_CLASSES.pane} ${MODAL_SPLIT_CLASSES.leftPane} pt-left-pane` : 'pt-left-pane';
     const rightClass = split ? `${MODAL_SPLIT_CLASSES.pane} ${MODAL_SPLIT_CLASSES.rightPane} pt-right-pane` : 'pt-right-pane';
+
+    const timeLimitLabel =
+      isDeep && curSpec.baseTimeLimitSec && curSpec.timeLimitSec !== curSpec.baseTimeLimitSec
+        ? `⏱ 제한 ${curSpec.timeLimitSec}초 (기본 ${curSpec.baseTimeLimitSec}초)`
+        : `⏱ 제한 ${curSpec.timeLimitSec}초`;
 
     return `
       <div class="${wrapClass}">
@@ -399,14 +519,16 @@ export function createProofTowerPanelController({
                 <h4 class="pt-detail-title">${curSpec.stage}단계 · ${escapeHtml(curSpec.title)}</h4>
               </div>
               <div class="pt-detail-limit">
-                <span>⏱ 제한 ${curSpec.timeLimitSec}초</span>
+                <span>${escapeHtml(timeLimitLabel)}</span>
                 ${bestMs ? `<span class="pt-best-pill">최단 ${escapeHtml(formatProofTowerDuration(bestMs))}</span>` : ''}
               </div>
             </div>
 
+            ${deepAffixCardHtml}
+
             <div class="pt-wave-section">
               <div class="pt-wave-box">
-                <div class="pt-wb-head">웨이브 1 — 전위 결사대</div>
+                <div class="pt-wb-head">웨이브 1 — 전위 결사대${isDeep ? ' (시즌 변칙 수치)' : ''}</div>
                 <div class="pt-wb-body">${wave1Desc}</div>
               </div>
               <div class="pt-wave-box is-boss">
@@ -427,11 +549,13 @@ export function createProofTowerPanelController({
 
             <div class="pt-reward-box">
               <div class="pt-rb-head">
-                <span>🎁 최초 돌파 확정 보상 ${cleared ? '<em class="pt-claimed-tag">(✓ 수령 완료)</em>' : '<em class="pt-unclaimed-tag">(미수령 · 최초 1회 확정)</em>'}</span>
-                <span class="pt-repeat-hint">반복 돌파 시 +${curSpec.reward.repeatCronia.toLocaleString()} 뎅</span>
+                <span>🎁 영구 최초 돌파 확정 보상 ${cleared ? '<em class="pt-claimed-tag">(✓ 수령 완료)</em>' : '<em class="pt-unclaimed-tag">(미수령 · 최초 1회 확정)</em>'}</span>
+                <span class="pt-repeat-hint">반복 돌파 시 +${effectiveRepeatCronia.toLocaleString()} 뎅${isDeep ? ' (심층 변칙 +25%)' : ''}</span>
               </div>
               <div class="pt-reward-chips">${rewardChipsHtml}</div>
             </div>
+
+            ${seasonGateBoxHtml}
 
             <div class="pt-cta-row">
               ${ctaHtml}
@@ -445,31 +569,114 @@ export function createProofTowerPanelController({
     `;
   }
 
+  function buildSeasonTabHtml(ptState) {
+    const prog = ptState.progress;
+    const weekCycle = ptState.weekCycle;
+    const rotation =
+      Array.isArray(ptState.seasonRotation) && ptState.seasonRotation.length > 0
+        ? ptState.seasonRotation
+        : getProofTowerSeasonRotationPreview();
+    const seasonClaimed = Array.isArray(prog.seasonClaimedTiers) ? prog.seasonClaimedTiers : [];
+
+    const gatesHtml = PROOF_TOWER_SEASON_GATE_STAGES.map((gs) => {
+      const gate = getProofTowerSeasonGateReward(gs);
+      if (!gate) return '';
+      const done = seasonClaimed.includes(gs);
+      const unlocked = isProofTowerStageUnlocked(gs, prog.highestStage);
+      return `
+        <div class="pt-sg-card ${done ? 'is-done' : ''}">
+          <div class="pt-sg-top">
+            <strong>${escapeHtml(gate.label)}</strong>
+            <span class="pt-st-badge ${done ? 'cleared' : unlocked ? 'open' : 'locked'}">
+              ${done ? '✓ 이번 주 달성' : unlocked ? '도전 가능' : `${gs - 1}층 필요`}
+            </span>
+          </div>
+          <div class="pt-reward-chips">
+            <span class="pt-reward-chip is-cronia">💰 <strong>+${gate.cronia.toLocaleString()} 뎅</strong></span>
+            ${gate.items.map((it) => renderRewardChipHtml(it.itemId, it.qty, it.bound)).join('')}
+          </div>
+          <button type="button" class="btn-classic pt-btn-compact" data-pt-jump-stage="${gs}">
+            ⚔ ${gs}단계 정보 보기
+          </button>
+        </div>
+      `;
+    }).join('');
+
+    const rotationCardsHtml = rotation
+      .map((rot) => {
+        const badge = rot.isCurrent
+          ? `<span class="pt-rot-now">이번 주 활성 (${escapeHtml(formatRemainingWeekTime(weekCycle.remainingSec))} 남음)</span>`
+          : `<span class="pt-rot-future">+${rot.offsetWeeks}주 뒤 예정</span>`;
+        return `
+          <div class="pt-rot-card ${rot.isCurrent ? 'is-current' : ''}" style="${rot.isCurrent ? `border-color:${escapeHtml(rot.accentColor)};` : ''}">
+            <div class="pt-rot-head">
+              <strong style="color:${escapeHtml(rot.accentColor)};">🌪 ${escapeHtml(rot.name)}</strong>
+              ${badge}
+            </div>
+            <div class="pt-rot-line hazard">⚠ 적 변칙: ${escapeHtml(rot.hazardSummary)}</div>
+            <div class="pt-rot-line boon">✦ 시즌 축복: ${escapeHtml(rot.boonSummary)}</div>
+            <div class="pt-rot-tip">💡 ${escapeHtml(rot.tacticalTip)}</div>
+          </div>
+        `;
+      })
+      .join('');
+
+    return `
+      <div class="pt-season-pane">
+        <div class="pt-season-intro">
+          <div>
+            <strong>🏛 심층(21~40단계) 주간 변칙 어픽스 시즌 규칙</strong>
+            <p>1~20단계는 변칙 없이 고정 제원으로 유지되며, <strong>20단계를 정복한 Lv.60 영웅</strong>이 입장하는 <strong>심층(21~40단계)</strong>에는 매주(7일 UTC 주기) 새로운 변칙 어픽스 위협과 시즌 축복이 적용됩니다. 매주 초기화되는 <strong>4대 심층 시즌 관문(25·30·35·40층)</strong>을 돌파해 반복 시즌 전리품을 획득하세요!</p>
+          </div>
+        </div>
+        <div class="pt-sg-grid">${gatesHtml}</div>
+        <h4 class="pt-rot-section-title">📅 6주 순환 변칙 어픽스 시즌 일정표</h4>
+        <div class="pt-rot-grid">${rotationCardsHtml}</div>
+      </div>
+    `;
+  }
+
   function buildRankingTabHtml(st, ptState) {
     const myName = st?.player?.nickname || '';
-    const rows = Array.isArray(ptState.rankings) ? ptState.rankings : [];
+    const activeSeason = ptState.activeSeason || resolveProofTowerWeeklyAffixSeason();
+    const isSeasonBoard = rankingMode === 'season';
+    const rows = isSeasonBoard
+      ? Array.isArray(ptState.seasonRankings)
+        ? ptState.seasonRankings
+        : []
+      : Array.isArray(ptState.rankings)
+        ? ptState.rankings
+        : [];
+
+    const emptyText = loadingRankings
+      ? '증명의 탑 돌파 기록을 불러오는 중입니다...'
+      : isSeasonBoard
+        ? `이번 주 [${activeSeason.name}] 시즌에 심층(21~40단계)을 돌파한 영웅이 아직 없습니다. 첫 시즌 정복자가 되어보세요!`
+        : '아직 증명의 탑 1단계 이상을 돌파한 영웅이 없습니다. 첫 등반자가 되어 이름을 각인하세요!';
 
     const rowsHtml =
       rows.length === 0
-        ? `<tr><td colspan="7" style="text-align:center; padding:18px; color:#9c8f7a;">${
-            loadingRankings
-              ? '증명의 탑 돌파 기록을 불러오는 중입니다...'
-              : '아직 증명의 탑 1단계 이상을 돌파한 영웅이 없습니다. 첫 등반자가 되어 이름을 각인하세요!'
-          }</td></tr>`
+        ? `<tr><td colspan="7" style="text-align:center; padding:18px; color:#9c8f7a;">${escapeHtml(emptyText)}</td></tr>`
         : rows
             .map((r, i) => {
               const rank = i + 1;
               const medal = rank === 1 ? '👑 1위' : rank === 2 ? '🥈 2위' : rank === 3 ? '🥉 3위' : `${rank}위`;
               const clsName = GameData.CLASSES?.[r.class_id]?.name || r.class_id || '모험가';
               const isMe = Boolean(myName && r.nickname === myName);
+              const stageVal = isSeasonBoard
+                ? Number(r.season_highest_stage ?? r.highest_stage ?? 0)
+                : Number(r.highest_stage || 0);
+              const timeVal = isSeasonBoard
+                ? r.season_best_ms ?? r.best_highest_ms
+                : r.best_highest_ms;
               return `
                 <tr class="${isMe ? 'me-row' : ''}">
                   <td><strong>${medal}</strong></td>
                   <td style="color:#fff6dc; font-weight:700;">${escapeHtml(r.nickname || '')}</td>
                   <td>${escapeHtml(clsName)}</td>
                   <td>Lv.${Number(r.level || 1)}</td>
-                  <td style="color:#fbbf24; font-weight:800;">🗼 ${Number(r.highest_stage || 0)}단계</td>
-                  <td style="color:#86efac;">${escapeHtml(formatProofTowerDuration(r.best_highest_ms))}</td>
+                  <td style="color:${stageVal >= PROOF_TOWER_DEEP_MIN_STAGE ? '#38bdf8' : '#fbbf24'}; font-weight:800;">🗼 ${stageVal}단계${stageVal >= PROOF_TOWER_DEEP_MIN_STAGE ? ' (심층)' : ''}</td>
+                  <td style="color:#86efac;">${escapeHtml(formatProofTowerDuration(timeVal))}</td>
                   <td>${Number(r.power_score || 0).toLocaleString()}</td>
                 </tr>
               `;
@@ -478,8 +685,15 @@ export function createProofTowerPanelController({
 
     return `
       <div class="pt-ranking-pane">
-        <div class="inv-gold-bar">
-          <span>🗼 월드 <strong>[${escapeHtml(st?.session?.secretCode || '1234')}]</strong> 증명의 탑 최고 단계 · 최단 시간 순위</span>
+        <div class="inv-gold-bar" style="flex-wrap:wrap; gap:6px;">
+          <div class="pt-rank-subtabs">
+            <button type="button" class="pt-tier-pill ${!isSeasonBoard ? 'active' : ''}" data-pt-rank-mode="alltime">
+              🏆 역대 최고 등반 (1~${PROOF_TOWER_MAX_STAGE}층)
+            </button>
+            <button type="button" class="pt-tier-pill ${isSeasonBoard ? 'active' : ''}" data-pt-rank-mode="season">
+              🌪 이번 주 심층 시즌 (${escapeHtml(activeSeason.shortName)} · 21~40층)
+            </button>
+          </div>
           <button type="button" class="btn-classic pt-btn-compact" id="btnRefreshProofTowerRank" ${loadingRankings ? 'disabled' : ''}>
             ${loadingRankings ? '조회 중...' : '🔄 순위 새로고침'}
           </button>
@@ -492,8 +706,8 @@ export function createProofTowerPanelController({
                 <th>영웅명</th>
                 <th>직업</th>
                 <th>레벨</th>
-                <th>최고 단계</th>
-                <th>최고단계 기록</th>
+                <th>${isSeasonBoard ? '이번 주 심층 최고' : '최고 단계'}</th>
+                <th>${isSeasonBoard ? '시즌 최고층 기록' : '최고단계 기록'}</th>
                 <th>전투력</th>
               </tr>
             </thead>
@@ -507,13 +721,36 @@ export function createProofTowerPanelController({
   function bindEvents(container) {
     container.querySelectorAll('[data-pt-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const nextTab = btn.getAttribute('data-pt-tab') === 'ranking' ? 'ranking' : 'stages';
+        const rawTab = btn.getAttribute('data-pt-tab');
+        const nextTab = rawTab === 'ranking' ? 'ranking' : rawTab === 'season' ? 'season' : 'stages';
         if (nextTab !== modeTab) {
           modeTab = nextTab;
           render(container);
           if (modeTab === 'ranking') {
             refreshFromServer(container, { silent: false }).catch(() => {});
           }
+        }
+      });
+    });
+
+    container.querySelectorAll('[data-pt-rank-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextMode = btn.getAttribute('data-pt-rank-mode') === 'season' ? 'season' : 'alltime';
+        if (nextMode !== rankingMode) {
+          rankingMode = nextMode;
+          render(container);
+        }
+      });
+    });
+
+    container.querySelectorAll('[data-pt-jump-stage]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const s = Math.floor(Number(btn.getAttribute('data-pt-jump-stage')) || 25);
+        if (s >= 1 && s <= PROOF_TOWER_MAX_STAGE) {
+          modeTab = 'stages';
+          tierFilter = s >= PROOF_TOWER_DEEP_MIN_STAGE ? 'deep_all' : 'all';
+          selectedStage = s;
+          render(container);
         }
       });
     });
@@ -621,7 +858,9 @@ export function createProofTowerPanelController({
     const bodyHtml =
       modeTab === 'ranking'
         ? buildRankingTabHtml(st, ptState)
-        : buildStagesTabHtml(st, ptState);
+        : modeTab === 'season'
+          ? buildSeasonTabHtml(ptState)
+          : buildStagesTabHtml(st, ptState);
 
     container.innerHTML = `
       <div class="proof-tower-root" data-proof-tower-modal="true">

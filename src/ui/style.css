@@ -12695,3 +12695,264 @@ html[data-layout-mode="portrait"] .gm-console-hud-pill {
   padding-top: 7px;
   border-top: 1px dashed rgba(145, 114, 66, 0.35);
 }
+
+/* [Phase C36] 증명의 탑 심층(21~40단계) & 주간 변칙 어픽스 시즌제 스타일 */
+.pt-season-strip {
+  margin-top: 7px;
+  margin-bottom: 7px;
+  padding: 8px 10px;
+  border-radius: 5px;
+  background: linear-gradient(180deg, rgba(24, 17, 34, 0.96), rgba(15, 12, 22, 0.97));
+  border: 1px solid rgba(192, 132, 252, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pt-ss-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.pt-ss-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+}
+
+.pt-ss-title strong {
+  color: #fef3c7;
+  font-weight: 800;
+}
+
+.pt-ss-badge {
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.pt-ss-gates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.pt-season-gate-pill {
+  font-size: 10.5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(32, 26, 44, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  color: #cbd5e1;
+  cursor: pointer;
+}
+
+.pt-season-gate-pill.is-done {
+  background: rgba(20, 56, 38, 0.92);
+  border-color: rgba(74, 222, 128, 0.72);
+  color: #86efac;
+  font-weight: 800;
+}
+
+.pt-ss-effects {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.pt-ss-hazard {
+  color: #fda4af;
+}
+
+.pt-ss-boon {
+  color: #86efac;
+}
+
+.pt-sr-deep-tag {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-size: 9.8px;
+  font-weight: 800;
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.48);
+  color: #7dd3fc;
+  vertical-align: middle;
+}
+
+.pt-sr-deep-tag.gate {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(245, 158, 11, 0.65);
+  color: #fde68a;
+}
+
+.pt-sr-deep-tag.done {
+  background: rgba(34, 197, 94, 0.18);
+  border-color: rgba(74, 222, 128, 0.65);
+  color: #86efac;
+}
+
+.pt-deep-affix-callout {
+  padding: 8px 10px;
+  border-radius: 5px;
+  background: rgba(26, 18, 38, 0.94);
+  border: 1px solid rgba(168, 85, 247, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.2px;
+}
+
+.pt-dac-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: #fde68a;
+}
+
+.pt-dac-head span {
+  font-size: 10.2px;
+  color: #c4b5fd;
+}
+
+.pt-dac-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  color: #f1e6d0;
+}
+
+.pt-dac-tip {
+  font-size: 10.6px;
+  color: #cbd5e1;
+}
+
+.pt-reward-box.is-season-gate {
+  background: linear-gradient(180deg, rgba(32, 20, 46, 0.95), rgba(20, 14, 30, 0.96));
+  border-color: rgba(192, 132, 252, 0.6);
+}
+
+.pt-season-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pt-season-intro {
+  padding: 9px 11px;
+  border-radius: 5px;
+  background: rgba(22, 18, 13, 0.95);
+  border: 1px solid rgba(154, 122, 72, 0.45);
+  font-size: 11.5px;
+  color: #e8dcc4;
+  line-height: 1.45;
+}
+
+.pt-season-intro strong {
+  color: #fde68a;
+}
+
+.pt-season-intro p {
+  margin: 4px 0 0;
+}
+
+.pt-sg-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 8px;
+}
+
+.pt-sg-card {
+  padding: 8px 10px;
+  border-radius: 5px;
+  background: rgba(24, 18, 34, 0.94);
+  border: 1px solid rgba(145, 114, 66, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pt-sg-card.is-done {
+  border-color: rgba(74, 222, 128, 0.68);
+  background: rgba(18, 38, 28, 0.94);
+}
+
+.pt-sg-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: #fef08a;
+}
+
+.pt-rot-section-title {
+  margin: 4px 0 0;
+  font-size: 12.2px;
+  color: #f3d58d;
+}
+
+.pt-rot-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 8px;
+}
+
+.pt-rot-card {
+  padding: 8px 10px;
+  border-radius: 5px;
+  background: rgba(19, 15, 12, 0.95);
+  border: 1px solid rgba(120, 96, 62, 0.42);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+}
+
+.pt-rot-card.is-current {
+  background: linear-gradient(180deg, rgba(34, 22, 46, 0.96), rgba(20, 15, 28, 0.96));
+  box-shadow: 0 0 10px rgba(192, 132, 252, 0.2);
+}
+
+.pt-rot-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.pt-rot-now {
+  font-size: 10px;
+  font-weight: 800;
+  color: #fde047;
+}
+
+.pt-rot-future {
+  font-size: 10px;
+  color: #a89f91;
+}
+
+.pt-rot-line.hazard {
+  color: #fda4af;
+}
+
+.pt-rot-line.boon {
+  color: #86efac;
+}
+
+.pt-rot-tip {
+  color: #cbd5e1;
+  font-size: 10.5px;
+  line-height: 1.35;
+}
+
+.pt-rank-subtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}

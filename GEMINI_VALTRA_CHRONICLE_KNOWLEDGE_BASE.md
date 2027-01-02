@@ -57,7 +57,7 @@
 | 반응형 뷰포트 | `layoutMode.js` 3모드(`portrait` 세로 / `square` 정사각·폴더블 / `landscape` 가로) + 저높이(`<= 500px`) 2단 분할 성문·모달 |
 | 사운드 규격 | `soundEngine.js` 100% Web Audio 절차적 합성 (BGM `title/town/field/boss` 4테마, 성문 석판 걸쇠·석문 개방 뿔피리·4직업 공격/스킬/궁극기 4종/치명타·도약 강화·고룡 포효/화염 브레스 합성음, 동시 8채널·50ms 스로틀·3계층 음소거) |
 | 콘텐츠 볼륨 | **4개 클래스(총 18개 스킬)** · **10개 장비 슬롯(무기·보조·투구·갑옷·망토·장갑·부츠·반지1·반지2·목걸이)** · **8종 감정 접두 각인 × 5단계 티어 단일화(예리한·맹공의·견고한·회복의·정화의·흡혈의·탐욕의·결계의 1~5단계, 중복 부옵션 제거) + 영웅 이상 미감정 드롭(`identify_scroll` 상점 전용 100 뎅 · 감정 완료 전용 결과 팝업 · 8×5 최소~최대 수치표) + 엔드 감정 재연마(영웅 10만 / 전설 50만 뎅)** · **인게임 드랍처 도감 & 사냥터 바로가기(`G`)** · **12개 맵(보스 출현 잡몹 500마리당 1회)** · **28종 몬스터(보스 6종 · 전 보스 18패턴 광역 공격 & 카이팅 방지 충격파)** · **103종 아이템(상점 32종 · 감정 주문서 100 뎅 상점 단독 판매 · 정화의 성수 제거 · 축복의 강화 서 및 신규 장갑/부츠/반지/목걸이 드랍/보상 전용)** · **23개 제작 레시피** · **4종 동행** · **6단계 전술 형상** · **좌상단 통합 버프창 & 전투 화면 집중(전체 UI 숨김/펼치기) 토글** |
-| 검증 현황 | SQL 마이그레이션 **49개**(**활성 코어 테이블 18개(레거시 매핑 포함 물리 19개 상한 고정)** / RPC **64개**), Vitest 단위 테스트 **84개 파일 · 474개 케이스** 전원 PASS |
+| 검증 현황 | SQL 마이그레이션 **51개**(**활성 코어 테이블 18개(레거시 매핑 포함 물리 19개 상한 고정)** / RPC **66개**), Vitest 단위 테스트 **86개 파일 · 503개 케이스** 전원 PASS |
 
 ---
 
@@ -335,6 +335,11 @@ single-lineage/
 - **1~4인 파티 협동 스케일링 & 격리 채널 (`resolveAbyssRiftPartyScaling`, `resolveAbyssRiftInstanceTopic`)**: 솔로(1인) 도전은 물론 2~4인 파티 편성 시 적 체력(`1.00x / 1.55x / 2.05x / 2.50x`, 인당 요구 화력 부담 완화)과 **협동 토벌 보상 배율(`100% / 120% / 135% / 155%`)**, 이종 직업 시너지(`partySynergy.js`), 파티 격리 맵 토픽(`abyss_rift_p_<partyHex>`, 총 Realtime 채널 6개 상한 및 솔로 무전송 게이트 유지)이 자동 연동된다.
 - **서버 권위 주간 토벌 정산 & 토벌 랭킹 (`characters.abyss_rift`, `api_abyss_rift_complete`, `api_abyss_rift_rankings`)**: 신규 테이블 추가 없이 서버에서 직접 `public.party_members`를 조회해 실제 파티 인원(`1..4`, GM 격리)을 권위 산출한다. 티어별 **최초 토벌 보상**(영구 1회 확정 대량 뎅 + `결속의 심연 결정`·`축복의 강화 서`·`비전 도약 강화 서`·`검은 비늘`·`고룡의 업화 심장`, 주간 횟수 미차감), 7일 UTC 에포크(`arr_<idx>`) **주간 정규 풀보상(주 3회 × 파티 배율)**, 3회 소진 후 파티 도우미를 위한 **반복 협동 보상(`repeatCronia` × 파티 배율)** 을 원자 지급하며, 4티어 최초 토벌 시 전광판 축하 공지와 무잠금 토벌 랭킹(최대 20위, GM 제외)을 제공한다.
 
+### 4.28 3번 엔드컨텐츠: 증명의 탑 심층(21~40단계) & 주간 변칙 어픽스 시즌제 (`Phase C36`)
+- **심층 21~40단계 개방 (`proofTower.js`, `proofTowerPanel.js`, 단축키 `U`)**: 기존 1~20단계(표층~초월 증명)의 결정론적 제원·보상·무변칙 규칙을 100% 보존한 채, `Lv.60` 만렙 및 `20단계` 돌파를 완료한 영웅만 진입할 수 있는 **심층 I `칠흑 성단`(21~25단계) → 심층 II `혈염 성단`(26~30단계) → 심층 III `공허 성단`(31~35단계) → 심층 IV `신화 심연`(36~40단계, 최종 심층 수문장 `심연의 종언자 카오스아페이론`)** 총 40단계 체계를 완성했다. 심층 난이도는 `C34` 고대 유물 각인(40단계) 및 10-슬롯 장비 각성(★50성) 성장 곡선에 맞춰 단조 상승하며, 내부 사망·시간초과·포기 시 경험치·성향·성소 속박 페널티가 0%로 보호된다.
+- **패킷 0건 6종 주간 변칙 어픽스 시즌제 (`PROOF_TOWER_WEEKLY_AFFIX_SEASONS`, `resolveProofTowerWeeklyAffixSeason`)**: 서버 패킷·추가 폴링 0건으로 7일 UTC 주간 에포크(`ptw_<idx>`, `weekIndex % 6`)마다 심층(21~40단계) 전장에 **① `선혈의 개기식`(적 공+10%·이속+8% / 영웅 적중 흡혈+14·치명피해+15%p) → ② `강철 성벽의 시련`(적 방+14% / 영웅 스킬피해+22%·MP회복+4) → ③ `대재앙의 낙인`(장판피해+22%·주기-12% / 영웅 공격피해+14%·이속+8%) → ④ `공허의 갈증`(물약회복-25% / 스킬 쿨타임-20%·일반피격-10%) → ⑤ `잿빛 광란의 밤`(적 체력+12%·공속+10% / 치명확률+10%p·대수문장+12%) → ⑥ `집행관의 모래시계`(제한시간-10%·적이속+6% / 공격피해+18%·40% 이하 처형+20%)** 가 자동 순환 적용되어 매주 공략 세팅과 전술이 변화한다.
+- **시즌 관문 보너스 · 심층 주간 정산 · 시즌 랭킹 (`20270102120000_phase_c36_proof_tower_deep_40_and_weekly_affix_season.sql`)**: 신규 테이블·신규 공개 RPC 추가 없이 기존 `characters.proof_tower` JSONB와 `api_proof_tower_complete`, `api_proof_tower_claim_weekly`, `api_proof_tower_rankings`를 증분 확장했다. 21~40단계 영구 최초 돌파 확정 보상(`31만~135만 뎅` + 고룡·심연·도약 재료), 심층 반복 돌파 `+25%` 시즌 수당, **매주 새 시즌마다 초기화되는 4대 심층 시즌 관문(`25 / 30 / 35 / 40단계`) 주간 초회 정복 보너스**, 21~40단계 주간 도달 정산 확장, 역대 등반 랭킹(1~40층) 및 이번 주 심층 시즌 랭킹(21~40층, GM 9중 격리)을 제공한다.
+
 ---
 
 ## 5. 공유 Supabase (`GOWON`) 데이터베이스 & RPC 레퍼런스
@@ -354,7 +359,7 @@ single-lineage/
   - `active_companion_id text DEFAULT NULL` (`C6`, 해금 목록 포함 여부 검증)
   - `active_tempo_buffs jsonb NOT NULL DEFAULT '{}'::jsonb` (`C10`, 1·2단 가속 및 6단계 전술 형상 만료 시각·선호 형상 검증)
   - `equip_collection jsonb NOT NULL DEFAULT '[]'::jsonb` (`C20`, 장비 수집 도감 130인장 영구 보너스)
-  - `proof_tower jsonb NOT NULL DEFAULT '{}'::jsonb` (`C23`, 증명의 탑 최고 단계·최단 기록·수령 단계·주간 정산 회차)
+  - `proof_tower jsonb NOT NULL DEFAULT '{}'::jsonb` (`C23/C36`, 증명의 탑 1~40단계 최고 단계·최단 기록·수령 단계·주간 정산 회차 및 주간 변칙 시즌 심층 기록 `season_cycle_id`/`season_highest_stage`/`season_claimed_tiers`)
   - `is_gm boolean NOT NULL DEFAULT false` (`C30`, 서버 권위 테스트 운영자 식별 및 경제·소셜·랭킹 격리 플래그)
   - `ancient_relic jsonb NOT NULL DEFAULT '{}'::jsonb` (`C34`, Lv.60 만렙 초과 경험치 `earned_exp`/`spent_exp`, 4대 고대 유물 단계 `relics`, 10-슬롯 장비 각성 성급 `slot_awakenings`)
   - `abyss_rift jsonb NOT NULL DEFAULT '{}'::jsonb` (`C35`, 심연의 균열 토벌전 최고 티어 `1..4`, 티어별 최단 기록, 최초 수령 티어, 주간 에포크 `arr_<idx>` 및 주간 토벌 횟수 `0..3+`)
@@ -370,7 +375,7 @@ single-lineage/
 
 | 분류 | RPC 함수명 | 핵심 역할 및 잠금/검증 규칙 |
 | --- | --- | --- |
-| 헬스/인증 | `api_health()`, `api_auth_character(p_room, p_name, p_pin)` | 스키마 버전(`20270102110000_phase_c35_abyss_rift_party_raid`), `abyss_rift_raid_enabled = true`, `abyss_rift_max_tier = 4`, `abyss_rift_weekly_cap = 3`, `ancient_relic_imprint_enabled = true`, `equip_slot_awakening_enabled = true`, `gm_console_enabled = true`, `gm_strict_economy_isolation = true`, `equip_slot_count = 10`, `equip_affix_count = 8`, `equip_affix_tier_max = 5`, `hero_reforge_cronia_cost = 100000`, `legend_reforge_cronia_cost = 500000`, `unidentified_hero_gear_enabled = true`, `identify_scroll_shop_only = true`, `shop_catalog_count = 32`, `holy_water_removed = true`, `boss_kills_threshold = 500`, 20인 정원 및 PIN 잠금 검증 |
+| 헬스/인증 | `api_health()`, `api_auth_character(p_room, p_name, p_pin)` | 스키마 버전(`20270102120000_phase_c36_proof_tower_deep_40_and_weekly_affix_season`), `proof_tower_max_stage = 40`, `proof_tower_deep_enabled = true`, `proof_tower_weekly_affix_seasons = 6`, `abyss_rift_raid_enabled = true`, `abyss_rift_max_tier = 4`, `abyss_rift_weekly_cap = 3`, `ancient_relic_imprint_enabled = true`, `equip_slot_awakening_enabled = true`, `gm_console_enabled = true`, `gm_strict_economy_isolation = true`, `equip_slot_count = 10`, `equip_affix_count = 8`, `equip_affix_tier_max = 5`, `hero_reforge_cronia_cost = 100000`, `legend_reforge_cronia_cost = 500000`, `unidentified_hero_gear_enabled = true`, `identify_scroll_shop_only = true`, `shop_catalog_count = 32`, `holy_water_removed = true`, `boss_kills_threshold = 500`, 20인 정원 및 PIN 잠금 검증 |
 | 심연의 균열 | `api_abyss_rift_complete(p_session_token, p_tier, p_clear_ms)`, `api_abyss_rift_rankings(p_session_token, p_limit)` | `characters FOR UPDATE` 잠금, 레벨(`45/52/57/60`)·순차 티어 해금·유효 시간(`>= 3500ms`) 검증 후 `party_members` 권위 파티 인원(`1..4`) 기반 협동 배율(`100/120/135/155%`)로 최초/주간(3회)/반복 보상을 원자 지급하고 4티어 최초 토벌 전광판 공지 및 무잠금 20위 랭킹(GM 제외) 제공 |
 | 유물 각인/장비 각성 | `api_imprint_ancient_relic(p_session_token, p_relic_id, p_client_earned_exp)`, `api_awaken_equipment_slot(p_session_token, p_slot)` | `characters FOR UPDATE` 잠금 및 `level >= 60` 서버 검증 후 만렙 초과 경험치(`spent_exp`)·보스 재료·뎅을 원자 차감하여 4대 고대 유물(1~10단계) 및 10-슬롯 장비 각성(★1~★5)을 확정 저장하고 `calc_character_combat_stats`·`power_score`를 즉시 재산출 |
 | 운영자 콘솔 | `api_gm_action(p_session_token, p_action, p_payload)` | `characters FOR UPDATE` 잠금 및 `is_gm = true` 서버 재검증, 전 지급 아이템 `bound = true` 강제 및 `audit_log` 기록 |
@@ -381,7 +386,7 @@ single-lineage/
 | 성향/PvP | `api_alignment_get`, `api_alignment_recover`, `api_atone_alignment`, `api_pvp_attack` | `character_id` 오름차순 교착 방지 잠금, 20% 소각 현상금, 성소 속박, 각인전 `active` 결의단 교전 면책 |
 | 소셜/스냅샷 | `api_social_snapshot(p_session_token, p_mail_limit)` | 45초 단일 폴링으로 성향·파티·거래·우편·결의단·`sanctuary_war`(수호 결의단 & 상위 점수) 일괄 반환 |
 | 성소 각인전 | `api_submit_sanctuary_score`, `api_imprint_sanctuary`, `get_sanctuary_war_state` | 20초 배치 점수 누적(배치 캡 600, `p_batch_key` 멱등), 제단 반경 3.5타일 검증 및 비귀속 창고 보급 입고 |
-| 증명의 탑 | `api_proof_tower_complete`, `api_proof_tower_claim_weekly`, `api_proof_tower_rankings` | 1~20단계 순차 돌파·최초/반복 보상·7일 에포크 주간 도달 정산·무잠금 최고 단계/최단 기록 랭킹 |
+| 증명의 탑 | `api_proof_tower_complete`, `api_proof_tower_claim_weekly`, `api_proof_tower_rankings` | 1~40단계 순차 돌파(21~40 심층 Lv.60 필수)·최초/시즌 반복(+25%)/주간 심층 관문(25·30·35·40층) 보상·7일 에포크 주간 도달 정산·역대 등반 & 이번 주 심층 시즌 랭킹(GM 제외) |
 | 파티/경제 | `api_party_*`, `api_trade_*`, `api_mail_*`, `api_guild_*`, `api_claim_legendary_drop` | 귀속 아이템(`bound = true`) 거래·우편·결의단 창고 입고 차단, 전설 드롭 쿨다운 원자 보장 |
 
 ---

@@ -8,6 +8,7 @@ import { SoundEngine } from '../../src/audio/soundEngine.js';
 import { StorageService } from '../../src/net/storage.js';
 import {
   PROOF_TOWER_MAP_ID,
+  PROOF_TOWER_BASE_MAX_STAGE,
   PROOF_TOWER_MAX_STAGE,
   PROOF_TOWER_MIN_LEVEL,
   PROOF_TOWER_STAGES,
@@ -177,7 +178,7 @@ describe('[Phase C23] 증명의 탑 (1~20단계 단계별 도전 던전 · 주�
     expect(sqlText).toContain("'proof_tower_max_stage', 20");
 
     let prevBossHpAtk = 0;
-    for (let s = 1; s <= PROOF_TOWER_MAX_STAGE; s += 1) {
+    for (let s = 1; s <= PROOF_TOWER_BASE_MAX_STAGE; s += 1) {
       const spec = getProofTowerStageSpec(s);
       expect(spec).not.toBeNull();
       expect(spec.stage).toBe(s);

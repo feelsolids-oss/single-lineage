@@ -106,11 +106,19 @@ import {
 } from '../core/gmConsole.js';
 import {
   PROOF_TOWER_MAP_ID,
+  PROOF_TOWER_BASE_MAX_STAGE,
+  PROOF_TOWER_DEEP_MIN_STAGE,
   PROOF_TOWER_MAX_STAGE,
+  PROOF_TOWER_DEEP_MIN_LEVEL,
   PROOF_TOWER_STAGES,
   PROOF_TOWER_MIN_VALID_CLEAR_MS,
   getProofTowerStageSpec,
+  isProofTowerDeepStage,
   resolveProofTowerWeekCycle,
+  resolveProofTowerWeeklyAffixSeason,
+  getProofTowerSeasonRotationPreview,
+  resolveProofTowerEffectiveStageSpec,
+  computeProofTowerStageClearReward,
   computeProofTowerWeeklyReward,
   sanitizeProofTowerProgress,
   evaluateProofTowerEntry,
@@ -977,20 +985,33 @@ export function createCombatDomain(ctx = {}) {
       atk = Math.max(1, Math.round(atk * gmMult));
     }
 
+    const deepTowerMods =
+      state.proofTowerRun?.active &&
+      state.proofTowerRun?.isDeepStage &&
+      player.mapId === PROOF_TOWER_MAP_ID
+        ? state.proofTowerRun.activeSeason?.modifiers || null
+        : null;
+    const deepCritBonus = Number(deepTowerMods?.bonusCritRate || 0);
+    const deepCritDmgBonus = Number(deepTowerMods?.bonusCritDamage || 0);
+    const deepLifeOnHitBonus = Math.max(0, Math.floor(Number(deepTowerMods?.bonusLifeOnHit || 0)));
+    const deepMpRegenBonus = Math.max(0, Math.floor(Number(deepTowerMods?.bonusMpRegen || 0)));
+    const deepMoveSpeedMult = Math.max(0.5, Number(deepTowerMods?.playerMoveSpeedMult || 1));
+
     state.derivedStats = {
       maxHp,
       maxMp,
       atk,
       def,
-      crit: Math.min(0.78, crit),
-      critDamageBonus: abyssCritDamageBonus,
+      crit: Math.min(deepCritBonus > 0 ? 0.85 : 0.78, crit + deepCritBonus),
+      critDamageBonus: abyssCritDamageBonus + deepCritDmgBonus,
       hitRate,
       doubleHitChance,
       evasionBonus: tempoModifiers.evasionBonus,
       mpRegenBonus:
         (Number(tempoModifiers.mpRegenBonus) || 0) +
         (Number(affixModifiers.mpRegenBonus) || 0) +
-        (Number(ancientRelicModifiers.mpRegenBonus) || 0),
+        (Number(ancientRelicModifiers.mpRegenBonus) || 0) +
+        deepMpRegenBonus,
       undeadAffixBonus:
         (Number(affixModifiers.undeadBonus) || 0) +
         (Number(ancientRelicModifiers.undeadBonus) || 0),
@@ -998,7 +1019,7 @@ export function createCombatDomain(ctx = {}) {
         0.25,
         (Number(tempoModifiers.bossTelegraphReduction) || 0) + equipTelegraphReduction
       ),
-      lifeOnHit: affixModifiers.lifeOnHit,
+      lifeOnHit: affixModifiers.lifeOnHit + deepLifeOnHitBonus,
       croniaGainBonus: Math.min(
         0.5,
         affixModifiers.croniaGainBonus +
@@ -1016,7 +1037,7 @@ export function createCombatDomain(ctx = {}) {
       swingPowerMult: speedProfile.swingPowerMult,
       weaponFamily: speedProfile.weaponFamily,
       attackDelivery: speedProfile.attackDelivery,
-      moveSpeed: cls.moveSpeed * moveSpeedMult,
+      moveSpeed: cls.moveSpeed * moveSpeedMult * deepMoveSpeedMult,
       atkSpeedMult,
       moveSpeedMult,
       weaponEnchant,
@@ -1435,10 +1456,20 @@ export function createCombatDomain(ctx = {}) {
     return Math.max(0, Number(map[skillId]) || 0);
   }
 
+  function getActiveProofTowerDeepModifiers() {
+    const run = state.proofTowerRun;
+    if (!run || !run.active || !run.isDeepStage) return null;
+    if (state.player?.mapId !== PROOF_TOWER_MAP_ID) return null;
+    return run.activeSeason?.modifiers || null;
+  }
+
   function setSkillCooldownRemaining(cls, skillId, sec) {
     const actorState = state.actorState;
     if (!actorState || !skillId) return;
-    const clean = Math.max(0, Number(sec) || 0);
+    const rawSec = Math.max(0, Number(sec) || 0);
+    const deepMods = rawSec > 0 ? getActiveProofTowerDeepModifiers() : null;
+    const cdMult = deepMods ? Math.max(0.4, Number(deepMods.skillCooldownMult || 1)) : 1;
+    const clean = Math.round(rawSec * cdMult * 1000) / 1000;
     const map = ensureSkillCooldownMap(actorState);
     map[skillId] = clean;
     if (skillId === cls?.primarySkill?.id) {
@@ -1791,11 +1822,30 @@ export function createCombatDomain(ctx = {}) {
     const aoeSynergyMult = opts.isAoe
       ? Math.max(1, Number(derivedStats.partySynergy?.aoeDamageMult) || 1)
       : 1;
+    let effDamageMult = aoeSynergyMult > 1 ? damageMult * aoeSynergyMult : damageMult;
+    const deepMods = getActiveProofTowerDeepModifiers();
+    if (deepMods) {
+      effDamageMult *= Number(deepMods.playerDamageMult || 1);
+      if (opts.isSkill) {
+        effDamageMult *= Number(deepMods.playerSkillDamageMult || 1);
+      }
+      if (mob.isProofTowerBoss || mob.tpl?.isBoss) {
+        effDamageMult *= Number(deepMods.vsBossDamageMult || 1);
+      }
+      if (
+        Number(deepMods.executeLowHpMult || 1) > 1 &&
+        Number(deepMods.executeThresholdPct || 0) > 0 &&
+        Number(mob.maxHp) > 0 &&
+        mob.hp / mob.maxHp <= Number(deepMods.executeThresholdPct)
+      ) {
+        effDamageMult *= Number(deepMods.executeLowHpMult);
+      }
+    }
     const curMapForAffinity = state.player ? GameData.MAPS[state.player.mapId] : null;
     const dmgRes = calcCombatDamageWithAffinity({
       atk: derivedStats.atk,
       targetDef: mob.def ?? mob.tpl.def ?? 0,
-      damageMult: aoeSynergyMult > 1 ? damageMult * aoeSynergyMult : damageMult,
+      damageMult: effDamageMult,
       variance,
       isCrit,
       critDamageBonus: Number(derivedStats.critDamageBonus) || 0,
@@ -3702,6 +3752,10 @@ export function createCombatDomain(ctx = {}) {
     }
     // [G3-1] 기사 파티 시너지: 받는 피해 -8%
     dmg = applyPartySynergyDamageTaken(dmg, derivedStats.partySynergy);
+    const deepHitMods = getActiveProofTowerDeepModifiers();
+    if (deepHitMods && Number(deepHitMods.normalHitTakenMult || 1) !== 1) {
+      dmg = Math.max(1, Math.round(dmg * Number(deepHitMods.normalHitTakenMult)));
+    }
 
     if ((player.buffs?.manaShieldRemainSec || 0) > 0) {
       const shieldSk = GameData.SKILLS?.mana_shield || null;
@@ -3994,6 +4048,10 @@ export function createCombatDomain(ctx = {}) {
       { isBoss: Boolean(boss?.tpl?.isBoss ?? true), isTelegraph: true }
     );
     dmg = applyPartySynergyDamageTaken(dmg, derivedStats.partySynergy);
+    const deepTeleMods = getActiveProofTowerDeepModifiers();
+    if (deepTeleMods && Number(deepTeleMods.telegraphDamageTakenMult || 1) !== 1) {
+      dmg = Math.max(1, Math.round(dmg * Number(deepTeleMods.telegraphDamageTakenMult)));
+    }
     if ((player.buffs?.manaShieldRemainSec || 0) > 0) {
       const shieldSk = GameData.SKILLS?.mana_shield || null;
       dmg = resolveManaShieldDamage({
@@ -5302,11 +5360,16 @@ export function createCombatDomain(ctx = {}) {
       if (actorState.potionCd > 0) return false;
       player.consumables[itemId] -= 1;
       actorState.potionCd = 0.55;
-      const heal = calcPotionHealAmount(
+      const rawHeal = calcPotionHealAmount(
         tpl.healHp,
         derivedStats?.talentModifiers,
         player.alignment
       );
+      const deepPotionMods = getActiveProofTowerDeepModifiers();
+      const heal =
+        deepPotionMods && Number(deepPotionMods.potionHealMult || 1) !== 1
+          ? Math.max(1, Math.round(rawHeal * Number(deepPotionMods.potionHealMult)))
+          : rawHeal;
       player.hp = Math.min(derivedStats.maxHp, player.hp + heal);
       SoundEngine.playPotionDrink();
       actions.spawnBurstParticles?.(player.x, player.y, '#f87171', 8);
@@ -10166,6 +10229,8 @@ export function createCombatDomain(ctx = {}) {
   if (!state.proofTowerBoard) {
     state.proofTowerBoard = {
       rankings: [],
+      seasonRankings: [],
+      seasonAffixId: null,
       weekCycleId: null,
       weekRemainingSec: 0,
       lastResult: null,
@@ -10173,9 +10238,9 @@ export function createCombatDomain(ctx = {}) {
     };
   }
 
-  function ensurePlayerProofTowerProgress(player = state.player) {
-    if (!player) return sanitizeProofTowerProgress(null);
-    player.proofTower = sanitizeProofTowerProgress(player.proofTower);
+  function ensurePlayerProofTowerProgress(player = state.player, nowMs = null) {
+    if (!player) return sanitizeProofTowerProgress(null, nowMs);
+    player.proofTower = sanitizeProofTowerProgress(player.proofTower, nowMs);
     return player.proofTower;
   }
 
@@ -10249,17 +10314,21 @@ export function createCombatDomain(ctx = {}) {
     return bossMob;
   }
 
-  function startProofTowerStage(stageNumber) {
+  function startProofTowerStage(stageNumber, opts = null) {
     const player = state.player;
     const actorState = state.actorState;
+    const nowMs =
+      opts?.nowMs !== undefined && Number.isFinite(Number(opts.nowMs))
+        ? Number(opts.nowMs)
+        : Date.now();
     recalcStats();
-    const derivedStats = state.derivedStats;
     const check = evaluateProofTowerEntry({
       stageNumber,
       player,
       actorState,
       mapsById: GameData.MAPS,
-      activeRun: state.proofTowerRun
+      activeRun: state.proofTowerRun,
+      nowMs
     });
     if (!check.ok) {
       actions.log?.(`⚠ [증명의 탑] ${check.msg}`, 'warn');
@@ -10267,38 +10336,54 @@ export function createCombatDomain(ctx = {}) {
     }
 
     const spec = check.stageSpec;
-    player.hp = derivedStats.maxHp;
-    player.mp = derivedStats.maxMp;
     actorState.potionCd = 0;
 
     state.proofTowerRun = {
       active: true,
       settling: false,
       stage: spec.stage,
+      isDeepStage: Boolean(spec.isDeepStage),
+      activeSeason: spec.activeSeason || null,
+      effectiveSpec: spec,
       title: spec.title,
       wardenName: spec.wave2.boss.name,
       wave: 1,
       totalWaves: 2,
       timeLimitSec: spec.timeLimitSec,
+      baseTimeLimitSec: spec.baseTimeLimitSec || spec.timeLimitSec,
       elapsedSec: 0,
       remainSec: spec.timeLimitSec,
-      startedAtMs: Date.now()
+      startedAtMs: nowMs
     };
 
     actions.enterMap?.(PROOF_TOWER_MAP_ID, 14.0, 20.5, true);
+    recalcStats();
+    if (state.derivedStats) {
+      player.hp = state.derivedStats.maxHp;
+      player.mp = state.derivedStats.maxMp;
+    }
     spawnProofTowerWave1(spec);
 
     actorState.autoHunt = true;
     PowerSaveManager.setAutoHuntActive(true);
 
-    actions.log?.(
-      `🗼 [증명의 탑 ${spec.stage}단계] "${spec.title}" 도전 개시! (제한시간 ${spec.timeLimitSec}초 · 웨이브 1 전위 결사대 출현)`,
-      'warn'
-    );
+    if (spec.isDeepStage && spec.activeSeason) {
+      actions.log?.(
+        `🗼 [증명의 탑 심층 ${spec.stage}단계 · 변칙 시즌: ${spec.activeSeason.name}] "${spec.title}" 개시! (제한 ${spec.timeLimitSec}초 · 위협: ${spec.activeSeason.hazardSummary} / 축복: ${spec.activeSeason.boonSummary})`,
+        'warn'
+      );
+    } else {
+      actions.log?.(
+        `🗼 [증명의 탑 ${spec.stage}단계] "${spec.title}" 도전 개시! (제한시간 ${spec.timeLimitSec}초 · 웨이브 1 전위 결사대 출현)`,
+        'warn'
+      );
+    }
     state.callbacks?.onHudUpdate?.();
     return {
       ok: true,
       stage: spec.stage,
+      isDeepStage: Boolean(spec.isDeepStage),
+      activeSeasonId: spec.activeSeason?.id || null,
       timeLimitSec: spec.timeLimitSec
     };
   }
@@ -10306,7 +10391,6 @@ export function createCombatDomain(ctx = {}) {
   function restoreSafeTownAfterProofTower() {
     const player = state.player;
     const actorState = state.actorState;
-    const derivedStats = state.derivedStats || recalcStats();
     if (!player || !actorState) return;
 
     actorState.autoHunt = false;
@@ -10317,11 +10401,12 @@ export function createCombatDomain(ctx = {}) {
     actorState.attackCooldown = 0;
     cancelPendingCombatActions({ resetMotion: true });
 
+    actions.enterMap?.('whisper_isle', 13.0, 14.8, true);
+    const derivedStats = recalcStats() || state.derivedStats;
     if (derivedStats) {
       player.hp = derivedStats.maxHp;
       player.mp = derivedStats.maxMp;
     }
-    actions.enterMap?.('whisper_isle', 13.0, 14.8, true);
     state.callbacks?.onHudUpdate?.();
   }
 
@@ -10402,7 +10487,9 @@ export function createCombatDomain(ctx = {}) {
     run.settling = true;
 
     const stageNum = run.stage;
-    const spec = getProofTowerStageSpec(stageNum);
+    const settleNowMs = run.startedAtMs || Date.now();
+    const spec = run.effectiveSpec || getProofTowerStageSpec(stageNum);
+    const activeSeason = run.activeSeason || null;
     const rawElapsedMs = Math.round(run.elapsedSec * 1000);
     const elapsedMs = Math.max(
       PROOF_TOWER_MIN_VALID_CLEAR_MS,
@@ -10453,11 +10540,15 @@ export function createCombatDomain(ctx = {}) {
       state.proofTowerBoard.lastResult = {
         outcome: 'victory',
         stage: stageNum,
+        isDeepStage: isProofTowerDeepStage(stageNum),
+        seasonName: activeSeason?.name || null,
         title: spec?.title || `${stageNum}단계`,
         wardenName: spec?.wave2?.boss?.name || '',
         elapsedMs: rpcRes.elapsed_ms,
         bestMs: rpcRes.best_ms,
         firstClear: rpcRes.first_clear,
+        seasonGateClaimed: Boolean(rpcRes.season_gate_claimed),
+        seasonBonusCur: Number(rpcRes.season_bonus_cur || 0),
         isNewRecord: rpcRes.is_new_record,
         rewardCur: rpcRes.reward_cur,
         rewardItems: rpcRes.reward_items,
@@ -10465,7 +10556,7 @@ export function createCombatDomain(ctx = {}) {
       };
 
       actions.log?.(
-        `🏆 [증명의 탑 ${stageNum}단계 돌파!] 기록 ${formatProofTowerDuration(rpcRes.elapsed_ms)}${rpcRes.is_new_record ? ' (최단 신기록!)' : ''} · 보상 +${Number(rpcRes.reward_cur).toLocaleString()} 뎅${rpcRes.first_clear ? ' 및 최초 돌파 보급품 수령!' : ''}`,
+        `🏆 [증명의 탑 ${stageNum}단계 돌파!] 기록 ${formatProofTowerDuration(rpcRes.elapsed_ms)}${rpcRes.is_new_record ? ' (최단 신기록!)' : ''} · 보상 +${Number(rpcRes.reward_cur).toLocaleString()} 뎅${rpcRes.first_clear ? ' 및 최초 돌파 보급품 수령!' : ''}${rpcRes.season_gate_claimed ? ' · [주간 심층 시즌 관문 보너스 추가 달성!]' : ''}`,
         'gold'
       );
       state.callbacks?.onInventoryChanged?.();
@@ -10476,18 +10567,21 @@ export function createCombatDomain(ctx = {}) {
         stage: stageNum,
         elapsedMs: rpcRes.elapsed_ms,
         firstClear: rpcRes.first_clear,
+        seasonGateClaimed: Boolean(rpcRes.season_gate_claimed),
+        seasonBonusCur: Number(rpcRes.season_bonus_cur || 0),
         rewardCur: rpcRes.reward_cur,
         rewardItems: rpcRes.reward_items
       };
     }
 
     // 오프라인/헤드리스 단위 테스트 모드 (원격 세션 토큰 미보유 시에만 로컬 규칙으로 정산)
-    const prog = ensurePlayerProofTowerProgress(player);
-    const firstClear = !prog.claimedStages.includes(stageNum);
-    const rewardCur = firstClear ? (spec?.reward?.cronia || 0) : (spec?.reward?.repeatCronia || 0);
-    const rewardItems = firstClear
-      ? (spec?.reward?.items || []).map((it) => ({ item_id: it.itemId, qty: it.qty }))
-      : [];
+    const prog = ensurePlayerProofTowerProgress(player, settleNowMs);
+    const calcRew = computeProofTowerStageClearReward(stageNum, prog, settleNowMs);
+    const firstClear = Boolean(calcRew?.firstClear);
+    const seasonGateClaimed = Boolean(calcRew?.seasonGateClaimedNow);
+    const seasonBonusCur = Number((calcRew?.seasonRepeatBonusCronia || 0) + (calcRew?.seasonGateCronia || 0));
+    const rewardCur = Number(calcRew?.totalCronia || 0);
+    const rewardItems = (calcRew?.items || []).map((it) => ({ item_id: it.itemId, qty: it.qty }));
 
     player.cur = Math.max(0, Math.floor((player.cur ?? player.gold ?? 0) + rewardCur));
     player.gold = player.cur;
@@ -10502,23 +10596,53 @@ export function createCombatDomain(ctx = {}) {
       [String(stageNum)]: isNewRecord ? elapsedMs : prevBest
     };
     const nextHighest = Math.max(prog.highestStage, stageNum);
+
+    const wk = resolveProofTowerWeekCycle(settleNowMs);
+    const isDeep = isProofTowerDeepStage(stageNum);
+    let nextSeasonHighest = prog.seasonCycleId === wk.cycleId ? prog.seasonHighestStage : 0;
+    let nextSeasonBestMs = prog.seasonCycleId === wk.cycleId ? prog.seasonBestMs : null;
+    let nextSeasonClears = prog.seasonCycleId === wk.cycleId ? prog.seasonClears : 0;
+    const nextSeasonClaimed =
+      prog.seasonCycleId === wk.cycleId ? [...prog.seasonClaimedTiers] : [];
+    if (isDeep) {
+      nextSeasonClears += 1;
+      if (stageNum > nextSeasonHighest) {
+        nextSeasonHighest = stageNum;
+        nextSeasonBestMs = elapsedMs;
+      } else if (stageNum === nextSeasonHighest && (!nextSeasonBestMs || elapsedMs < nextSeasonBestMs)) {
+        nextSeasonBestMs = elapsedMs;
+      }
+      if (seasonGateClaimed && !nextSeasonClaimed.includes(stageNum)) {
+        nextSeasonClaimed.push(stageNum);
+      }
+    }
+
     player.proofTower = sanitizeProofTowerProgress({
       highest_stage: nextHighest,
       claimed_stages: firstClear ? [...prog.claimedStages, stageNum] : prog.claimedStages,
       best_times: nextBestTimes,
       best_highest_ms: nextBestTimes[String(nextHighest)] || elapsedMs,
       last_weekly_cycle: prog.lastWeeklyCycle,
-      total_clears: prog.totalClears + 1
-    });
+      total_clears: prog.totalClears + 1,
+      season_cycle_id: wk.cycleId,
+      season_highest_stage: nextSeasonHighest,
+      season_best_ms: nextSeasonBestMs,
+      season_clears: nextSeasonClears,
+      season_claimed_tiers: nextSeasonClaimed
+    }, settleNowMs);
 
     state.proofTowerBoard.lastResult = {
       outcome: 'victory',
       stage: stageNum,
+      isDeepStage: isDeep,
+      seasonName: activeSeason?.name || null,
       title: spec?.title || `${stageNum}단계`,
       wardenName: spec?.wave2?.boss?.name || '',
       elapsedMs,
       bestMs: nextBestTimes[String(stageNum)],
       firstClear,
+      seasonGateClaimed,
+      seasonBonusCur,
       isNewRecord,
       rewardCur,
       rewardItems,
@@ -10532,6 +10656,8 @@ export function createCombatDomain(ctx = {}) {
       stage: stageNum,
       elapsedMs,
       firstClear,
+      seasonGateClaimed,
+      seasonBonusCur,
       rewardCur,
       rewardItems
     };
@@ -10546,7 +10672,9 @@ export function createCombatDomain(ctx = {}) {
       return;
     }
 
-    const spec = getProofTowerStageSpec(run.stage);
+    const spec =
+      run.effectiveSpec ||
+      resolveProofTowerEffectiveStageSpec(run.stage, run.startedAtMs || Date.now());
     if (!spec) {
       failActiveProofTowerRun('FORFEIT');
       return;
@@ -10670,6 +10798,10 @@ export function createCombatDomain(ctx = {}) {
       const res = await StorageService.getProofTowerRankings(limit);
       if (res?.ok) {
         state.proofTowerBoard.rankings = res.rankings;
+        state.proofTowerBoard.seasonRankings = Array.isArray(res.season_rankings)
+          ? res.season_rankings
+          : [];
+        state.proofTowerBoard.seasonAffixId = res.season_affix_id || null;
         state.proofTowerBoard.weekCycleId = res.week_cycle_id;
         state.proofTowerBoard.weekRemainingSec = res.week_remaining_sec;
         state.proofTowerBoard.lastFetchedAt = Date.now();
@@ -10680,9 +10812,11 @@ export function createCombatDomain(ctx = {}) {
       return res;
     }
 
+    const nowMs = Date.now();
     const player = state.player;
-    const prog = ensurePlayerProofTowerProgress(player);
-    const week = resolveProofTowerWeekCycle(Date.now());
+    const prog = ensurePlayerProofTowerProgress(player, nowMs);
+    const week = resolveProofTowerWeekCycle(nowMs);
+    const activeSeason = resolveProofTowerWeeklyAffixSeason(nowMs);
     const rows =
       player && prog.highestStage > 0
         ? [
@@ -10698,13 +10832,32 @@ export function createCombatDomain(ctx = {}) {
             }
           ]
         : [];
+    const seasonRows =
+      player && prog.seasonCycleId === week.cycleId && prog.seasonHighestStage >= PROOF_TOWER_DEEP_MIN_STAGE
+        ? [
+            {
+              character_id: player.id || 'local_self',
+              nickname: player.nickname || '영웅',
+              class_id: player.classId || 'knight',
+              level: player.level || 60,
+              power_score: player.powerScore || 120,
+              season_highest_stage: prog.seasonHighestStage,
+              season_best_ms: prog.seasonBestMs,
+              season_clears: prog.seasonClears
+            }
+          ]
+        : [];
     state.proofTowerBoard.rankings = rows;
+    state.proofTowerBoard.seasonRankings = seasonRows;
+    state.proofTowerBoard.seasonAffixId = activeSeason.id;
     state.proofTowerBoard.weekCycleId = week.cycleId;
     state.proofTowerBoard.weekRemainingSec = week.remainingSec;
-    state.proofTowerBoard.lastFetchedAt = Date.now();
+    state.proofTowerBoard.lastFetchedAt = nowMs;
     return {
       ok: true,
       rankings: rows,
+      season_rankings: seasonRows,
+      season_affix_id: activeSeason.id,
       week_cycle_id: week.cycleId,
       week_remaining_sec: week.remainingSec
     };
@@ -10713,8 +10866,10 @@ export function createCombatDomain(ctx = {}) {
   function getProofTowerState(nowMs = Date.now()) {
     const player = state.player;
     const derived = state.derivedStats || (player ? recalcStats() : null);
-    const progress = ensurePlayerProofTowerProgress(player);
+    const progress = ensurePlayerProofTowerProgress(player, nowMs);
     const weekCycle = resolveProofTowerWeekCycle(nowMs);
+    const activeSeason = resolveProofTowerWeeklyAffixSeason(nowMs);
+    const seasonRotation = getProofTowerSeasonRotationPreview(nowMs, 6);
     const weeklyReward = computeProofTowerWeeklyReward(progress.highestStage);
     const weeklyClaimed = Boolean(
       progress.highestStage >= 1 && progress.lastWeeklyCycle === weekCycle.cycleId
@@ -10725,9 +10880,13 @@ export function createCombatDomain(ctx = {}) {
 
     return {
       maxStage: PROOF_TOWER_MAX_STAGE,
+      baseMaxStage: PROOF_TOWER_BASE_MAX_STAGE,
+      deepMinStage: PROOF_TOWER_DEEP_MIN_STAGE,
       stages: PROOF_TOWER_STAGES,
       progress,
       weekCycle,
+      activeSeason,
+      seasonRotation,
       weeklyReward,
       weeklyClaimed,
       activeRun: state.proofTowerRun?.active
@@ -10738,7 +10897,10 @@ export function createCombatDomain(ctx = {}) {
         : null,
       lastResult: state.proofTowerBoard?.lastResult || null,
       rankings: state.proofTowerBoard?.rankings || [],
-      evaluateStageReadiness: (stNum) => evaluateProofTowerReadiness(stNum, derived, player)
+      seasonRankings: state.proofTowerBoard?.seasonRankings || [],
+      resolveEffectiveStage: (stNum) => resolveProofTowerEffectiveStageSpec(stNum, nowMs),
+      computeClearRewardPreview: (stNum) => computeProofTowerStageClearReward(stNum, progress, nowMs),
+      evaluateStageReadiness: (stNum) => evaluateProofTowerReadiness(stNum, derived, player, { nowMs })
     };
   }
 
@@ -11433,7 +11595,8 @@ export function createCombatDomain(ctx = {}) {
     }
 
     if (action === 'jump_proof_tower_stage') {
-      const targetStage = Math.max(1, Math.min(20, Math.floor(Number(payload.stage) || 1)));
+      const targetStage = Math.max(1, Math.min(PROOF_TOWER_MAX_STAGE, Math.floor(Number(payload.stage) || 1)));
+      const reqTowerLv = isProofTowerDeepStage(targetStage) ? PROOF_TOWER_DEEP_MIN_LEVEL : 20;
       if (state.proofTowerRun?.active) {
         forfeitProofTowerRun({ silent: true });
       }
@@ -11449,8 +11612,8 @@ export function createCombatDomain(ctx = {}) {
       const preStage = Math.max(targetStage - 1, Number(player.proofTower?.highestStage || 0));
       const token = SessionManager.getToken() || StorageService.getSession()?.token || '';
       if (token) {
-        if (Number(player.level || 1) < 20) {
-          const lvRes = await StorageService.executeGmAction('set_level', { level: 20 });
+        if (Number(player.level || 1) < reqTowerLv) {
+          const lvRes = await StorageService.executeGmAction('set_level', { level: reqTowerLv });
           if (!lvRes?.ok) return lvRes;
         }
         if (preStage > Number(player.proofTower?.highestStage || 0)) {
@@ -11462,7 +11625,7 @@ export function createCombatDomain(ctx = {}) {
         }
         await reloadAuthoritativeCharacter({ preserveLocalPosition: true });
       } else {
-        if (Number(player.level || 1) < 20) player.level = 20;
+        if (Number(player.level || 1) < reqTowerLv) player.level = reqTowerLv;
         player.proofTower = sanitizeProofTowerProgress({
           ...(player.proofTower || {}),
           highest_stage: preStage
