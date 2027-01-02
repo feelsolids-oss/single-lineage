@@ -242,6 +242,9 @@ export function createInputDomain(ctx = {}) {
         } else if (k === 'n' && !e.ctrlKey && !e.metaKey && !e.altKey) {
           e.preventDefault();
           state.callbacks?.onOpenModal?.('ancientrelic');
+        } else if (k === 'l' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault();
+          state.callbacks?.onOpenModal?.('abyssrift');
         }
       });
 

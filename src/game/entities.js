@@ -46,6 +46,10 @@ import {
   getEquipSellRarityLabel,
   shouldAutoSellDroppedEquip
 } from '../core/equipAutoSell.js';
+import {
+  ABYSS_RIFT_MAP_ID,
+  resolveAbyssRiftInstanceTopic
+} from '../core/abyssRiftRaid.js';
 
 export const PLAYER_COLLISION_RADIUS = 0.34;
 const COLLISION_SKIN_EPS = 0.025;
@@ -147,7 +151,7 @@ export function createEntitiesDomain(ctx = {}) {
 
   function isPointInSafePad(map, wx, wy) {
     if (!map) return false;
-    if (map.isProofTower) return false;
+    if (map.isProofTower || map.isAbyssRift) return false;
     if (map.isSafeZone || map.safe) return true;
     if (
       Number.isFinite(map.spawnX) &&
@@ -217,7 +221,11 @@ export function createEntitiesDomain(ctx = {}) {
     const map = GameData.MAPS[normId] || GameData.MAPS.whisper_isle;
     const enteringProofTower = Boolean(map.isProofTower);
     const leavingProofTower = prevMapId === 'proof_tower';
-    if (prevMapId && prevMapId !== map.id && !enteringProofTower && !leavingProofTower) {
+    const enteringAbyssRift = Boolean(map.isAbyssRift);
+    const leavingAbyssRift = prevMapId === ABYSS_RIFT_MAP_ID;
+    const enteringVirtualRaid = enteringProofTower || enteringAbyssRift;
+    const leavingVirtualRaid = leavingProofTower || leavingAbyssRift;
+    if (prevMapId && prevMapId !== map.id && !enteringVirtualRaid && !leavingVirtualRaid) {
       actions.beforeOpenFieldMapLeave?.(prevMapId);
     }
     state.mapEnteredAt = Date.now();
@@ -260,7 +268,7 @@ export function createEntitiesDomain(ctx = {}) {
       state.evasionState.chosenSide = 0;
     }
 
-    if (enteringProofTower) {
+    if (enteringVirtualRaid) {
       state.actorState.autoSafeStandby = false;
       state.forestBossKillGauge = 0;
     } else if (!map.isSafeZone) {
@@ -303,19 +311,40 @@ export function createEntitiesDomain(ctx = {}) {
       state.callbacks?.onHudUpdate?.();
       return true;
     }
+    if (enteringAbyssRift) {
+      const partyId = state.socialState?.party?.id || null;
+      const partyCount = Math.max(
+        1,
+        Number(state.socialState?.party?.member_count || state.socialState?.partyMembers?.length || 1)
+      );
+      if (
+        state.activeCharacterId &&
+        partyId &&
+        partyCount >= 2 &&
+        !player.isGm &&
+        typeof actions.handoffMultiplayerMap === 'function'
+      ) {
+        const nextProfile = buildPresenceProfile();
+        const topicOverride = resolveAbyssRiftInstanceTopic(partyId, Boolean(player.isGm));
+        actions.handoffMultiplayerMap(map.id, nextProfile, prevMapId, { topicOverride }).catch(() => {});
+      }
+      actions.refreshPartySynergy?.({ force: true });
+      state.callbacks?.onHudUpdate?.();
+      return true;
+    }
     if (state.session) {
       SessionManager.recordPositionSnapshot(player, state.session.secretCode);
     }
     state.lastSnapshotX = player.x;
     state.lastSnapshotY = player.y;
     state.lastSnapshotMap = player.mapId;
-    if (!leavingProofTower) {
+    if (!leavingVirtualRaid) {
       actions.onOpenFieldMapEntered?.(map, state.mapEnteredAt);
     }
     const nextProfile = buildPresenceProfile();
     if (state.activeCharacterId) {
       const rtCurrentMap = state.net?.RealtimeClient?.getCurrentMapId?.() || '';
-      const shouldHandoff = leavingProofTower
+      const shouldHandoff = leavingVirtualRaid
         ? Boolean(rtCurrentMap && rtCurrentMap !== map.id)
         : Boolean((prevMapId && prevMapId !== map.id) || (rtCurrentMap && rtCurrentMap !== map.id));
       if (shouldHandoff && typeof actions.handoffMultiplayerMap === 'function') {
@@ -482,6 +511,65 @@ export function createEntitiesDomain(ctx = {}) {
     mob.spawnSeq = ++state.monsterSpawnSeq;
     mob.isProofTowerMob = true;
     mob.isProofTowerBoss = Boolean(isBoss);
+    mob.targetActorId = null;
+    mob.firstAttackerId = null;
+    mob.threatByActor = new Map();
+    state.monsters.push(mob);
+    return mob;
+  }
+
+  function spawnAbyssRiftMonster(mobSpec, { x, y, uid, isBoss = false, isMidBoss = false, slotId = 0 } = {}) {
+    const map = GameData.MAPS.abyss_rift;
+    const baseTpl =
+      GameData.MONSTERS[mobSpec?.baseMonsterId] ||
+      (isBoss ? GameData.MONSTERS.ashen_archwyrm_velkor : GameData.MONSTERS.bloodstone_executor);
+    if (!baseTpl || !map || !mobSpec) return null;
+
+    const pos = findWalkablePointNear(map, Number(x ?? 17.0), Number(y ?? 14.8), isBoss ? 0.6 : 1.7);
+    const maxHp = Math.max(1, Math.floor(Number(mobSpec.maxHp ?? mobSpec.hp ?? 2000)));
+    const customTpl = {
+      ...baseTpl,
+      id: baseTpl.id,
+      name: String(mobSpec.name || baseTpl.name),
+      level: Math.max(1, Math.floor(Number(mobSpec.level || baseTpl.level || 45))),
+      isBoss: Boolean(isBoss),
+      hp: maxHp,
+      maxHp,
+      atk: Math.max(1, Math.floor(Number(mobSpec.atk || 120))),
+      def: Math.max(0, Math.floor(Number(mobSpec.def || 0))),
+      exp: 0,
+      lawGain: 0,
+      goldMin: 0,
+      goldMax: 0,
+      drops: [],
+      speed: Number(mobSpec.speed || baseTpl.speed || 2.6),
+      moveSpeed: Number(mobSpec.speed || baseTpl.moveSpeed || 2.6),
+      attackRange: Number(mobSpec.attackRange || baseTpl.attackRange || 1.9),
+      attackInterval: Number(mobSpec.attackInterval || baseTpl.attackInterval || 1.0),
+      aggroRange: 30,
+      leashRange: 38,
+      tags: Array.isArray(mobSpec.tags) ? [...mobSpec.tags] : ['demon'],
+      size: mobSpec.size || (isBoss ? 'large' : baseTpl.size || 'normal'),
+      patterns: Array.isArray(mobSpec.patterns) ? mobSpec.patterns : []
+    };
+
+    const mob = createMonsterState(
+      customTpl,
+      { x: pos.x, y: pos.y, homeX: 17.0, homeY: 14.8 },
+      uid || `arr_mob_${++state.monsterSpawnSeq}`,
+      {
+        facing: -1,
+        animTimer: 0,
+        attackCd: isBoss ? 0.45 : 0.35,
+        idleTimer: 0.18
+      }
+    );
+    mob.slotId = Number.isInteger(slotId) ? slotId : 0;
+    mob.zoneIdx = -1;
+    mob.spawnSeq = ++state.monsterSpawnSeq;
+    mob.isAbyssRiftMob = true;
+    mob.isAbyssRiftBoss = Boolean(isBoss && !isMidBoss);
+    mob.isAbyssRiftMidBoss = Boolean(isMidBoss);
     mob.targetActorId = null;
     mob.firstAttackerId = null;
     mob.threatByActor = new Map();
@@ -2493,6 +2581,7 @@ export function createEntitiesDomain(ctx = {}) {
     findWalkablePointNear,
     spawnMonsterInZone,
     spawnProofTowerMonster,
+    spawnAbyssRiftMonster,
     spawnFieldBoss,
     gmSpawnBossNow,
     hydrateWorldFromSharedSnapshot,

@@ -330,6 +330,11 @@ single-lineage/
 - **4대 고대 유물 각인 (`api_imprint_ancient_relic`, 단축키 `N`, `ancientRelicPanel.js`)**: 만렙 초과 경험치 + 잉여 보스 재료 + 뎅을 소각하여 **업화의 투신 성물**(`relic_crimson_blade`, 공격·치명), **불멸의 성채 성물**(`relic_iron_bastion`, 방어·HP), **심연의 비전 성배**(`relic_arcane_chalice`, MP·명중·언데드 피해·MP회복), **고룡의 제왕 인장**(`relic_wyrm_sovereign`, 공·방·HP·보스 예고 장판 감쇄) 각 `1~10단계`(총 `40단계`, 총 `6,560만 EXP`)를 영구 각인하며, 합산 `10 / 20 / 30 / 40단계` 달성 시 4단계 유물 공명 마일스톤(처치 뎅 `+4%`·보스 장판 `-3%` 등)이 추가 해금된다.
 - **10-슬롯 장비 부위 각성 (`api_awaken_equipment_slot`, `paperDollView.js`)**: 신규 테이블이나 `character_items.random_stats` 스키마 변경 없이 10개 장비 부위(`weapon`, `sub`, `helm`, `armor`, `cloak`, `gloves`, `boots`, `ring1`, `ring2`, `necklace`)별로 감정 완료된 일정 강화 이상(일반 무기 `+7/+9/+12/+15/+18`, 불안정 무구 `+3/+5/+8/+11/+14`, 방어구·장신구 `+5/+7/+10/+12/+15`)의 영웅·전설 장비 착용 상태에서 잉여 보스 재료 7종과 뎅을 소각해 `★1성~★5성`(총 `50성`)을 영구 개방한다. 슬롯 성급은 장비를 교체해도 영구 유지되며 해당 슬롯에 감정 완료된 영웅·전설 장비가 실제 착용 중일 때 공명 능력치와 페이퍼돌 `★1~★5` 배지 및 전투력 보너스(`유물 단계 × 35 + 활성 각성 성급 × 60`)가 발동한다.
 
+### 4.27 1번 엔드컨텐츠: 심연의 균열 토벌전 — 4인 파티 협동 웨이브 · 보스 레이드 (`Phase C35`)
+- **심연의 균열 토벌전 (`abyssRiftRaid.js`, `abyssRiftPanel.js`, 단축키 `L`)**: `속삭임 섬` 안전지대에서 출정하는 34×34 다크 판타지 현무암·화산 균열 아레나(`abyss_rift`, 비열거형 인스턴스 맵으로 기존 12개 오픈필드·밸런스·20인 부하 시뮬레이터 불변). **1티어(`균열 전초`, Lv.45+, `균열 감시자 바르곤`)** → **2티어(`심연 회랑`, Lv.52+, `혈석 파멸주 카르낙`)** → **3티어(`잿빛 파멸핵`, Lv.57+, `잿빛 균열 폭군 모르드라크`)** → **4티어(`공허 대균열`, Lv.60, `공허의 대균열주 아자르콘`)** 순차 해금 4단계로 구성되며, 각 티어는 제한시간(`150~195초`) 내 **[웨이브 1: 선봉 쇄도] → [웨이브 2: 결계 수호장 + 원거리 사제] → [웨이브 3: 레이드 대보스 + 복합 예고 장판]** 으로 진행된다. 실패·전투 불능·포기 귀환 시 경험치·성향·성소 속박 페널티가 0%이며 즉시 `속삭임 섬`으로 안전 복귀한다.
+- **1~4인 파티 협동 스케일링 & 격리 채널 (`resolveAbyssRiftPartyScaling`, `resolveAbyssRiftInstanceTopic`)**: 솔로(1인) 도전은 물론 2~4인 파티 편성 시 적 체력(`1.00x / 1.55x / 2.05x / 2.50x`, 인당 요구 화력 부담 완화)과 **협동 토벌 보상 배율(`100% / 120% / 135% / 155%`)**, 이종 직업 시너지(`partySynergy.js`), 파티 격리 맵 토픽(`abyss_rift_p_<partyHex>`, 총 Realtime 채널 6개 상한 및 솔로 무전송 게이트 유지)이 자동 연동된다.
+- **서버 권위 주간 토벌 정산 & 토벌 랭킹 (`characters.abyss_rift`, `api_abyss_rift_complete`, `api_abyss_rift_rankings`)**: 신규 테이블 추가 없이 서버에서 직접 `public.party_members`를 조회해 실제 파티 인원(`1..4`, GM 격리)을 권위 산출한다. 티어별 **최초 토벌 보상**(영구 1회 확정 대량 뎅 + `결속의 심연 결정`·`축복의 강화 서`·`비전 도약 강화 서`·`검은 비늘`·`고룡의 업화 심장`, 주간 횟수 미차감), 7일 UTC 에포크(`arr_<idx>`) **주간 정규 풀보상(주 3회 × 파티 배율)**, 3회 소진 후 파티 도우미를 위한 **반복 협동 보상(`repeatCronia` × 파티 배율)** 을 원자 지급하며, 4티어 최초 토벌 시 전광판 축하 공지와 무잠금 토벌 랭킹(최대 20위, GM 제외)을 제공한다.
+
 ---
 
 ## 5. 공유 Supabase (`GOWON`) 데이터베이스 & RPC 레퍼런스
@@ -352,6 +357,7 @@ single-lineage/
   - `proof_tower jsonb NOT NULL DEFAULT '{}'::jsonb` (`C23`, 증명의 탑 최고 단계·최단 기록·수령 단계·주간 정산 회차)
   - `is_gm boolean NOT NULL DEFAULT false` (`C30`, 서버 권위 테스트 운영자 식별 및 경제·소셜·랭킹 격리 플래그)
   - `ancient_relic jsonb NOT NULL DEFAULT '{}'::jsonb` (`C34`, Lv.60 만렙 초과 경험치 `earned_exp`/`spent_exp`, 4대 고대 유물 단계 `relics`, 10-슬롯 장비 각성 성급 `slot_awakenings`)
+  - `abyss_rift jsonb NOT NULL DEFAULT '{}'::jsonb` (`C35`, 심연의 균열 토벌전 최고 티어 `1..4`, 티어별 최단 기록, 최초 수령 티어, 주간 에포크 `arr_<idx>` 및 주간 토벌 횟수 `0..3+`)
 - **`public.character_items` (및 `guild_warehouse_items`, `mail_items`, `trade_items`) 주요 확장 컬럼**:
   - `affix_id text DEFAULT NULL` (`C14/C18`, 8종 감정 접두 옵션 `keen/fierce/sturdy/vital/arcane/vampiric/avarice/warding` `CHECK` 제약 및 비장비 아이템 부여 차단)
   - `locked boolean NOT NULL DEFAULT false` (`C19`, `character_items` 장비 잠금 보호)
@@ -360,11 +366,12 @@ single-lineage/
 - **`public.guilds` 주요 확장 컬럼**:
   - `sanctuary_cycle_id text DEFAULT NULL`, `sanctuary_score bigint NOT NULL DEFAULT 0`, `sanctuary_holder_until timestamptz DEFAULT NULL`, `sanctuary_reward_cycle text DEFAULT NULL` (`C7`)
 
-### 5.3 핵심 서버 권위 RPC 목록 (총 64개 RPC 중 주요 엔드포인트)
+### 5.3 핵심 서버 권위 RPC 목록 (총 66개 RPC 중 주요 엔드포인트)
 
 | 분류 | RPC 함수명 | 핵심 역할 및 잠금/검증 규칙 |
 | --- | --- | --- |
-| 헬스/인증 | `api_health()`, `api_auth_character(p_room, p_name, p_pin)` | 스키마 버전(`20270102100000_phase_c34_ancient_relic_imprint_and_equip_awakening`), `ancient_relic_imprint_enabled = true`, `equip_slot_awakening_enabled = true`, `gm_console_enabled = true`, `gm_strict_economy_isolation = true`, `equip_slot_count = 10`, `equip_affix_count = 8`, `equip_affix_tier_max = 5`, `hero_reforge_cronia_cost = 100000`, `legend_reforge_cronia_cost = 500000`, `unidentified_hero_gear_enabled = true`, `identify_scroll_shop_only = true`, `shop_catalog_count = 32`, `holy_water_removed = true`, `boss_kills_threshold = 500`, 20인 정원 및 PIN 잠금 검증 |
+| 헬스/인증 | `api_health()`, `api_auth_character(p_room, p_name, p_pin)` | 스키마 버전(`20270102110000_phase_c35_abyss_rift_party_raid`), `abyss_rift_raid_enabled = true`, `abyss_rift_max_tier = 4`, `abyss_rift_weekly_cap = 3`, `ancient_relic_imprint_enabled = true`, `equip_slot_awakening_enabled = true`, `gm_console_enabled = true`, `gm_strict_economy_isolation = true`, `equip_slot_count = 10`, `equip_affix_count = 8`, `equip_affix_tier_max = 5`, `hero_reforge_cronia_cost = 100000`, `legend_reforge_cronia_cost = 500000`, `unidentified_hero_gear_enabled = true`, `identify_scroll_shop_only = true`, `shop_catalog_count = 32`, `holy_water_removed = true`, `boss_kills_threshold = 500`, 20인 정원 및 PIN 잠금 검증 |
+| 심연의 균열 | `api_abyss_rift_complete(p_session_token, p_tier, p_clear_ms)`, `api_abyss_rift_rankings(p_session_token, p_limit)` | `characters FOR UPDATE` 잠금, 레벨(`45/52/57/60`)·순차 티어 해금·유효 시간(`>= 3500ms`) 검증 후 `party_members` 권위 파티 인원(`1..4`) 기반 협동 배율(`100/120/135/155%`)로 최초/주간(3회)/반복 보상을 원자 지급하고 4티어 최초 토벌 전광판 공지 및 무잠금 20위 랭킹(GM 제외) 제공 |
 | 유물 각인/장비 각성 | `api_imprint_ancient_relic(p_session_token, p_relic_id, p_client_earned_exp)`, `api_awaken_equipment_slot(p_session_token, p_slot)` | `characters FOR UPDATE` 잠금 및 `level >= 60` 서버 검증 후 만렙 초과 경험치(`spent_exp`)·보스 재료·뎅을 원자 차감하여 4대 고대 유물(1~10단계) 및 10-슬롯 장비 각성(★1~★5)을 확정 저장하고 `calc_character_combat_stats`·`power_score`를 즉시 재산출 |
 | 운영자 콘솔 | `api_gm_action(p_session_token, p_action, p_payload)` | `characters FOR UPDATE` 잠금 및 `is_gm = true` 서버 재검증, 전 지급 아이템 `bound = true` 강제 및 `audit_log` 기록 |
 | 장비 감정/재연마 | `api_identify_equip(p_session_token, p_target)`, `api_reforge_equip_affix(p_session_token, p_target)` | 상점 전용 `identify_scroll` 1장 원자 차감 후 미감정 영웅·전설 장비에 8종 접두 + 1~5단계(`affix_tier`) CSPRNG 확정 저장(리세마라 차단); 재연마는 영웅 10만 / 전설 50만 뎅을 차감해 새 접두 + 1~5단계를 동시 재추첨 |

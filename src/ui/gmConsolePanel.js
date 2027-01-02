@@ -107,6 +107,7 @@ export function createGmConsolePanelController({
   let selectedBossId = '';
   let allowDuplicateBoss = false;
   let selectedTowerStage = 1;
+  let selectedRiftTier = 1;
   let noticeTone = 'gold';
   let noticeText = '';
 
@@ -577,6 +578,18 @@ export function createGmConsolePanelController({
             <button type="button" class="gmc-btn accent" id="gmcBtnJumpTower" ${busy ? 'disabled' : ''}>즉시 입장</button>
             <button type="button" class="gmc-btn danger-soft" id="gmcBtnResetTower" ${busy ? 'disabled' : ''}>기록 초기화</button>
           </div>
+
+          <div class="gmc-sub-label">🌋 심연의 균열 토벌전 (1~4티어) 즉시 출정 · 해금 · 초기화</div>
+          <div class="gmc-inline-form">
+            <select id="gmcSelectRiftTier" class="gmc-select">
+              ${[1, 2, 3, 4]
+                .map((tr) => `<option value="${tr}" ${selectedRiftTier === tr ? 'selected' : ''}>심연의 균열 ${tr}티어</option>`)
+                .join('')}
+            </select>
+            <button type="button" class="gmc-btn accent" id="gmcBtnJumpRift" ${busy ? 'disabled' : ''}>즉시 출정</button>
+            <button type="button" class="gmc-btn" id="gmcBtnUnlockAllRift" ${busy ? 'disabled' : ''}>4티어 해금</button>
+            <button type="button" class="gmc-btn danger-soft" id="gmcBtnResetRift" ${busy ? 'disabled' : ''}>초기화</button>
+          </div>
         </section>
       </div>
     `;
@@ -885,6 +898,21 @@ export function createGmConsolePanelController({
     });
     root.querySelector('#gmcBtnResetTower')?.addEventListener('click', () => {
       runAction('set_proof_tower', { reset: true });
+    });
+    root.querySelector('#gmcSelectRiftTier')?.addEventListener('change', (e) => {
+      selectedRiftTier = Math.max(1, Math.min(4, Number(e.target.value) || 1));
+    });
+    root.querySelector('#gmcBtnJumpRift')?.addEventListener('click', () => {
+      const sel = root.querySelector('#gmcSelectRiftTier');
+      const tr = Math.max(1, Math.min(4, Number(sel?.value || selectedRiftTier) || 1));
+      selectedRiftTier = tr;
+      runAction('jump_abyss_rift_tier', { tier: tr }, { closeAfter: true });
+    });
+    root.querySelector('#gmcBtnUnlockAllRift')?.addEventListener('click', () => {
+      runAction('unlock_abyss_rift', { highest_tier: 4, reset_weekly: true });
+    });
+    root.querySelector('#gmcBtnResetRift')?.addEventListener('click', () => {
+      runAction('unlock_abyss_rift', { reset: true });
     });
 
     // 운영 공지 탭 이벤트

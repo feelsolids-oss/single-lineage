@@ -117,6 +117,23 @@ import {
   evaluateProofTowerReadiness,
   formatProofTowerDuration
 } from '../core/proofTower.js';
+import {
+  ABYSS_RIFT_MAP_ID,
+  ABYSS_RIFT_MAX_TIER,
+  ABYSS_RIFT_TOTAL_WAVES,
+  ABYSS_RIFT_WEEKLY_FULL_REWARD_CAP,
+  ABYSS_RIFT_TIERS,
+  ABYSS_RIFT_MIN_VALID_CLEAR_MS,
+  getAbyssRiftTierSpec,
+  resolveAbyssRiftWeekClock,
+  resolveAbyssRiftPartyScaling,
+  sanitizeAbyssRiftProgress,
+  evaluateAbyssRiftEntry,
+  computeAbyssRiftClearReward,
+  buildAbyssRiftWaveEntitiesSpec,
+  evaluateAbyssRiftReadiness,
+  formatAbyssRiftDuration
+} from '../core/abyssRiftRaid.js';
 import { PowerSaveManager } from '../core/powerSave.js';
 import { RemotePlayers } from './remotePlayers.js';
 import { createPartyExpBatcher } from '../core/expBatcher.js';
@@ -1113,8 +1130,10 @@ export function createCombatDomain(ctx = {}) {
     const curMap = GameData.MAPS[player.mapId];
     const inSafeZone = isSafeZoneMap(curMap);
     const inProofTower = Boolean(curMap?.isProofTower || player.mapId === PROOF_TOWER_MAP_ID);
+    const inAbyssRift = Boolean(curMap?.isAbyssRift || player.mapId === ABYSS_RIFT_MAP_ID);
+    const inVirtualRaid = inProofTower || inAbyssRift;
 
-    if (curMap && !inSafeZone && !inProofTower) {
+    if (curMap && !inSafeZone && !inVirtualRaid) {
       const crisis = evaluateAutoCrisisEscape({
         hp: player.hp,
         maxHp: derivedStats.maxHp,
@@ -1157,7 +1176,7 @@ export function createCombatDomain(ctx = {}) {
     }
 
     if (hpPct <= player.autoSettings.autoPotionPct && actorState.potionCd <= 0) {
-      if (inProofTower && (player.consumables.conc_potion || 0) > 0) {
+      if (inVirtualRaid && (player.consumables.conc_potion || 0) > 0) {
         useConsumableItem('conc_potion', true);
       } else if ((player.consumables.red_potion || 0) > 0) {
         useConsumableItem('red_potion', true);
@@ -4045,6 +4064,10 @@ export function createCombatDomain(ctx = {}) {
       failActiveProofTowerRun('DEFEAT_DEATH');
       return;
     }
+    if (player.mapId === ABYSS_RIFT_MAP_ID || state.abyssRiftRun?.active) {
+      failActiveAbyssRiftRaid('DEFEAT_DEATH');
+      return;
+    }
 
     const curLv = Math.max(1, Math.min(MAX_LEVEL, Math.floor(Number(player.level) || 1)));
     const prevExp = Math.max(0, Math.floor(Number(player.exp) || 0));
@@ -4416,6 +4439,16 @@ export function createCombatDomain(ctx = {}) {
     if (mob?.isProofTowerMob || player?.mapId === PROOF_TOWER_MAP_ID) {
       actions.spawnBurstParticles?.(mob.x, mob.y, mob.isProofTowerBoss ? '#fbbf24' : '#f87171', mob.isProofTowerBoss ? 32 : 12);
       onProofTowerMonsterKilled(mob);
+      return;
+    }
+    if (mob?.isAbyssRiftMob || player?.mapId === ABYSS_RIFT_MAP_ID) {
+      actions.spawnBurstParticles?.(
+        mob.x,
+        mob.y,
+        mob.isAbyssRiftBoss ? '#fbbf24' : mob.isAbyssRiftMidBoss ? '#c084fc' : '#f87171',
+        mob.isAbyssRiftBoss ? 36 : mob.isAbyssRiftMidBoss ? 22 : 12
+      );
+      onAbyssRiftMonsterKilled(mob);
       return;
     }
 
@@ -5125,6 +5158,11 @@ export function createCombatDomain(ctx = {}) {
         state.callbacks?.onInventoryChanged?.();
         return true;
       }
+      if (player.mapId === ABYSS_RIFT_MAP_ID || state.abyssRiftRun?.active) {
+        failActiveAbyssRiftRaid('FORFEIT');
+        state.callbacks?.onInventoryChanged?.();
+        return true;
+      }
       transitionToWhisperIsleReturn({
         itemId,
         tpl,
@@ -5327,6 +5365,11 @@ export function createCombatDomain(ctx = {}) {
       }
       if (player.mapId === PROOF_TOWER_MAP_ID || state.proofTowerRun?.active) {
         failActiveProofTowerRun('FORFEIT');
+        state.callbacks?.onInventoryChanged?.();
+        return true;
+      }
+      if (player.mapId === ABYSS_RIFT_MAP_ID || state.abyssRiftRun?.active) {
+        failActiveAbyssRiftRaid('FORFEIT');
         state.callbacks?.onInventoryChanged?.();
         return true;
       }
@@ -6283,6 +6326,9 @@ export function createCombatDomain(ctx = {}) {
     }
     if (c.proof_tower !== undefined) {
       player.proofTower = sanitizeProofTowerProgress(c.proof_tower);
+    }
+    if (c.abyss_rift !== undefined) {
+      player.abyssRift = sanitizeAbyssRiftProgress(c.abyss_rift);
     }
     const newLevel = Math.max(1, Math.min(MAX_LEVEL, Math.floor(Number(c.level) || player.level)));
     const newExp = isMaxLevel(newLevel) ? 0 : Math.max(0, Math.floor(Number(c.exp) || 0));
@@ -10696,6 +10742,566 @@ export function createCombatDomain(ctx = {}) {
     };
   }
 
+  // ---------------------------------------------------------------------------
+  // [Phase C35] 1번 엔드컨텐츠: 심연의 균열 토벌전 (4인 파티 협동 웨이브 · 보스 레이드)
+  // ---------------------------------------------------------------------------
+  if (!state.abyssRiftBoard) {
+    state.abyssRiftBoard = {
+      rankings: [],
+      weeklyEpoch: null,
+      weekRemainingSec: 0,
+      lastResult: null,
+      lastFetchedAt: 0
+    };
+  }
+
+  function ensurePlayerAbyssRiftProgress(player = state.player, nowMs = Date.now()) {
+    if (!player) return sanitizeAbyssRiftProgress(null, nowMs);
+    player.abyssRift = sanitizeAbyssRiftProgress(player.abyssRift ?? player.abyss_rift, nowMs);
+    return player.abyssRift;
+  }
+
+  function resolveCurrentAbyssRiftPartyContext(player = state.player) {
+    if (!player || isGmCharacter(player)) {
+      return resolveAbyssRiftPartyScaling(1, [player?.classId || 'knight']);
+    }
+    const members = Array.isArray(state.socialState?.partyMembers)
+      ? state.socialState.partyMembers.filter(
+          (m) => m && (m.status === undefined || m.status === null || m.status === 'joined')
+        )
+      : [];
+    const partyCount = Math.max(
+      1,
+      Math.min(4, Number(state.socialState?.party?.member_count || members.length || 1))
+    );
+    const classIds =
+      members.length >= 2
+        ? members.map((m) => m.class_id ?? m.classId ?? 'knight')
+        : [player.classId || 'knight'];
+    return resolveAbyssRiftPartyScaling(partyCount, classIds);
+  }
+
+  function spawnAbyssRiftWave(tierSpec, waveNum, partyCount = 1) {
+    const specs = buildAbyssRiftWaveEntitiesSpec({
+      tier: tierSpec,
+      wave: waveNum,
+      partyCount
+    });
+    let leadTarget = null;
+    for (const sp of specs) {
+      const mob = actions.spawnAbyssRiftMonster?.(sp, {
+        x: sp.x,
+        y: sp.y,
+        uid: sp.uid,
+        isBoss: Boolean(sp.isBoss),
+        isMidBoss: Boolean(sp.isMidBoss),
+        slotId: sp.slotId
+      });
+      if (mob && (sp.isRaidBoss || sp.isMidBoss || !leadTarget)) {
+        leadTarget = mob;
+      }
+    }
+
+    if (waveNum >= 2) {
+      const flashColor =
+        waveNum === 3 ? 'rgba(249, 115, 22, 0.85)' : 'rgba(192, 132, 252, 0.72)';
+      const ringColor = waveNum === 3 ? '#f97316' : '#c084fc';
+      SoundEngine.playBossSpawn?.();
+      actions.triggerShake?.(waveNum === 3 ? 11 : 7, waveNum === 3 ? 0.42 : 0.28);
+      actions.triggerScreenFlash?.(flashColor, 0.25);
+      actions.spawnBurstParticles?.(17.0, 14.2, ringColor, waveNum === 3 ? 38 : 22);
+      state.groundEffects?.push({
+        type: 'meteor_ring',
+        x: 17.0,
+        y: 14.2,
+        radius: waveNum === 3 ? 3.5 : 2.8,
+        life: 0.8,
+        maxLife: 0.8,
+        color: ringColor
+      });
+    }
+    return leadTarget;
+  }
+
+  function startAbyssRiftRaid(tier) {
+    const player = state.player;
+    const actorState = state.actorState;
+    recalcStats();
+    const derivedStats = state.derivedStats;
+    const check = evaluateAbyssRiftEntry({
+      tier,
+      player,
+      actorState,
+      mapsById: GameData.MAPS,
+      activeRun: state.abyssRiftRun,
+      activeProofTowerRun: state.proofTowerRun
+    });
+    if (!check.ok) {
+      actions.log?.(`⚠ [심연의 균열] ${check.msg}`, 'warn');
+      return { ok: false, code: check.code, error: check.msg };
+    }
+
+    const spec = check.tierSpec;
+    const partyScaling = resolveCurrentAbyssRiftPartyContext(player);
+    player.hp = derivedStats.maxHp;
+    player.mp = derivedStats.maxMp;
+    actorState.potionCd = 0;
+
+    state.abyssRiftRun = {
+      active: true,
+      settling: false,
+      tier: spec.tier,
+      title: spec.title,
+      wardenName: spec.wave2.warden.name,
+      bossName: spec.wave3.boss.name,
+      partyCount: partyScaling.partyCount,
+      rewardBonusPct: partyScaling.rewardBonusPct,
+      enemyHpMultiplier: partyScaling.enemyHpMultiplier,
+      wave: 1,
+      totalWaves: ABYSS_RIFT_TOTAL_WAVES,
+      timeLimitSec: spec.timeLimitSec,
+      elapsedSec: 0,
+      remainSec: spec.timeLimitSec,
+      startedAtMs: Date.now()
+    };
+
+    actions.enterMap?.(ABYSS_RIFT_MAP_ID, 17.0, 25.5, true);
+    const firstTarget = spawnAbyssRiftWave(spec, 1, partyScaling.partyCount);
+    actorState.autoHunt = true;
+    if (firstTarget) actorState.targetMonster = firstTarget;
+    PowerSaveManager.setAutoHuntActive(true);
+
+    actions.log?.(
+      `🌋 [심연의 균열 ${spec.tier}티어 출정] "${spec.title}" (${partyScaling.partyCount}인 편성 · 보상 ${partyScaling.rewardBonusPct}% · 제한 ${spec.timeLimitSec}초) — 웨이브 1/3 선봉 군단이 쇄도합니다!`,
+      'warn'
+    );
+    state.callbacks?.onHudUpdate?.();
+    return {
+      ok: true,
+      tier: spec.tier,
+      partyCount: partyScaling.partyCount,
+      rewardBonusPct: partyScaling.rewardBonusPct,
+      timeLimitSec: spec.timeLimitSec
+    };
+  }
+
+  function restoreSafeTownAfterAbyssRift() {
+    const player = state.player;
+    const actorState = state.actorState;
+    const derivedStats = state.derivedStats || recalcStats();
+    if (!player || !actorState) return;
+
+    actorState.autoHunt = false;
+    PowerSaveManager.setAutoHuntActive(false);
+    actorState.targetMonster = null;
+    actorState.moveTarget = null;
+    actorState.interactTarget = null;
+    actorState.attackCooldown = 0;
+    cancelPendingCombatActions({ resetMotion: true });
+
+    if (derivedStats) {
+      player.hp = derivedStats.maxHp;
+      player.mp = derivedStats.maxMp;
+    }
+    actions.enterMap?.('whisper_isle', 13.0, 14.8, true);
+    state.callbacks?.onHudUpdate?.();
+  }
+
+  function failActiveAbyssRiftRaid(reasonCode = 'TIMEOUT', { silent = false } = {}) {
+    const run = state.abyssRiftRun;
+    const player = state.player;
+    if (!run || !run.active || run.settling) {
+      if (player && player.mapId === ABYSS_RIFT_MAP_ID) {
+        restoreSafeTownAfterAbyssRift();
+      }
+      return { ok: false, reason: reasonCode };
+    }
+
+    const aliveMobs = (state.monsters || []).filter((m) => m && m.hp > 0);
+    const bossMob = aliveMobs.find((m) => m.isAbyssRiftBoss || m.isAbyssRiftMidBoss) || null;
+    const bossHpRemainPct = bossMob
+      ? Math.max(1, Math.round((bossMob.hp / Math.max(1, bossMob.maxHp)) * 100))
+      : run.wave < 3
+        ? 100
+        : 0;
+    const elapsedMs = Math.max(100, Math.round(run.elapsedSec * 1000));
+    const tierNum = run.tier;
+    const tierTitle = run.title;
+    const bossName = run.bossName;
+    const waveReached = run.wave;
+
+    state.abyssRiftRun = null;
+    restoreSafeTownAfterAbyssRift();
+
+    const reasonLabel =
+      reasonCode === 'DEFEAT_DEATH'
+        ? '전투 불능 (경험치·성향 페널티 0%)'
+        : reasonCode === 'FORFEIT'
+          ? '토벌 중단 · 안전 귀환'
+          : `제한시간(${run.timeLimitSec}초) 초과`;
+
+    state.abyssRiftBoard.lastResult = {
+      outcome: 'defeat',
+      reasonCode,
+      reasonLabel,
+      tier: tierNum,
+      title: tierTitle,
+      bossName,
+      waveReached,
+      bossHpRemainPct,
+      elapsedMs,
+      atMs: Date.now()
+    };
+
+    if (!silent) {
+      actions.log?.(
+        `🛡 [심연의 균열 ${tierNum}티어 실패] ${reasonLabel} — 속삭임 섬으로 무페널티 안전 귀환했습니다.${bossHpRemainPct > 0 ? ` (보스 잔여 체력 ${bossHpRemainPct}%)` : ''}`,
+        'warn'
+      );
+    }
+    state.saveGate?.markDirty?.('ABYSS_RIFT_EXIT');
+    actions.saveCurrentCharacter?.(false);
+    if (!silent && reasonCode !== 'FORFEIT') {
+      state.callbacks?.onOpenModal?.('abyssrift');
+    }
+    return {
+      ok: true,
+      outcome: 'defeat',
+      reasonCode,
+      tier: tierNum
+    };
+  }
+
+  function forfeitAbyssRiftRaid(opts = {}) {
+    if (!state.abyssRiftRun?.active && state.player?.mapId !== ABYSS_RIFT_MAP_ID) {
+      return { ok: false, code: 'NOT_IN_RIFT' };
+    }
+    return failActiveAbyssRiftRaid('FORFEIT', opts);
+  }
+
+  async function completeActiveAbyssRiftRaid() {
+    const run = state.abyssRiftRun;
+    const player = state.player;
+    if (!run || !run.active || run.settling || !player) return { ok: false };
+    run.settling = true;
+
+    const tierNum = run.tier;
+    const spec = getAbyssRiftTierSpec(tierNum);
+    const rawClearMs = Math.round(run.elapsedSec * 1000);
+    const clearMs = Math.max(
+      ABYSS_RIFT_MIN_VALID_CLEAR_MS,
+      Math.min(run.timeLimitSec * 1000, rawClearMs)
+    );
+    const localPartyCount = run.partyCount || 1;
+
+    state.abyssRiftRun = null;
+    restoreSafeTownAfterAbyssRift();
+
+    const sess = StorageService.getSession?.();
+    const hasRemoteToken = Boolean(sess && sess.token);
+
+    if (hasRemoteToken) {
+      await Promise.resolve(actions.saveCurrentCharacter?.(true)).catch(() => {});
+      const rpcRes = await StorageService.completeAbyssRiftRaid(tierNum, clearMs);
+
+      if (!rpcRes?.ok) {
+        state.abyssRiftBoard.lastResult = {
+          outcome: 'error',
+          tier: tierNum,
+          title: spec?.title || `${tierNum}티어`,
+          clearMs,
+          error: rpcRes?.error || '서버 토벌 정산에 실패했습니다.',
+          atMs: Date.now()
+        };
+        actions.log?.(`⚠ [심연의 균열] ${rpcRes?.error || '토벌 보상 정산에 실패했습니다.'}`, 'warn');
+        state.callbacks?.onOpenModal?.('abyssrift');
+        return rpcRes;
+      }
+
+      player.abyssRift = sanitizeAbyssRiftProgress(rpcRes.abyss_rift, Date.now());
+      if (Array.isArray(rpcRes.items)) {
+        applyAuthoritativeInventorySnapshot({
+          cur: rpcRes.cur,
+          items: rpcRes.items,
+          warehouse: rpcRes.warehouse
+        });
+      } else {
+        player.cur = Number(rpcRes.cur ?? player.cur);
+        player.gold = player.cur;
+      }
+
+      SoundEngine.playGoldDrop?.();
+      state.abyssRiftBoard.lastResult = {
+        outcome: 'victory',
+        tier: tierNum,
+        title: spec?.title || `${tierNum}티어`,
+        bossName: spec?.wave3?.boss?.name || '',
+        clearMs: rpcRes.clear_ms,
+        bestMs: rpcRes.best_ms,
+        partyCount: rpcRes.party_count,
+        bonusPct: rpcRes.bonus_pct,
+        rewardType: rpcRes.reward_type,
+        firstClear: rpcRes.first_clear,
+        isNewRecord: rpcRes.is_new_record,
+        rewardCur: rpcRes.reward_cur,
+        rewardItems: rpcRes.reward_items,
+        weeklyRemaining: rpcRes.weekly_remaining,
+        atMs: Date.now()
+      };
+
+      const modeTag =
+        rpcRes.reward_type === 'first_clear'
+          ? '최초 토벌 보상'
+          : rpcRes.reward_type === 'weekly_full'
+            ? `주간 정규 보상 (잔여 ${rpcRes.weekly_remaining}/${ABYSS_RIFT_WEEKLY_FULL_REWARD_CAP}회)`
+            : '반복 협동 보상';
+      actions.log?.(
+        `🌋 [심연의 균열 ${tierNum}티어 토벌 완료!] 기록 ${formatAbyssRiftDuration(rpcRes.clear_ms)}${rpcRes.is_new_record ? ' (최단 신기록!)' : ''} · ${rpcRes.party_count}인 협동(${rpcRes.bonus_pct}%) ${modeTag}: +${Number(rpcRes.reward_cur).toLocaleString()} 뎅`,
+        'gold'
+      );
+      state.callbacks?.onInventoryChanged?.();
+      state.callbacks?.onHudUpdate?.();
+      state.callbacks?.onOpenModal?.('abyssrift');
+      return {
+        ok: true,
+        tier: tierNum,
+        clearMs: rpcRes.clear_ms,
+        partyCount: rpcRes.party_count,
+        bonusPct: rpcRes.bonus_pct,
+        rewardType: rpcRes.reward_type,
+        firstClear: rpcRes.first_clear,
+        rewardCur: rpcRes.reward_cur,
+        rewardItems: rpcRes.reward_items
+      };
+    }
+
+    // 오프라인/헤드리스 단위 테스트 모드 (원격 세션 토큰 미보유 시에만 순수 SSOT 수식으로 정산)
+    const nowMs = Date.now();
+    const prog = ensurePlayerAbyssRiftProgress(player, nowMs);
+    const calc = computeAbyssRiftClearReward({
+      tier: tierNum,
+      progress: prog,
+      partyCount: localPartyCount,
+      nowMs,
+      isGm: isGmCharacter(player)
+    });
+
+    player.cur = Math.max(0, Math.floor((player.cur ?? player.gold ?? 0) + (calc?.rewardCur || 0)));
+    player.gold = player.cur;
+    for (const it of calc?.rewardItems || []) {
+      player.consumables[it.item_id] = Math.min(
+        9999,
+        (player.consumables[it.item_id] || 0) + it.qty
+      );
+    }
+
+    const prevBest = prog.bestClearMs[String(tierNum)] || null;
+    const isNewRecord = !prevBest || clearMs < prevBest;
+    const nextBestMap = {
+      ...prog.bestClearMs,
+      [String(tierNum)]: isNewRecord ? clearMs : prevBest
+    };
+    const nextHighest = Math.max(prog.highestTier, tierNum);
+    player.abyssRift = sanitizeAbyssRiftProgress(
+      {
+        highest_tier: nextHighest,
+        claimed_tiers: calc?.firstClear ? [...prog.claimedTiers, tierNum] : prog.claimedTiers,
+        best_clear_ms: nextBestMap,
+        best_highest_ms: nextBestMap[String(nextHighest)] || clearMs,
+        weekly_epoch: calc?.weeklyEpoch,
+        weekly_clears: calc?.weeklyClearsAfter ?? prog.weeklyClears,
+        total_clears: prog.totalClears + 1
+      },
+      nowMs
+    );
+
+    state.abyssRiftBoard.lastResult = {
+      outcome: 'victory',
+      tier: tierNum,
+      title: spec?.title || `${tierNum}티어`,
+      bossName: spec?.wave3?.boss?.name || '',
+      clearMs,
+      bestMs: nextBestMap[String(tierNum)],
+      partyCount: calc?.partyCount || 1,
+      bonusPct: calc?.rewardBonusPct || 100,
+      rewardType: calc?.rewardType || 'weekly_full',
+      firstClear: Boolean(calc?.firstClear),
+      isNewRecord,
+      rewardCur: calc?.rewardCur || 0,
+      rewardItems: calc?.rewardItems || [],
+      weeklyRemaining: calc?.weeklyRemainingAfter ?? 0,
+      atMs: nowMs
+    };
+    state.callbacks?.onInventoryChanged?.();
+    state.callbacks?.onHudUpdate?.();
+    state.callbacks?.onOpenModal?.('abyssrift');
+    return {
+      ok: true,
+      tier: tierNum,
+      clearMs,
+      partyCount: calc?.partyCount || 1,
+      bonusPct: calc?.rewardBonusPct || 100,
+      rewardType: calc?.rewardType || 'weekly_full',
+      firstClear: Boolean(calc?.firstClear),
+      rewardCur: calc?.rewardCur || 0,
+      rewardItems: calc?.rewardItems || []
+    };
+  }
+
+  function onAbyssRiftMonsterKilled() {
+    const run = state.abyssRiftRun;
+    if (!run || !run.active || run.settling) return;
+    const alive = (state.monsters || []).filter((m) => m && m.hp > 0);
+    if (alive.length > 0) {
+      state.callbacks?.onHudUpdate?.();
+      return;
+    }
+
+    const spec = getAbyssRiftTierSpec(run.tier);
+    if (!spec) {
+      failActiveAbyssRiftRaid('FORFEIT');
+      return;
+    }
+
+    if (run.wave === 1) {
+      run.wave = 2;
+      const warden = spawnAbyssRiftWave(spec, 2, run.partyCount || 1);
+      if (warden && state.actorState?.autoHunt) {
+        state.actorState.targetMonster = warden;
+      }
+      actions.log?.(
+        `⚡ [심연의 균열 ${run.tier}티어 · 웨이브 2/3] 선봉 군단 궤멸! 결계 수호장 [${spec.wave2.warden.name}]이(가) 전장에 출현합니다!`,
+        'warn'
+      );
+      state.callbacks?.onHudUpdate?.();
+      return;
+    }
+
+    if (run.wave === 2) {
+      run.wave = 3;
+      const boss = spawnAbyssRiftWave(spec, 3, run.partyCount || 1);
+      if (boss && state.actorState?.autoHunt) {
+        state.actorState.targetMonster = boss;
+      }
+      actions.log?.(
+        `🔥 [심연의 균열 ${run.tier}티어 · 최종 웨이브 3/3] 결계가 붕괴하며 레이드 보스 [${spec.wave3.boss.name}]이(가) 대균열 핵에 강림합니다! 예고 장판을 회피하세요!`,
+        'legend'
+      );
+      state.callbacks?.onHudUpdate?.();
+      return;
+    }
+
+    Promise.resolve(completeActiveAbyssRiftRaid()).catch(() => {});
+  }
+
+  function tickAbyssRiftRaid(dt = 0) {
+    const run = state.abyssRiftRun;
+    if (!run || !run.active || run.settling) return;
+    if (state.player?.mapId !== ABYSS_RIFT_MAP_ID) {
+      state.abyssRiftRun = null;
+      return;
+    }
+    const step = Math.max(0, Number(dt) || 0);
+    run.elapsedSec += step;
+    run.remainSec = Math.max(0, run.timeLimitSec - run.elapsedSec);
+    if (run.remainSec <= 0) {
+      const alive = (state.monsters || []).filter((m) => m && m.hp > 0);
+      if (alive.length > 0) {
+        failActiveAbyssRiftRaid('TIMEOUT');
+      }
+    }
+  }
+
+  async function fetchAbyssRiftRankings(limit = 20) {
+    const sess = StorageService.getSession?.();
+    if (sess?.token) {
+      const res = await StorageService.fetchAbyssRiftRankings(limit);
+      if (res?.ok) {
+        state.abyssRiftBoard.rankings = res.rankings;
+        state.abyssRiftBoard.weeklyEpoch = res.weekly_epoch;
+        state.abyssRiftBoard.weekRemainingSec = res.week_remaining_sec;
+        state.abyssRiftBoard.lastFetchedAt = Date.now();
+        if (state.player && res.my_abyss_rift) {
+          state.player.abyssRift = sanitizeAbyssRiftProgress(res.my_abyss_rift, Date.now());
+        }
+      }
+      return res;
+    }
+
+    const nowMs = Date.now();
+    const player = state.player;
+    const prog = ensurePlayerAbyssRiftProgress(player, nowMs);
+    const week = resolveAbyssRiftWeekClock(nowMs);
+    const rows =
+      player && prog.highestTier > 0 && !isGmCharacter(player)
+        ? [
+            {
+              character_id: player.id || 'local_self',
+              nickname: player.nickname || '영웅',
+              class_id: player.classId || 'knight',
+              level: player.level || 1,
+              power_score: player.powerScore || 120,
+              highest_tier: prog.highestTier,
+              best_clear_ms: prog.bestHighestMs,
+              total_clears: prog.totalClears
+            }
+          ]
+        : [];
+    state.abyssRiftBoard.rankings = rows;
+    state.abyssRiftBoard.weeklyEpoch = week.epochId;
+    state.abyssRiftBoard.weekRemainingSec = week.remainingSec;
+    state.abyssRiftBoard.lastFetchedAt = nowMs;
+    return {
+      ok: true,
+      rankings: rows,
+      weekly_epoch: week.epochId,
+      week_remaining_sec: week.remainingSec
+    };
+  }
+
+  function getAbyssRiftState(nowMs = Date.now()) {
+    const player = state.player;
+    const derived = state.derivedStats || (player ? recalcStats() : null);
+    const progress = ensurePlayerAbyssRiftProgress(player, nowMs);
+    const weekClock = resolveAbyssRiftWeekClock(nowMs);
+    const partyScaling = resolveCurrentAbyssRiftPartyContext(player);
+    const liveSynergy = getPartySynergyState();
+    const aliveCount = state.abyssRiftRun?.active
+      ? (state.monsters || []).filter((m) => m && m.hp > 0).length
+      : 0;
+
+    return {
+      maxTier: ABYSS_RIFT_MAX_TIER,
+      weeklyCap: ABYSS_RIFT_WEEKLY_FULL_REWARD_CAP,
+      tiers: ABYSS_RIFT_TIERS,
+      progress,
+      weekClock,
+      partyScaling,
+      liveSynergy,
+      activeRun: state.abyssRiftRun?.active
+        ? {
+            ...state.abyssRiftRun,
+            aliveCount
+          }
+        : null,
+      lastResult: state.abyssRiftBoard?.lastResult || null,
+      rankings: state.abyssRiftBoard?.rankings || [],
+      evaluateTierReadiness: (tierNum) =>
+        evaluateAbyssRiftReadiness(tierNum, derived, player, {
+          partyCount: partyScaling.partyCount,
+          activeClassIds: partyScaling.synergy?.uniqueClassIds || [player?.classId || 'knight']
+        }),
+      previewClearReward: (tierNum) =>
+        computeAbyssRiftClearReward({
+          tier: tierNum,
+          progress,
+          partyCount: partyScaling.partyCount,
+          nowMs,
+          isGm: isGmCharacter(player)
+        })
+    };
+  }
+
   function ensureGmRuntimeState() {
     if (!state.gmRuntime || typeof state.gmRuntime !== 'object') {
       state.gmRuntime = createDefaultGmRuntimeState();
@@ -10831,6 +11437,9 @@ export function createCombatDomain(ctx = {}) {
       if (state.proofTowerRun?.active) {
         forfeitProofTowerRun({ silent: true });
       }
+      if (state.abyssRiftRun?.active) {
+        forfeitAbyssRiftRaid({ silent: true });
+      }
       if (state.actorState) {
         state.actorState.sanctuaryShackleTimer = 0;
       }
@@ -10872,6 +11481,50 @@ export function createCombatDomain(ctx = {}) {
       };
     }
 
+    if (action === 'jump_abyss_rift_tier') {
+      const targetTier = Math.max(1, Math.min(4, Math.floor(Number(payload.tier) || 1)));
+      const reqLv = getAbyssRiftTierSpec(targetTier)?.minLevel || 45;
+      if (state.proofTowerRun?.active) forfeitProofTowerRun({ silent: true });
+      if (state.abyssRiftRun?.active) forfeitAbyssRiftRaid({ silent: true });
+      if (state.actorState) state.actorState.sanctuaryShackleTimer = 0;
+      if (player.mapId !== 'whisper_isle') {
+        actions.enterMap?.('whisper_isle', 13.0, 14.8, true);
+      }
+      const preTier = Math.max(targetTier - 1, Number(player.abyssRift?.highestTier || 0));
+      const token = SessionManager.getToken() || StorageService.getSession()?.token || '';
+      if (token) {
+        if (Number(player.level || 1) < reqLv) {
+          const lvRes = await StorageService.executeGmAction('set_level', { level: reqLv });
+          if (!lvRes?.ok) return lvRes;
+        }
+        if (preTier > Number(player.abyssRift?.highestTier || 0)) {
+          const preRes = await StorageService.executeGmAction('unlock_abyss_rift', {
+            highest_tier: preTier,
+            reset: false
+          });
+          if (!preRes?.ok) return preRes;
+        }
+        await reloadAuthoritativeCharacter({ preserveLocalPosition: true });
+      } else {
+        if (Number(player.level || 1) < reqLv) player.level = reqLv;
+        player.abyssRift = sanitizeAbyssRiftProgress({
+          ...(player.abyssRift || {}),
+          highest_tier: preTier
+        });
+      }
+      recalcStats();
+      player.hp = state.derivedStats?.maxHp || player.hp;
+      player.mp = state.derivedStats?.maxMp || player.mp;
+      const enterRes = startAbyssRiftRaid(targetTier);
+      if (!enterRes?.ok) return enterRes;
+      return {
+        ok: true,
+        tier: targetTier,
+        gmState: getGmState(),
+        summary: `🌋 심연의 균열 ${targetTier}티어 테스트 토벌을 즉시 시작했습니다.`
+      };
+    }
+
     if (action === 'unlock_all_mastery' && payload.include_collection) {
       payload.collection_seals = buildAllCollectionSealsList(GameData.ITEMS);
     }
@@ -10884,6 +11537,9 @@ export function createCombatDomain(ctx = {}) {
       }
       if (state.proofTowerRun?.active) {
         forfeitProofTowerRun({ silent: true });
+      }
+      if (state.abyssRiftRun?.active) {
+        forfeitAbyssRiftRaid({ silent: true });
       }
       payload.x = Number.isFinite(Number(payload.x)) ? Number(payload.x) : Math.round(Number(mapDef.spawnX ?? 13));
       payload.y = Number.isFinite(Number(payload.y)) ? Number(payload.y) : Math.round(Number(mapDef.spawnY ?? 15));
@@ -11004,6 +11660,11 @@ export function createCombatDomain(ctx = {}) {
     tickProofTowerRun,
     claimProofTowerWeeklyReward,
     fetchProofTowerRankings,
+    getAbyssRiftState,
+    startAbyssRiftRaid,
+    forfeitAbyssRiftRaid,
+    tickAbyssRiftRaid,
+    fetchAbyssRiftRankings,
     applyPolymorph,
     getTacticalFormState,
     setPreferredTacticalForm,

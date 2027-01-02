@@ -31,6 +31,12 @@ import {
   PROOF_TOWER_MIN_VALID_CLEAR_MS,
   sanitizeProofTowerProgress
 } from '../core/proofTower.js';
+import {
+  ABYSS_RIFT_MAP_ID,
+  ABYSS_RIFT_MAX_TIER,
+  ABYSS_RIFT_MIN_VALID_CLEAR_MS,
+  sanitizeAbyssRiftProgress
+} from '../core/abyssRiftRaid.js';
 
 import {
   MAX_LEVEL,
@@ -239,6 +245,7 @@ export const StorageService = (() => {
     'api_market_cancel',
     'api_proof_tower_complete',
     'api_proof_tower_claim_weekly',
+    'api_abyss_rift_complete',
     'api_gm_action'
   ]);
 
@@ -481,10 +488,10 @@ export const StorageService = (() => {
         : null;
 
     const rawMapId = String(d.mapId || d.last_map || 'whisper_isle').slice(0, 32);
-    const inProofTower = rawMapId === PROOF_TOWER_MAP_ID;
-    const safeLastMap = inProofTower ? 'whisper_isle' : rawMapId;
-    const safeX = inProofTower ? 13 : d.x ?? d.last_x ?? 13;
-    const safeY = inProofTower ? 14.8 : d.y ?? d.last_y ?? 15;
+    const inVirtualRaid = rawMapId === PROOF_TOWER_MAP_ID || rawMapId === ABYSS_RIFT_MAP_ID;
+    const safeLastMap = inVirtualRaid ? 'whisper_isle' : rawMapId;
+    const safeX = inVirtualRaid ? 13 : d.x ?? d.last_x ?? 13;
+    const safeY = inVirtualRaid ? 14.8 : d.y ?? d.last_y ?? 15;
     const cleanAncientRelic = sanitizeAncientRelicState(d.ancientRelic ?? d.ancient_relic);
 
     return {
@@ -715,6 +722,7 @@ export const StorageService = (() => {
         gd?.ITEMS
       ),
       proofTower: sanitizeProofTowerProgress(c.proof_tower ?? prefs.proofTower),
+      abyssRift: sanitizeAbyssRiftProgress(c.abyss_rift ?? prefs.abyssRift),
       ancientRelic: sanitizeAncientRelicState(c.ancient_relic ?? prefs.ancientRelic),
       stats: prefs.stats || {
         kills: 0,
@@ -3168,6 +3176,159 @@ export const StorageService = (() => {
     }
   }
 
+  // ---- 공개 API 18: 심연의 균열 토벌전 클리어 정산 및 토벌 랭킹 서버 권위 RPC ----
+  async function completeAbyssRiftRaid(tierOrOpts, clearMsArg = null) {
+    const sess = getSession();
+    const token = String(sess?.token || '').trim();
+    if (!token) {
+      showSaveAlertBanner('INVALID_SESSION', '');
+      return {
+        ok: false,
+        source: 'validation',
+        code: 'INVALID_SESSION',
+        error: '세션이 만료되었거나 로그인되어 있지 않습니다.'
+      };
+    }
+    const rawTier =
+      typeof tierOrOpts === 'object' && tierOrOpts !== null ? tierOrOpts.tier : tierOrOpts;
+    const rawClearMs =
+      typeof tierOrOpts === 'object' && tierOrOpts !== null
+        ? tierOrOpts.clearMs ?? tierOrOpts.elapsedMs
+        : clearMsArg;
+
+    const cleanTier = Math.floor(Number(rawTier) || 0);
+    if (cleanTier < 1 || cleanTier > ABYSS_RIFT_MAX_TIER) {
+      return {
+        ok: false,
+        source: 'validation',
+        code: 'INVALID_TIER',
+        error: '유효하지 않은 심연의 균열 티어(1~4티어)입니다.'
+      };
+    }
+    const cleanMs = Math.max(
+      ABYSS_RIFT_MIN_VALID_CLEAR_MS,
+      Math.round(Number(rawClearMs) || 0)
+    );
+
+    try {
+      const res = await callRpc('api_abyss_rift_complete', {
+        p_session_token: token,
+        p_tier: cleanTier,
+        p_clear_ms: cleanMs
+      });
+
+      if (res?.ok === false && res?.code === 'INVALID_SESSION') {
+        clearSession();
+        showSaveAlertBanner('INVALID_SESSION', '');
+      }
+
+      if (!res || res.ok !== true) {
+        return {
+          ok: false,
+          source: 'remote',
+          code: res?.code || 'ABYSS_RIFT_COMPLETE_FAILED',
+          error: res?.error || '심연의 균열 토벌 보상 정산에 실패했습니다.'
+        };
+      }
+
+      invalidateSyncedItemsCache();
+      hideSaveAlertBanner();
+      return {
+        ok: true,
+        source: 'remote',
+        tier: Number(res.tier || cleanTier),
+        clear_ms: Number(res.clear_ms || cleanMs),
+        best_ms: Number(res.best_ms || cleanMs),
+        party_count: Math.max(1, Number(res.party_count || 1)),
+        bonus_pct: Math.max(100, Number(res.bonus_pct || 100)),
+        reward_type: String(res.reward_type || 'weekly_full'),
+        first_clear: Boolean(res.first_clear),
+        is_new_record: Boolean(res.is_new_record),
+        reward_cur: Number(res.reward_cur || 0),
+        reward_items: Array.isArray(res.reward_items) ? res.reward_items : [],
+        weekly_epoch: res.weekly_epoch || null,
+        weekly_clears: Number(res.weekly_clears ?? 0),
+        weekly_remaining: Number(res.weekly_remaining ?? 0),
+        cur: Number(res.cur ?? 0),
+        abyss_rift: sanitizeAbyssRiftProgress(res.abyss_rift),
+        items: Array.isArray(res.items) ? res.items : null,
+        warehouse: Array.isArray(res.warehouse) ? res.warehouse : null,
+        server_time: res.server_time || null
+      };
+    } catch (err) {
+      const missingRpc = err?.status === 404 || err?.code === 'PGRST202';
+      const errMsg = missingRpc
+        ? '서버 DB에 심연의 균열 토벌 정산 기능(api_abyss_rift_complete)이 아직 배포되지 않았습니다.'
+        : `서버와 통신할 수 없어 심연의 균열 토벌 정산을 완료하지 못했습니다.${err?.status ? ` (HTTP ${err.status})` : ''}`;
+      showSaveAlertBanner(missingRpc ? 'RPC_NOT_DEPLOYED' : 'NETWORK_ERROR', errMsg);
+      return {
+        ok: false,
+        source: 'remote',
+        code: missingRpc ? 'RPC_NOT_DEPLOYED' : (err?.code || 'NETWORK_ERROR'),
+        error: errMsg
+      };
+    }
+  }
+
+  async function fetchAbyssRiftRankings(limit = 20) {
+    const sess = getSession();
+    const token = String(sess?.token || '').trim();
+    if (!token) {
+      return {
+        ok: false,
+        source: 'validation',
+        code: 'INVALID_SESSION',
+        rankings: [],
+        error: '로그인이 필요합니다.'
+      };
+    }
+    const cleanLimit = clampRankingLimit(limit, RANKING_MAX_LIMIT);
+
+    try {
+      const res = await callRpc('api_abyss_rift_rankings', {
+        p_session_token: token,
+        p_limit: cleanLimit
+      });
+
+      if (res?.ok === false && res?.code === 'INVALID_SESSION') {
+        clearSession();
+        showSaveAlertBanner('INVALID_SESSION', '');
+      }
+
+      if (!res || res.ok !== true) {
+        return {
+          ok: false,
+          source: 'remote',
+          code: res?.code || 'ABYSS_RIFT_RANKING_FAILED',
+          rankings: [],
+          error: res?.error || '심연의 균열 토벌 랭킹을 불러오지 못했습니다.'
+        };
+      }
+
+      return {
+        ok: true,
+        source: 'remote',
+        room_code: res.room_code || sess.roomCode || DEFAULT_SECRET_CODE,
+        weekly_epoch: res.weekly_epoch || null,
+        week_remaining_sec: Number(res.week_remaining_sec ?? 0),
+        my_abyss_rift: sanitizeAbyssRiftProgress(res.my_abyss_rift),
+        rankings: Array.isArray(res.rankings) ? res.rankings : [],
+        server_time: res.server_time || null
+      };
+    } catch (err) {
+      const missingRpc = err?.status === 404 || err?.code === 'PGRST202';
+      return {
+        ok: false,
+        source: 'remote',
+        code: missingRpc ? 'RPC_NOT_DEPLOYED' : (err?.code || 'NETWORK_ERROR'),
+        rankings: [],
+        error: missingRpc
+          ? '서버 DB에 심연의 균열 랭킹 기능(api_abyss_rift_rankings)이 아직 배포되지 않았습니다.'
+          : '서버와 통신할 수 없어 심연의 균열 랭킹을 불러오지 못했습니다.'
+      };
+    }
+  }
+
   return {
     MAX_CHARACTER_LEVEL,
     MAX_PLAYERS_PER_ROOM,
@@ -3210,6 +3371,8 @@ export const StorageService = (() => {
     completeProofTowerStage,
     claimProofTowerWeekly,
     getProofTowerRankings,
+    completeAbyssRiftRaid,
+    fetchAbyssRiftRankings,
     executeGmAction,
     imprintAncientRelic,
     awakenEquipmentSlot
@@ -3219,6 +3382,8 @@ export const StorageService = (() => {
 export const executeGmAction = StorageService.executeGmAction;
 export const imprintAncientRelic = StorageService.imprintAncientRelic;
 export const awakenEquipmentSlot = StorageService.awakenEquipmentSlot;
+export const completeAbyssRiftRaid = StorageService.completeAbyssRiftRaid;
+export const fetchAbyssRiftRankings = StorageService.fetchAbyssRiftRankings;
 
 export const getLegendaryCooldown = StorageService.getLegendaryCooldown;
 export const claimLegendaryDrop = StorageService.claimLegendaryDrop;

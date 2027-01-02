@@ -98,6 +98,7 @@ import { createDropCodexPanelController } from './dropCodexPanel.js';
 import { createHuntingReportPanelController } from './huntingReportPanel.js';
 import { createConsignmentMarketPanelController } from './consignmentMarketPanel.js';
 import { createProofTowerPanelController } from './proofTowerPanel.js';
+import { createAbyssRiftPanelController } from './abyssRiftPanel.js';
 import { createAncientRelicPanelController } from './ancientRelicPanel.js';
 import {
   sanitizeAncientRelicState,
@@ -287,6 +288,7 @@ export function initUI() {
   let lastCompanionModalSignature = '';
   let lastTacticalFormModalSignature = '';
   let lastAncientRelicModalSignature = '';
+  let lastAbyssRiftModalSignature = '';
   let lastQuickslotsSignature = '';
 
   function closeIdentifyResultPopup() {
@@ -510,6 +512,20 @@ export function initUI() {
     onOpenDropCodex: (ctxParam) => openModal('codex', ctxParam)
   });
 
+  const abyssRiftPanel = createAbyssRiftPanelController({
+    getState: () => GameEngine.getState(),
+    getLayoutState: () => currentLayoutState,
+    getAbyssRiftState: () => GameEngine.getAbyssRiftState?.(),
+    startRaid: (tier) => GameEngine.startAbyssRiftRaid?.(tier),
+    fetchRankings: (limit) => GameEngine.fetchAbyssRiftRankings?.(limit),
+    onCloseModal: () => closeModal(),
+    onEnterSafeTown: () => {
+      GameEngine.enterMap?.('whisper_isle', 13.0, 14.8);
+      SoundEngine.playTeleport?.();
+    },
+    onOpenPartyModal: () => openModal('party')
+  });
+
   // Stage 4: 소셜 패널 4종(파티 / 1:1 거래 / 우편 / 결의단·공용창고) 및 PvP UI 상태
   const SOCIAL_MODAL_TYPES = new Set(['party', 'trade', 'mail', 'guild']);
   let socialFeedback = null; // { tone: 'ok'|'warn'|'err', text: string }
@@ -573,6 +589,10 @@ export function initUI() {
     proofTowerHudText: document.getElementById('proofTowerHudText'),
     proofTowerTimerText: document.getElementById('proofTowerTimerText'),
     btnForfeitProofTower: document.getElementById('btnForfeitProofTower'),
+    abyssRiftHudBar: document.getElementById('abyssRiftHudBar'),
+    abyssRiftHudText: document.getElementById('abyssRiftHudText'),
+    abyssRiftTimerText: document.getElementById('abyssRiftTimerText'),
+    btnForfeitAbyssRift: document.getElementById('btnForfeitAbyssRift'),
 
     profileAvatarCanvas: document.getElementById('profileAvatarCanvas'),
     hudLevelBadge: document.getElementById('hudLevelBadge'),
@@ -1282,6 +1302,13 @@ export function initUI() {
         GameEngine.forfeitProofTowerRun?.();
         updateHud();
         openModal('prooftower');
+      };
+    }
+    if (els.btnForfeitAbyssRift) {
+      els.btnForfeitAbyssRift.onclick = () => {
+        GameEngine.forfeitAbyssRiftRaid?.();
+        updateHud();
+        openModal('abyssrift');
       };
     }
     if (els.hudAlignment) {
@@ -2466,6 +2493,14 @@ export function initUI() {
         ancientRelicPanel.patchLiveValues(els.modalBodyContent);
       }
     }
+    if (activeModalType === 'abyssrift' && !abyssRiftPanel.isBusy()) {
+      const liveArrSig = abyssRiftPanel.getLiveSignature();
+      if (liveArrSig && liveArrSig !== lastAbyssRiftModalSignature) {
+        renderActiveModal();
+      } else {
+        abyssRiftPanel.patchLiveValues(els.modalBodyContent);
+      }
+    }
 
     const p = st.player;
     const d = st.derivedStats;
@@ -2774,7 +2809,9 @@ export function initUI() {
         mapName:
           map.isProofTower && st.proofTowerRun?.active
             ? `증명의 탑 ${st.proofTowerRun.stage}단계`
-            : map.name,
+            : map.isAbyssRift && st.abyssRiftRun?.active
+              ? `심연의 균열 ${st.abyssRiftRun.tier}티어`
+              : map.name,
         x: p.x,
         y: p.y
       });
@@ -2839,6 +2876,31 @@ export function initUI() {
         }
       } else {
         els.proofTowerHudBar.classList.add('hidden');
+      }
+    }
+
+    // 심연의 균열 토벌전 실시간 3웨이브 레이드 HUD 바
+    if (els.abyssRiftHudBar) {
+      const arRun = st.abyssRiftRun;
+      if (arRun && arRun.active && p.mapId === 'abyss_rift') {
+        const aliveCnt = (st.monsters || []).filter((m) => m && m.hp > 0).length;
+        const waveText =
+          arRun.wave >= 3
+            ? `웨이브 3/3 · 보스 [${arRun.bossName || '대균열주'}]`
+            : arRun.wave === 2
+              ? `웨이브 2/3 · 수호장 [${arRun.wardenName || '수호장'}]`
+              : `웨이브 1/3 · 선봉 잔여 ${aliveCnt}체`;
+        const remSec = Math.max(0, Number(arRun.remainSec || 0));
+        els.abyssRiftHudBar.classList.remove('hidden');
+        els.abyssRiftHudBar.classList.toggle('is-urgent', remSec <= 20);
+        if (els.abyssRiftHudText) {
+          els.abyssRiftHudText.textContent = `🌋 심연의 균열 ${arRun.tier}티어 · ${waveText}`;
+        }
+        if (els.abyssRiftTimerText) {
+          els.abyssRiftTimerText.textContent = `⏱ ${remSec.toFixed(1)}초`;
+        }
+      } else {
+        els.abyssRiftHudBar.classList.add('hidden');
       }
     }
 
@@ -3189,6 +3251,9 @@ export function initUI() {
       if (type === 'prooftower') {
         proofTowerPanel.openWithContext(extraParam);
       }
+      if (type === 'abyssrift') {
+        abyssRiftPanel.openWithContext(extraParam);
+      }
       if (type === 'ancientrelic') {
         ancientRelicPanel.openWithContext(extraParam);
       }
@@ -3235,6 +3300,9 @@ export function initUI() {
     if (activeModalType === 'prooftower') {
       proofTowerPanel.refreshFromServer(els.modalBodyContent, { silent: true }).catch(() => {});
     }
+    if (activeModalType === 'abyssrift') {
+      abyssRiftPanel.refreshFromServer(els.modalBodyContent, { silent: true }).catch(() => {});
+    }
   }
 
   function closeModal() {
@@ -3251,6 +3319,7 @@ export function initUI() {
     huntingReportPanel.close();
     consignmentMarketPanel.close();
     proofTowerPanel.close();
+    abyssRiftPanel.close();
     ancientRelicPanel.close();
     identifyRangePanel.close();
     gmConsolePanel.close();
@@ -3260,6 +3329,7 @@ export function initUI() {
     lastCompanionModalSignature = '';
     lastTacticalFormModalSignature = '';
     lastAncientRelicModalSignature = '';
+    lastAbyssRiftModalSignature = '';
     if (socialModalPollTimer) {
       clearInterval(socialModalPollTimer);
       socialModalPollTimer = null;
@@ -3311,6 +3381,7 @@ export function initUI() {
     'codex',
     'market',
     'prooftower',
+    'abyssrift',
     'ancientrelic'
   ]);
 
@@ -3527,6 +3598,15 @@ export function initUI() {
         const highest = ptSt?.progress?.highestStage || 0;
         els.modalTitleText.textContent = `🗼 증명의 탑 (1~20단계 · 최고 ${highest}/20단계)`;
         proofTowerPanel.render(els.modalBodyContent);
+        break;
+      }
+      case 'abyssrift': {
+        const arRaidSt = GameEngine.getAbyssRiftState?.();
+        const highestTier = arRaidSt?.progress?.highestTier || 0;
+        const partyCnt = arRaidSt?.partyScaling?.partyCount || 1;
+        els.modalTitleText.textContent = `🌋 심연의 균열 토벌전 (1~4티어 · 최고 ${highestTier}/4티어 · ${partyCnt}인 편성)`;
+        abyssRiftPanel.render(els.modalBodyContent);
+        lastAbyssRiftModalSignature = abyssRiftPanel.getLiveSignature();
         break;
       }
       case 'ancientrelic': {
@@ -6460,7 +6540,10 @@ export function initUI() {
     body.innerHTML = `
       <div class="inv-gold-bar">
         <span>비밀코드 <strong>[${escapeHtml(st.session.secretCode)}]</strong> 랭킹 표시: <strong>${rowModels.length} / ${RANKING_MAX_LIMIT}위</strong> (동시접속 정원 ${WORLD_MAX_CAPACITY}명)</span>
-        <button type="button" class="btn-classic gold" id="btnOpenProofTowerFromRank" style="padding:3px 9px; font-size:11px;">🗼 증명의 탑 랭킹·도전</button>
+        <div style="display:flex; gap:5px; flex-wrap:wrap;">
+          <button type="button" class="btn-classic gold" id="btnOpenAbyssRiftFromRank" style="padding:3px 9px; font-size:11px;">🌋 심연의 균열 랭킹·출정</button>
+          <button type="button" class="btn-classic gold" id="btnOpenProofTowerFromRank" style="padding:3px 9px; font-size:11px;">🗼 증명의 탑 랭킹·도전</button>
+        </div>
       </div>
       <div class="ranking-table-wrap">
         <table class="ranking-table">
@@ -6487,6 +6570,10 @@ export function initUI() {
     const btnOpenPtRank = body.querySelector('#btnOpenProofTowerFromRank');
     if (btnOpenPtRank) {
       btnOpenPtRank.addEventListener('click', () => openModal('prooftower', 'ranking'));
+    }
+    const btnOpenArrRank = body.querySelector('#btnOpenAbyssRiftFromRank');
+    if (btnOpenArrRank) {
+      btnOpenArrRank.addEventListener('click', () => openModal('abyssrift', 'ranking'));
     }
   }
 

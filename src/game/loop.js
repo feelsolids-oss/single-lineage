@@ -26,6 +26,7 @@ import {
   sanitizeAncientRelicState,
   mergeAuthoritativeAncientRelicState
 } from '../core/ancientRelicAwakening.js';
+import { sanitizeAbyssRiftProgress } from '../core/abyssRiftRaid.js';
 import { SocialService } from '../net/social.js';
 import {
   autosaveIntervalSec,
@@ -933,6 +934,7 @@ export function createLoopDomain(ctx = {}) {
         actions.updateAutoBuffs?.();
         actions.updateMonsters?.(dt);
         actions.tickProofTowerRun?.(dt);
+        actions.tickAbyssRiftRaid?.(dt);
         actions.flushPendingMobHits?.(wallNow);
         broadcastOpenFieldSnapshotIfDue(wallNow);
         actions.updateProjectiles?.(dt);
@@ -1130,9 +1132,12 @@ export function createLoopDomain(ctx = {}) {
     }
   }
 
-  function handoffMultiplayerMap(nextMapId, nextProfile = null, prevMapId = '') {
+  function handoffMultiplayerMap(nextMapId, nextProfile = null, prevMapId = '', options = null) {
     const normMapFn = actions.normalizeMapId || ((m) => m || 'whisper_isle');
     const targetMapId = normMapFn(nextMapId);
+    const switchTopic = options?.topicOverride
+      ? normalizeMapChannelId(options.topicOverride)
+      : targetMapId;
     const handoffSeq = ++state.mapHandoffSeq;
 
     // ① 기존 맵 원격 엔티티 및 Presence 캐시 즉시 초기화 + 신규 mapId 필터 고정
@@ -1159,7 +1164,7 @@ export function createLoopDomain(ctx = {}) {
     }
 
     // ② 기존 맵 채널 구독 해제 후 신규 맵 채널 구독 및 초기 Presence·스냅샷 동기화
-    return Promise.resolve(rt.switchMap(targetMapId, profile)).then((res) => {
+    return Promise.resolve(rt.switchMap(switchTopic, profile)).then((res) => {
       if (handoffSeq !== state.mapHandoffSeq || !state.player) {
         return res;
       }
@@ -1691,6 +1696,9 @@ export function createLoopDomain(ctx = {}) {
     player.ancientRelic = sanitizeAncientRelicState(
       player.ancientRelic ?? player.ancient_relic
     );
+    player.abyssRift = sanitizeAbyssRiftProgress(
+      player.abyssRift ?? player.abyss_rift
+    );
     HuntingReportTracker.resetSession();
     applyStoredAutoSettings(player); // [P12-2] 로컬 저장 오토 정책(버전 키) 복원, 손상 시 기본값 폴백
     applyStoredSkillBookToPlayer(player, { cls: GameData.CLASSES[player.classId] }); // [P-Skill-2] 캐릭터·클래스별 스킬 퀵슬롯/오토 설정 로컬 복원
@@ -1921,6 +1929,9 @@ export function createLoopDomain(ctx = {}) {
           { preserveHigherLocalEarnedExp: true }
         );
       }
+      if (res.serverState?.abyss_rift && state.player) {
+        state.player.abyssRift = sanitizeAbyssRiftProgress(res.serverState.abyss_rift);
+      }
       state.autoSaveTimer = 0;
       if (gateSig !== null) {
         state.saveGate.markSaved({
@@ -1992,7 +2003,9 @@ export function createLoopDomain(ctx = {}) {
       talents: actions.getTalentState ? actions.getTalentState() : null,
       companion: actions.getCompanionState ? actions.getCompanionState() : null,
       sanctuaryWar: actions.getSanctuaryWarState ? actions.getSanctuaryWarState() : null,
-      tacticalForms: actions.getTacticalFormState ? actions.getTacticalFormState() : null
+      tacticalForms: actions.getTacticalFormState ? actions.getTacticalFormState() : null,
+      proofTowerRun: state.proofTowerRun || null,
+      abyssRiftRun: state.abyssRiftRun || null
     };
   }
 

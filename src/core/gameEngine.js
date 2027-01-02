@@ -1,5 +1,5 @@
 /* ==========================================================================
-   GameEngine - 발트라 연대기 엔진 파사드 / 오케스트레이터
+   GameEngine - 발트라 연대기 엔진 파사드 / 오케스트레이터 (<= 200줄 계약 엄수)
    - 5개 도메인 서브모듈(combat, entities, renderer, input, loop) 초기화·조립
    - 외부 모듈(uiController, chatPanel, window.GameEngine)에 기존 공개 API 위임
    ========================================================================== */
@@ -15,25 +15,26 @@ import { QUOTA_PROFILE_ULTRA_LOW } from './quotaBudget.js';
 function assembleGameEngine() {
   const net = {
     RealtimeClient: {
-      on: () => () => {}, connectRoom: async () => ({ ok: false }), switchMap: async () => ({ ok: false }),
-      disconnectRoom: async () => {}, sendMove: () => false, flushPriorityEvent: () => false,
-      setDensity: () => null, getThrottleState: () => null, sendFx: () => false,
-      sendCombat: () => false, sendState: () => false, getCurrentMapId: () => '',
-      getHandoffState: () => 'IDLE', getActiveChannelTopics: () => [],
+      on: () => () => {}, connectRoom: async () => ({ ok: false }),
+      switchMap: async () => ({ ok: false }), disconnectRoom: async () => {},
+      sendMove: () => false, flushPriorityEvent: () => false,
+      setDensity: () => null, getThrottleState: () => null,
+      sendFx: () => false, sendCombat: () => false, sendState: () => false,
+      getCurrentMapId: () => '', getHandoffState: () => 'IDLE',
+      getActiveChannelTopics: () => [],
       getMetrics: () => ({ status: 'IDLE', txPerSec: 0, rxPerSec: 0, p50Ms: 0, p95Ms: 0 })
     },
     PresenceManager: {
-      attach: () => {}, detach: () => {}, beginMapHandoff: () => false, completeMapHandoff: () => false,
-      switchMap: async () => ({ ok: false }), updateState: () => {}, onChange: () => () => {},
-      getOnlineList: () => [], getOnlineCount: () => 0, getMapId: () => ''
+      attach: () => {}, detach: () => {},
+      beginMapHandoff: () => false, completeMapHandoff: () => false,
+      switchMap: async () => ({ ok: false }), updateState: () => {},
+      onChange: () => () => {}, getOnlineList: () => [],
+      getOnlineCount: () => 0, getMapId: () => ''
     },
     ready: null
   };
 
-  net.ready = Promise.all([
-    import('../net/realtime.js'),
-    import('../net/presence.js')
-  ])
+  net.ready = Promise.all([import('../net/realtime.js'), import('../net/presence.js')])
     .then(([rtMod, prMod]) => {
       net.RealtimeClient = rtMod.RealtimeClient;
       net.PresenceManager = prMod.PresenceManager;
@@ -46,49 +47,35 @@ function assembleGameEngine() {
     worldClockProvider: resolveWorldClock,
     worldClock: resolveWorldClock(Date.now()),
     callbacks: {
-      onLog: () => {},
-      onHudUpdate: () => {},
-      onOpenModal: () => {},
-      onInventoryChanged: () => {}
+      onLog: () => {}, onHudUpdate: () => {},
+      onOpenModal: () => {}, onInventoryChanged: () => {}
     }
   };
 
-  function setCallbacks(cb) {
-    state.callbacks = { ...state.callbacks, ...cb };
-  }
-
-  function log(msg, category = 'info') {
-    state.callbacks.onLog(msg, category);
-  }
-
-  const actions = {
-    setCallbacks,
-    log
-  };
-
+  const setCallbacks = (cb) => { state.callbacks = { ...state.callbacks, ...cb }; };
+  const log = (msg, category = 'info') => { state.callbacks.onLog(msg, category); };
+  const actions = { setCallbacks, log };
   const ctx = { state, actions };
 
-  const renderer = createRendererDomain(ctx);
-  Object.assign(actions, renderer);
-
-  const entities = createEntitiesDomain(ctx);
-  Object.assign(actions, entities);
-
-  const combat = createCombatDomain(ctx);
-  Object.assign(actions, combat);
-
-  const input = createInputDomain(ctx);
-  Object.assign(actions, input);
-
-  const loop = createLoopDomain(ctx);
-  Object.assign(actions, loop);
+  const renderer = Object.assign(actions, createRendererDomain(ctx));
+  const entities = Object.assign(actions, createEntitiesDomain(ctx));
+  const combat = Object.assign(actions, createCombatDomain(ctx));
+  const input = Object.assign(actions, createInputDomain(ctx));
+  const loop = Object.assign(actions, createLoopDomain(ctx));
 
   const publicApi = {
-    setCallbacks,
+    setCallbacks, log,
     startSession: loop.startSession,
     disconnectMultiplayer: loop.disconnectMultiplayer,
     getNetMetrics: loop.getNetMetrics,
+    getState: loop.getState,
+    saveCurrentCharacter: loop.saveCurrentCharacter,
     getGroundDropCount: entities.getGroundDropCount,
+    pickupNearestOrInteract: entities.pickupNearestOrInteract,
+    toggleAutoHunt: entities.toggleAutoHunt,
+    enterMap: entities.enterMap,
+    ensurePlayerUnstuck: entities.ensurePlayerUnstuck,
+    resetMovementInputs: input.resetMovementInputs,
     getLegendaryCooldownState: combat.getLiveLegendaryCooldown,
     refreshLegendaryCooldown: combat.refreshLegendaryCooldown,
     tryClaimLegendaryDrop: combat.tryClaimLegendaryDrop,
@@ -100,7 +87,6 @@ function assembleGameEngine() {
     attackPlayerTarget: combat.attackPlayerTarget,
     applyDamageToPlayer: combat.applyDamageToPlayer,
     recalcStats: combat.recalcStats,
-    getState: loop.getState,
     useQuickslot: combat.useQuickslot,
     useConsumableItem: combat.useConsumableItem,
     usePrimarySkill: combat.usePrimarySkill,
@@ -108,14 +94,7 @@ function assembleGameEngine() {
     performEnchant: combat.performEnchant,
     equipItemFromBag: combat.equipItemFromBag,
     unequipSlot: combat.unequipSlot,
-    applyPolymorph: combat.applyPolymorph,
-    pickupNearestOrInteract: entities.pickupNearestOrInteract,
-    toggleAutoHunt: entities.toggleAutoHunt,
-    saveCurrentCharacter: loop.saveCurrentCharacter,
-    enterMap: entities.enterMap,
-    ensurePlayerUnstuck: entities.ensurePlayerUnstuck,
-    resetMovementInputs: input.resetMovementInputs,
-    log
+    applyPolymorph: combat.applyPolymorph
   };
 
   return Object.defineProperties(publicApi, {
@@ -172,6 +151,10 @@ function assembleGameEngine() {
     forfeitProofTowerRun: { value: combat.forfeitProofTowerRun },
     claimProofTowerWeeklyReward: { value: combat.claimProofTowerWeeklyReward },
     fetchProofTowerRankings: { value: combat.fetchProofTowerRankings },
+    getAbyssRiftState: { value: combat.getAbyssRiftState },
+    startAbyssRiftRaid: { value: combat.startAbyssRiftRaid },
+    forfeitAbyssRiftRaid: { value: combat.forfeitAbyssRiftRaid },
+    fetchAbyssRiftRankings: { value: combat.fetchAbyssRiftRankings },
     getGmState: { value: combat.getGmState },
     executeGmCommand: { value: combat.executeGmCommand },
     getAncientRelicState: { value: combat.getAncientRelicState },

@@ -12571,3 +12571,127 @@ html[data-layout-mode="portrait"] .gm-console-hud-pill {
     grid-template-columns: 1fr;
   }
 }
+
+/* ==========================================================================
+   Phase C35: 심연의 균열 토벌전 (4인 파티 협동 웨이브 · 보스 레이드) 다크 판타지 스타일
+   ========================================================================== */
+.abyss-rift-hud-bar {
+  background: linear-gradient(180deg, rgba(36, 16, 12, 0.95), rgba(16, 8, 7, 0.97));
+  border-color: rgba(249, 115, 22, 0.78);
+}
+
+.arr-summary-grid {
+  display: grid;
+  grid-template-columns: minmax(135px, 0.75fr) minmax(175px, 0.95fr) minmax(0, 1.8fr);
+  gap: 8px;
+}
+
+@media (max-width: 780px) {
+  .arr-summary-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.arr-metric-card,
+.arr-party-card {
+  background: linear-gradient(180deg, rgba(24, 15, 12, 0.95), rgba(14, 10, 8, 0.96));
+  border: 1px solid rgba(168, 108, 62, 0.52);
+}
+
+.arr-wk-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.arr-quota-ready {
+  color: #86efac !important;
+}
+
+.arr-quota-empty {
+  color: #fbbf24 !important;
+}
+
+.arr-coop-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(249, 115, 22, 0.18);
+  border: 1px solid rgba(249, 115, 22, 0.62);
+  color: #fed7aa;
+  font-size: 10.5px;
+  font-weight: 800;
+}
+
+.arr-left-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  margin-bottom: 6px;
+  border-radius: 4px;
+  background: rgba(22, 15, 11, 0.9);
+  border: 1px solid rgba(132, 92, 54, 0.42);
+  font-size: 11px;
+  color: #cbb899;
+}
+
+.arr-left-guide strong {
+  color: #fde68a;
+  font-size: 12px;
+}
+
+.arr-tier-list {
+  max-height: 265px;
+}
+
+.arr-tier-card.selected {
+  border-color: rgba(251, 146, 60, 0.92);
+  background: linear-gradient(180deg, rgba(64, 32, 16, 0.95), rgba(34, 18, 11, 0.96));
+}
+
+.arr-coop-table-card {
+  margin-top: 8px;
+  padding: 7px 9px;
+  border-radius: 5px;
+  background: rgba(16, 12, 9, 0.94);
+  border: 1px solid rgba(128, 92, 54, 0.46);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.arr-ctc-title {
+  font-size: 11px;
+  font-weight: 800;
+  color: #fdba74;
+  margin-bottom: 2px;
+}
+
+.arr-ctc-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: #b7a78e;
+  padding: 2px 4px;
+  border-radius: 3px;
+}
+
+.arr-ctc-row.is-cur {
+  background: rgba(249, 115, 22, 0.18);
+  color: #fef08a;
+  font-weight: 800;
+}
+
+.arr-reward-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.arr-reward-tier-block + .arr-reward-tier-block {
+  padding-top: 7px;
+  border-top: 1px dashed rgba(145, 114, 66, 0.35);
+}

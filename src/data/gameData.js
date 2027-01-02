@@ -11,6 +11,11 @@ import {
   sanitizeProofTowerProgress
 } from '../core/proofTower.js';
 import {
+  ABYSS_RIFT_MAP_ID,
+  createAbyssRiftMapDefinition,
+  sanitizeAbyssRiftProgress
+} from '../core/abyssRiftRaid.js';
+import {
   createEmptyEquipmentMap,
   resolveTargetEquipSlot
 } from '../core/equipmentSlots.js';
@@ -435,6 +440,19 @@ export const GameData = (() => {
     configurable: true,
     writable: true
   });
+  const abyssRiftRuntimeMap = Object.assign(
+    buildMapFromDefinition(createAbyssRiftMapDefinition()),
+    {
+      isAbyssRift: true,
+      monsterSyncMode: 'local'
+    }
+  );
+  Object.defineProperty(MAPS, ABYSS_RIFT_MAP_ID, {
+    value: abyssRiftRuntimeMap,
+    enumerable: false,
+    configurable: true,
+    writable: true
+  });
   defineHiddenAlias(MONSTERS, 'hell_skeleton_lord', 'ember_tomb_lord');
 
   const legacyEquipAliases = [
@@ -803,6 +821,7 @@ export const GameData = (() => {
       companionSummonRemainingSec: 0,
       equipCollection: [],
       proofTower: sanitizeProofTowerProgress(null),
+      abyssRift: sanitizeAbyssRiftProgress(null),
       stats: {
         kills: 0,
         bossKills: 0,
