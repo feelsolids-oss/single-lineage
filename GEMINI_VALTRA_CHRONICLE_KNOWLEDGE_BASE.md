@@ -1,4 +1,4 @@
-# 발트라 연대기 (Valtra Chronicle) — 제미나이(Gemini) 학습용 마스터 지식베이스 (Phase C14 완결 · 운영 GOWON 동기화 기준)
+# 발트라 연대기 (Valtra Chronicle) — 제미나이(Gemini) 학습용 마스터 지식베이스 (Phase C46 완결 · 운영 GOWON 동기화 기준)
 
 > **제미나이(Gemini Gems / Projects / NotebookLM / 채팅) 업로드 안내**
 > 이 문서를 제미나이에 업로드(또는 Gem 지침·지식 파일로 등록)한 뒤 **"이 지식베이스의 핵심 불변식 6원칙과 7대 검증 게이트를 준수해서 신규 기획 / 구현 프롬프트 / 밸런스 조정 / 버그 수정안을 작성해 줘"**라고 지시하면 프로젝트 전체 맥락과 운영 DB 제약을 정확히 이해하고 답변합니다.
@@ -45,7 +45,7 @@
 
 ## 1. 프로젝트 개요 및 핵심 스펙
 
-| 항목 | 현재 운영 스펙 (Phase C14 완결 기준) |
+| 항목 | 현재 운영 스펙 (Phase C46 완결 기준) |
 | --- | --- |
 | 정식 명칭 | **발트라 연대기 (Valtra Chronicle)** |
 | 배포 URL | `https://feelsolids-oss.github.io/single-lineage/` (`main` 브랜치 푸시 시 GitHub Actions 자동 배포) |
@@ -57,7 +57,7 @@
 | 반응형 뷰포트 | `layoutMode.js` 3모드(`portrait` 세로 / `square` 정사각·폴더블 / `landscape` 가로) + 저높이(`<= 500px`) 2단 분할 성문·모달 |
 | 사운드 규격 | `soundEngine.js` 100% Web Audio 절차적 합성 (BGM `title/town/field/boss` 4테마, 성문 석판 걸쇠·석문 개방 뿔피리·4직업 공격/스킬/궁극기 4종/치명타·도약 강화·고룡 포효/화염 브레스 합성음, 동시 8채널·50ms 스로틀·3계층 음소거) |
 | 콘텐츠 볼륨 | **4개 클래스(총 18개 스킬)** · **10개 장비 슬롯(무기·보조·투구·갑옷·망토·장갑·부츠·반지1·반지2·목걸이)** · **8종 감정 접두 각인 × 5단계 티어 단일화(예리한·맹공의·견고한·회복의·정화의·흡혈의·탐욕의·결계의 1~5단계, 중복 부옵션 제거) + 영웅 이상 미감정 드롭(`identify_scroll` 상점 전용 100 뎅 · 감정 완료 전용 결과 팝업 · 8×5 최소~최대 수치표) + 엔드 감정 재연마(영웅 10만 / 전설 50만 뎅)** · **인게임 드랍처 도감 & 사냥터 바로가기(`G`)** · **12개 맵(보스 출현 잡몹 500마리당 1회)** · **28종 몬스터(보스 6종 · 전 보스 18패턴 광역 공격 & 카이팅 방지 충격파)** · **103종 아이템(상점 32종 · 감정 주문서 100 뎅 상점 단독 판매 · 정화의 성수 제거 · 축복의 강화 서 및 신규 장갑/부츠/반지/목걸이 드랍/보상 전용)** · **23개 제작 레시피** · **4종 동행** · **6단계 전술 형상** · **좌상단 통합 버프창 & 전투 화면 집중(전체 UI 숨김/펼치기) 토글** |
-| 검증 현황 | SQL 마이그레이션 **51개**(**활성 코어 테이블 18개(레거시 매핑 포함 물리 19개 상한 고정)** / RPC **66개**), Vitest 단위 테스트 **86개 파일 · 503개 케이스** 전원 PASS |
+| 검증 현황 | SQL 마이그레이션 **55개**(**활성 코어 테이블 18개(레거시 매핑 포함 물리 19개 상한 고정)** / RPC **72개**), Vitest 단위 테스트 **92개 파일 · 548개 케이스** 전원 PASS |
 
 ---
 
@@ -367,6 +367,13 @@ single-lineage/
 - **`getAncientRelicState()` `EQUIPMENT_SLOT_ORDER` 미임포트 런타임 예외 수정 및 모바일 오토 터치 보호 (`combat.js`, `inventoryScrollGuard.js`, `ancientRelicPanel.js`, `uiController.js`)**: `combat.js`의 `getAncientRelicState()`가 `EQUIPMENT_SLOT_ORDER` 임포트 누락으로 `ReferenceError`를 발생시켜 장비창 `[⚡ 각성]` 및 `유물·각성` 진입이 차단되던 버그를 해결했다. 아울러 `classicModalBox` 캡처 단계의 `createModalPointerGuard`(`pointerdown`/`touchstart` ~ `pointerup` 후 `260ms` 클릭 정착 보호), `computeEquipmentDomSignature` 전투 노이즈 분리(`tryPatchEquipmentLiveStatsOnly`), `ancientRelicPanel` 충분도 시그니처 및 `onSignatureChange` 즉시 동기화로 자동사냥 중에도 모든 각성·강화 버튼이 100% 즉시 반응한다.
 - **장비창(`🛡 장비`) 및 철루 공방(`제작·강화`) 전용 상단 탭 & 10-슬롯 빠른 선택 (`uiController.js`, `style.css`)**: 장비창 상단(`#modalTabsSlot`)에 **`[🛡 장착 · 능력치]` · `[🔨 장비 강화]` · `[⚡ 장비 각성 · 유물]`** 3분할 고정 탭을, 철루 공방 상단에 **`[🔨 장비 강화]` · `[⚡ 장비 각성 · 유물]` · `[⚒ 제작 공방]`** 3분할 고정 탭을 배치했다. 페이퍼돌 선택 부위 인스펙터의 `[🔨 강화]`·`[⚡ 각성]` 버튼은 해당 부위를 자동 선택한 채 즉시 강화/각성 탭으로 전환하며, 강화 탭 상단의 **착용 10부위 빠른 선택 바(`#forgeEquippedQuickStrip`)** 로 스크롤 없이 모든 착용 장비를 1탭으로 모루에 올리고 잠금 해제·강화할 수 있다.
 
+### 4.34 만렙 2주 · 엔드 3개월 로드맵 완결 (`Phase C42 ~ C46`)
+- **제작 행 상한 동기화 & 신규 생성 10-슬롯 정합 (`crafting.js`, `20270102160000_phase_c42_c45_roadmap_sync.sql`)**: 클라이언트 제작 행 상한(`CRAFT_MAX_TOTAL_CHARACTER_ITEM_ROWS`)을 서버(`1,150`)와 일치시키고, `api_create_character`의 엘프·법사 초기 망토(`'cloak'`) 및 암살자 초기 부츠(`'boots'`) 슬롯을 10-슬롯 정규 체계로 정합화했다.
+- **만렙 2주 3구간 경험치 곡선 & 10-슬롯 사냥터 리밸런싱 (`data/classes.json`, `levelCurve.js`, `data/monsters.json`, `loop.js`)**: `Lv.1~19` 초반 쾌적 구간은 100% 보존하고 `Lv.20~40`(`lateSlope: 0.18`), `Lv.41~50`(`+4%`), `Lv.51~60`(`+9%`) 곡선과 `Lv.22~58` 일반 몬스터 공·체 및 전투 중 필드 HP 자연회복(`0.2%/s`, 비전투 `0.8%/s`, 마을 `10%/s`)을 10-슬롯 기준으로 재보정하여 24시간 풀오토 기준 **만렙 12~14일(약 2주)** 및 물약 소각 경제(`45~54%`)를 복원했다.
+- **결속 촉매 파괴 보호(`+2개`) & 4클래스 균형 (`rules.js`, `enhanceView.js`, `combat.js`, `uiController.js`)**: 도박 구간(방어구 `+5~+9` · 무기 `+7~+9`) 시도 시 선택 옵션 **`🛡 결속 파괴 보호`(`protectWithCatalyst: true`)** 로 귀속 촉매 `결속의 심연 결정`을 `+2개` 추가 투입해 실패 시 장비·강화 단계를 보존할 수 있게 했다. 아울러 철갑기사 `충격 스턴`에 `Lv.30+` 반경 `2.1`타일 최대 3체(`65%` 파급) 충격파를 추가해 중후반 솔로 파밍 균형을 보강했다.
+- **심연의 균열 5~6티어 증설 & `★T1~T40` 초월 등급 시각화 (`abyssRiftRaid.js`, `abyssRiftPanel.js`, `ancientRelicAwakening.js`, `renderer.js`, `uiController.js`)**: 심연의 균열 토벌전을 **1~6티어**(3~4티어 `12,800/15,800` 보정 + 신규 5티어 `고룡 균열 핵 18,800` · 6티어 `종언의 공허 심장 22,200`)로 확장하고, `Lv.60` 고대 유물 각인 총합(`1~40`)을 HUD·네임플레이트에 **`★T1~★T40`** 초월 등급으로 표시한다.
+- **10-슬롯 실전 검증 게이트 & 번들 코드 분할 (`scripts/sim-progression-10slot.mjs`, `vite.config.js`)**: 10-슬롯 무일푼 진행 시뮬레이터 CLI를 정식 편입하고 `vite.config.js`에 `vendor-supabase` / `gfx` / `endgame-panels` / `ui-panels` 청크 분할을 적용했다.
+
 ---
 
 ## 5. 공유 Supabase (`GOWON`) 데이터베이스 & RPC 레퍼런스
@@ -404,7 +411,7 @@ single-lineage/
 
 | 분류 | RPC 함수명 | 핵심 역할 및 잠금/검증 규칙 |
 | --- | --- | --- |
-| 헬스/인증 | `api_health()`, `api_auth_character(p_room, p_name, p_pin)` | 스키마 버전(`20270102150000_phase_c39_warding_boss_affix_sync`), `warding_boss_affix_rework_enabled = true`, `sanctuary_siege_enabled = true`, `sanctuary_defense_window_sec = 3600`, `sanctuary_undercroft_floor_count = 4`, `world_boss_enabled = true`, `world_boss_window_sec = 7200`, `world_boss_boss_count = 4`, `world_boss_strikes_per_window = 3`, `world_boss_strike_sec = 120`, `proof_tower_max_stage = 40`, `proof_tower_deep_enabled = true`, `proof_tower_weekly_affix_seasons = 6`, `abyss_rift_raid_enabled = true`, `abyss_rift_max_tier = 4`, `abyss_rift_weekly_cap = 3`, `ancient_relic_imprint_enabled = true`, `equip_slot_awakening_enabled = true`, `gm_console_enabled = true`, `gm_strict_economy_isolation = true`, `equip_slot_count = 10`, `equip_affix_count = 8`, `equip_affix_tier_max = 5`, `hero_reforge_cronia_cost = 100000`, `legend_reforge_cronia_cost = 500000`, `unidentified_hero_gear_enabled = true`, `identify_scroll_shop_only = true`, `shop_catalog_count = 32`, `holy_water_removed = true`, `boss_kills_threshold = 500`, 20인 정원 및 PIN 잠금 검증 |
+| 헬스/인증 | `api_health()`, `api_auth_character(p_room, p_name, p_pin)` | 스키마 버전(`20270102160000_phase_c42_c45_roadmap_sync`), `abyss_rift_max_tier = 6`, `crafting_max_total_rows = 1150`, `catalyst_gamble_protect_enabled = true`, `transcendence_rank_enabled = true`, `warding_boss_affix_rework_enabled = true`, `sanctuary_siege_enabled = true`, `world_boss_enabled = true`, `proof_tower_max_stage = 40`, `ancient_relic_imprint_enabled = true`, `equip_slot_awakening_enabled = true`, `gm_console_enabled = true`, `equip_slot_count = 10`, `shop_catalog_count = 32`, `boss_kills_threshold = 500`, 20인 정원 및 PIN 잠금 검증 |
 | 심연의 균열 | `api_abyss_rift_complete(p_session_token, p_tier, p_clear_ms)`, `api_abyss_rift_rankings(p_session_token, p_limit)` | `characters FOR UPDATE` 잠금, 레벨(`45/52/57/60`)·순차 티어 해금·유효 시간(`>= 3500ms`) 검증 후 `party_members` 권위 파티 인원(`1..4`) 기반 협동 배율(`100/120/135/155%`)로 최초/주간(3회)/반복 보상을 원자 지급하고 4티어 최초 토벌 전광판 공지 및 무잠금 20위 랭킹(GM 제외) 제공 |
 | 월드 보스 | `api_world_boss_status(p_session_token)`, `api_world_boss_strike(p_session_token, p_damage, p_elapsed_ms)`, `api_world_boss_claim(p_session_token)` | 현황은 무잠금 읽기(현재 창 풀 체력·내 기여·상위 10위·직전 창 정산 미리보기, GM 제외), 강습은 `characters FOR UPDATE` 잠금·`Lv.50+`·창당 3회·유효 시간(`3~128초`) 검증 후 전투력 기반 피해 상한 보정·즉시 참여 보상·창 전환 자동 정산·격파 전광판 공지를 원자 처리하고, 정산은 종료 후 2시간 이내 1회 한정(격파 12만 뎅 + 보스 전리품 + 피해 1위 30만 / 2~3위 15만 / 4~10위 6만, 미격파 순위 보너스 50%) |
 | 성소 방어/지하 던전 | `api_sanctuary_siege_status(p_session_token)`, `api_sanctuary_siege_strike(p_session_token, p_mode, p_floor, p_damage, p_elapsed_ms)`, `api_sanctuary_siege_claim(p_session_token)` | 점령 결의단(`guilds.sanctuary_holder_until > now()`, `Lv.48+`, GM 제외) 검증 후 방어전(`defense`, 창당 2회 90초 강습·결의단 공유 방벽 40만/45만/50만·전투력 기반 피해 보정·즉시 보상) 및 지하 비밀 던전(`undercroft`, 일일 1~3층 순차 격파 + 열쇠 소모형 4층 심층 통치자)을 원자 정산하고, 창 종료 후 1시간 내 방어 성공 보너스(`5만 뎅` + 습격대장 전리품 + MVP 보너스 + `지하 묘실 열쇠 +1`) 또는 위로금을 지급 |

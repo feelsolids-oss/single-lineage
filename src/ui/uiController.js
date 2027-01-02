@@ -106,7 +106,8 @@ import { createSanctuarySiegePanelController } from './sanctuarySiegePanel.js';
 import { createAncientRelicPanelController } from './ancientRelicPanel.js';
 import {
   sanitizeAncientRelicState,
-  formatCompactOverflowExp
+  formatCompactOverflowExp,
+  resolveTranscendenceRank
 } from '../core/ancientRelicAwakening.js';
 import { createGmConsolePanelController } from './gmConsolePanel.js';
 import { isGmCharacter } from '../core/gmConsole.js';
@@ -289,6 +290,7 @@ export function initUI() {
   let forgeScrollId = 'weapon_scroll';
   let forgeTargetUid = null;
   let forgeUseLeapScroll = false;
+let forgeProtectWithCatalyst = false;
   let forgeModeTab = 'enhance'; // 'enhance' | 'awakening' | 'craft'
   const modalPointerGuard = createModalPointerGuard();
   let tomeLearnInFlight = false;
@@ -2709,12 +2711,15 @@ export function initUI() {
     }
 
     const safeHeroLv = Math.max(1, Math.min(MAX_LEVEL, Math.floor(Number(p.level) || 1)));
-    els.hudLevelBadge.textContent = `Lv.${safeHeroLv}`;
+    const heroTrans = resolveTranscendenceRank(safeHeroLv, p.ancientRelic ?? p.ancient_relic);
+    els.hudLevelBadge.textContent = heroTrans.active
+      ? `Lv.${safeHeroLv} ${heroTrans.badgeText}`
+      : `Lv.${safeHeroLv}`;
     els.hudLevelBadge.classList.toggle('is-max', isMaxLevel(safeHeroLv));
     els.hudNickname.textContent = p.nickname;
     els.hudClassName.textContent = p.className;
     if (els.orbHeroIdentity) {
-      els.orbHeroIdentity.textContent = `Lv.${safeHeroLv} ${p.className}`;
+      els.orbHeroIdentity.textContent = `${heroTrans.fullLabel} ${p.className}`;
     }
     if (els.hudSanctuaryHolderBadge) {
       const isHolder = Boolean(
@@ -6114,6 +6119,7 @@ export function initUI() {
       template: targetTpl,
       isBlessed,
       useLeapScroll: forgeUseLeapScroll,
+      protectWithCatalyst: forgeProtectWithCatalyst,
       leapScrollCount: leapScrollCnt,
       scrollCount: scrollCnt,
       curBalance: curVal,
@@ -6134,6 +6140,15 @@ export function initUI() {
         `<span class="forge-leap-toggle-copy">` +
         `<strong>${escapeHtml(forgeVm.leapToggleLabel)}</strong>` +
         `<span>예상 결과 미리보기: <strong>${escapeHtml(forgeVm.leapTargetPreview)}</strong>${forgeVm.tier === 'safe' ? ' · 안전 구간 100% 도약!' : ''}</span>` +
+        `</span>` +
+        `</label>`
+      : '';
+    const protectToggleHtml = forgeVm.protectAvailable
+      ? `<label class="forge-leap-toggle ${forgeProtectWithCatalyst ? 'is-checked' : ''} ${catParams.catalystCount < 2 ? 'is-empty' : ''}" for="chkForgeProtectWithCatalyst">` +
+        `<input type="checkbox" id="chkForgeProtectWithCatalyst" ${forgeProtectWithCatalyst ? 'checked' : ''} ${atCap ? 'disabled' : ''} />` +
+        `<span class="forge-leap-toggle-copy">` +
+        `<strong>🛡 결속 파괴 보호 사용 (결속의 심연 결정 +2개 추가 소모)</strong>` +
+        `<span>실패 시 장비·강화 단계 유지 (현재 필요 총 촉매: <strong>${forgeVm.protectWithCatalyst ? forgeVm.requiredCatalystQty : forgeVm.requiredCatalystQty + 2}개</strong> · 보유 ${catParams.catalystCount.toLocaleString()}개)</span>` +
         `</span>` +
         `</label>`
       : '';
@@ -6184,7 +6199,7 @@ export function initUI() {
       `<button class="sub-tab-btn ${forgeScrollId === 'blessed_scroll' ? 'active' : ''}" data-fscroll="blessed_scroll">축복의 강화 서 (${p.consumables.blessed_scroll || 0})</button></div>` +
       `<div class="forge-box">${volatileBannerHtml}<div style="font-size:12px;color:#d6c39d">"일반 무기 +6·방어구 +4까진 안전 강화, 불안정 고대 무구는 저강화부터 소멸 위험 대신 심연 골편 1개가 남는다네!"</div>` +
       `<div class="forge-slots"><div class="forge-slot ${scrollCnt > 0 ? 'filled' : ''}"><span class="equip-icon-frame rarity-rare" id="forgeScrollIconSlot"></span><strong style="color:#f2c94c">${scrollTpl.name}</strong><span>보유: ${scrollCnt}장 · ${forgeUseLeapScroll ? '비전 도약 +2 상승' : isBlessed ? '예상 +1~+3 도약' : '예상 +1 상승'}</span></div><span style="font-size:20px;color:#a66d46">+</span><div class="forge-slot ${targetItem ? 'filled' : ''}"><span class="equip-icon-frame rarity-${escapeHtml(targetItem?.rarity || 'common')}" id="forgeTargetIconSlot"></span><strong style="color:${forgeVm.isVolatile ? '#fca5a5' : '#fff7d6'}">${targetItem ? escapeHtml(formatAffixedEquipName(targetItem.name, targetItem.affixId, curEnchant)) : '대상 장비 없음'}</strong><span style="color:${forgeVm.isVolatile ? '#f87171' : '#9aa6b5'}">${targetItem ? `${targetItem.equipCategory === 'weapon' ? '무기' : '방어구'} (안전 +${forgeVm.effectiveSafeEnhance} · 상한 +${maxEnhance})` : '-'}</span></div></div>` +
-      `${leapToggleHtml}${rateBadge}${statPreviewHtml}${feeLineHtml}${catalystLineHtml}${disableReason ? `<div class="forge-disable-reason">⚠ ${escapeHtml(disableReason)}</div>` : ''}` +
+      `${leapToggleHtml}${protectToggleHtml}${rateBadge}${statPreviewHtml}${feeLineHtml}${catalystLineHtml}${disableReason ? `<div class="forge-disable-reason">⚠ ${escapeHtml(disableReason)}</div>` : ''}` +
       `${lastEnchantFeedback ? `<div style="margin:8px 0;font-size:12.5px;font-weight:800;color:${lastEnchantFeedback.shattered ? '#fca5a5' : lastEnchantFeedback.vaporized ? '#93c5fd' : '#ffd86b'}">${escapeHtml(lastEnchantFeedback.text)}</div>` : ''}` +
       `<div style="display:flex;justify-content:center;flex-wrap:wrap;gap:8px"><button class="btn-classic gold" id="btnStrikeAnvil" style="padding:10px 24px;font-size:14px" ${canStrike ? '' : 'disabled'}>${escapeHtml(forgeVm.buttonLabel)}</button>${targetItem ? `<button type="button" class="btn-classic ${forgeVm.isLocked ? 'gold' : ''}" id="btnForgeToggleLock" style="padding:10px 14px;font-size:12.5px">${forgeVm.isLocked ? '🔓 잠금 해제' : '🔒 장비 잠금'}</button>` : ''}</div></div>` +
       `<div style="font-size:12px;font-weight:800;color:#cfa863;margin-bottom:6px">강화할 장비 선택 (착용 중 & 가방 장비)</div><div class="item-grid" id="forgeEquipGrid"></div>`;
@@ -6221,6 +6236,15 @@ export function initUI() {
     if (chkLeap) {
       chkLeap.onchange = (ev) => {
         forgeUseLeapScroll = Boolean(ev.target.checked);
+        lastEnchantFeedback = null;
+        rerenderForgeHost();
+      };
+    }
+
+    const chkProtect = body.querySelector('#chkForgeProtectWithCatalyst');
+    if (chkProtect) {
+      chkProtect.onchange = (ev) => {
+        forgeProtectWithCatalyst = Boolean(ev.target.checked);
         lastEnchantFeedback = null;
         rerenderForgeHost();
       };
@@ -6324,7 +6348,8 @@ export function initUI() {
       strikeBtn.onclick = () => {
         if (!targetItem) return;
         const res = GameEngine.performEnchant(forgeScrollId, targetItem.uid, undefined, {
-          useLeapScroll: forgeUseLeapScroll
+          useLeapScroll: forgeUseLeapScroll,
+          protectWithCatalyst: forgeProtectWithCatalyst
         });
         if (!res.ok) {
           lastEnchantFeedback = { vaporized: false, shattered: false, text: res.msg };
@@ -8870,7 +8895,8 @@ export function initUI() {
       const mpCur = Math.floor(p.mp);
       const hpPct = Math.max(0, Math.min(100, (hpCur / Math.max(1, d.maxHp)) * 100));
       const mpPct = Math.max(0, Math.min(100, (mpCur / Math.max(1, d.maxMp)) * 100));
-      if (els.psCharMeta) els.psCharMeta.textContent = `Lv.${p.level} ${p.nickname}`;
+      const psTrans = resolveTranscendenceRank(p.level, p.ancientRelic ?? p.ancient_relic);
+    if (els.psCharMeta) els.psCharMeta.textContent = `${psTrans.fullLabel} ${p.nickname}`;
       if (els.psHpFill) els.psHpFill.style.width = `${hpPct}%`;
       if (els.psHpText) els.psHpText.textContent = `${hpCur} / ${d.maxHp}`;
       if (els.psMpFill) els.psMpFill.style.width = `${mpPct}%`;

@@ -11,7 +11,7 @@ export const CRAFT_MAX_QTY = 99;
 export const CRAFT_MAX_STACK_CAP = 9999;
 export const CRAFT_MAX_STACK_BAG_SLOTS = 50;
 export const CRAFT_MAX_EQUIP_BAG_SLOTS = 150;
-export const CRAFT_MAX_TOTAL_CHARACTER_ITEM_ROWS = 150;
+export const CRAFT_MAX_TOTAL_CHARACTER_ITEM_ROWS = 1150;
 
 export const CRAFT_CATEGORIES = Object.freeze(['all', 'weapon', 'armor', 'arcane']);
 

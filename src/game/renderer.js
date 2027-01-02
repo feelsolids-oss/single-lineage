@@ -27,6 +27,7 @@ import {
   resolveVisualTacticalFormId
 } from '../core/rules.js';
 import { PowerSaveManager } from '../core/powerSave.js';
+import { resolveTranscendenceRank } from '../core/ancientRelicAwakening.js';
 import {
   drawCompanionSmart,
   drawProceduralCompanion,
@@ -2647,12 +2648,14 @@ export function createRendererDomain(ctx = {}) {
         ...resolveAlignmentNameplatePalette(player.alignment ?? 500),
         isSanctuaryHolder: Boolean(player.isSanctuaryHolder)
       };
+      const trans = resolveTranscendenceRank(player.level, player.ancientRelic ?? player.ancient_relic);
+      const transPrefix = trans.active ? `[${trans.badgeText}] ` : '';
       const titlePrefix = wpEnchant >= 7 ? `[+${wpEnchant}] ` : '';
       const nameGap = Math.max(6, Math.round(readMetrics.nameFontPx * 0.45));
       drawNameTag(
         snapX,
         barY - nameGap,
-        `${titlePrefix}${player.nickname || '모험가'}`,
+        `${transPrefix}${titlePrefix}${player.nickname || '모험가'}`,
         alignStyle.textColor,
         null,
         false,

@@ -19,7 +19,7 @@ export const DEFAULT_LEVEL_GROWTH_SPEC = Object.freeze({
       expBase: 110,
       expPower: 2.35,
       lateStartLevel: 20,
-      lateSlope: 0.06,
+      lateSlope: 0.18,
       statGrowthMult: 1.0
     }),
     Object.freeze({
@@ -28,7 +28,7 @@ export const DEFAULT_LEVEL_GROWTH_SPEC = Object.freeze({
       maxLevel: 50,
       expFormula: 'compound_from_anchor',
       anchorLevel: 40,
-      expStepRate: 0.01,
+      expStepRate: 0.04,
       statGrowthMult: 1.6
     }),
     Object.freeze({
@@ -37,7 +37,7 @@ export const DEFAULT_LEVEL_GROWTH_SPEC = Object.freeze({
       maxLevel: 60,
       expFormula: 'compound_from_anchor',
       anchorLevel: 50,
-      expStepRate: 0.07,
+      expStepRate: 0.09,
       statGrowthMult: 1.4
     })
   ])

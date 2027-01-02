@@ -956,3 +956,26 @@ export function formatRelicBonusSummary(bonus) {
   }
   return parts.length > 0 ? parts.join(' · ') : '각인 전 (0단계)';
 }
+
+/**
+ * [Phase C45] Lv.60 만렙 이후 고대 유물 각인 총합(1~40단계)을 '초월 등급(★T1~★T40)'으로 산출한다.
+ * - 신규 DB 컬럼 추가 0건: 기존 characters.ancient_relic.relics 4대 유물 단계 합산에서 결정론 산출
+ */
+export function resolveTranscendenceRank(level = 1, rawAncientRelic = null) {
+  const safeLv = Math.max(1, Math.floor(Number(level) || 1));
+  const maxRank = ANCIENT_RELIC_IDS.length * MAX_RELIC_RANK; // 40
+  const st = sanitizeAncientRelicState(rawAncientRelic);
+  let rank = 0;
+  for (const id of ANCIENT_RELIC_IDS) {
+    rank += Math.max(0, Math.min(MAX_RELIC_RANK, Math.floor(Number(st.relics?.[id]) || 0)));
+  }
+  const active = safeLv >= MAX_LEVEL && rank > 0;
+  return {
+    active,
+    level: safeLv,
+    rank: active ? rank : 0,
+    maxRank,
+    badgeText: active ? `★T${rank}` : '',
+    fullLabel: active ? `Lv.${safeLv} ★T${rank}` : `Lv.${safeLv}`
+  };
+}

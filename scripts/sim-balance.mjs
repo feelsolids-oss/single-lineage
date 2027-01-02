@@ -54,12 +54,12 @@ export const DEFAULT_SEED = 20260301;
 
 // [P-G2-2] Lv.60 확장 기준 4대 밸런스 밴드 + 4클래스 편차 상한 정의
 export const TARGET_BANDS = Object.freeze({
-  // [지표 1: 레벨 페이싱 밴드 (기존 20/40 보존 + Lv.41~50 쾌속 돌파 + Lv.51~60 엔드 성장 + 클래스 편차)]
+  // [지표 1: 레벨 페이싱 밴드 (Phase C43 만렙 2주 목표: Lv.1~20 쾌적 보존 + Lv.21~60 2주 페이싱 + 클래스 편차)]
   avgHoursToLv20: { min: 12.0, max: 18.0 },
-  avgHoursToLv40: { min: 45.0, max: 95.0 },
-  avgHoursLv41To50: { min: 18.0, max: 38.0 },
-  avgHoursLv51To60: { min: 25.0, max: 52.0 },
-  avgHoursToLv60: { min: 105.0, max: 185.0 },
+  avgHoursToLv40: { min: 95.0, max: 175.0 },
+  avgHoursLv41To50: { min: 45.0, max: 90.0 },
+  avgHoursLv51To60: { min: 70.0, max: 135.0 },
+  avgHoursToLv60: { min: 240.0, max: 360.0 },
   classPacingSpreadRatioLv60: { min: 1.0, max: 1.38 },
 
   // [지표 2: 구간별 일반 몬스터 및 보스 TTK 밴드 + 엔드 구간 클래스 편차]
@@ -74,9 +74,9 @@ export const TARGET_BANDS = Object.freeze({
   avgCroniaSinkRatio: { min: 0.45, max: 0.85 },
   avgCroniaBurnRateLv60: { min: 0.45, max: 0.80 },
 
-  // [지표 4: 전설 아이템 드롭률 및 엔드 구간(Lv.41~60) 기대 획득 수 밴드 — 보스 500킬 강림 주기 기준]
+  // [지표 4: 전설 아이템 드롭률 및 엔드 구간(Lv.41~60) 기대 획득 수 밴드 — 보스 500킬 강림 & 2주 페이싱 기준]
   endgameLegendariesPerHour: { min: 0.22, max: 0.70 },
-  expectedEndgameLegendariesPerPlayer: { min: 0.75, max: 2.80 },
+  expectedEndgameLegendariesPerPlayer: { min: 1.80, max: 5.50 },
 
   // [G3-1 이종 직업 파티 시너지 4인 풀조합 · 탱커 기여도 하한 밴드]
   partySynergyDpsGainRatioLv60: { min: 1.12, max: 1.4 },

@@ -187,6 +187,7 @@ export function buildEnhanceAttemptViewModel({
   catalystCount = 0,
   catalystName = '결속의 심연 결정',
   useCatalyst = undefined,
+  protectWithCatalyst = false,
   rules = ENHANCE_RULES
 } = {}) {
   const cfg = rules || ENHANCE_RULES;
@@ -239,6 +240,9 @@ export function buildEnhanceAttemptViewModel({
       catalystName: cleanCatalystName,
       requireCatalystFrom: cfg.catalyst?.requireCatalystFrom || 7,
       catalystRequired: false,
+      protectAvailable: false,
+      protectWithCatalyst: false,
+      protectExtraCatalystQty: 0,
       requiredCatalystQty: 0,
       catalystCount: cleanCatalystCnt,
       shortOfCatalyst: false,
@@ -307,11 +311,15 @@ export function buildEnhanceAttemptViewModel({
       );
   const shortOfFee = !atCap && cleanCur < fee;
   const shortOfLeapScroll = Boolean(!atCap && leapActive && cleanLeapCnt <= 0);
+  const protectAvailable = Boolean(!atCap && meta.onFail === 'destroy');
+  const protectActive = Boolean(protectAvailable && protectWithCatalyst);
   const catEval = evaluateEnchantCatalyst(
     {
       currentEnchant: curEnchant,
       maxEnhance,
       useCatalyst,
+      protectWithCatalyst: protectActive,
+      onFail: meta.onFail,
       catalystStock: cleanCatalystCnt
     },
     cfg
@@ -323,7 +331,7 @@ export function buildEnhanceAttemptViewModel({
     ? `${catEval.availableQty.toLocaleString()} / ${requiredCatalystQty.toLocaleString()}`
     : '';
   const catalystLineText = catalystRequired
-    ? `${cleanCatalystName}: 보유 ${catEval.availableQty.toLocaleString()} / 필요 ${requiredCatalystQty.toLocaleString()}개`
+    ? `${cleanCatalystName}${protectActive ? '(파괴 보호 포함)' : ''}: 보유 ${catEval.availableQty.toLocaleString()} / 필요 ${requiredCatalystQty.toLocaleString()}개`
     : '';
 
   const leapClampedTarget = Math.min(maxEnhance, curEnchant + 2);
@@ -413,6 +421,9 @@ export function buildEnhanceAttemptViewModel({
     catalystName: cleanCatalystName,
     requireCatalystFrom: catEval.requireCatalystFrom,
     catalystRequired,
+    protectAvailable,
+    protectWithCatalyst: protectActive,
+    protectExtraCatalystQty: catEval.protectExtraQty || 0,
     requiredCatalystQty,
     catalystCount: catEval.availableQty,
     shortOfCatalyst,

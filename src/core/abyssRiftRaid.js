@@ -26,7 +26,7 @@ import {
 export const ABYSS_RIFT_MAP_ID = 'abyss_rift';
 export const ABYSS_RIFT_NAME = '심연의 균열 토벌전';
 export const ABYSS_RIFT_MIN_TIER = 1;
-export const ABYSS_RIFT_MAX_TIER = 4;
+export const ABYSS_RIFT_MAX_TIER = 6;
 export const ABYSS_RIFT_TOTAL_WAVES = 3;
 export const ABYSS_RIFT_MIN_LEVEL = 45;
 export const ABYSS_RIFT_WEEK_SEC = 7 * 86400; // 604,800s (UTC 7일 결정론 에포크)
@@ -428,7 +428,7 @@ export const ABYSS_RIFT_TIERS = Object.freeze([
     title: '잿빛 파멸핵 — 용암 단층',
     subtitle: '검은 비늘과 업화가 뒤엉킨 심층 용암 균열의 중심부',
     minLevel: 57,
-    recommendedPowerScore: 9600,
+    recommendedPowerScore: 12800,
     timeLimitSec: 180,
     waveTitles: Object.freeze({
       1: '웨이브 1 — 용암 선봉 쇄도',
@@ -601,7 +601,7 @@ export const ABYSS_RIFT_TIERS = Object.freeze([
     title: '공허 대균열 — 심연의 심장',
     subtitle: '고대 유물 각인·장비 각성·4인 협동 시너지를 시험하는 최심부 대균열',
     minLevel: 60,
-    recommendedPowerScore: 12000,
+    recommendedPowerScore: 15800,
     timeLimitSec: 195,
     waveTitles: Object.freeze({
       1: '웨이브 1 — 대균열 선봉 쇄도',
@@ -776,6 +776,378 @@ export const ABYSS_RIFT_TIERS = Object.freeze([
       { itemId: 'bound_abyss_crystal', qty: 10, bound: true }
     ]),
     repeatCronia: 28000
+  }),
+
+  // ---------------- 5티어 (Lv.60, 권장 전투력 18,800, 제한 210초) ----------------
+  Object.freeze({
+    tier: 5,
+    code: 'rift_t5',
+    badge: '5티어',
+    color: '#c084fc',
+    title: '고룡 균열 핵 — 심연 화산단층',
+    subtitle: '고대 유물 각인 20단계 이상 · 10슬롯 장비 각성 2개월차 영웅들을 시험하는 초심층 고룡 균열',
+    minLevel: 60,
+    recommendedPowerScore: 18800,
+    timeLimitSec: 210,
+    waveTitles: Object.freeze({
+      1: '웨이브 1 — 고룡 친위 선봉 쇄도',
+      2: '웨이브 2 — 화산 단층 결계 수호장',
+      3: '웨이브 3 — 고룡 균열왕 강림'
+    }),
+    wave1: Object.freeze([
+      freezeMobSpec({
+        baseMonsterId: 'crag_horn_crusher',
+        name: '고룡 단층 거수',
+        count: 3,
+        level: 60,
+        hp: 11800,
+        atk: 1180,
+        def: 395,
+        speed: 2.9,
+        attackRange: 1.95,
+        attackInterval: 0.94,
+        tags: ['demon', 'beast']
+      }),
+      freezeMobSpec({
+        baseMonsterId: 'canyon_ember_wing',
+        name: '고룡 화염 비수',
+        count: 3,
+        level: 60,
+        hp: 10800,
+        atk: 1240,
+        def: 370,
+        speed: 2.95,
+        attackRange: 4.6,
+        attackInterval: 0.94,
+        tags: ['fire', 'demon']
+      })
+    ]),
+    wave2: Object.freeze({
+      warden: freezeMobSpec({
+        baseMonsterId: 'black_scale_overlord',
+        name: '화산 결계장 카이르바스',
+        count: 1,
+        level: 60,
+        hp: 56000,
+        atk: 1520,
+        def: 445,
+        speed: 2.94,
+        attackRange: 2.3,
+        attackInterval: 0.9,
+        tags: ['fire', 'beast'],
+        size: 'large',
+        isMidBoss: true,
+        patterns: [
+          {
+            id: 'arr_t5_w2_breath',
+            name: '고룡 단층 업화 브레스',
+            shape: 'line',
+            anchor: 'self',
+            width: 3.0,
+            length: 8.2,
+            windupSec: 1.04,
+            cooldownSec: 8.2,
+            damageMultiplier: 2.02,
+            fxStyle: 'flame_breath'
+          },
+          {
+            id: 'arr_t5_w2_eruption',
+            name: '3중 화산핵 폭발진',
+            shape: 'circle',
+            anchor: 'target',
+            radius: 2.5,
+            multiCount: 3,
+            multiSpreadRadius: 3.3,
+            windupSec: 1.06,
+            cooldownSec: 9.0,
+            damageMultiplier: 1.98,
+            fxStyle: 'volcanic_eruption'
+          }
+        ]
+      }),
+      adds: Object.freeze([
+        freezeMobSpec({
+          baseMonsterId: 'canyon_storm_sorcerer',
+          name: '단층 흑뢰 대사제',
+          count: 2,
+          level: 60,
+          hp: 11200,
+          atk: 1280,
+          def: 385,
+          speed: 2.86,
+          attackRange: 4.6,
+          attackInterval: 0.95,
+          tags: ['humanoid', 'demon']
+        })
+      ])
+    }),
+    wave3: Object.freeze({
+      boss: freezeMobSpec({
+        baseMonsterId: 'ashen_archwyrm_velkor',
+        name: '고룡 균열왕 카이르곤',
+        count: 1,
+        level: 60,
+        hp: 142000,
+        atk: 1860,
+        def: 485,
+        speed: 3.0,
+        attackRange: 2.45,
+        attackInterval: 0.88,
+        tags: ['fire', 'demon'],
+        size: 'large',
+        patterns: [
+          {
+            id: 'kairgon_wyrm_breath',
+            name: '카이르곤의 초열 균열 브레스',
+            shape: 'line',
+            anchor: 'self',
+            width: 3.2,
+            length: 8.6,
+            windupSec: 1.0,
+            cooldownSec: 7.5,
+            damageMultiplier: 2.12,
+            fxStyle: 'flame_breath'
+          },
+          {
+            id: 'kairgon_cataclysm',
+            name: '4중 고룡핵 대분화',
+            shape: 'circle',
+            anchor: 'target',
+            radius: 2.55,
+            multiCount: 4,
+            multiSpreadRadius: 3.4,
+            windupSec: 1.04,
+            cooldownSec: 8.4,
+            damageMultiplier: 2.08,
+            fxStyle: 'volcanic_eruption'
+          },
+          {
+            id: 'kairgon_tail_shockwave',
+            name: '균열왕의 화산 충격파',
+            shape: 'cone',
+            anchor: 'self',
+            radius: 4.5,
+            angleDeg: 120,
+            windupSec: 1.0,
+            cooldownSec: 8.0,
+            damageMultiplier: 2.04
+          }
+        ]
+      }),
+      escorts: Object.freeze([
+        freezeMobSpec({
+          baseMonsterId: 'abyss_iron_guard',
+          name: '카이르곤의 흑요석 근위장',
+          count: 2,
+          level: 60,
+          hp: 12400,
+          atk: 1320,
+          def: 415,
+          speed: 2.9,
+          attackRange: 1.95,
+          attackInterval: 0.94,
+          tags: ['construct', 'demon']
+        })
+      ])
+    }),
+    firstClearReward: freezeRewardBundle(700000, [
+      { itemId: 'archwyrm_flame_heart', qty: 3 },
+      { itemId: 'arcane_leap_scroll', qty: 4 },
+      { itemId: 'bound_abyss_crystal', qty: 28, bound: true },
+      { itemId: 'black_wyrm_scale', qty: 12 }
+    ]),
+    weeklyFullReward: freezeRewardBundle(250000, [
+      { itemId: 'archwyrm_flame_heart', qty: 2 },
+      { itemId: 'black_wyrm_scale', qty: 6 },
+      { itemId: 'bound_abyss_crystal', qty: 14, bound: true }
+    ]),
+    repeatCronia: 38000
+  }),
+
+  // ---------------- 6티어 (Lv.60, 권장 전투력 22,200, 제한 225초) ----------------
+  Object.freeze({
+    tier: 6,
+    code: 'rift_t6',
+    badge: '6티어',
+    color: '#f43f5e',
+    title: '종언의 공허 심장 — 신화 대균열',
+    subtitle: '고대 유물 40단계·10슬롯 ★50성 3개월 최종 종결 파티가 도전하는 최후의 신화 협동 레이드',
+    minLevel: 60,
+    recommendedPowerScore: 22200,
+    timeLimitSec: 225,
+    waveTitles: Object.freeze({
+      1: '웨이브 1 — 종언의 심연 군단',
+      2: '웨이브 2 — 공허 옥좌 수호장',
+      3: '웨이브 3 — 종언의 공허황제 강림'
+    }),
+    wave1: Object.freeze([
+      freezeMobSpec({
+        baseMonsterId: 'abyss_iron_guard',
+        name: '종언 철갑 처형병',
+        count: 3,
+        level: 60,
+        hp: 14800,
+        atk: 1620,
+        def: 475,
+        speed: 2.98,
+        attackRange: 2.0,
+        attackInterval: 0.9,
+        tags: ['construct', 'demon']
+      }),
+      freezeMobSpec({
+        baseMonsterId: 'sanctuary_arc_priest',
+        name: '종언 공허 대주술사',
+        count: 3,
+        level: 60,
+        hp: 13600,
+        atk: 1680,
+        def: 455,
+        speed: 2.95,
+        attackRange: 4.7,
+        attackInterval: 0.92,
+        tags: ['demon', 'undead']
+      })
+    ]),
+    wave2: Object.freeze({
+      warden: freezeMobSpec({
+        baseMonsterId: 'abyss_lord_valkar',
+        name: '공허 옥좌 수호장 말카리온',
+        count: 1,
+        level: 60,
+        hp: 72000,
+        atk: 2050,
+        def: 525,
+        speed: 3.0,
+        attackRange: 2.35,
+        attackInterval: 0.88,
+        tags: ['demon', 'undead'],
+        size: 'large',
+        isMidBoss: true,
+        patterns: [
+          {
+            id: 'arr_t6_w2_beam',
+            name: '옥좌의 종언 파멸광선',
+            shape: 'line',
+            anchor: 'self',
+            width: 3.2,
+            length: 8.6,
+            windupSec: 1.0,
+            cooldownSec: 7.8,
+            damageMultiplier: 2.1,
+            fxStyle: 'flame_breath'
+          },
+          {
+            id: 'arr_t6_w2_seals',
+            name: '4중 공허 심판 낙인',
+            shape: 'circle',
+            anchor: 'target',
+            radius: 2.55,
+            multiCount: 4,
+            multiSpreadRadius: 3.4,
+            windupSec: 1.02,
+            cooldownSec: 8.6,
+            damageMultiplier: 2.06,
+            fxStyle: 'volcanic_eruption'
+          }
+        ]
+      }),
+      adds: Object.freeze([
+        freezeMobSpec({
+          baseMonsterId: 'canyon_ember_wing',
+          name: '공허 옥좌 화염 사수',
+          count: 2,
+          level: 60,
+          hp: 14000,
+          atk: 1720,
+          def: 460,
+          speed: 2.95,
+          attackRange: 4.7,
+          attackInterval: 0.92,
+          tags: ['fire', 'demon']
+        })
+      ])
+    }),
+    wave3: Object.freeze({
+      boss: freezeMobSpec({
+        baseMonsterId: 'ashen_archwyrm_velkor',
+        name: '종언의 공허황제 아자르벨',
+        count: 1,
+        level: 60,
+        hp: 182000,
+        atk: 2480,
+        def: 565,
+        speed: 3.08,
+        attackRange: 2.5,
+        attackInterval: 0.85,
+        tags: ['fire', 'demon'],
+        size: 'large',
+        patterns: [
+          {
+            id: 'azarbel_mythic_breath',
+            name: '아자르벨의 종언 공허 브레스',
+            shape: 'line',
+            anchor: 'self',
+            width: 3.4,
+            length: 9.0,
+            windupSec: 0.98,
+            cooldownSec: 7.2,
+            damageMultiplier: 2.2,
+            fxStyle: 'flame_breath'
+          },
+          {
+            id: 'azarbel_quintuple_cataclysm',
+            name: '5중 신화 공허 대폭발',
+            shape: 'circle',
+            anchor: 'target',
+            radius: 2.6,
+            multiCount: 5,
+            multiSpreadRadius: 3.6,
+            windupSec: 1.0,
+            cooldownSec: 8.2,
+            damageMultiplier: 2.15,
+            fxStyle: 'volcanic_eruption'
+          },
+          {
+            id: 'azarbel_throne_shockwave',
+            name: '종언 황제의 차원 붕괴파',
+            shape: 'cone',
+            anchor: 'self',
+            radius: 4.7,
+            angleDeg: 124,
+            windupSec: 0.96,
+            cooldownSec: 7.8,
+            damageMultiplier: 2.12
+          }
+        ]
+      }),
+      escorts: Object.freeze([
+        freezeMobSpec({
+          baseMonsterId: 'sanctuary_sentinel',
+          name: '아자르벨의 신화 근위장',
+          count: 2,
+          level: 60,
+          hp: 15500,
+          atk: 1780,
+          def: 490,
+          speed: 2.96,
+          attackRange: 2.0,
+          attackInterval: 0.92,
+          tags: ['construct', 'demon']
+        })
+      ])
+    }),
+    firstClearReward: freezeRewardBundle(1000000, [
+      { itemId: 'archwyrm_flame_heart', qty: 4 },
+      { itemId: 'arcane_leap_scroll', qty: 5 },
+      { itemId: 'bound_abyss_crystal', qty: 36, bound: true },
+      { itemId: 'black_wyrm_scale', qty: 16 }
+    ]),
+    weeklyFullReward: freezeRewardBundle(340000, [
+      { itemId: 'archwyrm_flame_heart', qty: 3 },
+      { itemId: 'black_wyrm_scale', qty: 8 },
+      { itemId: 'bound_abyss_crystal', qty: 18, bound: true }
+    ]),
+    repeatCronia: 52000
   })
 ]);
 

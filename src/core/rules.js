@@ -1462,6 +1462,8 @@ export function calcPowerScore(
   return cleanLv * cfg.powerScore.perLevel + totalEnhance * cfg.powerScore.perEnhance;
 }
 
+export const PROTECT_GAMBLE_EXTRA_CATALYST_QTY = 2;
+
 export function evaluateEnchantCatalyst(
   {
     currentEnchant = 0,
@@ -1469,7 +1471,9 @@ export function evaluateEnchantCatalyst(
     useCatalyst = undefined,
     requireCatalystFrom = undefined,
     catalystStock = 0,
-    catalystItemId = undefined
+    catalystItemId = undefined,
+    protectWithCatalyst = false,
+    onFail = null
   } = {},
   rules = ENHANCE_RULES
 ) {
@@ -1489,8 +1493,11 @@ export function evaluateEnchantCatalyst(
       : cfg.catalyst.catalystItemId;
   const unitQty = cfg.catalyst.qty;
   const targetEnchant = Math.min(cap, lv + 1);
-  const catalystRequired = Boolean(enabled && lv < cap && lv + 1 >= threshold);
-  const requiredQty = catalystRequired ? unitQty : 0;
+  const baseRequired = Boolean(enabled && lv < cap && lv + 1 >= threshold);
+  const protectActive = Boolean(protectWithCatalyst && lv < cap && onFail === 'destroy');
+  const protectExtraQty = protectActive ? PROTECT_GAMBLE_EXTRA_CATALYST_QTY : 0;
+  const catalystRequired = Boolean(baseRequired || protectActive);
+  const requiredQty = (baseRequired ? unitQty : 0) + protectExtraQty;
   const availableQty = Math.max(0, Math.floor(Number(catalystStock) || 0));
   const allowed = !catalystRequired || availableQty >= requiredQty;
 
@@ -1502,6 +1509,8 @@ export function evaluateEnchantCatalyst(
     currentEnchant: lv,
     targetEnchant,
     catalystRequired,
+    protectWithCatalyst: protectActive,
+    protectExtraQty,
     requiredQty,
     availableQty,
     catalystItemId: itemId
@@ -1555,6 +1564,7 @@ export function rollEnchantStep(
     }
   }
 
+  const protectRequested = Boolean(opts?.protectWithCatalyst && meta.onFail === 'destroy');
   if (opts) {
     const catEval = evaluateEnchantCatalyst(
       {
@@ -1564,7 +1574,9 @@ export function rollEnchantStep(
         requireCatalystFrom: opts.requireCatalystFrom,
         catalystStock:
           opts.catalystStock !== undefined ? opts.catalystStock : Infinity,
-        catalystItemId: opts.catalystItemId
+        catalystItemId: opts.catalystItemId,
+        protectWithCatalyst: protectRequested,
+        onFail: meta.onFail
       },
       cfg
     );
@@ -1575,6 +1587,7 @@ export function rollEnchantStep(
         catalystRequired: true,
         requiredCatalystQty: catEval.requiredQty,
         catalystItemId: catEval.catalystItemId,
+        protectWithCatalyst: protectRequested,
         success: false,
         tier: meta.tier,
         step: 0,
@@ -1595,14 +1608,16 @@ export function rollEnchantStep(
           useCatalyst: opts.useCatalyst,
           requireCatalystFrom: opts.requireCatalystFrom,
           catalystStock: Infinity,
-          catalystItemId: opts.catalystItemId
+          catalystItemId: opts.catalystItemId,
+          protectWithCatalyst: protectRequested,
+          onFail: meta.onFail
         },
         cfg
       ).requiredQty
     : 0;
 
   if (!hit) {
-    const shouldDestroy = meta.onFail === 'destroy';
+    const shouldDestroy = meta.onFail === 'destroy' && !protectRequested;
     const failResult = {
       canAttempt: true,
       success: false,
@@ -1612,6 +1627,9 @@ export function rollEnchantStep(
       destroyed: shouldDestroy,
       chance
     };
+    if (meta.onFail === 'destroy' && protectRequested) {
+      failResult.protectedByCatalyst = true;
+    }
     if (opts) failResult.catalystConsumed = catUsed;
     if (useLeapScroll) {
       failResult.usedLeapScroll = true;

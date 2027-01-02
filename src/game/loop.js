@@ -720,7 +720,10 @@ export function createLoopDomain(ctx = {}) {
     if (buffExpired) actions.recalcStats?.();
 
     const map = GameData.MAPS[player.mapId];
-    const hpRegen = map.isSafeZone ? state.derivedStats.maxHp * 0.10 : state.derivedStats.maxHp * 0.008;
+    const inActualCombat = Boolean(actions.isPlayerInActualCombat?.());
+    const hpRegen = map.isSafeZone
+      ? state.derivedStats.maxHp * 0.10
+      : state.derivedStats.maxHp * (inActualCombat ? 0.002 : 0.008);
     const companionMpRegen = Number(state.derivedStats.companionAura?.mpRegenBonus || 0);
     const tempoMpRegen = Number(state.derivedStats.mpRegenBonus || 0);
     const mpRegen =
@@ -728,7 +731,7 @@ export function createLoopDomain(ctx = {}) {
         classId: player.classId,
         maxMp: state.derivedStats.maxMp,
         inSafeZone: Boolean(map.isSafeZone),
-        inCombat: Boolean(actions.isPlayerInActualCombat?.() || state.actorState?.autoHunt)
+        inCombat: Boolean(inActualCombat || state.actorState?.autoHunt)
       }) +
       companionMpRegen +
       tempoMpRegen;

@@ -974,8 +974,8 @@ export function validateLevelGrowthRules(
   } else {
     const expectedTiers = [
       { minLevel: 1, maxLevel: 40, expFormula: 'legacy_power', statGrowthMult: 1.0 },
-      { minLevel: 41, maxLevel: 50, expFormula: 'compound_from_anchor', anchorLevel: 40, expStepRate: 0.01, statGrowthMult: 1.6 },
-      { minLevel: 51, maxLevel: EXPECTED_MAX_LEVEL, expFormula: 'compound_from_anchor', anchorLevel: 50, expStepRate: 0.07, statGrowthMult: 1.4 }
+      { minLevel: 41, maxLevel: 50, expFormula: 'compound_from_anchor', anchorLevel: 40, expStepRate: 0.04, statGrowthMult: 1.6 },
+      { minLevel: 51, maxLevel: EXPECTED_MAX_LEVEL, expFormula: 'compound_from_anchor', anchorLevel: 50, expStepRate: 0.09, statGrowthMult: 1.4 }
     ];
 
     tiers.forEach((tier, idx) => {

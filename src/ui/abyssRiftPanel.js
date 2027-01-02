@@ -251,7 +251,7 @@ export function createAbyssRiftPanelController({
       <div class="arr-summary-grid">
         <div class="pt-summary-metric arr-metric-card">
           <span class="pt-sm-lbl">내 최고 토벌 티어</span>
-          <strong class="pt-sm-val">${prog.highestTier > 0 ? `${prog.highestTier} / ${ABYSS_RIFT_MAX_TIER}티어` : '미토벌 (0/4)'}</strong>
+          <strong class="pt-sm-val">${prog.highestTier > 0 ? `${prog.highestTier} / ${ABYSS_RIFT_MAX_TIER}티어` : `미토벌 (0/${ABYSS_RIFT_MAX_TIER})`}</strong>
           <span class="pt-sm-sub">${prog.bestHighestMs ? `최고 티어 기록 ${formatAbyssRiftDuration(prog.bestHighestMs)}` : 'Lv.45+ 속삭임 섬 출정'}</span>
         </div>
 
@@ -283,7 +283,7 @@ export function createAbyssRiftPanelController({
       ${feedbackHtml}
       <div class="pt-mode-tabs" role="tablist" aria-label="심연의 균열 메뉴">
         <button type="button" class="pt-mode-tab ${modeTab === 'tiers' ? 'active' : ''}" data-arr-tab="tiers">
-          🌋 균열 토벌 출정 &amp; 보스 패턴 (1~4티어)
+          🌋 균열 토벌 출정 &amp; 보스 패턴 (1~${ABYSS_RIFT_MAX_TIER}티어)
         </button>
         <button type="button" class="pt-mode-tab ${modeTab === 'ranking' ? 'active' : ''}" data-arr-tab="ranking">
           🏆 심연의 균열 토벌 랭킹 (최대 20위)

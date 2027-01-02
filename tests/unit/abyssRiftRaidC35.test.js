@@ -125,18 +125,20 @@ describe('[Phase C35] 1번 엔드컨텐츠 — 심연의 균열 토벌전 (4인 
     expect(ABYSS_RIFT_MAP_ID).toBe('abyss_rift');
     expect(ABYSS_RIFT_NAME).toBe('심연의 균열 토벌전');
     expect(ABYSS_RIFT_MIN_TIER).toBe(1);
-    expect(ABYSS_RIFT_MAX_TIER).toBe(4);
+    expect(ABYSS_RIFT_MAX_TIER).toBe(6);
     expect(ABYSS_RIFT_TOTAL_WAVES).toBe(3);
     expect(ABYSS_RIFT_MIN_LEVEL).toBe(45);
     expect(ABYSS_RIFT_WEEKLY_FULL_REWARD_CAP).toBe(3);
     expect(ABYSS_RIFT_MIN_VALID_CLEAR_MS).toBe(3500);
-    expect(ABYSS_RIFT_TIERS).toHaveLength(4);
+    expect(ABYSS_RIFT_TIERS).toHaveLength(6);
 
     const expected = [
       { tier: 1, minLevel: 45, power: 5800, limit: 150, boss: '균열 감시자 바르곤' },
       { tier: 2, minLevel: 52, power: 7600, limit: 165, boss: '혈석 파멸주 카르낙' },
-      { tier: 3, minLevel: 57, power: 9600, limit: 180, boss: '잿빛 균열 폭군 모르드라크' },
-      { tier: 4, minLevel: 60, power: 12000, limit: 195, boss: '공허의 대균열주 아자르콘' }
+      { tier: 3, minLevel: 57, power: 12800, limit: 180, boss: '잿빛 균열 폭군 모르드라크' },
+      { tier: 4, minLevel: 60, power: 15800, limit: 195, boss: '공허의 대균열주 아자르콘' },
+      { tier: 5, minLevel: 60, power: 18800, limit: 210, boss: '고룡 균열왕 카이르곤' },
+      { tier: 6, minLevel: 60, power: 22200, limit: 225, boss: '종언의 공허황제 아자르벨' }
     ];
 
     for (const exp of expected) {
@@ -156,7 +158,7 @@ describe('[Phase C35] 1번 엔드컨텐츠 — 심연의 균열 토벌전 (4인 
       }
     }
     expect(getAbyssRiftTierSpec(0)).toBeNull();
-    expect(getAbyssRiftTierSpec(5)).toBeNull();
+    expect(getAbyssRiftTierSpec(7)).toBeNull();
   });
 
   it('2) 1~4인 파티 협동 체력 스케일링(1.00/1.55/2.05/2.50x) 및 보상 배율(100/120/135/155%) 검증', () => {

@@ -134,33 +134,34 @@ describe('[P-G2-1] 레벨 캡 Lv.60 확장 및 3구간 경험치·스탯 곡선 
     expect(getEarnedTalentPoints(60)).toBe(15);
   });
 
-  it('2) 구간 1(Lv.1~40 동결) 및 구간 2(Lv.41~50 +1%) · 구간 3(Lv.51~60 +7%) 요구 경험치 정밀 검증', () => {
-    // 구간 1(Lv.1~40): 기존 수식 100% 동결 확인
+  it('2) 구간 1(Lv.1~19 동결 · Lv.20~40 slope 0.18) 및 구간 2(Lv.41~50 +4%) · 구간 3(Lv.51~60 +9%) 요구 경험치 정밀 검증', () => {
+    // 구간 1(Lv.1~40): Lv.1~19 동결 + Lv.20~40 lateSlope 0.18 확인
     for (let lv = 1; lv <= 40; lv += 1) {
-      const legacyMult = lv >= 20 ? 1 + (lv - 19) * 0.06 : 1;
+      const legacyMult = lv >= 20 ? 1 + (lv - 19) * 0.18 : 1;
       const expectedLegacy = Math.floor(110 * Math.pow(lv, 2.35) * legacyMult);
       expect(calcExpNeeded(lv)).toBe(expectedLegacy);
       expect(GameData.getExpNeeded(lv)).toBe(expectedLegacy);
       expect(getLevelGrowthTier(lv).statGrowthMult).toBe(1.0);
     }
 
-    expect(calcExpNeeded(39)).toBe(1326835);
-    expect(calcExpNeeded(40)).toBe(1446578);
+    const expected40 = Math.floor(110 * Math.pow(40, 2.35) * (1 + 21 * 0.18));
+    expect(calcExpNeeded(40)).toBe(expected40);
 
-    // 구간 2(Lv.41~50): Lv.40 기준점(1,446,578) 대비 레벨당 +1% 복리
-    expect(calcExpNeeded(41)).toBe(1461043);
-    expect(calcExpNeeded(50)).toBe(1597922);
+    // 구간 2(Lv.41~50): Lv.40 기준점 대비 레벨당 +4% 복리
+    const expected50 = Math.floor(expected40 * Math.pow(1.04, 10));
+    expect(calcExpNeeded(41)).toBe(Math.floor(expected40 * 1.04));
+    expect(calcExpNeeded(50)).toBe(expected50);
     for (let lv = 41; lv <= 50; lv += 1) {
-      expect(calcExpNeeded(lv)).toBe(Math.floor(1446578 * Math.pow(1.01, lv - 40)));
+      expect(calcExpNeeded(lv)).toBe(Math.floor(expected40 * Math.pow(1.04, lv - 40)));
       expect(getLevelGrowthTier(lv).statGrowthMult).toBe(1.6);
     }
 
-    // 구간 3(Lv.51~60): Lv.50 기준점(1,597,922) 대비 레벨당 +7% 복리
-    expect(calcExpNeeded(51)).toBe(1709776);
-    expect(calcExpNeeded(59)).toBe(2937714);
-    expect(calcExpNeeded(60)).toBe(3143354);
+    // 구간 3(Lv.51~60): Lv.50 기준점 대비 레벨당 +9% 복리
+    expect(calcExpNeeded(51)).toBe(Math.floor(expected50 * 1.09));
+    expect(calcExpNeeded(59)).toBe(Math.floor(expected50 * Math.pow(1.09, 9)));
+    expect(calcExpNeeded(60)).toBe(Math.floor(expected50 * Math.pow(1.09, 10)));
     for (let lv = 51; lv <= 60; lv += 1) {
-      expect(calcExpNeeded(lv)).toBe(Math.floor(1597922 * Math.pow(1.07, lv - 50)));
+      expect(calcExpNeeded(lv)).toBe(Math.floor(expected50 * Math.pow(1.09, lv - 50)));
       expect(getLevelGrowthTier(lv).statGrowthMult).toBe(1.4);
     }
   });

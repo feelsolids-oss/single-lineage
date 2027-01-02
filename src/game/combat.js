@@ -234,6 +234,8 @@ import {
 import {
   MAX_LEVEL,
   MAX_ENHANCE_LEVEL,
+  ENHANCE_RULES,
+  getEnchantTierMeta,
   isMaxLevel,
   calcExpNeeded,
   calcClassBaseStatsAtLevel,
@@ -2445,12 +2447,15 @@ export function createCombatDomain(ctx = {}) {
 
     if (sk.id === 'shock_stun') {
       SoundEngine.playStunSlam();
+      const cleaveRadius = Math.max(1.5, Number(sk.aoeRadius) || 2.1);
+      const cleaveMaxExtra = Math.max(0, (Number(sk.aoeMaxTargets) || 3) - 1);
+      const cleaveMult = skillMult * (Number(sk.aoeSplashMult) || 0.65);
       state.groundEffects?.push({
         type: 'skill_vfx',
         skillId: 'shock_stun',
         x: target.x,
         y: target.y,
-        radius: 1.5,
+        radius: cleaveRadius,
         life: 0.48,
         maxLife: 0.48
       });
@@ -2463,7 +2468,41 @@ export function createCombatDomain(ctx = {}) {
         heavyShake: true,
         silentSlash: true
       });
-      actions.log?.(`[충격 스턴] ${target.tpl.name}을(를) 강타하여 2초간 기절시켰습니다!`, 'combat');
+      let cleaveHits = 0;
+      if (player.level >= 30 && cleaveMaxExtra > 0 && Array.isArray(state.monsters)) {
+        const nearby = state.monsters
+          .filter(
+            (m) =>
+              m &&
+              m !== target &&
+              !m.dead &&
+              m.hp > 0 &&
+              Math.hypot(m.x - target.x, m.y - target.y) <= cleaveRadius
+          )
+          .sort(
+            (a, b) =>
+              Math.hypot(a.x - target.x, a.y - target.y) -
+              Math.hypot(b.x - target.x, b.y - target.y)
+          )
+          .slice(0, cleaveMaxExtra);
+        for (const extraMob of nearby) {
+          resolvePlayerHitOnMonster(extraMob, cleaveMult, {
+            isSkill: true,
+            skillId: 'shock_stun',
+            skillVsTags: sk.vsTags || null,
+            guaranteedHit: true,
+            stunDuration: 0,
+            heavyShake: false,
+            silentSlash: true
+          });
+          cleaveHits += 1;
+        }
+      }
+      const cleaveSuffix = cleaveHits > 0 ? ` (주변 ${cleaveHits}체 충격파 파급!)` : '';
+      actions.log?.(
+        `[충격 스턴] ${target.tpl.name}을(를) 강타하여 2초간 기절시켰습니다!${cleaveSuffix}`,
+        'combat'
+      );
     } else if (sk.id === 'triple_arrow') {
       const castEpoch = state.combatActionEpoch || 0;
       const castMapId = player.mapId;
@@ -5701,12 +5740,24 @@ export function createCombatDomain(ctx = {}) {
         msg: leapMsg
       };
     }
+    const tierMetaPre = getEnchantTierMeta(
+      targetItem.equipCategory,
+      oldEnchant,
+      maxEnhance,
+      ENHANCE_RULES,
+      { volatile: isVolatile, safeEnhance: effectiveSafeEnhance }
+    );
+    const protectWithCatalyst = Boolean(
+      opts?.protectWithCatalyst && tierMetaPre.onFail === 'destroy'
+    );
     const preCatalyst = evaluateEnchantCatalyst({
       currentEnchant: oldEnchant,
       maxEnhance,
       useCatalyst: opts?.useCatalyst,
       requireCatalystFrom: opts?.requireCatalystFrom,
       catalystItemId: opts?.catalystItemId,
+      protectWithCatalyst,
+      onFail: tierMetaPre.onFail,
       catalystStock: 0
     });
     const catalystStock = Math.max(
@@ -5719,6 +5770,8 @@ export function createCombatDomain(ctx = {}) {
       useCatalyst: opts?.useCatalyst,
       requireCatalystFrom: opts?.requireCatalystFrom,
       catalystItemId: preCatalyst.catalystItemId,
+      protectWithCatalyst,
+      onFail: tierMetaPre.onFail,
       catalystStock
     });
 
@@ -5727,7 +5780,9 @@ export function createCombatDomain(ctx = {}) {
         GameData.CONSUMABLES?.[catEval.catalystItemId]?.name ||
         GameData.ITEMS?.[catEval.catalystItemId]?.name ||
         catEval.catalystItemId;
-      const catMsg = `+${catEval.requireCatalystFrom} 이상 강화 시도에는 귀속 촉매 [${catName}] ${catEval.requiredQty}개가 필요합니다. (보유: ${catEval.availableQty}개)`;
+      const catMsg = protectWithCatalyst
+        ? `결속 파괴 보호 강화에는 귀속 촉매 [${catName}] ${catEval.requiredQty}개가 필요합니다. (보유: ${catEval.availableQty}개)`
+        : `+${catEval.requireCatalystFrom} 이상 강화 시도에는 귀속 촉매 [${catName}] ${catEval.requiredQty}개가 필요합니다. (보유: ${catEval.availableQty}개)`;
       actions.log?.(`⚠ ${catMsg}`, 'warn');
       return {
         ok: false,
@@ -5776,7 +5831,8 @@ export function createCombatDomain(ctx = {}) {
         useCatalyst: catEval.enabled,
         requireCatalystFrom: catEval.requireCatalystFrom,
         catalystItemId: catEval.catalystItemId,
-        catalystStock: catEval.availableQty
+        catalystStock: catEval.availableQty,
+        protectWithCatalyst
       }
     );
 
@@ -5914,7 +5970,9 @@ export function createCombatDomain(ctx = {}) {
       actions.spawnBurstParticles?.(player.x, player.y, '#cbd5e1', 14);
       actions.addFloatingText?.(player.x, player.y - 0.2, `+${oldEnchant} 유지`, 'miss');
 
-      const keptMsg = `🛡 강화 실패 — 질주 구간 보호로 [+${oldEnchant} ${targetItem.name}] 장비와 강화 단계가 유지되었습니다. (수수료 -${fee.toLocaleString()} 뎅)`;
+      const keptMsg = roll.protectedByCatalyst
+        ? `🛡 결속 파괴 보호 발동! 강화에 실패했으나 [+${oldEnchant} ${targetItem.name}] 장비와 강화 단계가 안전하게 보존되었습니다. (촉매 -${catEval.requiredQty}개 · 수수료 -${fee.toLocaleString()} 뎅)`
+        : `🛡 강화 실패 — 질주 구간 보호로 [+${oldEnchant} ${targetItem.name}] 장비와 강화 단계가 유지되었습니다. (수수료 -${fee.toLocaleString()} 뎅)`;
       actions.log?.(keptMsg, 'warn');
 
       actions.saveCurrentCharacter?.(true);
@@ -5924,6 +5982,7 @@ export function createCombatDomain(ctx = {}) {
         result: 'kept',
         tier: roll.tier,
         destroyed: false,
+        protectedByCatalyst: Boolean(roll.protectedByCatalyst),
         oldEnchant,
         newEnchant: oldEnchant,
         fee,

@@ -78,14 +78,14 @@ describe('MAX_LEVEL & calcExpNeeded (Lv.1~60 3구간 성장 곡선)', () => {
     expect(GameData.RULES.calcExpNeeded(1)).toBe(110);
   });
 
-  it('구간 1(Lv.1~40 동결) 및 구간 2(Lv.41~50 +1%) · 구간 3(Lv.51~60 +7%) 수식이 정확해야 한다', () => {
+  it('구간 1(Lv.1~19 동결 · Lv.20~40 slope 0.18) 및 구간 2(Lv.41~50 +4%) · 구간 3(Lv.51~60 +9%) 수식이 정확해야 한다', () => {
     const expected19 = Math.floor(110 * Math.pow(19, 2.35));
-    const expected20 = Math.floor(110 * Math.pow(20, 2.35) * 1.06);
-    const expected40 = Math.floor(110 * Math.pow(40, 2.35) * (1 + 21 * 0.06));
-    const expected41 = Math.floor(expected40 * 1.01);
-    const expected50 = Math.floor(expected40 * Math.pow(1.01, 10));
-    const expected51 = Math.floor(expected50 * 1.07);
-    const expected60 = Math.floor(expected50 * Math.pow(1.07, 10));
+    const expected20 = Math.floor(110 * Math.pow(20, 2.35) * 1.18);
+    const expected40 = Math.floor(110 * Math.pow(40, 2.35) * (1 + 21 * 0.18));
+    const expected41 = Math.floor(expected40 * 1.04);
+    const expected50 = Math.floor(expected40 * Math.pow(1.04, 10));
+    const expected51 = Math.floor(expected50 * 1.09);
+    const expected60 = Math.floor(expected50 * Math.pow(1.09, 10));
     expect(calcExpNeeded(19)).toBe(expected19);
     expect(calcExpNeeded(20)).toBe(expected20);
     expect(calcExpNeeded(40)).toBe(expected40);

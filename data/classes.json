@@ -11,7 +11,7 @@
         "expBase": 110,
         "expPower": 2.35,
         "lateStartLevel": 20,
-        "lateSlope": 0.06,
+        "lateSlope": 0.18,
         "statGrowthMult": 1.0
       },
       {
@@ -20,7 +20,7 @@
         "maxLevel": 50,
         "expFormula": "compound_from_anchor",
         "anchorLevel": 40,
-        "expStepRate": 0.01,
+        "expStepRate": 0.04,
         "statGrowthMult": 1.6
       },
       {
@@ -29,7 +29,7 @@
         "maxLevel": 60,
         "expFormula": "compound_from_anchor",
         "anchorLevel": 50,
-        "expStepRate": 0.07,
+        "expStepRate": 0.09,
         "statGrowthMult": 1.4
       }
     ]
@@ -73,10 +73,13 @@
         "cooldown": 6,
         "damageMult": 2.25,
         "stunDuration": 2,
+        "aoeRadius": 2.1,
+        "aoeMaxTargets": 3,
+        "aoeSplashMult": 0.65,
         "vsTags": {
           "undead": 0.08
         },
-        "desc": "대검으로 강타하여 225% 물리 피해와 함께 적을 2초간 기절시킵니다."
+        "desc": "대검으로 강타하여 주 대상에게 225% 물리 피해와 2초 기절을 가하고, 반경 2.1타일 내 주변 적 최대 2체에게 65% 충격파 피해를 파급합니다."
       },
       "secondarySkill": {
         "id": "counter_stance",
@@ -103,10 +106,13 @@
           "cooldown": 6,
           "damageMult": 2.25,
           "stunDuration": 2,
+          "aoeRadius": 2.1,
+          "aoeMaxTargets": 3,
+          "aoeSplashMult": 0.65,
           "vsTags": {
             "undead": 0.08
           },
-          "desc": "대검으로 강타하여 225% 물리 피해와 함께 적을 2초간 기절시킵니다."
+          "desc": "대검으로 강타하여 주 대상에게 225% 물리 피해와 2초 기절을 가하고, 반경 2.1타일 내 주변 적 최대 2체에게 65% 충격파 피해를 파급합니다."
         },
         {
           "id": "counter_stance",

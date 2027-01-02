@@ -35,12 +35,12 @@
     },
     "rates": {
       "weapon": {
-        "1": 1.0,
-        "2": 1.0,
-        "3": 1.0,
-        "4": 1.0,
-        "5": 1.0,
-        "6": 1.0,
+        "1": 1,
+        "2": 1,
+        "3": 1,
+        "4": 1,
+        "5": 1,
+        "6": 1,
         "7": 0.48,
         "8": 0.35,
         "9": 0.24,
@@ -67,10 +67,10 @@
         "30": 0.01
       },
       "armor": {
-        "1": 1.0,
-        "2": 1.0,
-        "3": 1.0,
-        "4": 1.0,
+        "1": 1,
+        "2": 1,
+        "3": 1,
+        "4": 1,
         "5": 0.68,
         "6": 0.59,
         "7": 0.5,
@@ -2120,7 +2120,12 @@
       "maxEnhance": 30,
       "weight": 24,
       "sprite": "cloak_purple",
-      "classes": ["knight", "elf", "wizard", "dark"],
+      "classes": [
+        "knight",
+        "elf",
+        "wizard",
+        "dark"
+      ],
       "atk": 3,
       "def": 14,
       "bonusHp": 95,
@@ -2140,7 +2145,12 @@
       "maxEnhance": 30,
       "weight": 14,
       "sprite": "gloves_leather",
-      "classes": ["knight", "elf", "wizard", "dark"],
+      "classes": [
+        "knight",
+        "elf",
+        "wizard",
+        "dark"
+      ],
       "atk": 1,
       "def": 2,
       "bonusHp": 15,
@@ -2160,7 +2170,12 @@
       "maxEnhance": 30,
       "weight": 22,
       "sprite": "gloves",
-      "classes": ["knight", "elf", "wizard", "dark"],
+      "classes": [
+        "knight",
+        "elf",
+        "wizard",
+        "dark"
+      ],
       "atk": 3,
       "def": 7,
       "bonusHp": 50,
@@ -2181,7 +2196,12 @@
       "maxEnhance": 30,
       "weight": 26,
       "sprite": "gloves_gold",
-      "classes": ["knight", "elf", "wizard", "dark"],
+      "classes": [
+        "knight",
+        "elf",
+        "wizard",
+        "dark"
+      ],
       "atk": 6,
       "def": 13,
       "bonusHp": 95,
@@ -2202,7 +2222,12 @@
       "maxEnhance": 30,
       "weight": 26,
       "sprite": "boots",
-      "classes": ["knight", "elf", "wizard", "dark"],
+      "classes": [
+        "knight",
+        "elf",
+        "wizard",
+        "dark"
+      ],
       "atk": 2,
       "def": 7,
       "bonusHp": 48,
@@ -2223,7 +2248,12 @@
       "maxEnhance": 30,
       "weight": 24,
       "sprite": "boots_gold",
-      "classes": ["knight", "elf", "wizard", "dark"],
+      "classes": [
+        "knight",
+        "elf",
+        "wizard",
+        "dark"
+      ],
       "atk": 4,
       "def": 12,
       "bonusHp": 90,
@@ -2243,7 +2273,12 @@
       "maxEnhance": 30,
       "weight": 4,
       "sprite": "ring",
-      "classes": ["knight", "elf", "wizard", "dark"],
+      "classes": [
+        "knight",
+        "elf",
+        "wizard",
+        "dark"
+      ],
       "atk": 2,
       "def": 2,
       "bonusHp": 25,
@@ -2262,7 +2297,12 @@
       "maxEnhance": 30,
       "weight": 4,
       "sprite": "ring_ruby",
-      "classes": ["knight", "elf", "wizard", "dark"],
+      "classes": [
+        "knight",
+        "elf",
+        "wizard",
+        "dark"
+      ],
       "atk": 4,
       "def": 4,
       "bonusHp": 55,
@@ -2283,7 +2323,12 @@
       "maxEnhance": 30,
       "weight": 5,
       "sprite": "ring_azure",
-      "classes": ["knight", "elf", "wizard", "dark"],
+      "classes": [
+        "knight",
+        "elf",
+        "wizard",
+        "dark"
+      ],
       "atk": 7,
       "def": 7,
       "bonusHp": 95,
@@ -2304,7 +2349,12 @@
       "maxEnhance": 30,
       "weight": 6,
       "sprite": "necklace",
-      "classes": ["knight", "elf", "wizard", "dark"],
+      "classes": [
+        "knight",
+        "elf",
+        "wizard",
+        "dark"
+      ],
       "atk": 1,
       "def": 3,
       "bonusHp": 35,
@@ -2324,7 +2374,12 @@
       "maxEnhance": 30,
       "weight": 6,
       "sprite": "necklace_gold",
-      "classes": ["knight", "elf", "wizard", "dark"],
+      "classes": [
+        "knight",
+        "elf",
+        "wizard",
+        "dark"
+      ],
       "atk": 3,
       "def": 6,
       "bonusHp": 85,
@@ -2346,7 +2401,12 @@
       "maxEnhance": 30,
       "weight": 8,
       "sprite": "necklace_gold",
-      "classes": ["knight", "elf", "wizard", "dark"],
+      "classes": [
+        "knight",
+        "elf",
+        "wizard",
+        "dark"
+      ],
       "atk": 8,
       "def": 11,
       "bonusHp": 155,
@@ -2366,9 +2426,18 @@
       "croniaCost": 8500,
       "sortOrder": 10,
       "materials": [
-        { "itemId": "ash_iron_ore", "qty": 12 },
-        { "itemId": "ancient_bone_shard", "qty": 6 },
-        { "itemId": "hellfire_ember", "qty": 2 }
+        {
+          "itemId": "ash_iron_ore",
+          "qty": 12
+        },
+        {
+          "itemId": "ancient_bone_shard",
+          "qty": 6
+        },
+        {
+          "itemId": "hellfire_ember",
+          "qty": 2
+        }
       ],
       "desc": "잿빛 철광석과 업화의 불씨를 단조해 철갑기사 전용 영웅 대검을 확정 제작합니다."
     },
@@ -2381,9 +2450,18 @@
       "croniaCost": 8500,
       "sortOrder": 20,
       "materials": [
-        { "itemId": "mutated_beast_hide", "qty": 12 },
-        { "itemId": "ash_iron_ore", "qty": 6 },
-        { "itemId": "hellfire_ember", "qty": 2 }
+        {
+          "itemId": "mutated_beast_hide",
+          "qty": 12
+        },
+        {
+          "itemId": "ash_iron_ore",
+          "qty": 6
+        },
+        {
+          "itemId": "hellfire_ember",
+          "qty": 2
+        }
       ],
       "desc": "변이된 마수 가죽 현과 정련 철편으로 숲의 엘프 전용 영웅 장궁을 확정 제작합니다."
     },
@@ -2396,9 +2474,18 @@
       "croniaCost": 8500,
       "sortOrder": 30,
       "materials": [
-        { "itemId": "ancient_bone_shard", "qty": 10 },
-        { "itemId": "arcane_parchment_scrap", "qty": 4 },
-        { "itemId": "hellfire_ember", "qty": 2 }
+        {
+          "itemId": "ancient_bone_shard",
+          "qty": 10
+        },
+        {
+          "itemId": "arcane_parchment_scrap",
+          "qty": 4
+        },
+        {
+          "itemId": "hellfire_ember",
+          "qty": 2
+        }
       ],
       "desc": "고대 해골 파편에 비전 술식을 각인해 흑마법사 전용 영웅 지팡이를 확정 제작합니다."
     },
@@ -2411,9 +2498,18 @@
       "croniaCost": 8500,
       "sortOrder": 40,
       "materials": [
-        { "itemId": "mutated_beast_hide", "qty": 10 },
-        { "itemId": "ancient_bone_shard", "qty": 6 },
-        { "itemId": "hellfire_ember", "qty": 2 }
+        {
+          "itemId": "mutated_beast_hide",
+          "qty": 10
+        },
+        {
+          "itemId": "ancient_bone_shard",
+          "qty": 6
+        },
+        {
+          "itemId": "hellfire_ember",
+          "qty": 2
+        }
       ],
       "desc": "변이된 마수 가죽과 예리한 골편으로 그림자 암살자 전용 영웅 쌍검을 확정 제작합니다."
     },
@@ -2426,9 +2522,18 @@
       "croniaCost": 6200,
       "sortOrder": 50,
       "materials": [
-        { "itemId": "ash_iron_ore", "qty": 10 },
-        { "itemId": "mutated_beast_hide", "qty": 8 },
-        { "itemId": "ancient_bone_shard", "qty": 4 }
+        {
+          "itemId": "ash_iron_ore",
+          "qty": 10
+        },
+        {
+          "itemId": "mutated_beast_hide",
+          "qty": 8
+        },
+        {
+          "itemId": "ancient_bone_shard",
+          "qty": 4
+        }
       ],
       "desc": "전 직업이 착용할 수 있는 영웅 등급 수호 투구를 확정 제작합니다."
     },
@@ -2441,9 +2546,18 @@
       "croniaCost": 7600,
       "sortOrder": 60,
       "materials": [
-        { "itemId": "ash_iron_ore", "qty": 14 },
-        { "itemId": "mutated_beast_hide", "qty": 10 },
-        { "itemId": "hellfire_ember", "qty": 3 }
+        {
+          "itemId": "ash_iron_ore",
+          "qty": 14
+        },
+        {
+          "itemId": "mutated_beast_hide",
+          "qty": 10
+        },
+        {
+          "itemId": "hellfire_ember",
+          "qty": 3
+        }
       ],
       "desc": "업화의 불씨로 제련한 전 직업 공용 영웅 흉갑을 확정 제작합니다."
     },
@@ -2456,9 +2570,18 @@
       "croniaCost": 6500,
       "sortOrder": 70,
       "materials": [
-        { "itemId": "ancient_bone_shard", "qty": 10 },
-        { "itemId": "ash_iron_ore", "qty": 8 },
-        { "itemId": "mutated_beast_hide", "qty": 6 }
+        {
+          "itemId": "ancient_bone_shard",
+          "qty": 10
+        },
+        {
+          "itemId": "ash_iron_ore",
+          "qty": 8
+        },
+        {
+          "itemId": "mutated_beast_hide",
+          "qty": 6
+        }
       ],
       "desc": "고대 해골 파편 결계를 두른 전 직업 공용 영웅 보조 방어구를 확정 제작합니다."
     },
@@ -2471,9 +2594,18 @@
       "croniaCost": 7200,
       "sortOrder": 80,
       "materials": [
-        { "itemId": "hellfire_ember", "qty": 3 },
-        { "itemId": "ancient_bone_shard", "qty": 6 },
-        { "itemId": "star_iron", "qty": 2 }
+        {
+          "itemId": "hellfire_ember",
+          "qty": 3
+        },
+        {
+          "itemId": "ancient_bone_shard",
+          "qty": 6
+        },
+        {
+          "itemId": "star_iron",
+          "qty": 2
+        }
       ],
       "desc": "전설 분해·사냥으로 모은 별철과 업화의 불씨를 세공해 공용 영웅 수호 장신구를 제작합니다."
     },
@@ -2486,9 +2618,18 @@
       "croniaCost": 12000,
       "sortOrder": 90,
       "materials": [
-        { "itemId": "arcane_parchment_scrap", "qty": 12 },
-        { "itemId": "ash_iron_ore", "qty": 8 },
-        { "itemId": "hellfire_ember", "qty": 2 }
+        {
+          "itemId": "arcane_parchment_scrap",
+          "qty": 12
+        },
+        {
+          "itemId": "ash_iron_ore",
+          "qty": 8
+        },
+        {
+          "itemId": "hellfire_ember",
+          "qty": 2
+        }
       ],
       "desc": "비전 양피지 조각을 복원하여 철갑기사 상위 스킬 각인서를 정가 합성합니다."
     },
@@ -2501,9 +2642,18 @@
       "croniaCost": 12000,
       "sortOrder": 100,
       "materials": [
-        { "itemId": "arcane_parchment_scrap", "qty": 12 },
-        { "itemId": "mutated_beast_hide", "qty": 8 },
-        { "itemId": "hellfire_ember", "qty": 2 }
+        {
+          "itemId": "arcane_parchment_scrap",
+          "qty": 12
+        },
+        {
+          "itemId": "mutated_beast_hide",
+          "qty": 8
+        },
+        {
+          "itemId": "hellfire_ember",
+          "qty": 2
+        }
       ],
       "desc": "비전 양피지 조각을 복원하여 숲의 엘프 상위 스킬 각인서를 정가 합성합니다."
     },
@@ -2516,9 +2666,18 @@
       "croniaCost": 13500,
       "sortOrder": 110,
       "materials": [
-        { "itemId": "arcane_parchment_scrap", "qty": 14 },
-        { "itemId": "ancient_bone_shard", "qty": 8 },
-        { "itemId": "hellfire_ember", "qty": 3 }
+        {
+          "itemId": "arcane_parchment_scrap",
+          "qty": 14
+        },
+        {
+          "itemId": "ancient_bone_shard",
+          "qty": 8
+        },
+        {
+          "itemId": "hellfire_ember",
+          "qty": 3
+        }
       ],
       "desc": "비전 양피지 조각을 복원하여 흑마법사 상위 스킬 각인서를 정가 합성합니다."
     },
@@ -2531,10 +2690,22 @@
       "croniaCost": 12000,
       "sortOrder": 120,
       "materials": [
-        { "itemId": "arcane_parchment_scrap", "qty": 12 },
-        { "itemId": "ancient_bone_shard", "qty": 6 },
-        { "itemId": "mutated_beast_hide", "qty": 6 },
-        { "itemId": "hellfire_ember", "qty": 2 }
+        {
+          "itemId": "arcane_parchment_scrap",
+          "qty": 12
+        },
+        {
+          "itemId": "ancient_bone_shard",
+          "qty": 6
+        },
+        {
+          "itemId": "mutated_beast_hide",
+          "qty": 6
+        },
+        {
+          "itemId": "hellfire_ember",
+          "qty": 2
+        }
       ],
       "desc": "비전 양피지 조각을 복원하여 그림자 암살자 상위 스킬 각인서를 정가 합성합니다."
     },
@@ -2547,8 +2718,14 @@
       "croniaCost": 1200,
       "sortOrder": 130,
       "materials": [
-        { "itemId": "ash_iron_ore", "qty": 6 },
-        { "itemId": "hellfire_ember", "qty": 1 }
+        {
+          "itemId": "ash_iron_ore",
+          "qty": 6
+        },
+        {
+          "itemId": "hellfire_ember",
+          "qty": 1
+        }
       ],
       "desc": "잿빛 철광석을 업화의 불씨로 고순도 정련하여 고강화 촉매인 별철을 대량 합성합니다."
     },
@@ -2561,10 +2738,22 @@
       "croniaCost": 14500,
       "sortOrder": 42,
       "materials": [
-        { "itemId": "abyssal_bone_shard", "qty": 6 },
-        { "itemId": "star_iron", "qty": 3 },
-        { "itemId": "ash_iron_ore", "qty": 10 },
-        { "itemId": "hellfire_ember", "qty": 2 }
+        {
+          "itemId": "abyssal_bone_shard",
+          "qty": 6
+        },
+        {
+          "itemId": "star_iron",
+          "qty": 3
+        },
+        {
+          "itemId": "ash_iron_ore",
+          "qty": 10
+        },
+        {
+          "itemId": "hellfire_ember",
+          "qty": 2
+        }
       ],
       "desc": "심연 골편과 별철을 단조하여 높은 기본 공격력과 대 언데드 보너스를 지닌 불안정 고대 대검(안전 +1)을 제작합니다."
     },
@@ -2577,10 +2766,22 @@
       "croniaCost": 14500,
       "sortOrder": 44,
       "materials": [
-        { "itemId": "abyssal_bone_shard", "qty": 6 },
-        { "itemId": "star_iron", "qty": 3 },
-        { "itemId": "mutated_beast_hide", "qty": 10 },
-        { "itemId": "hellfire_ember", "qty": 2 }
+        {
+          "itemId": "abyssal_bone_shard",
+          "qty": 6
+        },
+        {
+          "itemId": "star_iron",
+          "qty": 3
+        },
+        {
+          "itemId": "mutated_beast_hide",
+          "qty": 10
+        },
+        {
+          "itemId": "hellfire_ember",
+          "qty": 2
+        }
       ],
       "desc": "심연 골편 활대와 별철 보강재를 결합하여 높은 기본 공격력과 명중 보너스를 지닌 불안정 고대 장궁(안전 +1)을 제작합니다."
     },
@@ -2593,10 +2794,22 @@
       "croniaCost": 14500,
       "sortOrder": 46,
       "materials": [
-        { "itemId": "abyssal_bone_shard", "qty": 6 },
-        { "itemId": "star_iron", "qty": 3 },
-        { "itemId": "arcane_parchment_scrap", "qty": 6 },
-        { "itemId": "hellfire_ember", "qty": 2 }
+        {
+          "itemId": "abyssal_bone_shard",
+          "qty": 6
+        },
+        {
+          "itemId": "star_iron",
+          "qty": 3
+        },
+        {
+          "itemId": "arcane_parchment_scrap",
+          "qty": 6
+        },
+        {
+          "itemId": "hellfire_ember",
+          "qty": 2
+        }
       ],
       "desc": "심연 골편 핵에 비전 술식을 각인하여 높은 마법 공격력과 대 언데드 보너스를 지닌 불안정 고대 지팡이(안전 +1)를 제작합니다."
     },
@@ -2609,10 +2822,22 @@
       "croniaCost": 14500,
       "sortOrder": 48,
       "materials": [
-        { "itemId": "abyssal_bone_shard", "qty": 6 },
-        { "itemId": "star_iron", "qty": 3 },
-        { "itemId": "mutated_beast_hide", "qty": 8 },
-        { "itemId": "ancient_bone_shard", "qty": 6 }
+        {
+          "itemId": "abyssal_bone_shard",
+          "qty": 6
+        },
+        {
+          "itemId": "star_iron",
+          "qty": 3
+        },
+        {
+          "itemId": "mutated_beast_hide",
+          "qty": 8
+        },
+        {
+          "itemId": "ancient_bone_shard",
+          "qty": 6
+        }
       ],
       "desc": "심연 골편과 별철로 예리한 쌍날을 벼려 높은 기본 공격력과 치명타 보너스를 지닌 불안정 고대 쌍검(안전 +1)을 제작합니다."
     },
@@ -2625,10 +2850,22 @@
       "croniaCost": 11800,
       "sortOrder": 82,
       "materials": [
-        { "itemId": "abyssal_bone_shard", "qty": 5 },
-        { "itemId": "star_iron", "qty": 2 },
-        { "itemId": "ancient_bone_shard", "qty": 8 },
-        { "itemId": "ash_iron_ore", "qty": 8 }
+        {
+          "itemId": "abyssal_bone_shard",
+          "qty": 5
+        },
+        {
+          "itemId": "star_iron",
+          "qty": 2
+        },
+        {
+          "itemId": "ancient_bone_shard",
+          "qty": 8
+        },
+        {
+          "itemId": "ash_iron_ore",
+          "qty": 8
+        }
       ],
       "desc": "심연 골편과 별철 프레임을 결합해 높은 기본 방어력을 지닌 전 직업 공용 불안정 고대 투구(안전 +0)를 제작합니다."
     },
@@ -2641,10 +2878,22 @@
       "croniaCost": 13800,
       "sortOrder": 84,
       "materials": [
-        { "itemId": "abyssal_bone_shard", "qty": 7 },
-        { "itemId": "star_iron", "qty": 3 },
-        { "itemId": "mutated_beast_hide", "qty": 8 },
-        { "itemId": "hellfire_ember", "qty": 2 }
+        {
+          "itemId": "abyssal_bone_shard",
+          "qty": 7
+        },
+        {
+          "itemId": "star_iron",
+          "qty": 3
+        },
+        {
+          "itemId": "mutated_beast_hide",
+          "qty": 8
+        },
+        {
+          "itemId": "hellfire_ember",
+          "qty": 2
+        }
       ],
       "desc": "심연 골편과 강철 흉골을 단조해 높은 기본 방어력과 최대 HP를 지닌 전 직업 공용 불안정 고대 갑주(안전 +0)를 제작합니다."
     },
@@ -2657,10 +2906,22 @@
       "croniaCost": 9500,
       "sortOrder": 140,
       "materials": [
-        { "itemId": "abyssal_bone_shard", "qty": 3 },
-        { "itemId": "arcane_parchment_scrap", "qty": 6 },
-        { "itemId": "star_iron", "qty": 1 },
-        { "itemId": "hellfire_ember", "qty": 1 }
+        {
+          "itemId": "abyssal_bone_shard",
+          "qty": 3
+        },
+        {
+          "itemId": "arcane_parchment_scrap",
+          "qty": 6
+        },
+        {
+          "itemId": "star_iron",
+          "qty": 1
+        },
+        {
+          "itemId": "hellfire_ember",
+          "qty": 1
+        }
       ],
       "desc": "심연 골편의 마력을 비전 양피지에 봉인하여 강화 성공 시 +2 단계 즉시 도약하는 비전 도약 강화 서를 합성합니다."
     },
@@ -2673,10 +2934,22 @@
       "croniaCost": 24000,
       "sortOrder": 86,
       "materials": [
-        { "itemId": "black_wyrm_scale", "qty": 8 },
-        { "itemId": "star_iron", "qty": 4 },
-        { "itemId": "hellfire_ember", "qty": 4 },
-        { "itemId": "ancient_dragon_relic", "qty": 4 }
+        {
+          "itemId": "black_wyrm_scale",
+          "qty": 8
+        },
+        {
+          "itemId": "star_iron",
+          "qty": 4
+        },
+        {
+          "itemId": "hellfire_ember",
+          "qty": 4
+        },
+        {
+          "itemId": "ancient_dragon_relic",
+          "qty": 4
+        }
       ],
       "desc": "검은 고룡 비늘과 별철·업화의 불씨를 겹단조해 전 직업 공용 전설 투구(Lv.55+, 안전 +4)를 확정 제작합니다."
     },
@@ -2689,10 +2962,22 @@
       "croniaCost": 32000,
       "sortOrder": 88,
       "materials": [
-        { "itemId": "black_wyrm_scale", "qty": 12 },
-        { "itemId": "archwyrm_flame_heart", "qty": 1 },
-        { "itemId": "star_iron", "qty": 5 },
-        { "itemId": "hellfire_ember", "qty": 5 }
+        {
+          "itemId": "black_wyrm_scale",
+          "qty": 12
+        },
+        {
+          "itemId": "archwyrm_flame_heart",
+          "qty": 1
+        },
+        {
+          "itemId": "star_iron",
+          "qty": 5
+        },
+        {
+          "itemId": "hellfire_ember",
+          "qty": 5
+        }
       ],
       "desc": "고룡의 업화 심장과 검은 고룡 비늘로 보스 예고 장판 피해 감면(-6%)을 지닌 최상위 전설 갑주(Lv.56+, 안전 +4)를 확정 제작합니다."
     },
@@ -2705,10 +2990,22 @@
       "croniaCost": 28000,
       "sortOrder": 89,
       "materials": [
-        { "itemId": "black_wyrm_scale", "qty": 10 },
-        { "itemId": "archwyrm_flame_heart", "qty": 1 },
-        { "itemId": "star_iron", "qty": 4 },
-        { "itemId": "ancient_dragon_relic", "qty": 4 }
+        {
+          "itemId": "black_wyrm_scale",
+          "qty": 10
+        },
+        {
+          "itemId": "archwyrm_flame_heart",
+          "qty": 1
+        },
+        {
+          "itemId": "star_iron",
+          "qty": 4
+        },
+        {
+          "itemId": "ancient_dragon_relic",
+          "qty": 4
+        }
       ],
       "desc": "고룡의 업화 심장과 검은 비늘을 세공해 공방·치명타 균형이 뛰어난 전 직업 공용 엔드급 수호부(Lv.57+, 안전 +4)를 확정 제작합니다."
     }
