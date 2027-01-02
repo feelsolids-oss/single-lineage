@@ -5663,6 +5663,14 @@ export function createCombatDomain(ctx = {}) {
       equipTpl || targetItem,
       targetItem.equipCategory
     );
+    const snapItemMeta = {
+      itemName: targetItem.name || equipTpl?.name || '장비',
+      templateId: targetItem.templateId || targetItem.itemId || '',
+      equipCategory: targetItem.equipCategory || equipTpl?.equipCategory || 'weapon',
+      rarity: targetItem.rarity || equipTpl?.rarity || 'common',
+      iconKey: targetItem.iconType || equipTpl?.iconType || equipTpl?.sprite || 'sword',
+      affixId: targetItem.affixId || null
+    };
 
     if (oldEnchant >= maxEnhance) {
       return {
@@ -5894,6 +5902,7 @@ export function createCombatDomain(ctx = {}) {
         effectiveSafeEnhance,
         maxEnhance,
         catalystUsed: catEval.requiredQty,
+        ...snapItemMeta,
         item: targetItem
       };
     }
@@ -5920,8 +5929,11 @@ export function createCombatDomain(ctx = {}) {
         isBlessed,
         useLeapScroll,
         leapScrollUsed: useLeapScroll ? 1 : 0,
+        isVolatile,
+        effectiveSafeEnhance,
         maxEnhance,
         catalystUsed: catEval.requiredQty,
+        ...snapItemMeta,
         item: targetItem
       };
     }
@@ -5986,13 +5998,17 @@ export function createCombatDomain(ctx = {}) {
         unequippedSlot: equippedSlot,
         salvageItemId,
         salvageQty,
+        salvageName,
         oldEnchant,
         fee,
         isBlessed,
         useLeapScroll,
         leapScrollUsed: useLeapScroll ? 1 : 0,
+        isVolatile,
+        effectiveSafeEnhance,
         maxEnhance,
         catalystUsed: catEval.requiredQty,
+        ...snapItemMeta,
         lostName
       };
     }
@@ -6027,8 +6043,11 @@ export function createCombatDomain(ctx = {}) {
       isBlessed,
       useLeapScroll,
       leapScrollUsed: useLeapScroll ? 1 : 0,
+      isVolatile,
+      effectiveSafeEnhance,
       maxEnhance,
       catalystUsed: catEval.requiredQty,
+      ...snapItemMeta,
       lostName
     };
   }
@@ -9309,21 +9328,32 @@ export function createCombatDomain(ctx = {}) {
         `🏺 [고대 유물 각인] [${spec?.name || cleanRelicId}] ${preEval.targetRank}단계 달성! (${bonusSummary} · 총 ${nextMod.totalRelicRank}/${nextMod.maxTotalRelicRank}단계)`,
         'enchant-ok'
       );
+      let unlockedMilestone = null;
       if (nextMod.unlockedMilestones.length > prevMilestones) {
         const latestMs = nextMod.unlockedMilestones[nextMod.unlockedMilestones.length - 1];
         if (latestMs) {
+          unlockedMilestone = latestMs;
           actions.log?.(
             `★ [유물 공명 마일스톤 개방] '${latestMs.title}' (${latestMs.requiredTotalRank}단계) 달성! 추가 보너스: ${latestMs.summary}`,
             'gold'
           );
         }
       }
+      const postRelicSnap = sanitizeAncientRelicState(player.ancientRelic);
       state.callbacks?.onInventoryChanged?.();
       state.callbacks?.onHudUpdate?.();
       return {
         ok: true,
         relicId: cleanRelicId,
+        relicName: spec?.name || cleanRelicId,
+        iconKey: spec?.iconKey || 'ancient_dragon_relic',
+        prevRank: preEval.currentRank,
         newRank: preEval.targetRank,
+        prevBonus: preEval.currentBonus,
+        nextBonus: preEval.nextBonus,
+        expCost: preEval.expCost,
+        availableExpAfter: postRelicSnap.availableExp,
+        unlockedMilestone,
         bonusSummary,
         ancientRelic: player.ancientRelic,
         modifiers: nextMod
@@ -9442,11 +9472,26 @@ export function createCombatDomain(ctx = {}) {
       );
       state.callbacks?.onInventoryChanged?.();
       state.callbacks?.onHudUpdate?.();
+      const eqNow = player.equipment?.[cleanSlot] || preEval.equippedItem || null;
+      const eqTplNow = eqNow ? GameData.EQUIP_TEMPLATES?.[eqNow.templateId || eqNow.itemId] : null;
+      const eqNameNow = eqNow
+        ? formatAffixedEquipName(
+            eqNow.name || eqTplNow?.name || cleanSlot,
+            eqNow.affixId,
+            eqNow.enchant ?? eqNow.enhance ?? 0,
+            { identified: eqNow.identified !== false }
+          )
+        : '';
       return {
         ok: true,
         slot: cleanSlot,
         slotLabel: preEval.slotLabel,
+        iconKey: eqNow?.iconType || eqTplNow?.iconType || eqTplNow?.sprite || 'ui_equipment',
+        equippedItemName: eqNameNow,
+        prevStar: preEval.currentStar,
         newStar: preEval.targetStar,
+        prevBonus: preEval.currentBonus,
+        nextBonus: preEval.nextBonus,
         bonusSummary,
         ancientRelic: player.ancientRelic,
         modifiers: nextMod

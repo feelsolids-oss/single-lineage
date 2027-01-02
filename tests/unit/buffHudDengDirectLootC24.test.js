@@ -88,18 +88,20 @@ describe('[Phase C24] 좌상단 버프창 단기 스킬 비노출 · 재화 명�
     vi.restoreAllMocks();
   });
 
-  it('1) 좌상단 버프창에서 마법사 마력탄환·마력보호막 및 단기 MP 스킬 버프가 숨겨지고 장기 버프만 허용되어야 한다', () => {
-    expect(TOP_LEFT_SUPPRESSED_SKILL_BADGE_IDS).toEqual([
-      'hudBasicReplaceBadge',
-      'hudShieldBadge',
-      'hudCounterBadge',
-      'hudEvasionBadge',
-      'hudGaleBadge'
-    ]);
+  it('1) 좌상단 버프창에서 마법사 마력탄환(토글형 평타 대체)은 숨겨지고 마력보호막 등 지속시간 스킬 및 장기 버프는 함께 표시되어야 한다', () => {
+    expect(TOP_LEFT_SUPPRESSED_SKILL_BADGE_IDS).toEqual(['hudBasicReplaceBadge']);
 
     for (const suppressedId of TOP_LEFT_SUPPRESSED_SKILL_BADGE_IDS) {
       expect(shouldShowTopLeftBuffBadge(suppressedId)).toBe(false);
     }
+
+    // 지속시간(초)이 있는 액티브 버프 스킬 6종은 좌상단 통합 버프창에 함께 표시
+    expect(shouldShowTopLeftBuffBadge('hudShieldBadge')).toBe(true);
+    expect(shouldShowTopLeftBuffBadge('hudCounterBadge')).toBe(true);
+    expect(shouldShowTopLeftBuffBadge('hudIronwallBadge')).toBe(true);
+    expect(shouldShowTopLeftBuffBadge('hudEvasionBadge')).toBe(true);
+    expect(shouldShowTopLeftBuffBadge('hudAbyssFangBadge')).toBe(true);
+    expect(shouldShowTopLeftBuffBadge('hudGaleBadge')).toBe(true);
 
     // 장기 아이템/시스템 상태 배지는 좌상단 노출 유지 (정화의 성수 배지는 C27에서 제거)
     expect(shouldShowTopLeftBuffBadge('hudPolyBadge')).toBe(true);
@@ -111,12 +113,14 @@ describe('[Phase C24] 좌상단 버프창 단기 스킬 비노출 · 재화 명�
     expect(shouldShowTopLeftBuffBadge('hudCompanionBadge')).toBe(true);
     expect(shouldShowTopLeftBuffBadge('hudPartySynergyBadge')).toBe(true);
 
-    // uiController.js가 좌상단 5종 스킬 배지에 shouldShowTopLeftBuffBadge 가드를 적용하는지 정적 검증
+    // uiController.js가 좌상단 스킬 배지에 shouldShowTopLeftBuffBadge 가드를 적용하는지 정적 검증
     const uiSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/ui/uiController.js'), 'utf8');
     expect(uiSrc).toContain("shouldShowTopLeftBuffBadge('hudBasicReplaceBadge')");
     expect(uiSrc).toContain("shouldShowTopLeftBuffBadge('hudShieldBadge')");
     expect(uiSrc).toContain("shouldShowTopLeftBuffBadge('hudCounterBadge')");
+    expect(uiSrc).toContain("shouldShowTopLeftBuffBadge('hudIronwallBadge')");
     expect(uiSrc).toContain("shouldShowTopLeftBuffBadge('hudEvasionBadge')");
+    expect(uiSrc).toContain("shouldShowTopLeftBuffBadge('hudAbyssFangBadge')");
     expect(uiSrc).toContain("shouldShowTopLeftBuffBadge('hudGaleBadge')");
   });
 

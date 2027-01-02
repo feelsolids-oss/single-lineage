@@ -12,22 +12,19 @@ export const ORB_CRISIS_THRESHOLD_PCT = 25;
 export const CURRENCY_LABEL = '뎅';
 
 /**
- * 좌상단 프로필 버프창(.profile-footer-stats)에서 숨길 단기/MP 변동성 클래스 스킬 배지 목록
- * - 마력 탄환(mana_bolt) 평타 대체 및 단기 지속(7~10초) MP 소모 클래스 스킬 버프는
- *   MP 잔량 경계에서 점멸·레이아웃 출렁임을 유발하므로 좌상단 버프창에 표시하지 않는다.
+ * 좌상단 통합 버프창(#topLeftBuffWindow)에서 숨길 토글형 평타 지속 스킬 배지 목록
+ * - 마력 탄환(mana_bolt) 같은 상시 토글형 평타 대체 스킬은 좌상단 버프창에 표시하지 않는다.
+ * - 반면 마력 보호막·반격 태세·철벽의 포효·질풍의 활·그림자 회피·심연의 송곳니처럼
+ *   명확한 지속시간(초)이 존재하는 액티브 버프 스킬은 좌상단 버프창에 함께 표시한다.
  */
 export const TOP_LEFT_SUPPRESSED_SKILL_BADGE_IDS = Object.freeze([
-  'hudBasicReplaceBadge',
-  'hudShieldBadge',
-  'hudCounterBadge',
-  'hudEvasionBadge',
-  'hudGaleBadge'
+  'hudBasicReplaceBadge'
 ]);
 
 const TOP_LEFT_SUPPRESSED_SKILL_BADGE_SET = new Set(TOP_LEFT_SUPPRESSED_SKILL_BADGE_IDS);
 
 /**
- * 좌상단 통합 버프창(#topLeftBuffWindow)에 집결되는 장기·상태 버프 배지 표준 ID 목록
+ * 좌상단 통합 버프창(#topLeftBuffWindow)에 집결되는 활성 지속시간·상태 버프 배지 표준 ID 목록
  */
 export const TOP_LEFT_CONSOLIDATED_BUFF_BADGE_IDS = Object.freeze([
   'orbBuffStage1Badge',
@@ -37,7 +34,13 @@ export const TOP_LEFT_CONSOLIDATED_BUFF_BADGE_IDS = Object.freeze([
   'hudPolyBadge',
   'hudCompanionBadge',
   'hudPartySynergyBadge',
-  'hudShackleBadge'
+  'hudShackleBadge',
+  'hudShieldBadge',
+  'hudCounterBadge',
+  'hudIronwallBadge',
+  'hudEvasionBadge',
+  'hudAbyssFangBadge',
+  'hudGaleBadge'
 ]);
 
 export function shouldShowTopLeftBuffBadge(badgeId = '') {
@@ -45,6 +48,67 @@ export function shouldShowTopLeftBuffBadge(badgeId = '') {
   if (!cleanId) return false;
   if (cleanId === 'hudHolyWaterBadge') return false;
   return !TOP_LEFT_SUPPRESSED_SKILL_BADGE_SET.has(cleanId);
+}
+
+/**
+ * 메인화면 좌상단 '뎅' 하단에 표시할 가용 포인트(Lv.60 만렙 초과 경험치 / 미사용 특성 포인트) 뷰모델을 산출한다.
+ */
+export function resolveHudAvailablePointsModel({
+  level = 1,
+  maxLevel = 60,
+  overflowAvailableExp = 0,
+  overflowEarnedExp = 0,
+  talentAvailablePoints = 0
+} = {}) {
+  const safeLv = Math.max(1, Math.floor(Number(level) || 1));
+  const safeCap = Math.max(1, Math.floor(Number(maxLevel) || 60));
+  const overflowPoints = Math.max(0, Math.floor(Number(overflowAvailableExp) || 0));
+  const earnedOverflow = Math.max(0, Math.floor(Number(overflowEarnedExp) || 0));
+  const talentPoints = Math.max(0, Math.floor(Number(talentAvailablePoints) || 0));
+  const isOverflowActive = safeLv >= safeCap || earnedOverflow > 0 || overflowPoints > 0;
+
+  if (isOverflowActive) {
+    return {
+      mode: 'overflow_exp',
+      icon: '🔥',
+      label: '가용 포인트',
+      valueText: overflowPoints.toLocaleString(),
+      unitText: 'EXP',
+      hasPoints: overflowPoints > 0,
+      targetModal: 'ancientrelic',
+      title: `Lv.${safeCap} 초과 경험치 가용 포인트: ${overflowPoints.toLocaleString()} EXP (클릭하여 유물 각인·장비 각성 열기)`,
+      hasTalentSubBadge: talentPoints > 0,
+      talentBadgeText: talentPoints > 0 ? `✦ 특성 +${talentPoints}` : ''
+    };
+  }
+
+  if (talentPoints > 0) {
+    return {
+      mode: 'talent_pt',
+      icon: '✦',
+      label: '가용 포인트',
+      valueText: `+${talentPoints.toLocaleString()}`,
+      unitText: '특성 PT',
+      hasPoints: true,
+      targetModal: 'talent',
+      title: `미사용 특성 가용 포인트 ${talentPoints}점 (클릭하여 특성 창 열기)`,
+      hasTalentSubBadge: false,
+      talentBadgeText: ''
+    };
+  }
+
+  return {
+    mode: 'pre_lv60',
+    icon: '🔥',
+    label: '가용 포인트',
+    valueText: '0',
+    unitText: `(Lv.${safeCap} 적립)`,
+    hasPoints: false,
+    targetModal: 'ancientrelic',
+    title: `Lv.${safeCap} 달성 시 초과 경험치가 가용 포인트로 자동 적립됩니다 (클릭하여 유물·장비 각성 미리보기)`,
+    hasTalentSubBadge: false,
+    talentBadgeText: ''
+  };
 }
 
 /**

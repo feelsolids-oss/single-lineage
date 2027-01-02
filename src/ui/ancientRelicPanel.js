@@ -43,7 +43,8 @@ export function createAncientRelicPanelController({
   getAncientRelicState,
   imprintRelic,
   awakenSlot,
-  onOpenDropCodex
+  onOpenDropCodex,
+  onProgressionResult
 } = {}) {
   let activeTab = 'relic'; // 'relic' | 'awakening'
   let selectedRelicId = ANCIENT_RELIC_IDS[0];
@@ -472,6 +473,9 @@ export function createAncientRelicPanelController({
       <div class="ar-split-grid ${isSplitActive() ? 'is-split' : 'is-stacked'}">
         <div class="ar-left-pane">
           <div class="ar-section-label">10-슬롯 장비 각성 현황 (활성 공명 ★${arSt.modifiers.activeAwakenedStars} / 보유 ★${arSt.modifiers.totalAwakenedStars} / 최대 ★${arSt.modifiers.maxAwakenedStars})</div>
+          <div class="ar-awaken-guide-note">
+            💡 <strong>만렙 초과 경험치(가용 포인트)</strong>는 <button type="button" class="ar-inline-tab-link" data-ar-tab="relic">[🏺 고대 유물 각인]</button> 탭에서 사용하며, 이 탭에서는 <strong>착용 영웅·전설 강화 조건 + 보스 재료·뎅</strong>으로 부위별 ★1~★5성을 영구 각성합니다.
+          </div>
           <div class="ar-slot-grid">${slotsHtml}</div>
         </div>
 
@@ -635,6 +639,7 @@ export function createAncientRelicPanelController({
               text: res?.error || '고대 유물 각인에 실패했습니다.'
             };
           }
+          onProgressionResult?.({ kind: 'relic_imprint', result: res });
         } catch (err) {
           feedback = {
             tone: 'err',
@@ -667,6 +672,7 @@ export function createAncientRelicPanelController({
               text: res?.error || '장비 슬롯 각성에 실패했습니다.'
             };
           }
+          onProgressionResult?.({ kind: 'slot_awaken', result: res });
         } catch (err) {
           feedback = {
             tone: 'err',

@@ -132,6 +132,12 @@ import {
   createEquipIdentifyRangePanelController
 } from './equipIdentifyRangePanel.js';
 import {
+  shouldShowEnhanceResultPopup,
+  buildEnhanceResultPopupModel,
+  buildAwakeningResultPopupModel,
+  buildProgressionResultPopupHtml
+} from './progressionResultPopup.js';
+import {
   MOBILE_BACK_ACTIONS,
   resolveMobileBackAction,
   armHistoryBackGuard
@@ -180,6 +186,7 @@ import {
   buildPartyHudMembersModel,
   classifyUnifiedLogEntry,
   shouldShowTopLeftBuffBadge,
+  resolveHudAvailablePointsModel,
   resolveHudVisibilityState,
   normalizeCurrencyText
 } from '../core/hudModel.js';
@@ -305,6 +312,41 @@ export function initUI() {
     if (existing) {
       existing.remove();
     }
+  }
+
+  function closeProgressionResultPopup() {
+    const existing = document.getElementById('progressionResultPopupBackdrop');
+    if (existing) {
+      existing.remove();
+    }
+  }
+
+  function showProgressionResultPopup(popupModel) {
+    if (typeof document === 'undefined' || !popupModel) return;
+    closeProgressionResultPopup();
+    const backdrop = document.createElement('div');
+    backdrop.id = 'progressionResultPopupBackdrop';
+    backdrop.className = 'progression-result-popup-backdrop';
+    backdrop.innerHTML = buildProgressionResultPopupHtml(popupModel);
+    backdrop.querySelectorAll('[data-prog-popup-icon]').forEach((el) => {
+      const iconKey = el.getAttribute('data-prog-popup-icon');
+      if (iconKey) mountPixelIconInElement(el, iconKey, 24);
+    });
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop || e.target.closest('[data-prog-popup-close]')) {
+        closeProgressionResultPopup();
+      }
+    });
+    document.body.appendChild(backdrop);
+  }
+
+  function maybeShowEnhanceResultPopup(res, fallbackTpl = null) {
+    if (!shouldShowEnhanceResultPopup(res)) return;
+    const tpl =
+      fallbackTpl ||
+      GameData.EQUIP_TEMPLATES?.[res?.templateId || res?.item?.templateId || res?.item?.itemId] ||
+      null;
+    showProgressionResultPopup(buildEnhanceResultPopupModel(res, { template: tpl }));
   }
 
   function showIdentifyResultPopup(rawModel) {
@@ -518,7 +560,11 @@ export function initUI() {
     getAncientRelicState: () => GameEngine.getAncientRelicState?.(),
     imprintRelic: (relicId) => GameEngine.imprintAncientRelic?.(relicId),
     awakenSlot: (slot) => GameEngine.awakenEquipmentSlot?.(slot),
-    onOpenDropCodex: (ctxParam) => openModal('codex', ctxParam)
+    onOpenDropCodex: (ctxParam) => openModal('codex', ctxParam),
+    onProgressionResult: ({ kind, result }) => {
+      showProgressionResultPopup(buildAwakeningResultPopupModel(result, { kind }));
+      updateHud();
+    }
   });
 
   const abyssRiftPanel = createAbyssRiftPanelController({
@@ -650,6 +696,13 @@ export function initUI() {
     topMpFill: document.getElementById('topMpFill'),
     topMpText: document.getElementById('topMpText'),
     hudGoldText: document.getElementById('hudGoldText'),
+    hudAvailablePointsRow: document.getElementById('hudAvailablePointsRow'),
+    btnHudAvailPoints: document.getElementById('btnHudAvailPoints'),
+    hudAvailPointsIcon: document.getElementById('hudAvailPointsIcon'),
+    hudAvailPointsLabel: document.getElementById('hudAvailPointsLabel'),
+    hudAvailPointsValue: document.getElementById('hudAvailPointsValue'),
+    hudAvailPointsUnit: document.getElementById('hudAvailPointsUnit'),
+    btnHudTalentSubBadge: document.getElementById('btnHudTalentSubBadge'),
     btnHudVisibilityToggle: document.getElementById('btnHudVisibilityToggle'),
     btnHudRestoreFloating: document.getElementById('btnHudRestoreFloating'),
     btnPopoverHudHideToggle: document.getElementById('btnPopoverHudHideToggle'),
@@ -659,7 +712,9 @@ export function initUI() {
     hudPolyBadge: document.getElementById('hudPolyBadge'),
     hudHasteBadge: document.getElementById('hudHasteBadge'),
     hudCounterBadge: document.getElementById('hudCounterBadge'),
+    hudIronwallBadge: document.getElementById('hudIronwallBadge'),
     hudEvasionBadge: document.getElementById('hudEvasionBadge'),
+    hudAbyssFangBadge: document.getElementById('hudAbyssFangBadge'),
     hudGaleBadge: document.getElementById('hudGaleBadge'),
     hudShieldBadge: document.getElementById('hudShieldBadge'),
     hudPartySynergyBadge: document.getElementById('hudPartySynergyBadge'),
@@ -2527,7 +2582,7 @@ export function initUI() {
     const st = GameEngine.getState();
     if (!st.player || !st.derivedStats) return;
 
-    syncTalentHudBadge({
+    const availTalentPts = syncTalentHudBadge({
       badgeEl: els.hudBadgeTalent,
       buttonEl: els.btnHudTalent,
       talentState: st.talents,
@@ -2755,8 +2810,29 @@ export function initUI() {
 
     renderLegendaryCooldownBadge(st.legendaryCooldown || null);
 
-    // 뎅 & 버프 배지
+    // 뎅 & 좌상단 뎅 하단 가용 포인트(만렙 초과 EXP / 미사용 특성 PT) & 버프 배지
     els.hudGoldText.textContent = Math.floor(p.cur ?? p.gold ?? 0).toLocaleString();
+    if (els.btnHudAvailPoints && els.hudAvailPointsValue) {
+      const arHudSnap = sanitizeAncientRelicState(p.ancientRelic ?? p.ancient_relic);
+      const availVm = resolveHudAvailablePointsModel({
+        level: safeHeroLv,
+        maxLevel: MAX_LEVEL,
+        overflowAvailableExp: arHudSnap.availableExp,
+        overflowEarnedExp: arHudSnap.earnedExp,
+        talentAvailablePoints: availTalentPts
+      });
+      if (els.hudAvailPointsIcon) els.hudAvailPointsIcon.textContent = availVm.icon;
+      if (els.hudAvailPointsLabel) els.hudAvailPointsLabel.textContent = availVm.label;
+      els.hudAvailPointsValue.textContent = availVm.valueText;
+      if (els.hudAvailPointsUnit) els.hudAvailPointsUnit.textContent = availVm.unitText;
+      els.btnHudAvailPoints.title = availVm.title;
+      els.btnHudAvailPoints.setAttribute('data-target-modal', availVm.targetModal);
+      els.btnHudAvailPoints.classList.toggle('has-points', availVm.hasPoints);
+      if (els.btnHudTalentSubBadge) {
+        els.btnHudTalentSubBadge.textContent = availVm.talentBadgeText;
+        els.btnHudTalentSubBadge.classList.toggle('hidden', !availVm.hasTalentSubBadge);
+      }
+    }
     if (d.activePoly && p.polymorph.remainSec > 0) {
       els.hudPolyBadge.classList.remove('hidden');
       els.hudPolyBadge.textContent = `${d.activePoly.badgeText} ${Math.ceil(p.polymorph.remainSec)}s`;
@@ -2812,12 +2888,30 @@ export function initUI() {
       }
     }
 
+    if (els.hudIronwallBadge) {
+      if (shouldShowTopLeftBuffBadge('hudIronwallBadge') && (p.buffs?.ironwallRoarRemainSec || 0) > 0) {
+        els.hudIronwallBadge.classList.remove('hidden');
+        els.hudIronwallBadge.textContent = `철벽 ${Math.ceil(p.buffs.ironwallRoarRemainSec)}s`;
+      } else {
+        els.hudIronwallBadge.classList.add('hidden');
+      }
+    }
+
     if (els.hudEvasionBadge) {
       if (shouldShowTopLeftBuffBadge('hudEvasionBadge') && (p.buffs?.shadowEvasionRemainSec || 0) > 0) {
         els.hudEvasionBadge.classList.remove('hidden');
         els.hudEvasionBadge.textContent = `회피 ${Math.ceil(p.buffs.shadowEvasionRemainSec)}s`;
       } else {
         els.hudEvasionBadge.classList.add('hidden');
+      }
+    }
+
+    if (els.hudAbyssFangBadge) {
+      if (shouldShowTopLeftBuffBadge('hudAbyssFangBadge') && (p.buffs?.abyssFangRemainSec || 0) > 0) {
+        els.hudAbyssFangBadge.classList.remove('hidden');
+        els.hudAbyssFangBadge.textContent = `송곳니 ${Math.ceil(p.buffs.abyssFangRemainSec)}s`;
+      } else {
+        els.hudAbyssFangBadge.classList.add('hidden');
       }
     }
 
@@ -4483,6 +4577,7 @@ export function initUI() {
           if (remain <= 0) setEnchantPendingMode(null);
           updateHud();
           renderInventoryModal(GameEngine.getState());
+          maybeShowEnhanceResultPopup(res, tpl);
         } else {
           selectedInvUid = item.uid;
           renderInventoryModal(GameEngine.getState());
@@ -4868,6 +4963,7 @@ export function initUI() {
           }
           updateHud();
           renderInventoryModal(GameEngine.getState());
+          maybeShowEnhanceResultPopup(res, tpl);
         };
         actWrap.appendChild(btnEnc);
 
@@ -4919,6 +5015,7 @@ export function initUI() {
             }
             updateHud();
             renderInventoryModal(GameEngine.getState());
+            maybeShowEnhanceResultPopup(res, tpl);
           };
           actWrap.appendChild(btnLeap);
         }
@@ -4952,6 +5049,7 @@ export function initUI() {
             }
             updateHud();
             renderInventoryModal(GameEngine.getState());
+            maybeShowEnhanceResultPopup(res, tpl);
           };
           actWrap.appendChild(btnBless);
         }
@@ -5966,6 +6064,7 @@ export function initUI() {
         }
         updateHud();
         renderForgeModal(GameEngine.getState());
+        maybeShowEnhanceResultPopup(res, targetTpl);
       };
     }
   }
@@ -8004,6 +8103,22 @@ export function initUI() {
         });
       });
 
+    if (els.btnHudAvailPoints) {
+      els.btnHudAvailPoints.addEventListener('click', (e) => {
+        e.stopPropagation();
+        SoundEngine.unlock();
+        const modalTarget = els.btnHudAvailPoints.getAttribute('data-target-modal') || 'ancientrelic';
+        openModal(modalTarget);
+      });
+    }
+    if (els.btnHudTalentSubBadge) {
+      els.btnHudTalentSubBadge.addEventListener('click', (e) => {
+        e.stopPropagation();
+        SoundEngine.unlock();
+        openModal('talent');
+      });
+    }
+
     if (els.btnHudSettingsToggle && els.hudSettingsPopover) {
       els.btnHudSettingsToggle.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -8332,6 +8447,10 @@ export function initUI() {
       if (e.key === 'Escape') {
         if (els.exitConfirmBackdrop && !els.exitConfirmBackdrop.classList.contains('hidden')) {
           closeExitConfirmDialog();
+        } else if (document.getElementById('progressionResultPopupBackdrop')) {
+          closeProgressionResultPopup();
+        } else if (document.getElementById('identifyResultPopupBackdrop')) {
+          closeIdentifyResultPopup();
         } else if (els.hudSettingsPopover && !els.hudSettingsPopover.classList.contains('hidden')) {
           setSettingsPopoverOpen(false);
         } else if (enchantPendingScrollId) {
@@ -8817,6 +8936,7 @@ export function initUI() {
       const action = resolveMobileBackAction({
         allowImmediateExit,
         exitConfirmOpen: isExitConfirmDialogOpen(),
+        progressionPopupOpen: Boolean(document.getElementById('progressionResultPopupBackdrop')),
         identifyPopupOpen: Boolean(document.getElementById('identifyResultPopupBackdrop')),
         settingsPopoverOpen: Boolean(
           els.hudSettingsPopover && !els.hudSettingsPopover.classList.contains('hidden')
@@ -8837,6 +8957,8 @@ export function initUI() {
 
       if (action === MOBILE_BACK_ACTIONS.CLOSE_EXIT_CONFIRM) {
         closeExitConfirmDialog();
+      } else if (action === MOBILE_BACK_ACTIONS.CLOSE_PROGRESSION_POPUP) {
+        closeProgressionResultPopup();
       } else if (action === MOBILE_BACK_ACTIONS.CLOSE_IDENTIFY_POPUP) {
         closeIdentifyResultPopup();
       } else if (action === MOBILE_BACK_ACTIONS.CLOSE_SETTINGS_POPOVER) {

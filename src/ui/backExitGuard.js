@@ -10,6 +10,7 @@ export const BACK_GUARD_STATE_KEY = '__valtraBackGuard';
 export const MOBILE_BACK_ACTIONS = Object.freeze({
   BYPASS_EXIT: 'BYPASS_EXIT',
   CLOSE_EXIT_CONFIRM: 'CLOSE_EXIT_CONFIRM',
+  CLOSE_PROGRESSION_POPUP: 'CLOSE_PROGRESSION_POPUP',
   CLOSE_IDENTIFY_POPUP: 'CLOSE_IDENTIFY_POPUP',
   CLOSE_SETTINGS_POPOVER: 'CLOSE_SETTINGS_POPOVER',
   CANCEL_ENCHANT_PENDING: 'CANCEL_ENCHANT_PENDING',
@@ -23,6 +24,7 @@ export const MOBILE_BACK_ACTIONS = Object.freeze({
 export function resolveMobileBackAction({
   allowImmediateExit = false,
   exitConfirmOpen = false,
+  progressionPopupOpen = false,
   identifyPopupOpen = false,
   settingsPopoverOpen = false,
   enchantPendingActive = false,
@@ -33,6 +35,9 @@ export function resolveMobileBackAction({
   }
   if (exitConfirmOpen) {
     return MOBILE_BACK_ACTIONS.CLOSE_EXIT_CONFIRM;
+  }
+  if (progressionPopupOpen) {
+    return MOBILE_BACK_ACTIONS.CLOSE_PROGRESSION_POPUP;
   }
   if (identifyPopupOpen) {
     return MOBILE_BACK_ACTIONS.CLOSE_IDENTIFY_POPUP;

@@ -287,7 +287,30 @@
         </div>
       </div>
 
-      <!-- 좌상단 통합 버프창 (1·2단 가속, 초록 가속, 전술 형상, 동행, 파티 시너지, 성소 속박 집결) -->
+      <!-- 좌상단 뎅 하단: 가용 포인트(Lv.60 만렙 초과 경험치 / 미사용 특성 포인트) 직관 표시 -->
+      <div id="hudAvailablePointsRow" class="profile-avail-points-row">
+        <button
+          type="button"
+          id="btnHudAvailPoints"
+          class="hud-avail-points-btn"
+          title="가용 포인트 확인 (클릭하여 유물·장비 각성 창 열기)"
+        >
+          <span id="hudAvailPointsIcon" class="hap-icon" aria-hidden="true">🔥</span>
+          <span id="hudAvailPointsLabel" class="hap-label">가용 포인트</span>
+          <strong id="hudAvailPointsValue" class="hap-val">0</strong>
+          <span id="hudAvailPointsUnit" class="hap-unit">EXP</span>
+        </button>
+        <button
+          type="button"
+          id="btnHudTalentSubBadge"
+          class="hud-talent-sub-pill hidden"
+          title="미사용 특성 포인트 (클릭하여 특성 창 열기)"
+        >
+          ✦ 특성 +0
+        </button>
+      </div>
+
+      <!-- 좌상단 통합 버프창 (1·2단 가속, 초록 가속, 전술 형상, 동행, 파티 시너지, 성소 속박, 지속시간 스킬 버프 집결) -->
       <div id="topLeftBuffWindow" class="top-left-buff-window hidden" aria-label="활성 버프 창">
         <span class="tl-buff-head" aria-hidden="true">✦ 버프</span>
         <div id="topLeftBuffList" class="top-left-buff-list">
@@ -305,10 +328,12 @@
           <button type="button" id="hudCompanionBadge" class="buff-pill companion hidden" title="활성 동행 상태 및 소환 관리 열기 (Y)">🐾 동행</button>
           <span id="hudPartySynergyBadge" class="buff-pill party-synergy hidden" title="이종 직업 파티 시너지">파티 +0%</span>
           <span id="hudShackleBadge" class="buff-pill shackle hidden" title="혼돈 사망 후송 성소 속박 (포탈 재진입 제한)">성소 속박</span>
-          <span id="hudCounterBadge" class="buff-pill stance hidden">반격</span>
-          <span id="hudEvasionBadge" class="buff-pill evasion hidden">회피</span>
-          <span id="hudGaleBadge" class="buff-pill gale hidden">질풍</span>
-          <span id="hudShieldBadge" class="buff-pill shield hidden">보호막</span>
+          <span id="hudCounterBadge" class="buff-pill stance hidden" title="반격 태세 (근접 피해 감소 및 반격)">반격</span>
+          <span id="hudIronwallBadge" class="buff-pill ironwall hidden" title="철벽의 포효 (받는 모든 피해 감소)">철벽</span>
+          <span id="hudEvasionBadge" class="buff-pill evasion hidden" title="그림자 회피 (회피율 상승)">회피</span>
+          <span id="hudAbyssFangBadge" class="buff-pill abyss-fang hidden" title="심연의 송곳니 (암살 연타 강화)">송곳니</span>
+          <span id="hudGaleBadge" class="buff-pill gale hidden" title="질풍의 활 (공격·이동속도 상승)">질풍</span>
+          <span id="hudShieldBadge" class="buff-pill shield hidden" title="마력 보호막 (받는 모든 피해 감소)">보호막</span>
           <button type="button" id="hudBasicReplaceBadge" class="buff-pill basic-replace hidden" title="마력 탄환 평타 대체 상태 (클릭해 스킬창 열기)">평타</button>
         </div>
       </div>
