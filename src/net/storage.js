@@ -42,6 +42,14 @@ import {
   WORLD_BOSS_MAX_VALID_STRIKE_MS,
   sanitizeWorldBossProgress
 } from '../core/worldBoss.js';
+import {
+  SIEGE_DEFENSE_MIN_VALID_MS,
+  SIEGE_DEFENSE_MAX_VALID_MS,
+  SIEGE_UNDERCROFT_MIN_VALID_MS,
+  SIEGE_UNDERCROFT_TIME_GRACE_MS,
+  getUndercroftFloorSpec,
+  sanitizeSanctuarySiegeProgress
+} from '../core/sanctuaryDefense.js';
 
 import {
   MAX_LEVEL,
@@ -253,6 +261,8 @@ export const StorageService = (() => {
     'api_abyss_rift_complete',
     'api_world_boss_strike',
     'api_world_boss_claim',
+    'api_sanctuary_siege_strike',
+    'api_sanctuary_siege_claim',
     'api_gm_action'
   ]);
 
@@ -3539,6 +3549,201 @@ export const StorageService = (() => {
     }
   }
 
+  // ---- 공개 API 20: 결의단 성소 방어전 & 성소 지하 비밀 던전 (상태 조회 · 출정 정산 · 창 정산 수령) 서버 권위 RPC ----
+  function siegeSessionToken() {
+    return String(getSession()?.token || '').trim();
+  }
+
+  function siegeRpcErrorResult(err, label) {
+    const missingRpc = err?.status === 404 || err?.code === 'PGRST202';
+    const errMsg = missingRpc
+      ? `서버 DB에 ${label} 기능이 아직 배포되지 않았습니다.`
+      : `서버와 통신할 수 없어 ${label} 요청을 처리하지 못했습니다.`;
+    return {
+      ok: false,
+      source: 'remote',
+      code: missingRpc ? 'RPC_NOT_DEPLOYED' : (err?.code || 'NETWORK_ERROR'),
+      error: errMsg
+    };
+  }
+
+  async function fetchSanctuarySiegeStatus() {
+    const token = siegeSessionToken();
+    if (!token) {
+      return { ok: false, source: 'validation', code: 'INVALID_SESSION', error: '로그인이 필요합니다.' };
+    }
+    try {
+      const res = await callRpc('api_sanctuary_siege_status', { p_session_token: token });
+      if (res?.ok === false && res?.code === 'INVALID_SESSION') {
+        clearSession();
+        showSaveAlertBanner('INVALID_SESSION', '');
+      }
+      if (!res || res.ok !== true) {
+        return {
+          ok: false,
+          source: 'remote',
+          code: res?.code || 'SANCTUARY_SIEGE_STATUS_FAILED',
+          error: res?.error || '성소 방어전 현황을 불러오지 못했습니다.'
+        };
+      }
+      return {
+        ok: true,
+        source: 'remote',
+        room_code: res.room_code || getSession()?.roomCode || DEFAULT_SECRET_CODE,
+        guild: res.guild && typeof res.guild === 'object' ? res.guild : null,
+        window: res.window && typeof res.window === 'object' ? res.window : null,
+        rankings: Array.isArray(res.rankings) ? res.rankings : [],
+        previous: res.previous && typeof res.previous === 'object' ? res.previous : null,
+        undercroft: res.undercroft && typeof res.undercroft === 'object' ? res.undercroft : null,
+        sanctuary_siege: sanitizeSanctuarySiegeProgress(res.sanctuary_siege),
+        server_time: res.server_time || null
+      };
+    } catch (err) {
+      return siegeRpcErrorResult(err, '성소 방어전(api_sanctuary_siege_status)');
+    }
+  }
+
+  async function strikeSanctuarySiege(modeArg, floorArg, damageArg, elapsedMsArg) {
+    const token = siegeSessionToken();
+    if (!token) {
+      showSaveAlertBanner('INVALID_SESSION', '');
+      return {
+        ok: false,
+        source: 'validation',
+        code: 'INVALID_SESSION',
+        error: '세션이 만료되었거나 로그인되어 있지 않습니다.'
+      };
+    }
+    const mode = modeArg === 'undercroft' ? 'undercroft' : 'defense';
+    const floor = mode === 'undercroft' ? Math.max(1, Math.min(4, Math.floor(Number(floorArg) || 1))) : 0;
+    const maxMs =
+      mode === 'undercroft'
+        ? (getUndercroftFloorSpec(floor)?.timeSec || 100) * 1000 + SIEGE_UNDERCROFT_TIME_GRACE_MS
+        : SIEGE_DEFENSE_MAX_VALID_MS;
+    const minMs = mode === 'undercroft' ? SIEGE_UNDERCROFT_MIN_VALID_MS : SIEGE_DEFENSE_MIN_VALID_MS;
+    const cleanElapsed = Math.min(maxMs, Math.max(minMs, Math.round(Number(elapsedMsArg) || 0)));
+    const cleanDamage = Math.max(0, Math.floor(Number(damageArg) || 0));
+    try {
+      const res = await callRpc('api_sanctuary_siege_strike', {
+        p_session_token: token,
+        p_mode: mode,
+        p_floor: floor,
+        p_damage: cleanDamage,
+        p_elapsed_ms: cleanElapsed
+      });
+      if (res?.ok === false && res?.code === 'INVALID_SESSION') {
+        clearSession();
+        showSaveAlertBanner('INVALID_SESSION', '');
+      }
+      if (!res || res.ok !== true) {
+        return {
+          ok: false,
+          source: 'remote',
+          code: res?.code || 'SANCTUARY_SIEGE_STRIKE_FAILED',
+          error: res?.error || '성소 출정 정산에 실패했습니다.'
+        };
+      }
+      invalidateSyncedItemsCache();
+      hideSaveAlertBanner();
+      return {
+        ok: true,
+        source: 'remote',
+        mode: String(res.mode || mode),
+        window_idx: Number(res.window_idx ?? 0),
+        raider_idx: Number(res.raider_idx ?? 0),
+        raider_name: String(res.raider_name || ''),
+        floor: Number(res.floor ?? floor),
+        floor_name: String(res.floor_name || ''),
+        cleared: Boolean(res.cleared),
+        raw_damage: Number(res.raw_damage ?? cleanDamage),
+        damage: Number(res.damage ?? 0),
+        max_damage: Number(res.max_damage ?? 0),
+        clamped: Boolean(res.clamped),
+        elapsed_ms: Number(res.elapsed_ms ?? cleanElapsed),
+        first_strike_of_window: Boolean(res.first_strike_of_window),
+        my_damage: Number(res.my_damage ?? 0),
+        my_strikes: Number(res.my_strikes ?? 0),
+        strikes_left: Number(res.strikes_left ?? 0),
+        best_strike: Number(res.best_strike ?? 0),
+        pool_hp: Number(res.pool_hp ?? 0),
+        pool_damage: Number(res.pool_damage ?? 0),
+        success: Boolean(res.success),
+        success_now: Boolean(res.success_now),
+        keys: Number(res.keys ?? 0),
+        uc_mask: Number(res.uc_mask ?? 0),
+        reward_cur: Number(res.reward_cur || 0),
+        reward_items: Array.isArray(res.reward_items) ? res.reward_items : [],
+        items_skipped: Boolean(res.items_skipped),
+        cur: Number(res.cur ?? 0),
+        sanctuary_siege: sanitizeSanctuarySiegeProgress(res.sanctuary_siege),
+        items: Array.isArray(res.items) ? res.items : null,
+        warehouse: Array.isArray(res.warehouse) ? res.warehouse : null,
+        server_time: res.server_time || null
+      };
+    } catch (err) {
+      const out = siegeRpcErrorResult(err, '성소 출정 정산(api_sanctuary_siege_strike)');
+      showSaveAlertBanner(out.code === 'RPC_NOT_DEPLOYED' ? 'RPC_NOT_DEPLOYED' : 'NETWORK_ERROR', out.error);
+      return out;
+    }
+  }
+
+  async function claimSanctuarySiegeSettlement() {
+    const token = siegeSessionToken();
+    if (!token) {
+      showSaveAlertBanner('INVALID_SESSION', '');
+      return {
+        ok: false,
+        source: 'validation',
+        code: 'INVALID_SESSION',
+        error: '세션이 만료되었거나 로그인되어 있지 않습니다.'
+      };
+    }
+    try {
+      const res = await callRpc('api_sanctuary_siege_claim', { p_session_token: token });
+      if (res?.ok === false && res?.code === 'INVALID_SESSION') {
+        clearSession();
+        showSaveAlertBanner('INVALID_SESSION', '');
+      }
+      if (!res || res.ok !== true) {
+        return {
+          ok: false,
+          source: 'remote',
+          code: res?.code || 'SANCTUARY_SIEGE_CLAIM_FAILED',
+          error: res?.error || '성소 방어전 정산 수령에 실패했습니다.'
+        };
+      }
+      invalidateSyncedItemsCache();
+      hideSaveAlertBanner();
+      return {
+        ok: true,
+        source: 'remote',
+        window_idx: Number(res.window_idx ?? 0),
+        raider_idx: Number(res.raider_idx ?? 0),
+        raider_name: String(res.raider_name || ''),
+        damage: Number(res.damage ?? 0),
+        pool_hp: Number(res.pool_hp ?? 0),
+        pool_damage: Number(res.pool_damage ?? 0),
+        success: Boolean(res.success),
+        eligible: Boolean(res.eligible),
+        rank: Number(res.rank ?? 0),
+        rank_tier: res.rank_tier || null,
+        reward_cur: Number(res.reward_cur || 0),
+        reward_items: Array.isArray(res.reward_items) ? res.reward_items : [],
+        reward_keys: Number(res.reward_keys || 0),
+        keys: Number(res.keys ?? 0),
+        cur: Number(res.cur ?? 0),
+        sanctuary_siege: sanitizeSanctuarySiegeProgress(res.sanctuary_siege),
+        items: Array.isArray(res.items) ? res.items : null,
+        warehouse: Array.isArray(res.warehouse) ? res.warehouse : null,
+        server_time: res.server_time || null
+      };
+    } catch (err) {
+      const out = siegeRpcErrorResult(err, '성소 방어전 정산(api_sanctuary_siege_claim)');
+      showSaveAlertBanner(out.code === 'RPC_NOT_DEPLOYED' ? 'RPC_NOT_DEPLOYED' : 'NETWORK_ERROR', out.error);
+      return out;
+    }
+  }
+
   return {
     MAX_CHARACTER_LEVEL,
     MAX_PLAYERS_PER_ROOM,
@@ -3586,6 +3791,9 @@ export const StorageService = (() => {
     fetchWorldBossStatus,
     strikeWorldBoss,
     claimWorldBossSettlement,
+    fetchSanctuarySiegeStatus,
+    strikeSanctuarySiege,
+    claimSanctuarySiegeSettlement,
     executeGmAction,
     imprintAncientRelic,
     awakenEquipmentSlot
@@ -3600,6 +3808,9 @@ export const fetchAbyssRiftRankings = StorageService.fetchAbyssRiftRankings;
 export const fetchWorldBossStatus = StorageService.fetchWorldBossStatus;
 export const strikeWorldBoss = StorageService.strikeWorldBoss;
 export const claimWorldBossSettlement = StorageService.claimWorldBossSettlement;
+export const fetchSanctuarySiegeStatus = StorageService.fetchSanctuarySiegeStatus;
+export const strikeSanctuarySiege = StorageService.strikeSanctuarySiege;
+export const claimSanctuarySiegeSettlement = StorageService.claimSanctuarySiegeSettlement;
 
 export const getLegendaryCooldown = StorageService.getLegendaryCooldown;
 export const claimLegendaryDrop = StorageService.claimLegendaryDrop;

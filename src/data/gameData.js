@@ -16,6 +16,7 @@ import {
   sanitizeAbyssRiftProgress
 } from '../core/abyssRiftRaid.js';
 import { sanitizeWorldBossProgress } from '../core/worldBoss.js';
+import { sanitizeSanctuarySiegeProgress } from '../core/sanctuaryDefense.js';
 import {
   createEmptyEquipmentMap,
   resolveTargetEquipSlot
@@ -824,6 +825,7 @@ export const GameData = (() => {
       proofTower: sanitizeProofTowerProgress(null),
       abyssRift: sanitizeAbyssRiftProgress(null),
       worldBoss: sanitizeWorldBossProgress(null),
+      sanctuarySiege: sanitizeSanctuarySiegeProgress(null),
       stats: {
         kills: 0,
         bossKills: 0,

@@ -210,6 +210,13 @@
       </div>
 
       <!-- 심연의 균열 토벌전 실시간 3웨이브 레이드 상태 바 -->
+      <div id="sanctuarySiegeHudBar" class="proof-tower-hud-bar abyss-rift-hud-bar world-boss-hud-bar sanctuary-siege-hud-bar hidden" role="status">
+        <span id="sanctuarySiegeHudText" class="pt-hud-stage">⚜ 성소 방어전 · 누적 피해 0</span>
+        <span id="sanctuarySiegeTimerText" class="pt-hud-timer">⏱ 90.0초</span>
+        <button type="button" id="btnForfeitSanctuarySiege" class="pt-hud-forfeit-btn" title="출정을 중단하고 속삭임 섬으로 즉시 안전 귀환합니다">
+          🏃 중단·귀환
+        </button>
+      </div>
       <div id="worldBossHudBar" class="proof-tower-hud-bar abyss-rift-hud-bar world-boss-hud-bar hidden" role="status">
         <span id="worldBossHudText" class="pt-hud-stage">🐉 월드 보스 강습 · 누적 피해 0</span>
         <span id="worldBossTimerText" class="pt-hud-timer">⏱ 120.0초</span>
@@ -378,6 +385,9 @@
           <button type="button" class="popover-menu-item" data-modal="worldboss" title="월드 보스 공허 침공 · 2시간 강림 · 서버 공유 체력풀 · 120초 강습 · 피해 랭킹 정산 (Z)">
             <span class="p-ico">🐉</span><span>월드 보스 공허 침공 (Z)</span>
           </button>
+          <button type="button" class="popover-menu-item" data-modal="sanctuarysiege" title="점령 결의단 전용 성소 방어전(1시간 습격 · 결의단 공유 방벽) 및 성소 지하 비밀 던전 1~4층 (X)">
+            <span class="p-ico">🛡</span><span>성소 방어전 · 지하 던전 (X)</span>
+          </button>
           <button type="button" class="popover-menu-item" data-modal="prooftower" title="증명의 탑 1~40단계 · 심층 주간 변칙 시즌 · 주간 도달 정산 · 단계 랭킹 (U)">
             <span class="p-ico">🗼</span><span>증명의 탑 1~40단계 (U)</span>
           </button>
@@ -453,6 +463,9 @@
             </button>
             <button type="button" class="menu-icon-btn social-chip-btn" data-modal="worldboss" title="월드 보스 공허 침공 · 서버 공유 체력풀 강습 (Z)">
               <span class="m-ico">🐉</span><span class="m-lbl">월드보스</span>
+            </button>
+            <button type="button" class="menu-icon-btn social-chip-btn" data-modal="sanctuarysiege" title="점령 결의단 전용 성소 방어전 & 성소 지하 비밀 던전 (X)">
+              <span class="m-ico">🛡</span><span class="m-lbl">성소방어</span>
             </button>
             <button type="button" class="menu-icon-btn social-chip-btn" data-modal="prooftower" title="증명의 탑 1~40단계 · 심층 변칙 시즌 및 랭킹 (U)">
               <span class="m-ico">🗼</span><span class="m-lbl">증명탑</span>
@@ -568,6 +581,7 @@
             <button type="button" class="orb-dock-btn" data-modal="forge" title="대장장이 철루 강화·제작 공방">제작·강화</button>
             <button type="button" class="orb-dock-btn" data-modal="ancientrelic" title="고대 유물 각인 & 10-슬롯 장비 각성 (N)">유물·각성</button>
             <button type="button" class="orb-dock-btn" data-modal="worldboss" title="월드 보스 공허 침공 강습 (Z)">월드보스</button>
+            <button type="button" class="orb-dock-btn" data-modal="sanctuarysiege" title="점령 결의단 전용 성소 방어전 & 지하 비밀 던전 (X)">성소방어</button>
             <button type="button" class="orb-dock-btn" data-modal="abyssrift" title="심연의 균열 토벌전 1~4티어 협동 레이드 (L)">균열토벌</button>
             <button type="button" class="orb-dock-btn" data-modal="inventory" title="인벤토리 (I)">인벤</button>
             <button type="button" class="orb-dock-btn" data-modal="warehouse" title="개인 창고">창고</button>

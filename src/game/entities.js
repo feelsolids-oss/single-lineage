@@ -323,6 +323,7 @@ export function createEntitiesDomain(ctx = {}) {
         partyCount >= 2 &&
         !player.isGm &&
         !state.worldBossRun?.active &&
+        !state.sanctuarySiegeRun?.active &&
         typeof actions.handoffMultiplayerMap === 'function'
       ) {
         const nextProfile = buildPresenceProfile();

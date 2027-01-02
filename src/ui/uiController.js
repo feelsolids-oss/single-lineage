@@ -100,6 +100,7 @@ import { createConsignmentMarketPanelController } from './consignmentMarketPanel
 import { createProofTowerPanelController } from './proofTowerPanel.js';
 import { createAbyssRiftPanelController } from './abyssRiftPanel.js';
 import { createWorldBossPanelController } from './worldBossPanel.js';
+import { createSanctuarySiegePanelController } from './sanctuarySiegePanel.js';
 import { createAncientRelicPanelController } from './ancientRelicPanel.js';
 import {
   sanitizeAncientRelicState,
@@ -291,6 +292,7 @@ export function initUI() {
   let lastAncientRelicModalSignature = '';
   let lastAbyssRiftModalSignature = '';
   let lastWorldBossModalSignature = '';
+  let lastSanctuarySiegeModalSignature = '';
   let lastQuickslotsSignature = '';
 
   function closeIdentifyResultPopup() {
@@ -542,6 +544,20 @@ export function initUI() {
     }
   });
 
+  const sanctuarySiegePanel = createSanctuarySiegePanelController({
+    getState: () => GameEngine.getState(),
+    getLayoutState: () => currentLayoutState,
+    getSanctuarySiegeState: () => GameEngine.getSanctuarySiegeState?.(),
+    fetchStatus: () => GameEngine.fetchSanctuarySiegeStatus?.(),
+    startSiege: (opts) => GameEngine.startSanctuarySiege?.(opts),
+    claimSettlement: () => GameEngine.claimSanctuarySiegeSettlement?.(),
+    onCloseModal: () => closeModal(),
+    onEnterSafeTown: () => {
+      GameEngine.enterMap?.('whisper_isle', 13.0, 14.8);
+      SoundEngine.playTeleport?.();
+    }
+  });
+
   // Stage 4: 소셜 패널 4종(파티 / 1:1 거래 / 우편 / 결의단·공용창고) 및 PvP UI 상태
   const SOCIAL_MODAL_TYPES = new Set(['party', 'trade', 'mail', 'guild']);
   let socialFeedback = null; // { tone: 'ok'|'warn'|'err', text: string }
@@ -613,6 +629,10 @@ export function initUI() {
     worldBossHudText: document.getElementById('worldBossHudText'),
     worldBossTimerText: document.getElementById('worldBossTimerText'),
     btnForfeitWorldBoss: document.getElementById('btnForfeitWorldBoss'),
+    sanctuarySiegeHudBar: document.getElementById('sanctuarySiegeHudBar'),
+    sanctuarySiegeHudText: document.getElementById('sanctuarySiegeHudText'),
+    sanctuarySiegeTimerText: document.getElementById('sanctuarySiegeTimerText'),
+    btnForfeitSanctuarySiege: document.getElementById('btnForfeitSanctuarySiege'),
 
     profileAvatarCanvas: document.getElementById('profileAvatarCanvas'),
     hudLevelBadge: document.getElementById('hudLevelBadge'),
@@ -1338,6 +1358,16 @@ export function initUI() {
           .finally(() => {
             updateHud();
             openModal('worldboss');
+          });
+      };
+    }
+    if (els.btnForfeitSanctuarySiege) {
+      els.btnForfeitSanctuarySiege.onclick = () => {
+        Promise.resolve(GameEngine.forfeitSanctuarySiege?.({ silent: true }))
+          .catch(() => {})
+          .finally(() => {
+            updateHud();
+            openModal('sanctuarysiege');
           });
       };
     }
@@ -2539,6 +2569,14 @@ export function initUI() {
         worldBossPanel.patchLiveValues(els.modalBodyContent);
       }
     }
+    if (activeModalType === 'sanctuarysiege' && !sanctuarySiegePanel.isBusy()) {
+      const liveSsSig = sanctuarySiegePanel.getLiveSignature();
+      if (liveSsSig && liveSsSig !== lastSanctuarySiegeModalSignature) {
+        renderActiveModal();
+      } else {
+        sanctuarySiegePanel.patchLiveValues(els.modalBodyContent);
+      }
+    }
 
     const p = st.player;
     const d = st.derivedStats;
@@ -2849,8 +2887,12 @@ export function initUI() {
             ? st.proofTowerRun.isDeepStage
               ? `증명의 탑 심층 ${st.proofTowerRun.stage}단계`
               : `증명의 탑 ${st.proofTowerRun.stage}단계`
-            : map.isAbyssRift && st.worldBossRun?.active
-              ? `월드 보스 강습 · ${st.worldBossRun.bossName}`
+            : map.isAbyssRift && st.sanctuarySiegeRun?.active
+              ? st.sanctuarySiegeRun.mode === 'undercroft'
+                ? `성소 지하 비밀 던전 ${st.sanctuarySiegeRun.floor}층`
+                : `성소 방어전 · ${st.sanctuarySiegeRun.targetName}`
+              : map.isAbyssRift && st.worldBossRun?.active
+                ? `월드 보스 강습 · ${st.worldBossRun.bossName}`
               : map.isAbyssRift && st.abyssRiftRun?.active
                 ? `심연의 균열 ${st.abyssRiftRun.tier}티어`
                 : map.name,
@@ -2965,6 +3007,27 @@ export function initUI() {
         }
       } else {
         els.worldBossHudBar.classList.add('hidden');
+      }
+    }
+
+    // 결의단 성소 방어전 · 성소 지하 비밀 던전 실시간 HUD 바
+    if (els.sanctuarySiegeHudBar) {
+      const ssRun = st.sanctuarySiegeRun;
+      if (ssRun && ssRun.active && p.mapId === 'abyss_rift') {
+        const remSec = Math.max(0, Number(ssRun.remainSec || 0));
+        els.sanctuarySiegeHudBar.classList.remove('hidden');
+        els.sanctuarySiegeHudBar.classList.toggle('is-urgent', remSec <= 15);
+        if (els.sanctuarySiegeHudText) {
+          els.sanctuarySiegeHudText.textContent =
+            ssRun.mode === 'undercroft'
+              ? `🕯 성소 지하 던전 ${ssRun.floor}층 · ${ssRun.targetName || '수문장'} (HP ${Math.max(0, Number(ssRun.bossHpPct ?? 100))}%)`
+              : `⚜ 성소 방어전 · ${ssRun.targetName || '습격대장'} · 누적 피해 ${Math.floor(Number(ssRun.damage || 0)).toLocaleString()} (HP ${Math.max(0, Number(ssRun.bossHpPct ?? 100))}%)`;
+        }
+        if (els.sanctuarySiegeTimerText) {
+          els.sanctuarySiegeTimerText.textContent = `⏱ ${remSec.toFixed(1)}초`;
+        }
+      } else {
+        els.sanctuarySiegeHudBar.classList.add('hidden');
       }
     }
 
@@ -3321,6 +3384,9 @@ export function initUI() {
       if (type === 'worldboss') {
         worldBossPanel.openWithContext(extraParam);
       }
+      if (type === 'sanctuarysiege') {
+        sanctuarySiegePanel.openWithContext(extraParam);
+      }
       if (type === 'ancientrelic') {
         ancientRelicPanel.openWithContext(extraParam);
       }
@@ -3373,6 +3439,9 @@ export function initUI() {
     if (activeModalType === 'worldboss') {
       worldBossPanel.refreshFromServer(els.modalBodyContent, { silent: true }).catch(() => {});
     }
+    if (activeModalType === 'sanctuarysiege') {
+      sanctuarySiegePanel.refreshFromServer(els.modalBodyContent, { silent: true }).catch(() => {});
+    }
   }
 
   function closeModal() {
@@ -3391,6 +3460,7 @@ export function initUI() {
     proofTowerPanel.close();
     abyssRiftPanel.close();
     worldBossPanel.close();
+    sanctuarySiegePanel.close();
     ancientRelicPanel.close();
     identifyRangePanel.close();
     gmConsolePanel.close();
@@ -3402,6 +3472,7 @@ export function initUI() {
     lastAncientRelicModalSignature = '';
     lastAbyssRiftModalSignature = '';
     lastWorldBossModalSignature = '';
+    lastSanctuarySiegeModalSignature = '';
     if (socialModalPollTimer) {
       clearInterval(socialModalPollTimer);
       socialModalPollTimer = null;
@@ -3455,6 +3526,7 @@ export function initUI() {
     'prooftower',
     'abyssrift',
     'worldboss',
+    'sanctuarysiege',
     'ancientrelic'
   ]);
 
@@ -3691,6 +3763,16 @@ export function initUI() {
         els.modalTitleText.textContent = `🐉 월드 보스 · 공허 침공 (${wbBossName} · 강습 잔여 ${wbLeft}/${wbSt?.strikesPerWindow || 3}회)`;
         worldBossPanel.render(els.modalBodyContent);
         lastWorldBossModalSignature = worldBossPanel.getLiveSignature();
+        break;
+      }
+      case 'sanctuarysiege': {
+        const ssSt = GameEngine.getSanctuarySiegeState?.();
+        const ssRaider = ssSt?.window?.raider?.name || '습격대장';
+        const ssLeft = ssSt?.strikesLeft ?? 0;
+        const ssKeys = ssSt?.undercroft?.keys ?? 0;
+        els.modalTitleText.textContent = `⚜ 성소 방어전 · 지하 비밀 던전 (${ssRaider} · 방어 잔여 ${ssLeft}/${ssSt?.strikesPerWindow || 2}회 · 열쇠 ${ssKeys}/3)`;
+        sanctuarySiegePanel.render(els.modalBodyContent);
+        lastSanctuarySiegeModalSignature = sanctuarySiegePanel.getLiveSignature();
         break;
       }
       case 'ancientrelic': {

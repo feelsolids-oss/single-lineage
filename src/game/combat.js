@@ -165,6 +165,38 @@ import {
   applyWorldBossStrikeToProgress,
   formatWorldBossDamage
 } from '../core/worldBoss.js';
+import {
+  SANCTUARY_SIEGE_ARENA_MAP_ID,
+  SANCTUARY_SIEGE_MIN_LEVEL,
+  SIEGE_DEFENSE_STRIKE_SEC,
+  SIEGE_DEFENSE_STRIKE_HP,
+  SIEGE_DEFENSE_STRIKES_PER_WINDOW,
+  SIEGE_DEFENSE_MIN_VALID_MS,
+  SIEGE_DEFENSE_MAX_VALID_MS,
+  SIEGE_UNDERCROFT_MIN_VALID_MS,
+  SIEGE_UNDERCROFT_TIME_GRACE_MS,
+  SIEGE_RAIDERS,
+  SIEGE_UNDERCROFT_FLOORS,
+  resolveSiegeWindow,
+  resolveSiegeDay,
+  sanitizeSanctuarySiegeProgress,
+  resolveDefenseSlot,
+  resolveDefenseStrikesLeft,
+  resolveUndercroftState,
+  clampSiegeStrikeDamage,
+  evaluateUndercroftClear,
+  computeDefenseStrikeReward,
+  computeDefenseSettlement,
+  isDefenseSettlementClaimable,
+  evaluateSiegeEntry,
+  buildSiegeEntitySpec,
+  measureSiegeDamage,
+  applyDefenseStrikeToProgress,
+  applyUndercroftClearToProgress,
+  getUndercroftFloorSpec,
+  getSiegeRaiderSpec,
+  formatSiegeDamage
+} from '../core/sanctuaryDefense.js';
 import { PowerSaveManager } from '../core/powerSave.js';
 import { RemotePlayers } from './remotePlayers.js';
 import { createPartyExpBatcher } from '../core/expBatcher.js';
@@ -4141,6 +4173,10 @@ export function createCombatDomain(ctx = {}) {
     const actorState = state.actorState;
     if (!player || !derivedStats) return;
 
+    if (state.sanctuarySiegeRun?.active) {
+      Promise.resolve(finishSanctuarySiege('DEFEAT_DEATH')).catch(() => {});
+      return;
+    }
     if (state.worldBossRun?.active) {
       Promise.resolve(finishWorldBossStrike('DEFEAT_DEATH')).catch(() => {});
       return;
@@ -4521,6 +4557,11 @@ export function createCombatDomain(ctx = {}) {
       actorState.targetMonster = null;
     }
 
+    if (state.sanctuarySiegeRun?.active && mob?.isSiegeMob) {
+      actions.spawnBurstParticles?.(mob.x, mob.y, '#fbbf24', 40);
+      onSanctuarySiegeMonsterKilled();
+      return;
+    }
     if (state.worldBossRun?.active && mob?.isWorldBossMob) {
       actions.spawnBurstParticles?.(mob.x, mob.y, '#fbbf24', 44);
       onWorldBossMonsterKilled(mob);
@@ -5243,6 +5284,11 @@ export function createCombatDomain(ctx = {}) {
       } else {
         player.consumables.return_scroll = Math.max(0, legacyRetStock - 1);
       }
+      if (state.sanctuarySiegeRun?.active) {
+        Promise.resolve(finishSanctuarySiege('FORFEIT')).catch(() => {});
+        state.callbacks?.onInventoryChanged?.();
+        return true;
+      }
       if (state.worldBossRun?.active) {
         Promise.resolve(finishWorldBossStrike('FORFEIT')).catch(() => {});
         state.callbacks?.onInventoryChanged?.();
@@ -5462,6 +5508,11 @@ export function createCombatDomain(ctx = {}) {
           0,
           (player.consumables[WHISPER_RETURN_SCROLL_ID] || 0) - 1
         );
+      }
+      if (state.sanctuarySiegeRun?.active) {
+        Promise.resolve(finishSanctuarySiege('FORFEIT')).catch(() => {});
+        state.callbacks?.onInventoryChanged?.();
+        return true;
       }
       if (state.worldBossRun?.active) {
         Promise.resolve(finishWorldBossStrike('FORFEIT')).catch(() => {});
@@ -12108,6 +12159,757 @@ export function createCombatDomain(ctx = {}) {
     };
   }
 
+  // ---------------------------------------------------------------------------
+  // [Phase C38] 결의단 성소 방어전 & 성소 지하 비밀 던전 (점령 결의단 전용 · 서버 권위 정산)
+  // ---------------------------------------------------------------------------
+  if (!state.sanctuarySiegeBoard) {
+    state.sanctuarySiegeBoard = {
+      status: null,
+      lastResult: null,
+      lastSettlement: null,
+      lastFetchedAt: 0
+    };
+  }
+
+  function ensurePlayerSanctuarySiegeProgress(player = state.player) {
+    if (!player) return sanitizeSanctuarySiegeProgress(null);
+    player.sanctuarySiege = sanitizeSanctuarySiegeProgress(player.sanctuarySiege ?? player.sanctuary_siege);
+    return player.sanctuarySiege;
+  }
+
+  const LOCAL_SIEGE_FALLBACK_GUILD_ID = '00000000-0000-0000-0000-000000000001';
+
+  function resolveLocalSiegeGuildInfo(player = state.player) {
+    const isGm = isGmCharacter(player);
+    const socialGuild = state.socialState?.guild || null;
+    const rawGuildId = String(socialGuild?.id || player?.guildId || '').trim().toLowerCase();
+    const validUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(rawGuildId)
+      ? rawGuildId
+      : null;
+    const localHolder =
+      !isGm &&
+      Boolean(
+        state.socialState?.isSanctuaryHolder ||
+          socialGuild?.is_sanctuary_holder ||
+          player?.isSanctuaryHolder
+      );
+    const hasGuild = Boolean(validUuid || socialGuild?.name || localHolder);
+    const guildId = validUuid || (hasGuild ? LOCAL_SIEGE_FALLBACK_GUILD_ID : null);
+    const guildName = socialGuild?.name || player?.guildName || (localHolder ? '성소 수호 결의단' : null);
+    return {
+      has_guild: hasGuild,
+      guild_id: guildId,
+      guild_name: guildName,
+      is_holder: localHolder,
+      holder_until: socialGuild?.sanctuary_holder_until || null
+    };
+  }
+
+  function isSanctuarySiegeHolder() {
+    if (isGmCharacter(state.player)) return false;
+    const board = state.sanctuarySiegeBoard;
+    if (board?.status?.source === 'remote' && board.status.guild) {
+      return Boolean(board.status.guild.is_holder);
+    }
+    if (board?.status?.guild?.is_holder) return true;
+    return resolveLocalSiegeGuildInfo(state.player).is_holder;
+  }
+
+  function buildLocalSanctuarySiegeStatus(nowMs = Date.now()) {
+    const player = state.player;
+    const isGm = isGmCharacter(player);
+    const prog = ensurePlayerSanctuarySiegeProgress(player);
+    const guildInfo = resolveLocalSiegeGuildInfo(player);
+    const win = resolveSiegeWindow(nowMs);
+    const day = resolveSiegeDay(nowMs);
+    const uc = resolveUndercroftState(prog, day.dayIdx);
+    const mySlot = guildInfo.guild_id
+      ? resolveDefenseSlot(prog, win.windowIdx, guildInfo.guild_id)
+      : { found: false, slot: null, damage: 0, strikes: 0 };
+    const myDamage = mySlot.found && mySlot.slot === 'cur' ? mySlot.damage : 0;
+    const poolDamage = !isGm && guildInfo.has_guild ? myDamage : 0;
+    const rankings =
+      player && poolDamage > 0
+        ? [
+            {
+              rank: 1,
+              character_id: player.id || 'local',
+              nickname: player.nickname || player.name || '영웅',
+              class_id: player.classId || 'knight',
+              level: player.level || 1,
+              damage: poolDamage
+            }
+          ]
+        : [];
+
+    const prevWin = win.windowIdx - 1;
+    let previous = null;
+    if (prevWin >= 0 && guildInfo.has_guild && !isGm) {
+      const prevRaider = getSiegeRaiderSpec(prevWin % 3) || SIEGE_RAIDERS[0];
+      const prevSlot = resolveDefenseSlot(prog, prevWin, guildInfo.guild_id);
+      const prevDmg = prevSlot.found ? prevSlot.damage : 0;
+      const claimable = Boolean(prevSlot.found && !prevSlot.settled && prevDmg > 0);
+      const prevSuccess = prevDmg >= prevRaider.poolHp;
+      const settle = claimable
+        ? computeDefenseSettlement({
+            raiderIdx: prevRaider.idx,
+            success: prevSuccess,
+            rank: 1,
+            damage: prevDmg,
+            poolHp: prevRaider.poolHp
+          })
+        : null;
+      previous = {
+        window_idx: prevWin,
+        raider_idx: prevRaider.idx,
+        raider_name: prevRaider.name,
+        pool_hp: prevRaider.poolHp,
+        pool_damage: prevDmg,
+        success: prevSuccess,
+        participants: prevDmg > 0 ? 1 : 0,
+        my_damage: prevDmg,
+        settled: prevSlot.settled,
+        claimable,
+        preview: settle
+          ? {
+              window_idx: prevWin,
+              raider_idx: prevRaider.idx,
+              raider_name: prevRaider.name,
+              pool_hp: prevRaider.poolHp,
+              pool_damage: prevDmg,
+              participants: prevDmg > 0 ? 1 : 0,
+              success: settle.success,
+              eligible: settle.eligible,
+              damage: prevDmg,
+              rank: settle.rank,
+              rank_tier: settle.rankTierId,
+              reward_cur: settle.cronia,
+              reward_items: settle.items.map((it) => ({ item_id: it.itemId, qty: it.qty, bound: it.bound })),
+              reward_keys: settle.keys
+            }
+          : null
+      };
+    }
+
+    return {
+      ok: true,
+      source: 'local',
+      guild: guildInfo,
+      window: {
+        window_idx: win.windowIdx,
+        window_id: win.windowId,
+        raider_idx: win.raiderIdx,
+        raider_name: win.raider.name,
+        starts_at_ms: win.startsAtMs,
+        ends_at_ms: win.endsAtMs,
+        remaining_sec: win.remainingSec,
+        pool_hp: win.poolHp,
+        pool_damage: poolDamage,
+        success: poolDamage >= win.poolHp,
+        participants: poolDamage > 0 ? 1 : 0,
+        my_damage: myDamage,
+        my_strikes: mySlot.found && mySlot.slot === 'cur' ? mySlot.strikes : 0,
+        strikes_left: resolveDefenseStrikesLeft(prog, win.windowIdx),
+        my_rank: poolDamage > 0 ? 1 : 0
+      },
+      rankings,
+      previous,
+      undercroft: {
+        day_idx: day.dayIdx,
+        mask: uc.mask,
+        keys: uc.keys,
+        remaining_sec: day.remainingSec
+      },
+      sanctuary_siege: prog
+    };
+  }
+
+  async function fetchSanctuarySiegeStatus() {
+    const sess = StorageService.getSession?.();
+    const board = state.sanctuarySiegeBoard;
+    if (sess?.token) {
+      const res = await StorageService.fetchSanctuarySiegeStatus();
+      if (res?.ok) {
+        board.status = res;
+        board.lastFetchedAt = Date.now();
+        if (state.player && res.sanctuary_siege) {
+          state.player.sanctuarySiege = sanitizeSanctuarySiegeProgress(res.sanctuary_siege);
+        }
+      }
+      return res;
+    }
+    const local = buildLocalSanctuarySiegeStatus(Date.now());
+    board.status = local;
+    board.lastFetchedAt = Date.now();
+    return local;
+  }
+
+  function startSanctuarySiege(opts = null) {
+    const player = state.player;
+    const actorState = state.actorState;
+    const mode = opts?.mode === 'undercroft' ? 'undercroft' : 'defense';
+    const floor = mode === 'undercroft' ? Math.floor(Number(opts?.floor) || 1) : 0;
+    const nowMs =
+      opts?.nowMs !== undefined && Number.isFinite(Number(opts.nowMs)) ? Number(opts.nowMs) : Date.now();
+    recalcStats();
+    const derivedStats = state.derivedStats;
+    const check = evaluateSiegeEntry({
+      player,
+      actorState,
+      mapsById: GameData.MAPS,
+      mode,
+      floor,
+      isHolder: opts?.isHolder !== undefined ? Boolean(opts.isHolder) : isSanctuarySiegeHolder(),
+      activeRun: state.sanctuarySiegeRun,
+      activeProofTowerRun: state.proofTowerRun,
+      activeAbyssRiftRun: state.abyssRiftRun,
+      activeWorldBossRun: state.worldBossRun,
+      progress: player?.sanctuarySiege,
+      nowMs
+    });
+    if (!check.ok) {
+      actions.log?.(`⚠ [성소 방어전] ${check.msg}`, 'warn');
+      return { ok: false, code: check.code, error: check.msg };
+    }
+
+    const isDefense = mode === 'defense';
+    const target = isDefense ? check.raider : check.spec;
+    const timeLimitSec = isDefense ? SIEGE_DEFENSE_STRIKE_SEC : target.timeSec;
+    const capHp = isDefense ? SIEGE_DEFENSE_STRIKE_HP : target.hp;
+    player.hp = derivedStats.maxHp;
+    player.mp = derivedStats.maxMp;
+    actorState.potionCd = 0;
+
+    state.sanctuarySiegeRun = {
+      active: true,
+      settling: false,
+      mode,
+      floor: isDefense ? 0 : target.floor,
+      windowIdx: isDefense ? check.window.windowIdx : 0,
+      raiderIdx: isDefense ? target.idx : -1,
+      targetName: target.name,
+      targetColor: target.color,
+      capHp,
+      timeLimitSec,
+      elapsedSec: 0,
+      remainSec: timeLimitSec,
+      damage: 0,
+      bossHpPct: 100,
+      startedAtMs: nowMs
+    };
+
+    actions.enterMap?.(SANCTUARY_SIEGE_ARENA_MAP_ID, 17.0, 25.5, true);
+    const spec = buildSiegeEntitySpec(target, mode);
+    const bossMob = actions.spawnAbyssRiftMonster?.(spec, {
+      x: spec.x,
+      y: spec.y,
+      uid: spec.uid,
+      isBoss: true,
+      isMidBoss: false,
+      slotId: spec.slotId
+    });
+    if (bossMob) {
+      bossMob.isSiegeMob = true;
+      actorState.targetMonster = bossMob;
+    }
+    actorState.autoHunt = true;
+    PowerSaveManager.setAutoHuntActive(true);
+
+    SoundEngine.playBossSpawn?.();
+    actions.triggerShake?.(8, 0.35);
+    actions.triggerScreenFlash?.('rgba(251, 191, 36, 0.7)', 0.25);
+    actions.spawnBurstParticles?.(17.0, 13.8, target.color, 30);
+
+    actions.log?.(
+      isDefense
+        ? `⚜ [성소 방어전 출정] ${target.name} — ${timeLimitSec}초 동안 최대 피해를 누적해 결의단 방벽을 지키세요! (이번 창 출정 잔여 ${check.strikesLeft}회 · 사망·중단 시에도 누적 피해는 정산됩니다)`
+        : `🕯 [성소 지하 던전 ${target.floor}층] ${target.name} — ${timeLimitSec}초 안에 격파하세요! (격파 실패 시 소모 없음)`,
+      'legend'
+    );
+    state.callbacks?.onHudUpdate?.();
+    return { ok: true, mode, floor: isDefense ? 0 : target.floor, timeLimitSec, strikesLeft: check.strikesLeft ?? null };
+  }
+
+  async function finishSanctuarySiege(reasonCode = 'TIMEOUT', opts = {}) {
+    const run = state.sanctuarySiegeRun;
+    const player = state.player;
+    if (!run || !run.active || run.settling || !player) {
+      if (
+        player &&
+        player.mapId === SANCTUARY_SIEGE_ARENA_MAP_ID &&
+        !state.abyssRiftRun?.active &&
+        !state.worldBossRun?.active
+      ) {
+        restoreSafeTownAfterAbyssRift();
+      }
+      return { ok: false, reason: reasonCode };
+    }
+    run.settling = true;
+
+    const isDefense = run.mode === 'defense';
+    const bossMob = (state.monsters || []).find((m) => m && m.isSiegeMob) || null;
+    const bossDead = reasonCode === 'BOSS_DOWN' || Boolean(bossMob && !(bossMob.hp > 0));
+    const rawDamage = bossDead
+      ? run.capHp
+      : bossMob
+        ? measureSiegeDamage(bossMob, run.capHp)
+        : Math.max(0, Math.floor(Number(run.damage) || 0));
+    const minMs = isDefense ? SIEGE_DEFENSE_MIN_VALID_MS : SIEGE_UNDERCROFT_MIN_VALID_MS;
+    const maxMs = isDefense ? SIEGE_DEFENSE_MAX_VALID_MS : run.timeLimitSec * 1000 + SIEGE_UNDERCROFT_TIME_GRACE_MS;
+    const elapsedMs = Math.max(minMs, Math.min(maxMs, Math.round(run.elapsedSec * 1000)));
+    const snapshot = { ...run };
+    const board = state.sanctuarySiegeBoard;
+    const silent = Boolean(opts?.silent);
+
+    state.sanctuarySiegeRun = null;
+    restoreSafeTownAfterAbyssRift();
+
+    const reasonLabel =
+      reasonCode === 'DEFEAT_DEATH'
+        ? '전투 불능 (경험치·성향 페널티 0%)'
+        : reasonCode === 'FORFEIT'
+          ? '출정 중단 · 안전 귀환'
+          : reasonCode === 'BOSS_DOWN'
+            ? isDefense
+              ? '강습 보스 완파'
+              : '층 수문장 격파'
+            : `${run.timeLimitSec}초 제한시간 종료`;
+
+    const base = {
+      mode: run.mode,
+      floor: run.floor,
+      reasonCode,
+      reasonLabel,
+      targetName: snapshot.targetName,
+      windowIdx: snapshot.windowIdx,
+      elapsedMs,
+      atMs: Date.now()
+    };
+
+    // 지하 던전: 격파하지 못하면 서버 정산·소모 없이 귀환
+    if (!isDefense && !bossDead) {
+      board.lastResult = { ...base, outcome: 'failed', damage: rawDamage };
+      if (!silent) {
+        actions.log?.(
+          `🕯 [성소 지하 던전 ${run.floor}층] ${reasonLabel} — 격파에 실패했지만 소모된 것은 없습니다. 다시 도전하세요.`,
+          'warn'
+        );
+        if (reasonCode !== 'FORFEIT') state.callbacks?.onOpenModal?.('sanctuarysiege');
+      }
+      return { ok: true, outcome: 'failed', reasonCode };
+    }
+    if (isDefense && rawDamage <= 0) {
+      board.lastResult = { ...base, outcome: 'no_damage', damage: 0 };
+      if (!silent) {
+        actions.log?.(
+          `🛡 [성소 방어전 종료] ${reasonLabel} — 누적 피해가 없어 출정 횟수가 차감되지 않았습니다.`,
+          'warn'
+        );
+        if (reasonCode !== 'FORFEIT') state.callbacks?.onOpenModal?.('sanctuarysiege');
+      }
+      return { ok: true, outcome: 'no_damage', reasonCode };
+    }
+
+    const sess = StorageService.getSession?.();
+    if (!sess?.token) {
+      // 오프라인/헤드리스 단위 테스트 모드 (원격 세션 토큰 미보유 시에만 순수 SSOT 수식으로 정산)
+      const nowMs = Date.now();
+      const powerScore = resolveWorldBossPowerScore(player);
+      const guildInfo = resolveLocalSiegeGuildInfo(player);
+      if (!guildInfo.is_holder) {
+        board.lastResult = {
+          ...base,
+          outcome: 'error',
+          damage: rawDamage,
+          error: '결의의 성소를 점령 중인 [성소 수호 결의단] 단원만 출정 결과를 정산할 수 있습니다.'
+        };
+        if (!silent) state.callbacks?.onOpenModal?.('sanctuarysiege');
+        return { ok: false, code: 'NOT_SANCTUARY_HOLDER' };
+      }
+      if (isDefense) {
+        const win = resolveSiegeWindow(nowMs);
+        const clampRes = clampSiegeStrikeDamage({
+          damage: rawDamage,
+          elapsedMs,
+          powerScore,
+          cap: SIEGE_DEFENSE_STRIKE_HP
+        });
+        const applied = applyDefenseStrikeToProgress(player.sanctuarySiege, {
+          damage: clampRes.damage,
+          windowIdx: win.windowIdx,
+          guildId: guildInfo.guild_id
+        });
+        player.sanctuarySiege = applied.progress;
+        const reward = computeDefenseStrikeReward({
+          damage: clampRes.damage,
+          isFirstStrikeOfWindow: applied.isFirstStrikeOfWindow
+        });
+        player.cur = Math.max(0, Math.floor((player.cur ?? player.gold ?? 0) + reward.cronia));
+        player.gold = player.cur;
+        for (const it of reward.items) {
+          player.consumables[it.itemId] = Math.min(9999, (player.consumables[it.itemId] || 0) + it.qty);
+        }
+        const mySlot = resolveDefenseSlot(player.sanctuarySiege, win.windowIdx, guildInfo.guild_id);
+        board.lastResult = {
+          ...base,
+          outcome: 'settled',
+          cleared: false,
+          raiderName: win.raider.name,
+          floorName: '',
+          rawDamage,
+          damage: clampRes.damage,
+          maxDamage: clampRes.maxDamage,
+          clamped: clampRes.clamped,
+          myDamage: mySlot.damage,
+          myStrikes: mySlot.strikes,
+          strikesLeft: resolveDefenseStrikesLeft(player.sanctuarySiege, win.windowIdx),
+          poolHp: win.poolHp,
+          poolDamage: mySlot.damage,
+          successNow: mySlot.damage >= win.poolHp && mySlot.damage - clampRes.damage < win.poolHp,
+          keys: player.sanctuarySiege.keys,
+          rewardCur: reward.cronia,
+          rewardItems: reward.items.map((it) => ({ item_id: it.itemId, qty: it.qty, bound: it.bound })),
+          itemsSkipped: false
+        };
+        board.lastFetchedAt = 0;
+        actions.log?.(
+          `⚜ [성소 방어전 정산] ${win.raider.name} 누적 피해 ${formatSiegeDamage(clampRes.damage)} · 보상 +${reward.cronia.toLocaleString()} 뎅`,
+          'legend'
+        );
+        state.callbacks?.onInventoryChanged?.();
+        state.callbacks?.onHudUpdate?.();
+        if (!silent) state.callbacks?.onOpenModal?.('sanctuarysiege');
+        return { ok: true, outcome: 'settled', reasonCode, damage: clampRes.damage, rewardCur: reward.cronia };
+      }
+
+      const floorSpec = getUndercroftFloorSpec(run.floor);
+      const clearCheck = evaluateUndercroftClear({
+        floor: run.floor,
+        damage: rawDamage,
+        elapsedMs,
+        powerScore
+      });
+      if (!floorSpec || !clearCheck.cleared) {
+        board.lastResult = {
+          ...base,
+          outcome: 'error',
+          damage: rawDamage,
+          error: '지하 던전 층 격파 기록이 검증되지 않았습니다.'
+        };
+        if (!silent) state.callbacks?.onOpenModal?.('sanctuarysiege');
+        return { ok: false, code: clearCheck.code || 'NOT_CLEARED' };
+      }
+      const day = resolveSiegeDay(nowMs);
+      const appliedUc = applyUndercroftClearToProgress(player.sanctuarySiege, {
+        floor: floorSpec.floor,
+        dayIdx: day.dayIdx
+      });
+      if (!appliedUc.applied) {
+        board.lastResult = {
+          ...base,
+          outcome: 'error',
+          damage: rawDamage,
+          error: '이미 격파했거나 출정 조건을 충족하지 못했습니다.'
+        };
+        if (!silent) state.callbacks?.onOpenModal?.('sanctuarysiege');
+        return { ok: false, code: 'FLOOR_LOCKED' };
+      }
+      player.sanctuarySiege = appliedUc.progress;
+      player.cur = Math.max(0, Math.floor((player.cur ?? player.gold ?? 0) + floorSpec.rewardCronia));
+      player.gold = player.cur;
+      for (const it of floorSpec.rewardItems) {
+        player.consumables[it.itemId] = Math.min(9999, (player.consumables[it.itemId] || 0) + it.qty);
+      }
+      board.lastResult = {
+        ...base,
+        outcome: 'settled',
+        cleared: true,
+        raiderName: '',
+        floorName: floorSpec.name,
+        rawDamage,
+        damage: floorSpec.hp,
+        maxDamage: clearCheck.maxDamage,
+        clamped: false,
+        myDamage: 0,
+        myStrikes: 0,
+        strikesLeft: resolveDefenseStrikesLeft(player.sanctuarySiege, resolveSiegeWindow(nowMs).windowIdx),
+        poolHp: 0,
+        poolDamage: 0,
+        successNow: false,
+        keys: player.sanctuarySiege.keys,
+        rewardCur: floorSpec.rewardCronia,
+        rewardItems: floorSpec.rewardItems.map((it) => ({ item_id: it.itemId, qty: it.qty, bound: it.bound })),
+        itemsSkipped: false
+      };
+      board.lastFetchedAt = 0;
+      actions.log?.(
+        `🕯 [성소 지하 던전 ${floorSpec.floor}층 격파] ${floorSpec.name} · 보상 +${floorSpec.rewardCronia.toLocaleString()} 뎅`,
+        'legend'
+      );
+      state.callbacks?.onInventoryChanged?.();
+      state.callbacks?.onHudUpdate?.();
+      if (!silent) state.callbacks?.onOpenModal?.('sanctuarysiege');
+      return { ok: true, outcome: 'settled', reasonCode, damage: floorSpec.hp, rewardCur: floorSpec.rewardCronia };
+    }
+
+    await Promise.resolve(actions.saveCurrentCharacter?.(true)).catch(() => {});
+    const rpcRes = await StorageService.strikeSanctuarySiege(run.mode, run.floor, rawDamage, elapsedMs);
+    if (!rpcRes?.ok) {
+      board.lastResult = {
+        ...base,
+        outcome: 'error',
+        damage: rawDamage,
+        error: rpcRes?.error || '서버 정산에 실패했습니다.'
+      };
+      actions.log?.(`⚠ [성소 방어전] ${rpcRes?.error || '정산에 실패했습니다.'}`, 'warn');
+      if (!silent) state.callbacks?.onOpenModal?.('sanctuarysiege');
+      return rpcRes;
+    }
+
+    player.sanctuarySiege = sanitizeSanctuarySiegeProgress(rpcRes.sanctuary_siege);
+    if (Array.isArray(rpcRes.items)) {
+      applyAuthoritativeInventorySnapshot({ cur: rpcRes.cur, items: rpcRes.items, warehouse: rpcRes.warehouse });
+    } else {
+      player.cur = Number(rpcRes.cur ?? player.cur);
+      player.gold = player.cur;
+    }
+    SoundEngine.playGoldDrop?.();
+    board.lastResult = {
+      ...base,
+      outcome: 'settled',
+      cleared: rpcRes.cleared,
+      raiderName: rpcRes.raider_name,
+      floorName: rpcRes.floor_name,
+      rawDamage: rpcRes.raw_damage,
+      damage: rpcRes.damage,
+      maxDamage: rpcRes.max_damage,
+      clamped: rpcRes.clamped,
+      myDamage: rpcRes.my_damage,
+      myStrikes: rpcRes.my_strikes,
+      strikesLeft: rpcRes.strikes_left,
+      poolHp: rpcRes.pool_hp,
+      poolDamage: rpcRes.pool_damage,
+      successNow: rpcRes.success_now,
+      keys: rpcRes.keys,
+      rewardCur: rpcRes.reward_cur,
+      rewardItems: rpcRes.reward_items,
+      itemsSkipped: rpcRes.items_skipped
+    };
+    board.lastFetchedAt = 0;
+    actions.log?.(
+      isDefense
+        ? `⚜ [성소 방어전 정산] ${rpcRes.raider_name} 누적 피해 ${formatSiegeDamage(rpcRes.damage)} · 결의단 방벽 ${formatSiegeDamage(rpcRes.pool_damage)} / ${formatSiegeDamage(rpcRes.pool_hp)}${rpcRes.success_now ? ' — 방어 성공!' : ''} · 보상 +${Number(rpcRes.reward_cur || 0).toLocaleString()} 뎅${rpcRes.items_skipped ? ' (가방 부족: 재료 보상 생략)' : ''}`
+        : `🕯 [성소 지하 던전 ${rpcRes.floor}층 격파] ${rpcRes.floor_name} · 보상 +${Number(rpcRes.reward_cur || 0).toLocaleString()} 뎅${rpcRes.items_skipped ? ' (가방 부족: 재료 보상 생략)' : ''}${rpcRes.floor === 4 ? ` · 남은 열쇠 ${rpcRes.keys}개` : ''}`,
+      'legend'
+    );
+    state.callbacks?.onInventoryChanged?.();
+    state.callbacks?.onHudUpdate?.();
+    if (!silent) state.callbacks?.onOpenModal?.('sanctuarysiege');
+    return { ok: true, outcome: 'settled', reasonCode, damage: rpcRes.damage, rewardCur: rpcRes.reward_cur };
+  }
+
+  function forfeitSanctuarySiege(opts = {}) {
+    if (!state.sanctuarySiegeRun?.active && state.player?.mapId !== SANCTUARY_SIEGE_ARENA_MAP_ID) {
+      return { ok: false, code: 'NOT_IN_SIEGE' };
+    }
+    return finishSanctuarySiege('FORFEIT', opts);
+  }
+
+  function onSanctuarySiegeMonsterKilled() {
+    const run = state.sanctuarySiegeRun;
+    if (!run || !run.active || run.settling) return;
+    Promise.resolve(finishSanctuarySiege('BOSS_DOWN')).catch(() => {});
+  }
+
+  function tickSanctuarySiege(dt = 0) {
+    const run = state.sanctuarySiegeRun;
+    if (!run || !run.active || run.settling) return;
+    if (state.player?.mapId !== SANCTUARY_SIEGE_ARENA_MAP_ID) {
+      state.sanctuarySiegeRun = null;
+      return;
+    }
+    const step = Math.max(0, Number(dt) || 0);
+    run.elapsedSec += step;
+    run.remainSec = Math.max(0, run.timeLimitSec - run.elapsedSec);
+    const bossMob = (state.monsters || []).find((m) => m && m.isSiegeMob && m.hp > 0) || null;
+    if (bossMob) {
+      run.damage = measureSiegeDamage(bossMob, run.capHp);
+      run.bossHpPct = Math.max(0, Math.round((bossMob.hp / Math.max(1, bossMob.maxHp)) * 100));
+    }
+    if (run.remainSec <= 0) {
+      Promise.resolve(finishSanctuarySiege('TIMEOUT')).catch(() => {});
+    }
+  }
+
+  async function claimSanctuarySiegeSettlement() {
+    const player = state.player;
+    if (!player) return { ok: false, code: 'NO_PLAYER', error: '캐릭터 정보를 찾을 수 없습니다.' };
+    const board = state.sanctuarySiegeBoard;
+    const sess = StorageService.getSession?.();
+    if (!sess?.token) {
+      const nowMs = Date.now();
+      const win = resolveSiegeWindow(nowMs);
+      const prog = ensurePlayerSanctuarySiegeProgress(player);
+      const claim = isDefenseSettlementClaimable(prog, win.windowIdx);
+      if (!claim.claimable || isGmCharacter(player)) {
+        return {
+          ok: false,
+          code: 'NOTHING_TO_CLAIM',
+          error: '수령할 성소 방어전 정산이 없습니다. (종료 후 1시간 이내 · 1회 한정)'
+        };
+      }
+      const raider = getSiegeRaiderSpec(claim.windowIdx % 3) || SIEGE_RAIDERS[0];
+      const settle = computeDefenseSettlement({
+        raiderIdx: raider.idx,
+        success: claim.damage >= raider.poolHp,
+        rank: 1,
+        damage: claim.damage,
+        poolHp: raider.poolHp
+      });
+      const prevKeys = prog.keys;
+      const nextKeys = Math.min(3, prevKeys + settle.keys);
+      const addedKeys = nextKeys - prevKeys;
+      player.cur = Math.max(0, Math.floor((player.cur ?? player.gold ?? 0) + settle.cronia));
+      player.gold = player.cur;
+      for (const it of settle.items) {
+        player.consumables[it.itemId] = Math.min(9999, (player.consumables[it.itemId] || 0) + it.qty);
+      }
+      player.sanctuarySiege = sanitizeSanctuarySiegeProgress({
+        ...prog,
+        defSettled: claim.slot === 'cur' ? true : prog.defSettled,
+        prevSettled: claim.slot === 'prev' ? true : prog.prevSettled,
+        keys: nextKeys,
+        defensesWon: prog.defensesWon + (settle.eligible && settle.success ? 1 : 0),
+        mvps: prog.mvps + (settle.eligible && settle.success && settle.rank === 1 ? 1 : 0)
+      });
+      board.lastSettlement = {
+        outcome: 'claimed',
+        raiderName: raider.name,
+        windowIdx: claim.windowIdx,
+        damage: claim.damage,
+        poolHp: raider.poolHp,
+        poolDamage: claim.damage,
+        success: settle.success,
+        eligible: settle.eligible,
+        rank: settle.rank,
+        rankTier: settle.rankTierId,
+        rewardCur: settle.cronia,
+        rewardItems: settle.items.map((it) => ({ item_id: it.itemId, qty: it.qty, bound: it.bound })),
+        rewardKeys: addedKeys,
+        keys: nextKeys,
+        atMs: nowMs
+      };
+      board.lastFetchedAt = 0;
+      state.callbacks?.onInventoryChanged?.();
+      state.callbacks?.onHudUpdate?.();
+      return {
+        ok: true,
+        window_idx: claim.windowIdx,
+        raider_idx: raider.idx,
+        raider_name: raider.name,
+        damage: claim.damage,
+        success: settle.success,
+        eligible: settle.eligible,
+        rank: settle.rank,
+        reward_cur: settle.cronia,
+        reward_items: board.lastSettlement.rewardItems,
+        reward_keys: addedKeys,
+        keys: nextKeys
+      };
+    }
+    await Promise.resolve(actions.saveCurrentCharacter?.(true)).catch(() => {});
+    const res = await StorageService.claimSanctuarySiegeSettlement();
+    if (!res?.ok) {
+      board.lastSettlement = {
+        outcome: 'error',
+        error: res?.error || '성소 방어전 정산 수령에 실패했습니다.',
+        code: res?.code || 'SANCTUARY_SIEGE_CLAIM_FAILED',
+        atMs: Date.now()
+      };
+      actions.log?.(`⚠ [성소 방어전] ${board.lastSettlement.error}`, 'warn');
+      return res;
+    }
+    player.sanctuarySiege = sanitizeSanctuarySiegeProgress(res.sanctuary_siege);
+    if (Array.isArray(res.items)) {
+      applyAuthoritativeInventorySnapshot({ cur: res.cur, items: res.items, warehouse: res.warehouse });
+    } else {
+      player.cur = Number(res.cur ?? player.cur);
+      player.gold = player.cur;
+    }
+    SoundEngine.playGoldDrop?.();
+    board.lastSettlement = {
+      outcome: 'claimed',
+      raiderName: res.raider_name,
+      windowIdx: res.window_idx,
+      damage: res.damage,
+      poolHp: res.pool_hp,
+      poolDamage: res.pool_damage,
+      success: res.success,
+      eligible: res.eligible,
+      rank: res.rank,
+      rankTier: res.rank_tier,
+      rewardCur: res.reward_cur,
+      rewardItems: res.reward_items,
+      rewardKeys: res.reward_keys,
+      keys: res.keys,
+      atMs: Date.now()
+    };
+    board.lastFetchedAt = 0;
+    actions.log?.(
+      `🎁 [성소 방어전 정산] ${res.raider_name} ${res.success ? '방어 성공' : '방어 실패'} · 결의단 내 피해 ${res.rank > 0 ? `${res.rank}위` : '순위권 밖'} · 보상 +${Number(res.reward_cur || 0).toLocaleString()} 뎅${res.reward_keys > 0 ? ` · 지하 묘실 열쇠 +${res.reward_keys}` : ''}`,
+      'gold'
+    );
+    state.callbacks?.onInventoryChanged?.();
+    state.callbacks?.onHudUpdate?.();
+    return res;
+  }
+
+  function getSanctuarySiegeState(nowMs = Date.now()) {
+    const player = state.player;
+    const progress = ensurePlayerSanctuarySiegeProgress(player);
+    const win = resolveSiegeWindow(nowMs);
+    const day = resolveSiegeDay(nowMs);
+    const board = state.sanctuarySiegeBoard || {};
+    const claim = isDefenseSettlementClaimable(progress, win.windowIdx);
+    const run = state.sanctuarySiegeRun;
+    const isHolder = isSanctuarySiegeHolder();
+    return {
+      minLevel: SANCTUARY_SIEGE_MIN_LEVEL,
+      strikeSec: SIEGE_DEFENSE_STRIKE_SEC,
+      strikeHp: SIEGE_DEFENSE_STRIKE_HP,
+      strikesPerWindow: SIEGE_DEFENSE_STRIKES_PER_WINDOW,
+      raiders: SIEGE_RAIDERS,
+      floors: SIEGE_UNDERCROFT_FLOORS,
+      window: win,
+      day,
+      progress,
+      isHolder,
+      strikesLeft: resolveDefenseStrikesLeft(progress, win.windowIdx),
+      undercroft: resolveUndercroftState(progress, day.dayIdx),
+      claim,
+      powerScore: resolveWorldBossPowerScore(player),
+      status: board.status || null,
+      lastResult: board.lastResult || null,
+      lastSettlement: board.lastSettlement || null,
+      activeRun: run?.active ? { ...run } : null,
+      evaluateEntry: (mode = 'defense', floor = 1) =>
+        evaluateSiegeEntry({
+          player,
+          actorState: state.actorState,
+          mapsById: GameData.MAPS,
+          mode,
+          floor,
+          isHolder,
+          activeRun: state.sanctuarySiegeRun,
+          activeProofTowerRun: state.proofTowerRun,
+          activeAbyssRiftRun: state.abyssRiftRun,
+          activeWorldBossRun: state.worldBossRun,
+          progress,
+          nowMs
+        })
+    };
+  }
+
   function ensureGmRuntimeState() {
     if (!state.gmRuntime || typeof state.gmRuntime !== 'object') {
       state.gmRuntime = createDefaultGmRuntimeState();
@@ -12348,6 +13150,9 @@ export function createCombatDomain(ctx = {}) {
       if (state.abyssRiftRun?.active) {
         forfeitAbyssRiftRaid({ silent: true });
       }
+      if (state.sanctuarySiegeRun?.active) {
+        Promise.resolve(forfeitSanctuarySiege({ silent: true })).catch(() => {});
+      }
       if (state.worldBossRun?.active) {
         Promise.resolve(forfeitWorldBossStrike({ silent: true })).catch(() => {});
       }
@@ -12482,6 +13287,13 @@ export function createCombatDomain(ctx = {}) {
     finishWorldBossStrike,
     tickWorldBossStrike,
     claimWorldBossSettlement,
+    getSanctuarySiegeState,
+    fetchSanctuarySiegeStatus,
+    startSanctuarySiege,
+    forfeitSanctuarySiege,
+    finishSanctuarySiege,
+    tickSanctuarySiege,
+    claimSanctuarySiegeSettlement,
     applyPolymorph,
     getTacticalFormState,
     setPreferredTacticalForm,

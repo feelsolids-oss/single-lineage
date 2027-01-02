@@ -13234,3 +13234,115 @@ html[data-modal-layout="split"] .classic-modal.has-split-layout .modal-body-cont
 .world-boss-root::-webkit-scrollbar-thumb:hover {
   background: rgba(226, 184, 104, 0.92);
 }
+
+
+/* ==========================================================================
+   Phase C38: 결의단 성소 방어전 & 성소 지하 비밀 던전 다크 판타지 스타일
+   ========================================================================== */
+.sanctuary-siege-hud-bar {
+  background: linear-gradient(180deg, rgba(44, 30, 12, 0.96), rgba(19, 13, 6, 0.98));
+  border-color: rgba(245, 158, 11, 0.85);
+}
+
+.ss-holder-strip {
+  padding: 6px 10px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  flex: 0 0 auto;
+}
+
+.ss-holder-strip.is-holder {
+  background: rgba(45, 32, 10, 0.92);
+  border: 1px solid rgba(251, 191, 36, 0.7);
+  color: #fde68a;
+}
+
+.ss-holder-strip.is-locked {
+  background: rgba(34, 18, 18, 0.92);
+  border: 1px solid rgba(248, 113, 113, 0.55);
+  color: #fecaca;
+}
+
+.ss-tab-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.ss-tab-btn {
+  flex: 1 1 220px;
+  padding: 7px 10px;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.ss-tab-btn.is-active {
+  box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.85), 0 0 12px rgba(245, 158, 11, 0.3);
+}
+
+.ss-floor-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ss-floor-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 5px;
+  background: linear-gradient(180deg, rgba(28, 22, 17, 0.96), rgba(16, 12, 9, 0.98));
+  border: 1px solid rgba(148, 122, 84, 0.45);
+  border-left: 3px solid var(--ss-floor-color, #fbbf24);
+  color: #efe3c8;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.ss-floor-card:hover {
+  border-color: rgba(251, 191, 36, 0.72);
+}
+
+.ss-floor-card.is-selected {
+  border-color: rgba(251, 191, 36, 0.95);
+  background: linear-gradient(180deg, rgba(46, 33, 15, 0.96), rgba(22, 16, 9, 0.98));
+}
+
+.ss-floor-card.is-cleared {
+  opacity: 0.84;
+}
+
+.ss-fc-head {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.ss-fc-num {
+  font-weight: 900;
+  color: var(--ss-floor-color, #fbbf24);
+}
+
+.ss-fc-state {
+  color: #fde68a;
+  font-weight: 700;
+}
+
+.ss-fc-name {
+  font-size: 12.5px;
+  color: #fff6dc;
+}
+
+.ss-fc-meta {
+  font-size: 11px;
+  color: #b7a78e;
+}
