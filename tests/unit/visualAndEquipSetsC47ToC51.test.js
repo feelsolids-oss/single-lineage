@@ -14,6 +14,7 @@ import {
   computeEquippedSetModifiers,
   getItemSetDefinition
 } from '../../src/core/equipSets.js';
+import { COLLECTION_MILESTONES } from '../../src/core/equipCollection.js';
 import { createEmptyEquipmentMap } from '../../src/core/equipmentSlots.js';
 import { buildPaperDollModel } from '../../src/ui/paperDollView.js';
 import {
@@ -171,6 +172,66 @@ describe('[Phase C47 ~ C51] 10슬롯 등급 공백 해방 · 4직업 5부위 세
     expect(sql).toContain('v_set_elf_cnt >= 2');
     expect(sql).toContain('v_set_wizard_cnt >= 2');
     expect(sql).toContain('v_set_dark_cnt >= 2');
+
+    // 카본 재감사 회귀 검증: 43종 단조 레시피(비용·재료) 및 8개 도감 마일스톤(160/194 포함) JS ↔ SQL 1:1 일치
+    const c51AuditSqlPath = path.join(
+      REPO_ROOT,
+      'supabase/migrations/20270102190000_phase_c51_carbon_audit_sync.sql'
+    );
+    expect(fs.existsSync(c51AuditSqlPath)).toBe(true);
+    const c51Sql = fs.readFileSync(c51AuditSqlPath, 'utf8');
+    expect(c51Sql).toContain("'schema_version', '20270102190000_phase_c51_carbon_audit_sync'");
+
+    for (const targetSql of [sql, c51Sql]) {
+      const craftSection = targetSql
+        .split('create or replace function public.api_craft_item')[1]
+        .split('create or replace function')[0];
+      for (const rec of GameData.CRAFT_RECIPES) {
+        const re = new RegExp(`when '${rec.id}' then([\\s\\S]*?)(?=when '|else\\s+return)`);
+        const m = craftSection.match(re);
+        expect(m, `Missing recipe ${rec.id} in SQL`).not.toBeNull();
+        const block = m[1];
+        expect(block).toContain(`v_result_item_id := '${rec.resultItemId}';`);
+        expect(block).toContain(`v_unit_cronia_cost := ${rec.croniaCost};`);
+        const sqlMats = JSON.parse(block.match(/v_materials := '([^']+)'::jsonb;/)[1]);
+        expect(sqlMats.map((x) => `${x.item_id}:${x.qty}`)).toEqual(
+          rec.materials.map((x) => `${x.itemId}:${x.qty}`)
+        );
+      }
+
+      const colSection = targetSql
+        .split('-- 장비 수집 도감')[1]
+        .split('-- Phase C34: 고대 유물')[0];
+      for (const ms of COLLECTION_MILESTONES) {
+        const msMatch = colSection.match(
+          new RegExp(`if v_col_valid_cnt >= ${ms.requiredCount} then([\\s\\S]*?)end if;`)
+        );
+        expect(msMatch, `Missing collection milestone ${ms.requiredCount} in SQL`).not.toBeNull();
+        const body = msMatch[1];
+        const sAtk = Number(body.match(/v_atk := v_atk \+ (\d+);/)?.[1] || 0);
+        const sDef = Number(body.match(/v_def := v_def \+ (\d+);/)?.[1] || 0);
+        const sHp = Number(body.match(/v_max_hp := v_max_hp \+ (\d+);/)?.[1] || 0);
+        expect({ atk: sAtk, def: sDef, bonusHp: sHp }).toEqual({
+          atk: ms.atk,
+          def: ms.def,
+          bonusHp: ms.bonusHp
+        });
+      }
+    }
+
+    // snake_case item_id 세트 판별 및 ar_armor_hero / ar_sub_hero 비주얼 티어 일관성
+    expect(
+      resolveVisualTier({
+        equipment: {
+          helm: { item_id: 'set_knight_citadel_helm' },
+          armor: { item_id: 'set_knight_citadel_armor' },
+          cloak: { item_id: 'set_knight_citadel_cloak' },
+          gloves: { item_id: 'set_knight_citadel_gloves' }
+        }
+      })
+    ).toBe('legend');
+    expect(resolveVisualTier({ equipment: { armor: { templateId: 'ar_armor_hero' } } })).toBe('hero');
+    expect(resolveVisualTier({ equipment: { sub: { templateId: 'ar_sub_hero' } } })).toBe('hero');
   });
 
   it('4) [Phase C49 & C50] 리마스터 2.5D 지형/프롭 아틀라스 2종과 12종 HD 캐릭터 시트(768x512) PNG가 모두 실재하고 규격이 정확해야 한다', () => {

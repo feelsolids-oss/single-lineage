@@ -1185,11 +1185,11 @@ begin
     if v_col_valid_cnt >= 160 then
       v_atk := v_atk + 5;
       v_def := v_def + 5;
-      v_max_hp := v_max_hp + 160;
+      v_max_hp := v_max_hp + 140;
     end if;
     if v_col_valid_cnt >= 194 then
-      v_atk := v_atk + 6;
-      v_def := v_def + 6;
+      v_atk := v_atk + 7;
+      v_def := v_def + 7;
       v_max_hp := v_max_hp + 200;
     end if;
   end if;
@@ -2579,17 +2579,17 @@ begin
     when 'craft_wyrmscale_plate_armor' then
       v_result_item_id := 'wyrmscale_plate_armor';
       v_unit_result_qty := 1;
-      v_unit_cronia_cost := 28000;
+      v_unit_cronia_cost := 32000;
       v_stackable := false;
       v_equip_slot := 'armor';
-      v_materials := '[{"item_id":"black_wyrm_scale","qty":10},{"item_id":"star_iron","qty":5},{"item_id":"hellfire_ember","qty":4},{"item_id":"ancient_dragon_relic","qty":5}]'::jsonb;
+      v_materials := '[{"item_id":"black_wyrm_scale","qty":12},{"item_id":"archwyrm_flame_heart","qty":1},{"item_id":"star_iron","qty":5},{"item_id":"hellfire_ember","qty":5}]'::jsonb;
     when 'craft_archwyrm_heart_aegis' then
       v_result_item_id := 'archwyrm_heart_aegis';
       v_unit_result_qty := 1;
-      v_unit_cronia_cost := 32000;
+      v_unit_cronia_cost := 28000;
       v_stackable := false;
       v_equip_slot := 'sub';
-      v_materials := '[{"item_id":"archwyrm_flame_heart","qty":1},{"item_id":"black_wyrm_scale","qty":8},{"item_id":"star_iron","qty":6},{"item_id":"hellfire_ember","qty":5}]'::jsonb;
+      v_materials := '[{"item_id":"black_wyrm_scale","qty":10},{"item_id":"archwyrm_flame_heart","qty":1},{"item_id":"star_iron","qty":4},{"item_id":"ancient_dragon_relic","qty":4}]'::jsonb;
     when 'craft_set_knight_citadel_helm' then
       v_result_item_id := 'set_knight_citadel_helm';
       v_unit_result_qty := 1;

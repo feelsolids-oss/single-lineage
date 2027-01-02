@@ -215,7 +215,9 @@ export function resolveItemSetId(itemOrId, equipTemplates = null) {
     if (typeof itemOrId.setId === 'string' && EQUIP_SETS_BY_ID[itemOrId.setId]) {
       return itemOrId.setId;
     }
-    const tplId = String(itemOrId.templateId || itemOrId.itemId || itemOrId.id || '').trim();
+    const tplId = String(
+      itemOrId.templateId || itemOrId.itemId || itemOrId.item_id || itemOrId.id || ''
+    ).trim();
     if (tplId && ITEM_ID_TO_SET_ID[tplId]) return ITEM_ID_TO_SET_ID[tplId];
     const tpl = tplId ? equipTemplates?.[tplId] : null;
     if (tpl?.setId && EQUIP_SETS_BY_ID[tpl.setId]) return tpl.setId;
@@ -282,7 +284,9 @@ export function computeEquippedSetModifiers(equipment = null, equipTemplates = n
     const setDef = EQUIP_SETS_BY_ID[setId];
     if (!setDef) continue;
     const expectedPieceId = setDef.pieces[slot];
-    const actualTplId = String(inst.templateId || inst.itemId || inst.id || '').trim();
+    const actualTplId = String(
+      inst.templateId || inst.itemId || inst.item_id || inst.id || ''
+    ).trim();
     if (expectedPieceId && actualTplId && expectedPieceId !== actualTplId) continue;
 
     if (!equippedBySet.has(setId)) {

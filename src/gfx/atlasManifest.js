@@ -347,6 +347,8 @@ const HERO_TEMPLATE_IDS = new Set([
   'ar_helm_rare',
   'ar_plate_rare',
   'ar_sub_rare',
+  'ar_armor_hero',
+  'ar_sub_hero',
   'cloak_abyss_veil',
   'gloves_wyrm_grip',
   'boots_ash_strider',
